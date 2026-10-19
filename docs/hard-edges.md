@@ -25,15 +25,17 @@ is still the welded mesh. Marching cubes is already all hard.
 
 On the finished welded mesh, three passes:
 
-1. every triangle's raw cross product, and a vertex-to-corner table built from
-   the index buffer (counted, prefix-summed, filled), with each corner's next
-   and previous vertex stored per slot;
+1. a vertex-to-corner table built from the index buffer (counted,
+   prefix-summed, filled). Per ring slot it stores the corner, that
+   triangle's next and previous vertex, and its raw cross product, copied in
+   once while walking the triangles in order;
 2. per vertex, its triangles grouped by union-find over its soft edges. The
    mesh is consistently wound, so the triangle across the edge to a corner's
-   next vertex is the one whose previous vertex it is, found as a bitmask over
-   the ring;
-3. copies written after the welded vertices; corners in a group other than
-   the first are pointed at their group's copy.
+   next vertex is the one whose previous vertex it is: found with one lookup
+   by vertex number (a vertex-indexed slot table, stamped with the ring's
+   vertex so it never needs clearing);
+3. per split vertex: copies written after the welded vertices, normals summed
+   straight into them, and the vertex's corners pointed at its copies.
 
 Counts come first, so the output grows once. The scratch is pooled in
 `ExtractionScratch`.
@@ -42,24 +44,40 @@ Counts come first, so the output grows once. The scratch is pooled in
 grid (`FAN` / `CORNER_FAN` tables, quadrant cells, the normal-slot stash),
 with no scratch. This builds the same face-pair grouping from the index buffer
 instead: far less code, the same semantics, at the cost of pooled scratch of
-about 33 bytes per triangle corner. The ring walk remains the way to go if
+about 40 bytes per triangle corner. The ring walk remains the way to go if
 the scratch or the cost ever matters.
 
 ## Cost (`isosurface_bench`, release)
 
 | field | flying edges | + creases | added vertices |
 |---|---|---|---|
-| sphere 64^3 | 2.61 ms | 3.76 ms (+44%) | 472 of 10584 |
-| sphere 32^3 | 0.36 ms | 0.63 ms | 88 |
-| box 32^3 | 0.34 ms | 0.52 ms (+52%) | 288 |
-| flat slab 32^3 | 0.20 ms | 0.28 ms | 0 |
-| noise 32^3 (worst case) | 1.63 ms | 13.0 ms | 90297 |
+| sphere 64^3 | 2.61 ms | 3.49 ms (+34%) | 472 of 10584 |
+| sphere 32^3 | 0.36 ms | 0.56 ms | 88 |
+| box 32^3 | 0.34 ms | 0.47 ms (+37%) | 288 |
+| flat slab 32^3 | 0.20 ms | 0.25 ms | 0 |
+| noise 32^3 (worst case) | 1.63 ms | 10.4 ms | 90297 |
 
 The plan estimated the crease pass at 1–2× flying edges' emission; it comes
-out around 0.45× on the sphere. Two codegen lessons from profiling: an
-`extend` over a mapping closure was 6× slower than a plain loop inside this
-function, and the inner ring search is branch-free because which candidate
-matches is unpredictable.
+out around 0.35× on the sphere.
+
+**What the profiling found** (no `perf` here; `Instant` instrumentation):
+- an `extend` over a mapping closure was 6× slower than a plain indexed loop
+  inside this function;
+- finding the triangle across an edge by vertex number, instead of searching
+  the ring, made the search O(1) (noise 13.0 → 11.8 ms);
+- the real cost was **memory**: a vertex's triangles come from cells rows
+  apart, so reading their faces jumped around the mesh. Copying each face into
+  its ring slots once, while walking triangles in order, turned those reads
+  sequential (noise → 10.4 ms, sphere's crease share 1.14 → 0.88 ms);
+- what's left on noise is inherent to it: half of all edges are hard at
+  random, so the grouping's branches are unpredictable (a branch-free hard
+  test didn't help; the union's own branches dominate), and the output
+  triples, 45k → 135k vertices. Real terrain splits a few percent of its
+  vertices. Left on the table: a branch-free grouping by walking each ring's
+  cycle and cutting it at hard edges; threading over vertex ranges.
+
+All of it bit-identical to the first version (every position, normal and
+index of nine fields compared).
 
 ## How it looks (`cargo run --example creases`)
 

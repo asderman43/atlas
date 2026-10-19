@@ -17,7 +17,8 @@
 //! 1. every triangle's raw cross product, and the triangles around each vertex
 //!    (counted, prefix-summed, filled: a vertex-to-corner table);
 //! 2. per vertex, its triangles grouped across soft edges (union-find over the
-//!    pairs that share an edge through it), and how many copies it needs;
+//!    pairs that share an edge through it, each found by a lookup on the
+//!    vertex across it), and how many copies it needs;
 //! 3. the copies written after the welded vertices, and every triangle corner
 //!    in a group other than the first pointed at its group's copy.
 //!
@@ -50,20 +51,28 @@ const MAX_RING: usize = 32;
 /// ring of six triangles would cost more than the work.
 #[derive(Default, Debug)]
 pub(crate) struct CreaseScratch {
-    /// Each triangle's raw cross product, `(p1 − p0) × (p2 − p0)`, and its
-    /// squared length.
-    face: Vec<(Vec3, f32)>,
     /// Vertex `v`'s ring is slots `first[v]..first[v + 1]`.
     first: Vec<u32>,
-    /// Per slot: the corner (`3·triangle + k`), and that triangle's vertices
-    /// after and before the ring's vertex in winding order.
+    /// Per slot: the corner (`3·triangle + k`), that triangle's vertices after
+    /// and before the ring's vertex in winding order, and its raw cross
+    /// product with its squared length. Copied into ring order once, so the
+    /// passes over the rings read them in sequence instead of jumping around
+    /// the mesh: the rings' triangles come from cells rows apart, and those
+    /// scattered reads were most of the cost.
     slot_corner: Vec<u32>,
     slot_next: Vec<u32>,
     slot_prev: Vec<u32>,
-    /// Per slot: union-find parent within the ring, then the group.
+    slot_face: Vec<(Vec3, f32)>,
+    /// Per slot: union-find parent within the ring.
+    slot_parent: Vec<u8>,
+    /// Per slot: its group around the ring's vertex.
     slot_group: Vec<u8>,
-    /// Each corner's group around its vertex.
-    group: Vec<u8>,
+    /// Per vertex `w`, while vertex `v`'s ring is being grouped: the ring
+    /// slot whose previous vertex is `w`, valid when `across_of[w] == v`.
+    /// Finds the triangle across an edge with one lookup by vertex number;
+    /// the stamp means it never needs clearing between rings.
+    across_slot: Vec<u8>,
+    across_of: Vec<u32>,
     /// Each vertex's first copy among the extras, prefix-summed; the last
     /// entry is the number of extras.
     extra: Vec<u32>,
@@ -72,15 +81,17 @@ pub(crate) struct CreaseScratch {
 impl CreaseScratch {
     pub fn capacity_bytes(&self) -> usize {
         use std::mem::size_of;
-        self.face.capacity() * size_of::<(Vec3, f32)>()
-            + (self.first.capacity()
-                + self.slot_corner.capacity()
-                + self.slot_next.capacity()
-                + self.slot_prev.capacity()
-                + self.extra.capacity())
-                * size_of::<u32>()
+        (self.first.capacity()
+            + self.slot_corner.capacity()
+            + self.slot_next.capacity()
+            + self.slot_prev.capacity()
+            + self.across_of.capacity()
+            + self.extra.capacity())
+            * size_of::<u32>()
+            + self.slot_face.capacity() * size_of::<(Vec3, f32)>()
+            + self.slot_parent.capacity()
             + self.slot_group.capacity()
-            + self.group.capacity()
+            + self.across_slot.capacity()
     }
 }
 
@@ -113,26 +124,22 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
     let indices = &surface.indices;
     let positions = &surface.positions;
 
-    // Pass 1: faces, and the ring of corners around each vertex. (Written
-    // as plain indexed loops: an `extend` over a mapping closure compiled to
-    // something several times slower here.)
+    // Pass 1: the ring of corners around each vertex, with each triangle's
+    // face copied into its three slots. (Plain indexed loops: an `extend`
+    // over a mapping closure compiled to something several times slower
+    // here.)
     let CreaseScratch {
-        face,
         first,
         slot_corner,
         slot_next,
         slot_prev,
+        slot_face,
+        slot_parent,
         slot_group,
-        group,
+        across_slot,
+        across_of,
         extra,
     } = scratch;
-    face.clear();
-    face.resize(corners / 3, (Vec3::ZERO, 0.0));
-    for (f, t) in face.iter_mut().zip(indices.chunks_exact(3)) {
-        let (p0, p1, p2) = (positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]);
-        let a = (p1 - p0).cross(p2 - p0);
-        *f = (a, a.dot(a));
-    }
 
     first.clear();
     first.resize(vertices + 1, 0);
@@ -146,8 +153,13 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         buffer.clear();
         buffer.resize(corners, 0);
     }
+    slot_face.clear();
+    slot_face.resize(corners, (Vec3::ZERO, 0.0));
     // Fill using `first` as the cursors, then shift it back.
     for (t, tri) in indices.chunks_exact(3).enumerate() {
+        let (p0, p1, p2) = (positions[tri[0] as usize], positions[tri[1] as usize], positions[tri[2] as usize]);
+        let a = (p1 - p0).cross(p2 - p0);
+        let face = (a, a.dot(a));
         for k in 0..3 {
             let v = tri[k] as usize;
             let at = first[v] as usize;
@@ -155,6 +167,7 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
             slot_corner[at] = (3 * t + k) as u32;
             slot_next[at] = tri[(k + 1) % 3];
             slot_prev[at] = tri[(k + 2) % 3];
+            slot_face[at] = face;
         }
     }
     for v in (1..=vertices).rev() {
@@ -163,20 +176,24 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
     first[0] = 0;
 
     // Pass 2: groups around each vertex, and its copies.
+    slot_parent.clear();
+    slot_parent.resize(corners, 0);
     slot_group.clear();
     slot_group.resize(corners, 0);
-    group.clear();
-    group.resize(corners, 0);
     extra.clear();
     extra.resize(vertices + 1, 0);
+    across_slot.resize(vertices, 0);
+    across_of.clear();
+    across_of.resize(vertices, u32::MAX);
     for v in 0..vertices {
         let ring = first[v] as usize..first[v + 1] as usize;
         let n = ring.len();
         if n < 2 || n > MAX_RING {
             continue;
         }
-        let (corner, next, prev) = (&slot_corner[ring.clone()], &slot_next[ring.clone()], &slot_prev[ring.clone()]);
-        let parent = &mut slot_group[ring];
+        let (next, prev, faces) = (&slot_next[ring.clone()], &slot_prev[ring.clone()], &slot_face[ring.clone()]);
+        let labels = &mut slot_group[ring.clone()];
+        let parent = &mut slot_parent[ring];
         for (i, p) in parent.iter_mut().enumerate() {
             *p = i as u8;
         }
@@ -191,19 +208,24 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         // The mesh is consistently wound, so the triangle across the edge
         // from `v` to triangle `i`'s next vertex has that vertex as its
         // previous one: each edge is found once, from the triangle before it.
-        // Found as a bitmask over the ring rather than with a branch per
-        // candidate: which one matches is unpredictable.
+        // Found by vertex number: record which slot has which previous
+        // vertex, then look each next vertex up. Recorded backwards, so the
+        // lowest slot wins should a vertex ever repeat in a ring.
+        for j in (0..n).rev() {
+            across_slot[prev[j] as usize] = j as u8;
+            across_of[prev[j] as usize] = v as u32;
+        }
         for i in 0..n {
-            let mut across = 0u32;
-            for j in 0..n {
-                across |= ((prev[j] == next[i]) as u32) << j;
-            }
-            if across == 0 {
+            let w = next[i] as usize;
+            if across_of[w] != v as u32 {
                 // An open ring: the edge is on the buffer's boundary.
                 continue;
             }
-            let j = across.trailing_zeros() as usize;
-            let ((a, aa), (b, bb)) = (face[corner[i] as usize / 3], face[corner[j] as usize / 3]);
+            let j = across_slot[w] as usize;
+            if j == i {
+                continue;
+            }
+            let ((a, aa), (b, bb)) = (faces[i], faces[j]);
             if !is_hard(a, aa, b, bb, c2, c_pos) {
                 let (ri, rj) = (root(parent, i), root(parent, j));
                 parent[ri.max(rj)] = ri.min(rj) as u8;
@@ -217,13 +239,12 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         let mut groups = 0u8;
         for i in 0..n {
             let r = root(parent, i);
-            let g = if r == i {
+            labels[i] = if r == i {
                 groups += 1;
                 groups - 1
             } else {
-                group[corner[r] as usize]
+                labels[r]
             };
-            group[corner[i] as usize] = g;
         }
         extra[v + 1] = groups as u32 - 1;
     }
@@ -235,7 +256,8 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         return;
     }
 
-    // Pass 3: write the copies, then point corners at them.
+    // Pass 3: each split vertex's copies, its normals summed straight into
+    // the output, and its corners pointed at them.
     surface.positions.resize(vertices + extras, Vec3::ZERO);
     surface.normals.resize(vertices + extras, Vec3::ZERO);
     for v in 0..vertices {
@@ -243,34 +265,36 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         if copies == 1 {
             continue;
         }
-        let ring = &slot_corner[first[v] as usize..first[v + 1] as usize];
-        let mut sum = [Vec3::ZERO; MAX_RING];
-        // Each group's largest face, should its faces cancel out.
-        let mut largest = [(0.0f32, Vec3::ZERO); MAX_RING];
-        for &c in ring {
-            let (g, (a, aa)) = (group[c as usize] as usize, face[c as usize / 3]);
-            sum[g] += a;
-            if aa > largest[g].0 {
-                largest[g] = (aa, a);
-            }
-        }
+        let ring = first[v] as usize..first[v + 1] as usize;
+        let (corner, faces, labels) = (&slot_corner[ring.clone()], &slot_face[ring.clone()], &slot_group[ring]);
+        let copy = |g: usize| if g == 0 { v } else { vertices + extra[v] as usize + g - 1 };
+
         let welded_normal = surface.normals[v];
         let position = surface.positions[v];
         for g in 0..copies {
-            let normal = sum[g]
-                .try_normalize()
-                .or_else(|| largest[g].1.try_normalize())
-                .unwrap_or(welded_normal);
-            let slot = if g == 0 { v } else { vertices + extra[v] as usize + g - 1 };
-            surface.positions[slot] = position;
-            surface.normals[slot] = normal;
+            surface.positions[copy(g)] = position;
+            surface.normals[copy(g)] = Vec3::ZERO;
         }
-    }
-    for c in 0..corners {
-        let g = group[c] as usize;
-        if g > 0 {
-            let v = surface.indices[c] as usize;
-            surface.indices[c] = (vertices + extra[v] as usize + g - 1) as u32;
+        for i in 0..faces.len() {
+            let g = labels[i] as usize;
+            surface.normals[copy(g)] += faces[i].0;
+            if g > 0 {
+                surface.indices[corner[i] as usize] = copy(g) as u32;
+            }
+        }
+        for g in 0..copies {
+            let slot = copy(g);
+            surface.normals[slot] = surface.normals[slot].try_normalize().unwrap_or_else(|| {
+                // The group's faces cancel out: its largest face, else the
+                // welded normal.
+                let mut largest = (0.0f32, Vec3::ZERO);
+                for i in 0..faces.len() {
+                    if labels[i] as usize == g && faces[i].1 > largest.0 {
+                        largest = (faces[i].1, faces[i].0);
+                    }
+                }
+                largest.1.try_normalize().unwrap_or(welded_normal)
+            });
         }
     }
 }
