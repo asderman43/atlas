@@ -16,9 +16,10 @@
 //!
 //! 1. every triangle's raw cross product, and the triangles around each vertex
 //!    (counted, prefix-summed, filled: a vertex-to-corner table);
-//! 2. per vertex, its triangles grouped across soft edges (union-find over the
-//!    pairs that share an edge through it, each found by a lookup on the
-//!    vertex across it), and how many copies it needs;
+//! 2. per vertex, its triangles grouped across soft edges: the triangle
+//!    across each edge found by a lookup on the vertex across it, then the
+//!    ring walked in order and cut at its hard edges (a ring with none is one
+//!    group, at once), and how many copies it needs;
 //! 3. the copies written after the welded vertices, and every triangle corner
 //!    in a group other than the first pointed at its group's copy.
 //!
@@ -63,7 +64,8 @@ pub(crate) struct CreaseScratch {
     slot_next: Vec<u32>,
     slot_prev: Vec<u32>,
     slot_face: Vec<(Vec3, f32)>,
-    /// Per slot: union-find parent within the ring.
+    /// Per slot: which arc of its ring the walk put it in (or its
+    /// union-find root, for rings that aren't one cycle or chain).
     slot_parent: Vec<u8>,
     /// Per slot: its group around the ring's vertex.
     slot_group: Vec<u8>,
@@ -193,59 +195,127 @@ pub(crate) fn split(surface: &mut Surface, crease_cos: f32, scratch: &mut Crease
         }
         let (next, prev, faces) = (&slot_next[ring.clone()], &slot_prev[ring.clone()], &slot_face[ring.clone()]);
         let labels = &mut slot_group[ring.clone()];
-        let parent = &mut slot_parent[ring];
-        for (i, p) in parent.iter_mut().enumerate() {
-            *p = i as u8;
-        }
-        fn root(parent: &mut [u8], mut i: usize) -> usize {
-            while parent[i] as usize != i {
-                parent[i] = parent[parent[i] as usize];
-                i = parent[i] as usize;
-            }
-            i
-        }
+        let walk = &mut slot_parent[ring];
 
         // The mesh is consistently wound, so the triangle across the edge
         // from `v` to triangle `i`'s next vertex has that vertex as its
-        // previous one: each edge is found once, from the triangle before it.
-        // Found by vertex number: record which slot has which previous
-        // vertex, then look each next vertex up. Recorded backwards, so the
-        // lowest slot wins should a vertex ever repeat in a ring.
+        // previous one. Found by vertex number: record which slot has which
+        // previous vertex, then look each next vertex up. Recorded backwards,
+        // so the lowest slot wins should a vertex ever repeat in a ring.
         for j in (0..n).rev() {
             across_slot[prev[j] as usize] = j as u8;
             across_of[prev[j] as usize] = v as u32;
         }
+        // Per slot: the slot across its edge, whether that edge is hard, and
+        // whether there is none (the buffer's boundary).
+        let mut across = [0u8; MAX_RING];
+        let (mut hard, mut open, mut odd) = (0u32, 0u32, false);
         for i in 0..n {
             let w = next[i] as usize;
             if across_of[w] != v as u32 {
-                // An open ring: the edge is on the buffer's boundary.
+                open |= 1 << i;
                 continue;
             }
             let j = across_slot[w] as usize;
-            if j == i {
-                continue;
-            }
+            odd |= j == i;
+            across[i] = j as u8;
             let ((a, aa), (b, bb)) = (faces[i], faces[j]);
-            if !is_hard(a, aa, b, bb, c2, c_pos) {
-                let (ri, rj) = (root(parent, i), root(parent, j));
-                parent[ri.max(rj)] = ri.min(rj) as u8;
+            hard |= (is_hard(a, aa, b, bb, c2, c_pos) as u32) << i;
+        }
+
+        // Almost every vertex: a closed ring with no hard edge is one group,
+        // and its labels are already zero.
+        if hard == 0 && open == 0 && !odd {
+            continue;
+        }
+
+        // Otherwise walk the ring, triangle to triangle across each edge,
+        // starting a new group after every hard edge: the groups are the
+        // ring's arcs between hard edges. Closed, the walk starts just after
+        // a hard edge, so no arc wraps; a closed ring with one hard edge stays
+        // one group. Open, it starts at the one triangle nothing leads to.
+        // Anything else -- a ring that isn't one cycle or one chain -- is
+        // grouped by union-find instead.
+        let all = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+        let mut walked = !odd;
+        let mut components = 0usize;
+        if walked {
+            let start = if open == 0 {
+                across[hard.trailing_zeros() as usize] as usize
+            } else {
+                let mut led_to = 0u32;
+                for i in 0..n {
+                    if open >> i & 1 == 0 {
+                        led_to |= 1 << across[i];
+                    }
+                }
+                let starts = all & !led_to;
+                walked = starts.count_ones() == 1;
+                starts.trailing_zeros() as usize
+            };
+            let (mut at, mut component, mut visited) = (start, 0usize, 0usize);
+            while walked {
+                walk[at] = component as u8;
+                visited += 1;
+                if open >> at & 1 == 1 || visited > n {
+                    break;
+                }
+                component += (hard >> at & 1) as usize;
+                at = across[at] as usize;
+                if open == 0 && at == start {
+                    break;
+                }
+            }
+            walked &= visited == n;
+            components = if open == 0 { hard.count_ones().max(1) as usize } else { component + 1 };
+            // Closed with no hard edge but an odd ring can't reach here, and
+            // closed with hard edges ends its walk on the last hard edge,
+            // whose increment is the wrap back into the first arc.
+            if open == 0 && walked {
+                for i in 0..n {
+                    walk[i] = (walk[i] as usize % components) as u8;
+                }
             }
         }
 
-        // Each group's root is its smallest slot, so numbering roots in slot
-        // order numbers groups in order of first appearance: the first slot
-        // keeps the welded vertex. A slot after its root takes the root's
-        // number, already assigned.
+        if !walked {
+            // The general case: union-find over the soft edges.
+            for (i, p) in walk.iter_mut().enumerate() {
+                *p = i as u8;
+            }
+            fn root(parent: &mut [u8], mut i: usize) -> usize {
+                while parent[i] as usize != i {
+                    parent[i] = parent[parent[i] as usize];
+                    i = parent[i] as usize;
+                }
+                i
+            }
+            for i in 0..n {
+                if open >> i & 1 == 1 || hard >> i & 1 == 1 || across[i] as usize == i {
+                    continue;
+                }
+                let (ri, rj) = (root(walk, i), root(walk, across[i] as usize));
+                walk[ri.max(rj)] = ri.min(rj) as u8;
+            }
+            for i in 0..n {
+                walk[i] = root(walk, i) as u8;
+            }
+            components = n;
+        }
+
+        // Number the groups in order of first appearance by slot, so the
+        // first slot keeps the welded vertex.
+        let mut number = [u8::MAX; MAX_RING];
         let mut groups = 0u8;
         for i in 0..n {
-            let r = root(parent, i);
-            labels[i] = if r == i {
+            let c = walk[i] as usize;
+            if number[c] == u8::MAX {
+                number[c] = groups;
                 groups += 1;
-                groups - 1
-            } else {
-                labels[r]
-            };
+            }
+            labels[i] = number[c];
         }
+        debug_assert!(groups as usize <= components);
         extra[v + 1] = groups as u32 - 1;
     }
     for v in 0..vertices {

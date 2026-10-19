@@ -29,11 +29,15 @@ On the finished welded mesh, three passes:
    prefix-summed, filled). Per ring slot it stores the corner, that
    triangle's next and previous vertex, and its raw cross product, copied in
    once while walking the triangles in order;
-2. per vertex, its triangles grouped by union-find over its soft edges. The
-   mesh is consistently wound, so the triangle across the edge to a corner's
-   next vertex is the one whose previous vertex it is: found with one lookup
-   by vertex number (a vertex-indexed slot table, stamped with the ring's
-   vertex so it never needs clearing);
+2. per vertex, its triangles grouped across soft edges. The mesh is
+   consistently wound, so the triangle across the edge to a corner's next
+   vertex is the one whose previous vertex it is: found with one lookup by
+   vertex number (a vertex-indexed slot table, stamped with the ring's vertex
+   so it never needs clearing). A ring with no hard edge is one group at once
+   (almost every vertex on real terrain). Otherwise the ring is walked
+   triangle to triangle and cut at its hard edges: closed, starting just after
+   a hard edge; open (the buffer's boundary), from its one end. A ring that
+   isn't one cycle or one chain falls back to union-find;
 3. per split vertex: copies written after the welded vertices, normals summed
    straight into them, and the vertex's corners pointed at its copies.
 
@@ -51,14 +55,14 @@ the scratch or the cost ever matters.
 
 | field | flying edges | + creases | added vertices |
 |---|---|---|---|
-| sphere 64^3 | 2.61 ms | 3.49 ms (+34%) | 472 of 10584 |
-| sphere 32^3 | 0.36 ms | 0.56 ms | 88 |
-| box 32^3 | 0.34 ms | 0.47 ms (+37%) | 288 |
-| flat slab 32^3 | 0.20 ms | 0.25 ms | 0 |
-| noise 32^3 (worst case) | 1.63 ms | 10.4 ms | 90297 |
+| sphere 64^3 | 2.58 ms | 3.26 ms (+26%) | 472 of 10584 |
+| sphere 32^3 | 0.36 ms | 0.51 ms | 88 |
+| box 32^3 | 0.35 ms | 0.45 ms (+29%) | 288 |
+| flat slab 32^3 | 0.19 ms | 0.24 ms | 0 |
+| noise 32^3 (worst case) | 1.64 ms | 9.6 ms | 90297 |
 
 The plan estimated the crease pass at 1–2× flying edges' emission; it comes
-out around 0.35× on the sphere.
+out around 0.26× on the sphere.
 
 **What the profiling found** (no `perf` here; `Instant` instrumentation):
 - an `extend` over a mapping closure was 6× slower than a plain indexed loop
@@ -69,12 +73,15 @@ out around 0.35× on the sphere.
   apart, so reading their faces jumped around the mesh. Copying each face into
   its ring slots once, while walking triangles in order, turned those reads
   sequential (noise → 10.4 ms, sphere's crease share 1.14 → 0.88 ms);
+- grouping by walking each ring and cutting it at hard edges, with the
+  no-hard-edge fast path, instead of union-find (noise → 9.6 ms, sphere's
+  crease share → 0.68 ms);
 - what's left on noise is inherent to it: half of all edges are hard at
-  random, so the grouping's branches are unpredictable (a branch-free hard
-  test didn't help; the union's own branches dominate), and the output
-  triples, 45k → 135k vertices. Real terrain splits a few percent of its
-  vertices. Left on the table: a branch-free grouping by walking each ring's
-  cycle and cutting it at hard edges; threading over vertex ranges.
+  random, and the output triples, 45k → 135k vertices, all of which has to be
+  written. Real terrain splits a few percent of its vertices. Left on the
+  table: threading over vertex ranges; deciding creases during flying edges'
+  own emission, where neighbours sit at fixed grid offsets in row order (the
+  original plan's ring walk through the grid), for locality.
 
 All of it bit-identical to the first version (every position, normal and
 index of nine fields compared).
