@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use bevy_verse::voxel_terrain::isosurface::{
-    extract_with, test_maps, ExtractionJob, ExtractionScratch, Method, VoxelBuffer,
+    extract_with, flying_edges, test_maps, ExtractionJob, ExtractionScratch, Method, VoxelBuffer,
 };
 
 /// Extractions per measurement. Small fields get more, to stay out of the
@@ -121,6 +121,35 @@ fn bench(name: &str, buffer: VoxelBuffer) {
         let saved = cold.mean.as_secs_f64() / warm.mean.as_secs_f64();
         println!("  {:<22} pooling is {saved:.2}x", "");
     }
+
+    // Flying edges before its crease pass, to show what the hard edges cost:
+    // the time, and the vertices they add.
+    let mut scratch = ExtractionScratch::new();
+    let welded = flying_edges::extract_into(&mut scratch, &buffer, true);
+    let mut total = Duration::ZERO;
+    for _ in 0..runs {
+        let start = Instant::now();
+        std::hint::black_box(flying_edges::extract_into(&mut scratch, &buffer, true));
+        total += start.elapsed();
+    }
+    let creased = extract_with(
+        &mut scratch,
+        &ExtractionJob {
+            buffer,
+            method: Method::FlyingEdges,
+            interpolate: true,
+        },
+    );
+    println!(
+        "  {:<22} {:>10} {:>10} {:>10} {:>12} {:>10}   crease adds {} vertices",
+        "FlyingEdges/no crease",
+        format!("{:.3}ms", (total / runs as u32).as_secs_f64() * 1000.0),
+        "",
+        "",
+        welded.triangle_count(),
+        welded.vertex_count(),
+        creased.vertex_count() - welded.vertex_count(),
+    );
 }
 
 fn cells(buffer: &VoxelBuffer) -> usize {
@@ -139,4 +168,6 @@ fn main() {
     // A slab, and a small chunk of the size the terrain system uses.
     bench("flat_slab", test_maps::flat_slab(32));
     bench("solid_cube", test_maps::solid_cube(16));
+    // Sharp edges: what crease splitting is for.
+    bench("box_sdf", test_maps::box_sdf(32, 9.3));
 }

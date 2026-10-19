@@ -24,7 +24,10 @@
 
 use bevy::prelude::*;
 
-use super::scan::{RowMetadata, RowOffsets};
+use super::{
+    crease::CreaseScratch,
+    scan::{RowMetadata, RowOffsets},
+};
 
 /// Scratch space for isosurface extraction, reused across runs.
 ///
@@ -41,6 +44,8 @@ pub struct ExtractionScratch {
     pub(crate) rows: Vec<RowMetadata>,
     /// Scan, pass 3: per-row write offsets.
     pub(crate) offsets: Vec<RowOffsets>,
+    /// Flying edges' crease splitting, after emission.
+    pub(crate) crease: CreaseScratch,
 }
 
 impl ExtractionScratch {
@@ -73,6 +78,7 @@ impl ExtractionScratch {
         self.corner_masks.capacity() * size_of::<u64>()
             + self.rows.capacity() * size_of::<RowMetadata>()
             + self.offsets.capacity() * size_of::<RowOffsets>()
+            + self.crease.capacity_bytes()
     }
 
     /// Resets the per-row buffers to `size * size` default entries, keeping

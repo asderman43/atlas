@@ -149,3 +149,28 @@ pub fn pseudo_random(size: usize, seed: u32) -> VoxelBuffer {
 pub fn filled(size: usize, value: u8) -> VoxelBuffer {
     VoxelBuffer::from_samples(vec![value; size.pow(3)], size)
 }
+
+/// A box, as a signed distance: flat faces whose gradients are exactly
+/// axis-aligned, and sharp edges and corners, which marching cubes turns into
+/// bevels. The shape crease splitting is for. Centred, with half-extent
+/// `half` in samples; keep `half` fractional so no face lands on a sample.
+pub fn box_sdf(size: usize, half: f32) -> VoxelBuffer {
+    let mut buffer = VoxelBuffer::new(size);
+    let centre = (size as f32 - 1.0) / 2.0;
+    for z in 0..size {
+        for y in 0..size {
+            for x in 0..size {
+                let q = [x, y, z].map(|c| (c as f32 - centre).abs() - half);
+                let outside = q.map(|v| v.max(0.0));
+                let outside = (outside[0].powi(2) + outside[1].powi(2) + outside[2].powi(2)).sqrt();
+                let inside = q[0].max(q[1]).max(q[2]).min(0.0);
+                let d = outside + inside;
+                // Rising three per sample into the box, crossing 7.5 at its
+                // surface, as the other fields do.
+                let s = (ISO as f32 + 0.5 - 3.0 * d).round().clamp(0.0, S_MAX as f32);
+                buffer.set(x, y, z, s as u8);
+            }
+        }
+    }
+    buffer
+}

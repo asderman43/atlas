@@ -300,16 +300,11 @@ fn a_buffer_too_small_to_hold_a_cell_is_handled() {
 
 #[test]
 fn interpolation_moves_vertices_but_not_topology() {
+    // The welded mesh, before creases: they depend on where the vertices
+    // land, so they do change with interpolation.
     let buffer = test_maps::sphere(16, 5.0);
-
-    let job = |interpolate| ExtractionJob {
-        buffer: buffer.clone(),
-        method: Method::FlyingEdges,
-        interpolate,
-    };
-
-    let smooth = extract(&job(true));
-    let blocky = extract(&job(false));
+    let smooth = flying_edges::extract(&buffer, true);
+    let blocky = flying_edges::extract(&buffer, false);
 
     assert_eq!(smooth.indices, blocky.indices, "topology changed");
     assert_eq!(smooth.positions.len(), blocky.positions.len());

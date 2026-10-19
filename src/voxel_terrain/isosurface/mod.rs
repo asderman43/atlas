@@ -62,6 +62,7 @@ use bevy::{
 };
 
 pub mod buffer;
+mod crease;
 pub mod debug;
 pub mod flying_edges;
 pub mod marching_cubes;
@@ -106,6 +107,16 @@ pub const S_MAX: u8 = 15;
 /// also symmetric: swapping solid and empty leaves the surface where it was.
 pub const ISO: u8 = 7;
 
+/// Flying edges' crease angle, in degrees: a mesh edge whose two triangles
+/// face more than this apart is hard, and its vertices are split so each side
+/// keeps its own normal (see the `crease` module).
+///
+/// 40° catches the bevels marching cubes makes of sharp edges (a 90° edge
+/// becomes a 45° bevel bending about 45° at each border) and leaves gentle
+/// curvature smooth; curved surfaces can still show a few false creases,
+/// since their staircase reaches about 55° between faces.
+pub const CREASE_ANGLE: f32 = 40.0;
+
 /// [`ISO`] as the value vertices are interpolated to. See there.
 const CROSSING: f32 = ISO as f32 + 0.5;
 
@@ -117,10 +128,12 @@ const CROSSING: f32 = ISO as f32 + 0.5;
 /// and how much each one costs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Method {
-    /// **Welded, smooth.** One vertex per cut edge, shared by every cell that
-    /// touches it, each carrying the density gradient at that point as its
-    /// normal, so the surface reads as a continuous skin. For terrain, water,
-    /// anything organic.
+    /// **Welded, smooth, with hard edges.** One vertex per cut edge, shared by
+    /// every cell that touches it, each carrying the density gradient at that
+    /// point as its normal, so the surface reads as a continuous skin. Where
+    /// two triangles meet at more than [`CREASE_ANGLE`], the edge between them
+    /// is hard: its vertices are split so each side keeps its own normal. For
+    /// terrain, anything organic with rock in it.
     ///
     /// Four passes: the shared [`scan`], then an emission that walks the rows
     /// again and resolves each shared edge to the same vertex ID from either
@@ -274,7 +287,11 @@ impl Surface {
 /// server, no globals -- the pool is the only state, and it is the caller's.
 pub fn extract_with(scratch: &mut ExtractionScratch, job: &ExtractionJob) -> Surface {
     match job.method {
-        Method::FlyingEdges => flying_edges::extract_into(scratch, &job.buffer, job.interpolate),
+        Method::FlyingEdges => {
+            let mut surface = flying_edges::extract_into(scratch, &job.buffer, job.interpolate);
+            crease::split(&mut surface, CREASE_ANGLE.to_radians().cos(), &mut scratch.crease);
+            surface
+        }
         Method::MarchingCubes => {
             marching_cubes::extract_into(scratch, &job.buffer, job.interpolate)
         }
