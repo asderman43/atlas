@@ -215,7 +215,9 @@ P = A + (H_k − A.y) / (B.y − A.y) · (B − A)
 canonically as described in [§6](#6-seams-and-vertex-sharing), so `P` lies on a
 terrain mesh edge. If two segments bracket `H_k`, take the one nearer the wet
 edge. When the water level is exactly at a terrain vertex's height, `P` is that
-vertex. No extra code is needed for this.
+vertex. A floor vertex lands on the level bit for bit, but a ceiling vertex is
+placed `1 − t` down from its upper corner and can miss it in the last bits, so
+a vertex within `LEVEL_EPS` (1e-4) of the level counts as at it.
 
 **Fallback.** Sometimes no terrain segment brackets `H_k`. In settled water this
 can't happen: a neighbouring column whose drawn ground is below the level has
@@ -269,7 +271,22 @@ This gives the boundary loop in counter-clockwise order. Fan-triangulate it.
 | 2 adjacent | quad |
 | 3 | pentagon |
 | 4 | quad (open water, the common case) |
-| 2 diagonal (`0101`, `1010`) | two separate corner triangles: water does not bridge the cell centre |
+| 2 diagonal (`0101`, `1010`) | two separate corner triangles, or one hexagon where the terrain dips between them (below) |
+
+**Diagonal pools.** In a diagonal case the two wet slots are on opposite
+corners, and whether the water between them is open depends on the terrain
+under the cell centre. The terrain splits its patch along a fixed diagonal of
+its table row, so this is a function of the solid mask alone, kept in
+`BRIDGES[256]`. If some terrain triangle has an edge between the two wet
+slots' vertices, and both are floors (lower corner solid, upper not), that edge
+runs straight between two points under the water, so it is submerged all the
+way: the water joins over it as one hexagon, `BRIDGE_TRIS`, split along the
+same diagonal (`V_a F_a F_a+1`, `V_a F_a+1 V_c`, and the same from `V_c`).
+Otherwise the terrain's diagonal joins the dry slots, a ridge over the water,
+and the two corner triangles stand. With solid 0, 1, 4, 5 (`00110011`) the
+terrain's diagonal is corners 0–5: pools on 0 and 5 make a hexagon, pools on 1
+and 4 two triangles. The four shoreline points are the same either way; only
+the triangles change, so neighbours are unaffected.
 
 **Convexity.** In top view, every vertex lies on the boundary of the cell's
 square (corners for `V`, faces for `F`) and appears in boundary order. A polygon
@@ -312,7 +329,7 @@ for cell in chunk.cells() {
     // 2. shoreline points on faces with exactly one surface edge (§3.3):
     //    the terrain segment bracketing the level, nearest the wet edge;
     //    else the occupancy fallback
-    // 3. MS_TRIS[q], fan-triangulated, zero-area triangles dropped,
+    // 3. MS_TRIS[q] (BRIDGE_TRIS[q] where BRIDGES[S] has q), zero-area triangles dropped,
     //    face normal per triangle
 }
 ```
@@ -334,6 +351,7 @@ layout.
 | `VERT_T` | `2·W_MAX + 1` × f32 | `VERT_T[n] = (n − 7.5) / W_MAX`, indexed by `b_lo + b_hi` |
 | `FACE_SEGS[16]` | tiny | for a face's 4-bit inside mask, the pairs of face edges joined by a contour segment (at most 2) |
 | `MS_TRIS[16]` | tiny | triangles over `V0–V3`, `F0–F3` (§3.4) |
+| `BRIDGES[256]`, `BRIDGE_TRIS[16]` | 512 B | for a solid mask, the diagonal cases the terrain joins under the water, and their hexagon (§3.4) |
 | `RECIP` | `W_MAX + 1` × f32 | `1 / d` for `d ≥ 1`; fallback only |
 | `FACE_SEGS_APART[16]` | tiny | `FACE_SEGS` with the diagonals cutting off inside corners: the fallback on mixed water/rock diagonals (§3.3) |
 | `CORNER_BODY[256]` | 2 KiB | for a solid mask, which body of open space each corner is in (§3.4) |
@@ -483,8 +501,9 @@ would tilt away from the bank even in a flat pool.
 
 ## 7. Worked examples
 
-These are presets in `src/voxel_terrain/water/presets.rs`; each is a test and
-a case in the `water_cell` demo. Pools are mostly at `9.5/15 ≈ 0.633`: ground
+These are presets in `src/voxel_terrain/water/presets.rs`, each a test. (The
+`water_cell` demo walks the 256 marching-cubes cases instead; to look at a
+preset there, go to its solid mask and edit the corners to its `s` and `w`.) Pools are mostly at `9.5/15 ≈ 0.633`: ground
 `s = 15` (or water `w = 15`) below, `w = 2` above. Heights are in cells above
 the cell's bottom.
 
@@ -629,7 +648,8 @@ terrain's own tests.
 | examples A–F, `surface_cases_give_their_table_shapes`, `every_preset_meshes` | §7 and the 16 cases |
 | `the_counts_are_exact_and_every_vertex_is_used`, `shared_vertices_are_welded` | exact vertex and triangle counts, every vertex referenced, surface vertices unique |
 | `face_segs_match_the_terrain` | for all 256 cases × 4 faces, `FACE_SEGS` gives the terrain's in-face segments |
-| `ms_tris_are_convex_and_face_up`, `diagonal_cases_do_not_bridge`, `vert_t_covers_the_surface_range` | tables |
+| `diagonal_pools_join_where_the_terrain_dips_between_them`, `a_checkerboard_pool_has_no_holes` | over the terrain's diagonal one hexagon, beside it two triangles; no submerged terrain left uncovered |
+| `ms_tris_are_convex_and_face_up`, `diagonal_cases_do_not_bridge`, `bridges_follow_the_terrain_diagonal`, `bridge_tris_are_one_hexagon`, `vert_t_covers_the_surface_range` | tables |
 
 ---
 
@@ -654,7 +674,8 @@ terrain's own tests.
   sheets and water standing against air. Level steps are joined by a sloped
   strip. A separate side-face pass can come later: marching cubes on `O`,
   keeping only the triangles whose inside corner is water-only.
-- **Diagonal `Q` cases** produce two separate pools.
+- **Diagonal `Q` cases** join only over the terrain's own diagonal, and only
+  where both wet slots are floors; under a ledge they stay two pools.
 - **Concave shores inside one cell.** A cove's waterline can bend into the solid
   between two face points; the chord then cuts across water. The shore overlap
   hides most of it.

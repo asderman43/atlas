@@ -4,16 +4,32 @@
 //! cargo run --example water_cell
 //! ```
 //!
-//! - `←` / `→`: previous / next preset (the 16 surface cases, then the worked
-//!   examples of `docs/water-surface.md` §7)
-//! - `1`–`8`: select a corner (corner index + 1)
+//! The cell walks the 256 marching-cubes cases. Case `N` is the solid mask:
+//! bit `c` set means corner `c` is solid (`s = 15`), clear means empty
+//! (`s = 0`), so `51` is `00110011`. The terrain's own table row is `!N`.
+//! With rock at only 0 or 15, every terrain vertex is exactly halfway along
+//! its edge.
+//!
+//! Water stands at one of three levels, filled to the level wherever it fits
+//! (none under a floor, a full pocket under a ledge). Water is stored in
+//! fifteenths of a cell, so the levels are the nearest to 0.25, 0.5 and 0.75:
+//! 3.5/15, 7.5/15 and 11.5/15.
+//!
+//! - `←` / `→`: previous / next case
+//! - type a case number (`0`–`255`) and press `Enter`; `Backspace` and `Esc`
+//!   edit or clear it
+//! - `↑` / `↓`: raise / lower the water (none, 0.233, 0.5, 0.767)
+//! - `Shift` + `1`–`8`: select a corner (corner index + 1)
 //! - `W` / `S`: more / less rock at the selected corner
 //! - `E` / `D`: more / less water at the selected corner
+//! - `R`: undo the edits, back to the case as generated
 //! - `I`: toggle interpolation, `O`: toggle the shore overlap
+//! - `C`: copy the cell to the clipboard (and print it), for bug reports
 //! - drag to orbit, scroll to zoom
 //!
-//! With `WATER_CELL_SHOTS=<dir>` set, it instead steps through every preset,
-//! saves a screenshot of each into `<dir>`, and exits.
+//! With `WATER_CELL_SHOTS=<dir>` set, it instead steps through every case at
+//! each of the three water levels, saves a screenshot of each into `<dir>`,
+//! and exits.
 //!
 //! The terrain is drawn see-through brown, the water blue. Spheres mark the
 //! corners (green solid, grey empty, yellow selected) with a blue bar for their
@@ -28,15 +44,52 @@ use bevy::{
 };
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_verse::voxel_terrain::{
-    isosurface::{flying_edges, tables::VERTEX_POSITIONS, Surface, VoxelBuffer, S_MAX},
+    isosurface::{flying_edges, tables::VERTEX_POSITIONS, Surface, VoxelBuffer, S_MAX, marching_cubes},
     water::{
         debug::describe_cell,
         mesher::extract_with_overlap,
-        presets::{self, Preset},
-        tables::VERT_EDGE,
-        SHORE_OVERLAP,
+        tables::{VERT_EDGE, VERT_T},
+        SHORE_OVERLAP, W_MAX,
     },
 };
+
+/// The water levels, as `b_lo + b_hi` on an open vertical edge: the surface
+/// stands `(n − 7.5) / 15` up it, so 11, 15 and 19 are 3.5/15, 7.5/15 and
+/// 11.5/15. `None` is no water.
+const LEVELS: [Option<u8>; 4] = [None, Some(11), Some(15), Some(19)];
+
+/// The level the demo starts at: 0.5.
+const MID_LEVEL: usize = 2;
+
+const CASES: usize = 256;
+
+/// The cell for case `case` (the solid mask) with water at `level`: each
+/// vertical edge filled to it from the bottom, the lower corner first, where
+/// there is no rock in the way. A solid corner holds no water, so a level
+/// under a floor leaves the edge dry, and under a ledge the pocket fills.
+fn case_cell(case: u8, level: Option<u8>) -> ([u8; 8], [u8; 8]) {
+    let solid = |c: usize| (case >> c) & 1 == 1;
+    let s = std::array::from_fn(|c| if solid(c) { S_MAX } else { 0 });
+    let mut w = [0; 8];
+    if let Some(n) = level {
+        for (lo, hi) in VERT_EDGE {
+            if !solid(lo) {
+                w[lo] = n.min(W_MAX);
+            }
+            if !solid(hi) {
+                w[hi] = n.saturating_sub(W_MAX);
+            }
+        }
+    }
+    (s, w)
+}
+
+fn level_name(level: usize) -> String {
+    match LEVELS[level] {
+        None => "none".into(),
+        Some(n) => format!("{:.3} ({}/15)", VERT_T[n as usize], n as f32 - 7.5),
+    }
+}
 
 fn main() {
     let mut app = App::new();
@@ -53,16 +106,21 @@ fn main() {
             unfocused_mode: bevy::winit::UpdateMode::Continuous,
         })
         .insert_resource(Shots { dir, frame: 0 })
-            .add_systems(Update, take_shots.after(update_labels));
+        .add_systems(Update, take_shots.after(update_labels));
     }
     app.run();
 }
 
-/// Screenshot mode: one shot per preset, then exit.
+/// Screenshot mode: one shot per case and water level, then exit.
 #[derive(Resource)]
 struct Shots {
     dir: String,
     frame: u32,
+}
+
+/// Shot `i` is case `i % 256` at water level `1 + i / 256`.
+fn shot_cell(i: usize) -> (usize, usize) {
+    (i % CASES, 1 + i / CASES)
 }
 
 fn take_shots(
@@ -71,91 +129,156 @@ fn take_shots(
     mut demo: ResMut<Demo>,
     mut exit: EventWriter<AppExit>,
 ) {
-    // Give each preset time to rebuild and render before the shot, and the
+    // Give each cell time to rebuild and render before the shot, and the
     // shot time to land before moving on.
     const SETTLE: u32 = 20;
+    let total = CASES * (LEVELS.len() - 1);
     shots.frame += 1;
     if shots.frame == 1 {
-        demo.load(0);
+        let (case, level) = shot_cell(0);
+        demo.load(case, level);
     }
     if shots.frame % SETTLE != 0 {
         return;
     }
-    let shot = shots.frame / SETTLE;
-    if shot as usize > demo.presets.len() {
+    let shot = (shots.frame / SETTLE) as usize - 1;
+    if shot >= total {
         exit.write(AppExit::Success);
         return;
     }
-    let name: String = demo
-        .preset()
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let path = format!("{}/{:02}_{name}.png", shots.dir, demo.index + 1);
+    let path = format!("{}/case_{:03}_level_{}.png", shots.dir, demo.case, demo.level);
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
-    let next = demo.index + 1;
-    if next < demo.presets.len() {
-        demo.load(next);
+    if shot + 1 < total {
+        let (case, level) = shot_cell(shot + 1);
+        demo.load(case, level);
     }
 }
 
 #[derive(Resource)]
 struct Demo {
-    presets: Vec<Preset>,
-    index: usize,
+    /// The marching-cubes case: the solid mask.
+    case: usize,
+    /// Index into [`LEVELS`].
+    level: usize,
     s: [u8; 8],
     w: [u8; 8],
     selected: usize,
+    /// Digits typed toward a case number, not yet entered.
+    typed: String,
     interpolate: bool,
     overlap: bool,
     dirty: bool,
     /// The last water mesh, for the markers.
     water: Surface,
+    /// Held for the app's lifetime: on X11 and Wayland the copied text lives
+    /// only as long as its owner. `None` if there is no clipboard.
+    clipboard: Option<arboard::Clipboard>,
+    /// The last copy's or case entry's outcome, shown in the panel.
+    message: Option<String>,
 }
 
 impl Demo {
     fn new() -> Self {
-        let presets = presets::all();
         let mut demo = Demo {
-            s: presets[0].s,
-            w: presets[0].w,
-            presets,
-            index: 0,
+            case: 0,
+            level: MID_LEVEL,
+            s: [0; 8],
+            w: [0; 8],
             selected: 0,
+            typed: String::new(),
             interpolate: true,
             overlap: true,
             dirty: true,
             water: Surface::default(),
+            clipboard: arboard::Clipboard::new().ok(),
+            message: None,
         };
-        demo.load(15);
+        demo.load(0, MID_LEVEL);
         demo
     }
 
-    fn load(&mut self, index: usize) {
-        self.index = index % self.presets.len();
-        self.s = self.presets[self.index].s;
-        self.w = self.presets[self.index].w;
+    fn load(&mut self, case: usize, level: usize) {
+        self.case = case % CASES;
+        self.level = level.min(LEVELS.len() - 1);
+        (self.s, self.w) = self.generated();
         self.dirty = true;
+        self.message = None;
     }
 
-    fn preset(&self) -> &Preset {
-        &self.presets[self.index]
+    /// The cell as the case and level make it, before any edits.
+    fn generated(&self) -> ([u8; 8], [u8; 8]) {
+        case_cell(self.case as u8, LEVELS[self.level])
     }
 
-    /// Whether the corners still match the preset, or have been edited.
+    /// Whether the corners still match the case, or have been edited.
     fn edited(&self) -> bool {
-        self.s != self.preset().s || self.w != self.preset().w
+        (self.s, self.w) != self.generated()
+    }
+
+    /// The cell's name, as the panel and the bug report show it.
+    fn title(&self) -> String {
+        format!(
+            "case {} (solid {:08b}, table row {})  water {}{}",
+            self.case,
+            self.case,
+            !(self.case as u8),
+            level_name(self.level),
+            if self.edited() { "  (edited)" } else { "" },
+        )
+    }
+
+    /// The cell as text to paste into a bug report: the arrays go straight
+    /// into a preset.
+    fn report(&self) -> String {
+        let (solid, water) = self.buffers();
+        let info = describe_cell(&solid, &water, (0, 0, 0), self.interpolate);
+        format!(
+            "water_cell: {}\n\
+             s: {:?}\n\
+             w: {:?}\n\
+             S {:08b}  O {:08b}  M {:08b}  Q {:04b}  triangles {}\n\
+             interpolate {}  overlap {}",
+            self.title(),
+            self.s,
+            self.w,
+            info.solid,
+            info.inside,
+            info.wet,
+            info.surface_slots,
+            self.water.triangle_count(),
+            self.interpolate,
+            self.overlap,
+        )
+    }
+
+    fn copy(&mut self) {
+        let report = self.report();
+        println!("{report}");
+        let result = match self.clipboard.as_mut() {
+            Some(clipboard) => clipboard.set_text(report).map_err(|e| e.to_string()),
+            None => Err("no clipboard".into()),
+        };
+        self.message = Some(match result {
+            Ok(()) => "copied to the clipboard".into(),
+            Err(e) => format!("not copied ({e}); printed to the terminal"),
+        });
+    }
+
+    /// Goes to the typed case number, if it is one.
+    fn enter(&mut self) {
+        let typed = std::mem::take(&mut self.typed);
+        match typed.parse::<usize>() {
+            Ok(case) if case < CASES => self.load(case, self.level),
+            _ if typed.is_empty() => {}
+            _ => self.message = Some(format!("no case {typed}: cases run 0-255")),
+        }
     }
 
     fn buffers(&self) -> (VoxelBuffer, VoxelBuffer) {
-        Preset {
-            name: String::new(),
-            note: "",
-            s: self.s,
-            w: self.w,
-        }
-        .buffers()
+        (
+            VoxelBuffer::from_samples(self.s.to_vec(), 2),
+            VoxelBuffer::from_samples(self.w.to_vec(), 2),
+        )
     }
 }
 
@@ -253,28 +376,53 @@ fn setup(
 
 fn input(keys: Res<ButtonInput<KeyCode>>, mut demo: ResMut<Demo>) {
     if keys.just_pressed(KeyCode::ArrowRight) {
-        let next = demo.index + 1;
-        demo.load(next);
+        let (next, level) = (demo.case + 1, demo.level);
+        demo.load(next, level);
     }
     if keys.just_pressed(KeyCode::ArrowLeft) {
-        let previous = demo.index + demo.presets.len() - 1;
-        demo.load(previous);
+        let (previous, level) = (demo.case + CASES - 1, demo.level);
+        demo.load(previous, level);
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) && demo.level + 1 < LEVELS.len() {
+        let (case, level) = (demo.case, demo.level + 1);
+        demo.load(case, level);
+    }
+    if keys.just_pressed(KeyCode::ArrowDown) && demo.level > 0 {
+        let (case, level) = (demo.case, demo.level - 1);
+        demo.load(case, level);
     }
 
+    // Digits type a case number; with Shift, 1-8 select a corner instead.
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let digits = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
+        (KeyCode::Digit0, KeyCode::Numpad0),
+        (KeyCode::Digit1, KeyCode::Numpad1),
+        (KeyCode::Digit2, KeyCode::Numpad2),
+        (KeyCode::Digit3, KeyCode::Numpad3),
+        (KeyCode::Digit4, KeyCode::Numpad4),
+        (KeyCode::Digit5, KeyCode::Numpad5),
+        (KeyCode::Digit6, KeyCode::Numpad6),
+        (KeyCode::Digit7, KeyCode::Numpad7),
+        (KeyCode::Digit8, KeyCode::Numpad8),
+        (KeyCode::Digit9, KeyCode::Numpad9),
     ];
-    for (c, key) in digits.into_iter().enumerate() {
-        if keys.just_pressed(key) {
-            demo.selected = c;
+    for (d, (key, numpad)) in digits.into_iter().enumerate() {
+        if shift && keys.just_pressed(key) && (1..=8).contains(&d) {
+            demo.selected = d - 1;
+        } else if (!shift && keys.just_pressed(key)) || keys.just_pressed(numpad) {
+            if demo.typed.len() < 3 {
+                demo.typed.push(char::from(b'0' + d as u8));
+            }
         }
+    }
+    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+        demo.enter();
+    }
+    if keys.just_pressed(KeyCode::Backspace) {
+        demo.typed.pop();
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        demo.typed.clear();
     }
 
     // Rock and water share the slab: s + w <= S_MAX.
@@ -295,6 +443,15 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut demo: ResMut<Demo>) {
         demo.s[c] = s;
         demo.w[c] = w;
         demo.dirty = true;
+        demo.message = None;
+    }
+    if keys.just_pressed(KeyCode::KeyR) {
+        let (case, level) = (demo.case, demo.level);
+        demo.load(case, level);
+    }
+
+    if keys.just_pressed(KeyCode::KeyC) {
+        demo.copy();
     }
 
     if keys.just_pressed(KeyCode::KeyI) {
@@ -311,7 +468,7 @@ fn rebuild(
     mut demo: ResMut<Demo>,
     handles: Res<Handles>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut query: Query<(&Mesh3d, &mut Visibility)>,
+    mut query: Query<(&mut Mesh3d, &mut Visibility)>,
 ) {
     if !demo.dirty {
         return;
@@ -319,13 +476,13 @@ fn rebuild(
     demo.dirty = false;
 
     let (solid, water) = demo.buffers();
-    let terrain = flying_edges::extract(&solid, demo.interpolate);
+    let terrain = marching_cubes::extract(&solid, demo.interpolate);
     let overlap = if demo.overlap { SHORE_OVERLAP } else { 0.0 };
     let water_surface = extract_with_overlap(&solid, &water, demo.interpolate, overlap);
     demo.water = water_surface.clone();
 
     for (entity, surface) in [(handles.terrain, terrain), (handles.water, water_surface)] {
-        let Ok((mesh, mut visibility)) = query.get_mut(entity) else {
+        let Ok((mut mesh, mut visibility)) = query.get_mut(entity) else {
             continue;
         };
         if surface.is_empty() {
@@ -333,9 +490,10 @@ fn rebuild(
             continue;
         }
         *visibility = Visibility::Inherited;
-        if let Some(target) = meshes.get_mut(&mesh.0) {
-            *target = surface.into_mesh();
-        }
+        // A new asset each time, not the old one changed in place: editing it
+        // in place flickered now and then, which looked like Bevy re-uploading
+        // the mesh.
+        mesh.0 = meshes.add(surface.into_mesh());
     }
 }
 
@@ -384,23 +542,25 @@ fn update_labels(
 ) {
     let (solid, water) = demo.buffers();
     let info = describe_cell(&solid, &water, (0, 0, 0), demo.interpolate);
-    let preset = demo.preset();
 
     if let Ok(mut text) = panel.single_mut() {
         let mask = |m: u8| format!("{m:08b}");
+        let typed = if demo.typed.is_empty() {
+            String::new()
+        } else {
+            format!("go to case: {}_   (Enter)", demo.typed)
+        };
         text.0 = format!(
-            "[{}/{}] {}{}\n{}\n\n\
+            "{}\n{}\n\n\
              S (solid)  {}\n\
              O (inside) {}\n\
              M (wet)    {}\n\
              Q (slots)  {:04b}   triangles {}\n\
-             interpolate {}   overlap {}\n\n\
-             <- -> preset   1-8 corner   W/S rock   E/D water   I interpolate   O overlap",
-            demo.index + 1,
-            demo.presets.len(),
-            preset.name,
-            if demo.edited() { " (edited)" } else { "" },
-            preset.note,
+             interpolate {}   overlap {}   {}\n\n\
+             <- -> case   0-9 Enter go to case   up/down water   Shift+1-8 corner   \
+             W/S rock   E/D water   R reset   I interpolate   O overlap   C copy",
+            demo.title(),
+            typed,
             mask(info.solid),
             mask(info.inside),
             mask(info.wet),
@@ -408,6 +568,7 @@ fn update_labels(
             demo.water.triangle_count(),
             demo.interpolate,
             demo.overlap,
+            demo.message.as_deref().unwrap_or(""),
         );
     }
 

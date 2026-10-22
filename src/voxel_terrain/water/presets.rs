@@ -1,4 +1,4 @@
-//! Single-cell water cases, for the `water_cell` demo and the tests. Each is
+//! Single-cell water cases, for the tests. Each is
 //! one 2^3 cell: eight corners, each with a solid and a water value.
 //!
 //! The corner index is the terrain's (x bit 0, y bit 1, z bit 2), which is also
@@ -152,6 +152,24 @@ fn examples() -> Vec<Preset> {
             "corner 0 inside, corner 1 lower: the water steps down to corner 1, not up to rock 3",
             [0, 0, 0, 15, 15, 15, 0, 0],
             [10, 3, 0, 0, 0, 0, 0, 0],
+        ),
+        preset(
+            "diagonal pools over a valley",
+            "pools on 0 and 5; the terrain's diagonal joins them under water: one hexagon",
+            [8, 15, 0, 0, 15, 8, 0, 0],
+            [3, 0, 0, 0, 0, 3, 0, 0],
+        ),
+        preset(
+            "diagonal pools beside a ridge",
+            "pools on 1 and 4; the terrain's diagonal joins the dry 0 and 5: two triangles",
+            [15, 9, 0, 0, 9, 14, 0, 0],
+            [0, 2, 0, 0, 3, 0, 0, 0],
+        ),
+        preset(
+            "level at a ceiling vertex",
+            "corner 4's water at 0.5/15 meets ledge 2's underside, drawn at the same height",
+            [7, 2, 15, 0, 0, 15, 0, 0],
+            [8, 8, 0, 0, 8, 0, 0, 0],
         ),
         preset(
             "level at a terrain vertex",

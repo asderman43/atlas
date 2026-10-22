@@ -429,6 +429,22 @@ fn a_level_at_a_terrain_vertex_lands_on_it() {
     assert!(surface.positions.iter().any(|&p| bits(p) == bits(vertex)), "{vertex} not in the water");
 }
 
+/// The same from below: a ledge's underside is drawn `1 − t` down from its
+/// upper corner, which misses the water's equal level in the last bits. The
+/// shoreline still lands on it, rather than falling back to the top of the
+/// face and climbing over the ledge.
+#[test]
+fn a_level_at_a_ceiling_vertex_lands_on_it() {
+    let preset = presets::all().into_iter().find(|p| p.name == "level at a ceiling vertex").unwrap();
+    let (solid, water) = preset.buffers();
+    let surface = mesh(&solid, &water, true);
+    // Slot 3's vertical edge, corners 0 to 2: ledge 2's underside.
+    let vertex = terrain_vertex(&solid, (0, 0, 0), 1, true);
+    assert!((vertex.y - VERT_T[8]).abs() < 1e-6);
+    assert!(surface.positions.iter().any(|&p| bits(p) == bits(vertex)), "{vertex} not in the water");
+    assert!(surface.positions.iter().all(|p| p.y < 0.5), "the water climbs the ledge");
+}
+
 #[test]
 fn a_settled_basin_is_flat_to_the_shore() {
     let (solid, water) = basin(12);
@@ -669,4 +685,114 @@ fn shared_vertices_are_welded() {
         surface.vertex_count(),
         surface.indices.len(),
     );
+}
+
+/// Top-view points over the buffer, in `per_cell`² steps per cell, where the
+/// terrain is drawn more than `margin` under `level` and no water covers it:
+/// holes in a flat pool. The terrain's height is its highest triangle over the
+/// point.
+fn uncovered(
+    solid: &VoxelBuffer,
+    water: &Surface,
+    level: f32,
+    per_cell: usize,
+    margin: f32,
+) -> Vec<(f32, f32)> {
+    let terrain = flying_edges::extract(solid, true);
+    let triangles = |surface: &Surface| -> Vec<[Vec3; 3]> {
+        surface
+            .indices
+            .chunks(3)
+            .map(|t| [0, 1, 2].map(|k| surface.positions[t[k] as usize]))
+            .collect()
+    };
+    // The height of `t` over (x, z), if it covers it in top view.
+    let height_at = |[a, b, c]: [Vec3; 3], x: f32, z: f32| -> Option<f32> {
+        let det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+        if det == 0.0 {
+            return None;
+        }
+        let u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / det;
+        let v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / det;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| a.y + u * (b.y - a.y) + v * (c.y - a.y))
+    };
+    let (ground, pool) = (triangles(&terrain), triangles(water));
+
+    let steps = (solid.size() - 1) * per_cell;
+    let mut holes = Vec::new();
+    for i in 0..steps {
+        for j in 0..steps {
+            // Off the cell faces, where triangles meet.
+            let (x, z) = (
+                (i as f32 + 0.37) / per_cell as f32,
+                (j as f32 + 0.61) / per_cell as f32,
+            );
+            let top = ground
+                .iter()
+                .filter_map(|&t| height_at(t, x, z))
+                .fold(f32::MIN, f32::max);
+            let wet = pool.iter().any(|&t| height_at(t, x, z).is_some());
+            if top < level - margin && !wet {
+                holes.push((x, z));
+            }
+        }
+    }
+    holes
+}
+
+/// Two pools on a cell's diagonal, with the terrain's own diagonal joining
+/// them under the water: one hexagon over the cell centre, its shoreline exactly
+/// where the level cuts the two terrain triangles. The same pools beside the
+/// terrain's diagonal instead stay two corner triangles: it is a ridge above
+/// them.
+#[test]
+fn diagonal_pools_join_where_the_terrain_dips_between_them() {
+    let surface = mesh_preset("diagonal pools over a valley");
+    assert_eq!(real_triangles(&surface), 4, "not one hexagon");
+    let level = VERT_T[11];
+    assert!(surface.positions.iter().all(|p| p.y == level), "not flat");
+    let (solid, _) = presets::all()
+        .into_iter()
+        .find(|p| p.name == "diagonal pools over a valley")
+        .unwrap()
+        .buffers();
+    let holes = uncovered(&solid, &surface, level, 64, 1e-4);
+    assert!(
+        holes.is_empty(),
+        "submerged terrain left uncovered at {:?}",
+        &holes[..holes.len().min(8)]
+    );
+
+    let surface = mesh_preset("diagonal pools beside a ridge");
+    assert_eq!(surface.triangle_count(), 2);
+}
+
+/// Ground alternating high and low column by column: every cell has a pool on
+/// one diagonal and dry rock on the other. The terrain splits each cell along
+/// the same diagonal, so it runs through the pools in half of them and over the
+/// rock in the rest. A settled pool at one level covers all the ground below
+/// it either way.
+#[test]
+fn a_checkerboard_pool_has_no_holes() {
+    let size = 8;
+    let (solid, water) = settled(
+        size,
+        |x, z| if (x + z) % 2 == 0 { 24 } else { 36 },
+        |_, _| 28,
+    );
+    let surface = mesh(&solid, &water, true);
+    assert!(
+        surface.positions.iter().all(|p| p.y == height(28)),
+        "not flat"
+    );
+    let holes = uncovered(&solid, &surface, height(28), 16, 1e-4);
+    assert!(
+        holes.is_empty(),
+        "{} holes, first at {:?}",
+        holes.len(),
+        holes.first()
+    );
+    for (edge, count) in interior_face_edges(&surface, size, Some(&water)) {
+        assert_eq!(count, 2, "edge {edge:?} used by {count} triangles");
+    }
 }

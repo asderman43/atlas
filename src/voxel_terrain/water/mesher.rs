@@ -30,9 +30,8 @@ use bevy::math::{vec3, Vec3};
 
 use super::{
     tables::{
-        face_bits, Slot, CORNER_BODY, FACE_EDGES, FACE_EDGE_NEXT, FACE_EDGE_OWN, FACE_SEGS,
-        FACE_SEGS_APART,
-        MS_TRIS, RECIP, VERT_EDGE, VERT_T,
+        face_bits, surface_tris, Slot, CORNER_BODY, FACE_EDGES, FACE_EDGE_NEXT, FACE_EDGE_OWN,
+        FACE_SEGS, FACE_SEGS_APART, RECIP, VERT_EDGE, VERT_T,
     },
     SHORE_OVERLAP, W_EPS, W_ISO, W_MAX,
 };
@@ -166,6 +165,8 @@ impl Rows {
         let mut solid_rows = vec![0u64; size * size];
         for z in 0..size {
             for y in 0..size {
+
+                // Bit operation to pack the row of solid samples into a u64, one bit per sample.
                 solid_rows[row(y, z)] = solid
                     .row(y, z)
                     .iter()
@@ -265,7 +266,7 @@ impl Rows {
                     let q = self.cell_q(x, y, z);
                     let solid = if q.count_ones() == 1 { 0 } else { self.cell_solid(x, y, z) };
                     for group in bodies(q, solid) {
-                        triangles += MS_TRIS[group].count;
+                        triangles += surface_tris(group, solid).count;
                         for (f, k_wet) in shore_faces(group) {
                             shore_keys.push(shore_key(self.size, (x, y, z), f, k_wet));
                         }
@@ -515,6 +516,11 @@ pub(crate) fn below_ledge(n: u8, s_lo: u8, s_hi: u8, interpolate: Interpolate) -
     }
 }
 
+/// How close, in cells, the water level must be to a terrain vertex to count
+/// as at it. Well above float noise at chunk heights (an ulp at y = 64 is
+/// about 4e-6), well below the 1/15 level grid.
+const LEVEL_EPS: f32 = 1e-4;
+
 /// The output as it is built: positions written once at their counted
 /// numbers, normals summed from the triangles around each vertex.
 struct Out {
@@ -589,7 +595,7 @@ impl Mesher<'_> {
 
         // 3. Triangles, and their face normals onto their corners, weighted by
         // area: the cross product's length is twice it.
-        let case = MS_TRIS[q];
+        let case = surface_tris(q, c.solid);
         for tri in &case.tris[..case.count] {
             let corners = tri.map(|slot| match slot {
                 Slot::V(k) => v_index[k],
@@ -643,11 +649,15 @@ impl Mesher<'_> {
     ) -> Option<Vec3> {
         let segs = FACE_SEGS[face_bits(c.solid, f)];
         let mut best: Option<(f32, Vec3)> = None;
+        // A ceiling vertex hangs `t` down from its upper corner, `1 − t`, so a
+        // level the water reaches exactly can miss it in the last bits.
+        let at_level = |p: Vec3| (p.y - h).abs() <= LEVEL_EPS;
 
         for &(ea, eb) in &segs.segs[..segs.count] {
             let mut a = self.terrain_vertex(cell, FACE_EDGES[f][ea]);
             let mut b = self.terrain_vertex(cell, FACE_EDGES[f][eb]);
-            if (a.y - h) * (b.y - h) > 0.0 || a.y == b.y {
+            let brackets = (a.y - h) * (b.y - h) <= 0.0 || at_level(a) || at_level(b);
+            if !brackets || a.y == b.y {
                 continue;
             }
 
@@ -656,9 +666,9 @@ impl Mesher<'_> {
             if b.to_array() < a.to_array() {
                 std::mem::swap(&mut a, &mut b);
             }
-            let p = if h == a.y {
+            let p = if at_level(a) {
                 a
-            } else if h == b.y {
+            } else if at_level(b) {
                 b
             } else {
                 let p = a + (b - a) * ((h - a.y) / (b.y - a.y));

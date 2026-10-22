@@ -23,7 +23,9 @@
 use bevy::math::Vec3;
 
 use super::{W_ISO, W_MAX};
-use crate::voxel_terrain::isosurface::tables::{EDGE_VERTEX_INDICES, VERTEX_POSITIONS};
+use crate::voxel_terrain::isosurface::tables::{
+    EDGE_VERTEX_INDICES, TRIANGLE_TABLE, VERTEX_POSITIONS,
+};
 
 /// (lower, upper) corner of each slot's vertical edge.
 pub const VERT_EDGE: [(usize, usize); 4] = [(4, 6), (5, 7), (1, 3), (0, 2)];
@@ -254,7 +256,7 @@ pub enum Slot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tris {
     pub count: usize,
-    pub tris: [[Slot; 3]; 3],
+    pub tris: [[Slot; 3]; 4],
 }
 
 /// Triangles for every 4-bit set `Q` of slots carrying the surface.
@@ -267,11 +269,12 @@ pub struct Tris {
 /// order, so each polygon is convex in top view and the fan is valid.
 ///
 /// The diagonal cases have two runs, so they give two corner triangles: water
-/// does not bridge the cell centre.
+/// does not bridge the cell centre. Where the terrain joins the two slots
+/// under the water, [`BRIDGE_TRIS`] replaces them.
 pub const MS_TRIS: [Tris; 16] = {
     let empty = Tris {
         count: 0,
-        tris: [[Slot::V(0); 3]; 3],
+        tris: [[Slot::V(0); 3]; 4],
     };
     let mut table = [empty; 16];
 
@@ -319,6 +322,97 @@ pub const MS_TRIS: [Tris; 16] = {
 
     table
 };
+
+/// For each solid mask `S`, the diagonal surface cases (`0101`, `1010`) whose
+/// two slots the terrain joins under the water: bit `q` set for `Q = q`.
+///
+/// The terrain splits a patch along a fixed diagonal of its table row, so
+/// which diagonal is drawn depends on `S` alone. If a triangle has an edge
+/// between the two slots' terrain vertices, and both are floors (lower corner
+/// solid, upper not), that edge is a straight line between two points under
+/// the water on those slots, so it is under the water all the way: the pools
+/// meet over it and the cell is one hexagon. Otherwise the terrain between
+/// them is the other diagonal, the dry slots' ridge, and they stay apart.
+pub const BRIDGES: [u16; 256] = {
+    let mut table = [0u16; 256];
+    let mut solid = 0;
+    while solid < 256 {
+        // The terrain's case index sets a bit per *empty* corner.
+        let tris = &TRIANGLE_TABLE[!solid & 0xFF];
+        let mut q = 0b0101;
+        while q <= 0b1010 {
+            let (a, c) = if q == 0b0101 { (0, 2) } else { (1, 3) };
+            if is_floor(solid, a) && is_floor(solid, c) {
+                let (ea, ec) = (slot_edge(a), slot_edge(c));
+                let mut i = 0;
+                while i < 16 && tris[i] != -1 {
+                    let (mut has_a, mut has_c) = (false, false);
+                    let mut j = i;
+                    while j < i + 3 {
+                        has_a |= tris[j] as usize == ea;
+                        has_c |= tris[j] as usize == ec;
+                        j += 1;
+                    }
+                    if has_a && has_c {
+                        table[solid] |= 1 << q;
+                    }
+                    i += 3;
+                }
+            }
+            q += 0b0101;
+        }
+        solid += 1;
+    }
+    table
+};
+
+/// Slot `k`'s vertical edge as a terrain table edge.
+const fn slot_edge(k: usize) -> usize {
+    table_edge(VERT_EDGE[k].0, VERT_EDGE[k].1)
+}
+
+/// Whether slot `k`'s terrain vertex, under solid mask `solid`, is a floor:
+/// lower corner solid, upper not.
+const fn is_floor(solid: usize, k: usize) -> bool {
+    let (lo, hi) = VERT_EDGE[k];
+    (solid >> lo) & 1 == 1 && (solid >> hi) & 1 == 0
+}
+
+/// The hexagon of a bridged diagonal case (see [`BRIDGES`]): `V_a`, `F_a`,
+/// `F_a+1`, `V_c`, `F_c`, `F_c+1` round the cell, split along `V_a V_c`, over
+/// the terrain's own diagonal. Only entries `0101` and `1010` are used.
+pub const BRIDGE_TRIS: [Tris; 16] = {
+    let mut table = [Tris {
+        count: 0,
+        tris: [[Slot::V(0); 3]; 4],
+    }; 16];
+    let mut q = 0b0101;
+    while q <= 0b1010 {
+        let a = if q == 0b0101 { 0 } else { 1 };
+        let c = a + 2;
+        table[q] = Tris {
+            count: 4,
+            tris: [
+                [Slot::V(a), Slot::F(a), Slot::F(a + 1)],
+                [Slot::V(a), Slot::F(a + 1), Slot::V(c)],
+                [Slot::V(c), Slot::F(c), Slot::F((c + 1) % 4)],
+                [Slot::V(c), Slot::F((c + 1) % 4), Slot::V(a)],
+            ],
+        };
+        q += 0b0101;
+    }
+    table
+};
+
+/// The triangles of the surface over the slots in `q`, which carry one body
+/// of water, in a cell with solid mask `solid`.
+pub const fn surface_tris(q: usize, solid: u8) -> Tris {
+    if (BRIDGES[solid as usize] >> q) & 1 == 1 {
+        BRIDGE_TRIS[q]
+    } else {
+        MS_TRIS[q]
+    }
+}
 
 /// Where slot `k`'s vertical edge sits in the cell, as its lower corner.
 pub const fn slot_base(k: usize) -> Vec3 {
@@ -431,8 +525,8 @@ mod tests {
             (state >> 8) as f32 / (1u32 << 24) as f32
         };
 
-        for q in 1..16 {
-            let case = MS_TRIS[q];
+        let bridged = [0b0101, 0b1010].map(|q| (q, BRIDGE_TRIS[q]));
+        for (q, case) in (1..16).map(|q| (q, MS_TRIS[q])).chain(bridged) {
             assert!(case.count > 0, "case {q:04b} has no triangles");
             for _ in 0..64 {
                 // Top view: V at the slot's corner, F somewhere along its face.
@@ -492,6 +586,44 @@ mod tests {
                 let vs = tri.iter().filter(|s| matches!(s, Slot::V(_))).count();
                 assert_eq!(vs, 1, "case {q:04b}: {tri:?} is not a corner triangle");
             }
+        }
+    }
+
+    /// Solid 0, 1, 4, 5 (`00110011`): the terrain splits the floor along
+    /// slots 1 and 3 (corners 5 and 0), so pools there bridge, and pools on
+    /// slots 0 and 2 don't.
+    #[test]
+    fn bridges_follow_the_terrain_diagonal() {
+        assert_eq!(BRIDGES[0b0011_0011], 1 << 0b1010);
+        assert_eq!(BRIDGES[0], 0);
+        assert_eq!(BRIDGES[255], 0);
+        // Only cells whose two wet slots are both floors bridge.
+        for solid in 0..256 {
+            for q in [0b0101, 0b1010] {
+                if (BRIDGES[solid] >> q) & 1 == 1 {
+                    let both = (0..4).filter(|k| (q >> k) & 1 == 1).all(|k| is_floor(solid, k));
+                    assert!(both, "solid {solid:#010b}, case {q:04b}");
+                }
+            }
+        }
+    }
+
+    /// A bridged case is one hexagon: every `V` and `F` once round the cell,
+    /// with the inner edge between the two `V`s.
+    #[test]
+    fn bridge_tris_are_one_hexagon() {
+        for q in [0b0101, 0b1010] {
+            let case = BRIDGE_TRIS[q];
+            assert_eq!(case.count, 4);
+            let mut corners: Vec<Slot> = case.tris.iter().flatten().copied().collect();
+            corners.sort_by_key(|s| match s {
+                Slot::V(k) => *k,
+                Slot::F(f) => 4 + f,
+            });
+            corners.dedup();
+            let vs: Vec<Slot> = (0..4).filter(|k| (q >> k) & 1 == 1).map(Slot::V).collect();
+            let fs: Vec<Slot> = (0..4).map(Slot::F).collect();
+            assert_eq!(corners, [vs, fs].concat(), "case {q:04b}");
         }
     }
 
