@@ -59,8 +59,7 @@ Chunks hands Render a mesh, bounds and visibility as ECS components (proposed).
 | **E3. Separate entity, map from chunk** | Fully decoupled from Chunks' lifecycle. Needs its own cleanup. |
 
 **Recommended: E2**, because handover and transition meshes both need more than
-one mesh per chunk. A water mesh would be another child; the water design is in
-progress, see [`water-surface.md`](water-surface.md).
+one mesh per chunk.
 
 An empty `Surface` (`Surface::is_empty`, `mod.rs:224`) should spawn no mesh.
 
@@ -320,5 +319,3 @@ Consequences:
   GPU preprocessing is active? Needs a test.
 - What frame budget does mesh upload get per frame (count or bytes)? Shared
   with the Chunks scheduler.
-- Does a water mesh share the terrain's material and layout? The water design is
-  in progress; see [`water-surface.md`](water-surface.md).

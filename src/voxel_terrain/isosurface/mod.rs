@@ -25,6 +25,7 @@
 //!         buffer: VoxelBuffer::new(32),
 //!         method: Method::FlyingEdges,
 //!         interpolate: true,
+//!         crease: true,
 //!     });
 //! }
 //!
@@ -92,8 +93,7 @@ pub const MAX_SIZE: usize = 64;
 /// `S_MAX`, fully solid.
 ///
 /// The terrain mesher never reads it -- classification and placement need only
-/// [`ISO`] -- but everything that writes samples, and the water that shares
-/// them, works on this scale.
+/// [`ISO`] -- but everything that writes samples works on this scale.
 pub const S_MAX: u8 = 15;
 
 /// The terrain isolevel: a sample is solid when `> ISO` and empty when
@@ -132,8 +132,9 @@ pub enum Method {
     /// every cell that touches it, each carrying the density gradient at that
     /// point as its normal, so the surface reads as a continuous skin. Where
     /// two triangles meet at more than [`CREASE_ANGLE`], the edge between them
-    /// is hard: its vertices are split so each side keeps its own normal. For
-    /// terrain, anything organic with rock in it.
+    /// is hard: its vertices are split so each side keeps its own normal,
+    /// unless the job turns [`ExtractionJob::crease`] off. For terrain,
+    /// anything organic with rock in it.
     ///
     /// Four passes: the shared [`scan`], then an emission that walks the rows
     /// again and resolves each shared edge to the same vertex ID from either
@@ -169,6 +170,12 @@ pub struct ExtractionJob {
     pub buffer: VoxelBuffer,
     pub method: Method,
     pub interpolate: Interpolate,
+    /// Whether [`Method::FlyingEdges`] runs its crease pass, splitting hard
+    /// edges so each side keeps its own normal. Off, the mesh stays welded and
+    /// smooth everywhere, and extraction is cheaper: a fifth to a third less
+    /// time on a smooth sphere, a sixth of it on noise (`isosurface_bench`).
+    /// [`Method::MarchingCubes`] ignores it; its faces are hard already.
+    pub crease: bool,
 }
 
 /// Identifies a queued job so you can match a result back to what you asked
@@ -212,6 +219,7 @@ pub struct ExtractionResult {
     pub id: JobId,
     pub method: Method,
     pub interpolate: Interpolate,
+    pub crease: bool,
     pub surface: Surface,
 }
 
@@ -289,7 +297,9 @@ pub fn extract_with(scratch: &mut ExtractionScratch, job: &ExtractionJob) -> Sur
     match job.method {
         Method::FlyingEdges => {
             let mut surface = flying_edges::extract_into(scratch, &job.buffer, job.interpolate);
-            crease::split(&mut surface, CREASE_ANGLE.to_radians().cos(), &mut scratch.crease);
+            if job.crease {
+                crease::split(&mut surface, CREASE_ANGLE.to_radians().cos(), &mut scratch.crease);
+            }
             surface
         }
         Method::MarchingCubes => {
@@ -309,6 +319,7 @@ pub fn extract(job: &ExtractionJob) -> Surface {
 
 /// Marching-cubes case index for a cell: bit `i` is set when corner `i` is
 /// `<= ISO`, i.e. empty. Cases 0 and 255 are uniform and emit nothing.
+#[cfg(test)]
 pub(crate) fn case_index(corners: &[u8; 8]) -> usize {
     let mut case = 0;
     for (i, &corner) in corners.iter().enumerate() {
@@ -341,10 +352,9 @@ pub(crate) fn place_vertex(
 /// cell tall centred on it, and `s` is how much of it the rock fills, out of
 /// [`S_MAX`], from the side it is attached to. The rock reaches
 /// `(s_solid + s_empty − (ISO + 0.5)) / S_MAX` of the way from the solid
-/// corner, counting the empty sample's rock as part of the same body. This is
-/// the same volume-of-fluid formula the water uses, so the two meet on the
-/// same 1/`S_MAX` grid; for a settled (bottom-up) column it is exactly the
-/// rock's top. See `docs/water-surface.md` §1.
+/// corner, counting the empty sample's rock as part of the same body. For a
+/// settled (bottom-up) column it is exactly the rock's top, on a 1/`S_MAX`
+/// grid.
 ///
 /// Both rules classify exactly as `> ISO` does, and both put every crossing
 /// strictly inside its edge.
@@ -425,47 +435,6 @@ pub(crate) fn place_at(cell: Vec3, edge: usize, t: f32) -> Vec3 {
     let (start, end) = (VERTEX_POSITIONS[a], VERTEX_POSITIONS[b]);
     cell + (start + t * (end - start))
 }
-
-/// The terrain vertex on the grid edge running along `axis` (0 = X, 1 = Y,
-/// 2 = Z) from sample `(x, y, z)`, bit for bit where flying edges puts it.
-///
-/// Flying edges writes each vertex from the edge's owner, the cell whose
-/// lowest corner is the edge's lower sample, through table edge 0, 3 or 8. On
-/// the buffer's far faces that cell does not exist, and the boundary cell
-/// writes it through its own table edge instead (`owned_slots`). This follows
-/// the same rule through the same [`edge_t`] and [`place_at`], so anything
-/// that has to meet the terrain mesh exactly -- the water's shoreline -- can
-/// call it with whichever cell it is in.
-///
-/// Only meaningful for an edge the surface crosses.
-pub(crate) fn terrain_vertex(
-    buffer: &VoxelBuffer,
-    (x, y, z): (usize, usize, usize),
-    axis: usize,
-    interpolate: Interpolate,
-) -> Vec3 {
-    let last = buffer.size() - 2;
-    let (cx, cy, cz) = (x.min(last), y.min(last), z.min(last));
-    let edge = EDGE_AT[axis][(x - cx) | (y - cy) << 1 | (z - cz) << 2];
-
-    let corners = buffer.cell_corners(cx, cy, cz);
-    let cell = vec3(cx as f32, cy as f32, cz as f32);
-    place_at(cell, edge, edge_t(edge, &corners, interpolate))
-}
-
-/// The table edge along each axis from each corner offset (x bit 0, y bit 1,
-/// z bit 2), for [`terrain_vertex`]. An offset along the axis itself never
-/// occurs and is left at 0.
-const EDGE_AT: [[usize; 8]; 3] = {
-    let mut table = [[0; 8]; 3];
-    let mut edge = 0;
-    while edge < 12 {
-        let (axis, ox, oy, oz) = tables::EDGE_AXIS_ORIGIN[edge];
-        table[axis][ox | oy << 1 | oz << 2] = edge;
-        edge += 1;
-    }
-    table
-};
 
 /// The smooth normal of the vertex `t` of the way along `edge`, in the cell
 /// whose lowest corner is `(x, y, z)`: the density gradient, blended between
@@ -559,6 +528,7 @@ pub fn drain_extraction_queue(
             id,
             method: job.method,
             interpolate: job.interpolate,
+            crease: job.crease,
             surface,
         });
     }

@@ -32,8 +32,7 @@ Today the only caller is the demo, `IsosurfaceDebugPlugin` (`debug.rs:21`), whic
 `test_maps::solid_cube(4)` through both methods (`debug.rs:16`, `debug.rs:33`). Chunks is not wired
 in: `VoxelTerrainPlugin::build` is commented out (`voxel_terrain/mod.rs:18`). Converting a `Surface`
 into a mesh entity is Render's job ([rendering.md](rendering.md)); `Surface::into_mesh` is a
-convenience only. Water is not part of the IE; its design is in progress in
-[water-surface.md](water-surface.md).
+convenience only.
 
 ## 2. Public API
 

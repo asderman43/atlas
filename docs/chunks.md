@@ -31,7 +31,7 @@ See also: [architecture.md](architecture.md) (system map),
 | map world positions to chunks and back | extract surfaces (IE) |
 | decide what is loaded, from the Viewer | build Bevy meshes or materials (Render) |
 | schedule generation and meshing jobs | decide what gameplay may edit (Interaction) |
-| gather a padded buffer per meshing job | simulate fluids (water design in progress) |
+| gather a padded buffer per meshing job | |
 | apply writes from Interaction, track dirty chunks | raycasts (see INT decisions in interaction.md) |
 
 Chunks is the single writer of every layer. Interaction asks Chunks to write
@@ -274,7 +274,6 @@ A layer is one set of per-sample channels with its own version counter.
 | layer | channels | status |
 |---|---|---|
 | terrain | density (or occupancy), material type | the only layer this doc covers |
-| water / fluid | — | the water design is in progress; see [water-surface.md](water-surface.md) |
 
 Chunks is the only writer of both. The terrain layer is written by the
 Generator's output (via Chunks) and by Interaction (via Chunks).
@@ -331,7 +330,6 @@ One counter per chunk is not enough.
 | counter | bumped when | used for |
 |---|---|---|
 | terrain version | any terrain sample of this chunk changes | persistence, "is this result for current data" |
-| fluid version | the water layer changes (water design in progress) | keeps fluid ticks from remeshing terrain |
 | mesh epoch | this chunk, or any neighbour whose samples feed this chunk's apron, changes | accept a mesh result only if the epoch it was gathered at is still current |
 
 Options for the mesh epoch:
@@ -468,7 +466,7 @@ Where saves live, and whether they are keyed by seed, is not specified.
 | Generator | → Chunks | `ChunkData` (density + type); Chunks stores it |
 | IE | Chunks → | `ExtractionJob` (gathered buffer, isolevel, method, + chunk / version / LOD, which do not exist today, `mod.rs:133-138`) |
 | IE | → Chunks | `ExtractionResult` (`Surface`, + per-chunk flags if the IE gains them) |
-| Interaction | ↔ Chunks | reads; writes return `Result<_, EditError>` with `NotLoaded`, `OutOfBounds` (water may add a variant); see [interaction.md](interaction.md) |
+| Interaction | ↔ Chunks | reads; writes return `Result<_, EditError>` with `NotLoaded`, `OutOfBounds`; see [interaction.md](interaction.md) |
 | Render | Chunks → | mesh, bounds, visibility as ECS components; see [rendering.md](rendering.md) |
 
 Writes from Interaction apply immediately; remeshing is batched through dirty
@@ -515,5 +513,3 @@ flags and the edit lane.
   the 2 B/voxel estimate)?
 - Should `Empty` chunks with edits be stored dense again immediately, or only
   when a write breaks uniformity?
-- Water: how the fluid layer's version and storage fit here; the water design
-  is in progress ([water-surface.md](water-surface.md)).

@@ -10,8 +10,7 @@ system, the **isosurface extractor (IE)** in `src/voxel_terrain/isosurface/`,
 plus a demo scene that meshes one hard-coded volume, and a few unwired storage
 stubs. The planned world splits into five systems: **IE**, **Chunks**,
 **Generator**, **Interaction** and **Render**. A sixth input, the **Viewer**,
-drives streaming. Water is a separate design in progress
-([water-surface.md](water-surface.md)) and is out of scope here. This document
+drives streaming. This document
 is the entry point. It indexes the other docs, maps the systems and how they
 talk, proposes a frame order, maps every file in the repo, and lists the
 cross-cutting decisions (`X-n`) that more than one system depends on. The
@@ -34,7 +33,6 @@ today, cited as `path:line`. Everything else is **proposed** or **open**.
 | [rendering.md](rendering.md) | `Surface` to Bevy mesh/entity, materials, LOD meshing (Transvoxel), culling | design | [RND-n](rendering.md#decisions) |
 | [art-direction.md](art-direction.md) | target look: Ocarina of Time DS, low-poly, colorful, old feeling; how it leans each open decision | goal | none |
 | [transvoxel-face-ambiguity.md](transvoxel-face-ambiguity.md) | proof that our triangle table resolves ambiguous faces the way Lengyel's regular table does | analysis | none |
-| [water-surface.md](water-surface.md) | water top-surface meshing | design in progress, out of scope here | its own §11 |
 
 Also at the root: `README.md` (algorithms, benchmarks, tests) and `CLAUDE.md`
 (conventions and traps).
@@ -61,7 +59,6 @@ flowchart LR
     IE["IE<br/>IsosurfacePlugin"]:::exists
     Render["Render<br/>(demo spawner only today)"]:::exists
     Stubs["Storage stubs<br/>Terrain, VoxelMap, Grid&lt;T&gt;<br/>(unwired)"]:::stub
-    Water["Water / fluid layer<br/>see water-surface.md"]:::out
 
     Viewer -- "camera, frustum" --> Chunks
     Chunks -- GenerateRequest --> Gen
@@ -72,7 +69,6 @@ flowchart LR
     Gameplay -- "read / add / remove" --> Int
     Int -- "reads, writes (Result)" --> Chunks
     Stubs -. "may be replaced by" .-> Chunks
-    Water -. "design in progress" .- Chunks
 ```
 
 What exists today:
@@ -91,8 +87,6 @@ What exists today:
   (`src/voxel_terrain/voxels/grid/grid.rs:2`). `VoxelTerrainPlugin::build` is
   commented out (`src/voxel_terrain/mod.rs:18`), so none of them is in the app.
 - **Chunks, Generator, Interaction**: nothing.
-
-Water: the water design is in progress; see [water-surface.md](water-surface.md).
 
 ---
 
@@ -195,7 +189,7 @@ flowchart LR
    `IsosurfaceQueue` if extraction stays synchronous).
 
 Notes: `FixedUpdate` runs before `Update` in Bevy's main schedule, so anything
-placed there (physics, a future fluid step) sees the previous frame's edits.
+placed there (physics) sees the previous frame's edits.
 Whether 4–5 come before 6–8 decides whether a result can be shown in the frame
 it finishes. See [X-9](#x-9-frame-order).
 
@@ -291,12 +285,12 @@ What is a voxel sample? Today it is `i8`, solid when `> isolevel`
 
 | option | trade-offs |
 |---|---|
-| a. Keep `i8` signed density | no IE change. Noise maps onto it directly. Values are not volumes, so edits and fluids are less natural. |
-| b. `u8` occupancy, 0 = empty … max = full | edits become `max`/`min` (idempotent); matches the water design's occupancy. IE change is mostly a type change; `tables.rs` is unaffected (its `i8` is table data with a −1 sentinel). Tests port by +128, which preserves order, so positions stay bit-identical. With a ~1-voxel ramp, central differences saturate and normals snap toward the axes. |
+| a. Keep `i8` signed density | no IE change. Noise maps onto it directly. Values are not volumes, so edits are less natural. |
+| b. `u8` occupancy, 0 = empty … max = full | edits become `max`/`min` (idempotent). IE change is mostly a type change; `tables.rs` is unaffected (its `i8` is table data with a −1 sentinel). Tests port by +128, which preserves order, so positions stay bit-identical. With a ~1-voxel ramp, central differences saturate and normals snap toward the axes. |
 | c. `u16` or `f32` | more precision, 2–4× the memory and scan bandwidth. |
 
 Affects: IE (types, normals), Chunks (storage size), Generator (ramp), Interaction (brush maths), Render (shading).
-Recommended: b, because edits and the water design both want occupancy; the normal saturation is decision IE/RND material, not a blocker.
+Recommended: b, because edits want occupancy; the normal saturation is decision IE/RND material, not a blocker.
 
 ### X-2 Configurable max and isolevel
 
@@ -310,10 +304,9 @@ Today the isolevel is per job (`mod.rs:135`); there is no max.
 
 Related: interpolating toward `iso + 0.5` instead of `iso` keeps vertices off
 grid points. With integer samples a sample equal to the isolevel gives `t = 0`
-and degenerate triangles. The water design has its own rules for how its
-resolution relates to the terrain's ([water-surface.md](water-surface.md)).
+and degenerate triangles.
 
-Affects: IE, Generator, Interaction, Render, water.
+Affects: IE, Generator, Interaction, Render.
 
 ### X-3 Chunk size
 
@@ -404,7 +397,7 @@ Render.
 | ID | question | options | recommended | affects |
 |---|---|---|---|---|
 | X-1 | sample encoding | `i8` density / `u8` occupancy / wider | `u8` occupancy | IE, CH, GEN, INT, RND |
-| X-2 | where max and isolevel live | const / world config / per job | – | IE, GEN, INT, RND, water |
+| X-2 | where max and isolevel live | const / world config / per job | – | IE, GEN, INT, RND |
 | X-3 | cells per chunk | 16 / 32 / 61 | 32 | CH, IE, RND, INT |
 | X-4 | apron storage | padded / gather / generator-padded | – | CH, GEN, INT, IE |
 | X-5 | world bounds | unbounded / height limit / finite | – | CH, GEN, INT, RND |
@@ -422,7 +415,6 @@ Per-system decisions:
 | GEN-n | [generator.md#decisions](generator.md#decisions) |
 | INT-n | [interaction.md#decisions](interaction.md#decisions) |
 | RND-n | [rendering.md#decisions](rendering.md#decisions) |
-| water | [water-surface.md](water-surface.md#11-open-questions) (design in progress) |
 
 ---
 
@@ -448,7 +440,7 @@ Per-system decisions:
 | **gather** | building one IE input buffer from a chunk and its apron. |
 | **seam** | the shared face between two chunks' meshes. Positions match today to within one ULP; normals don't. |
 | **chunk** | proposed unit of storage, streaming and meshing (X-3). |
-| **layer** | a per-sample channel owned by Chunks (e.g. terrain density, type; water is separate). |
+| **layer** | a per-sample channel owned by Chunks (e.g. terrain density, type). |
 | **uniform chunk** | every sample identical (storage sense), or every sample on one side of the isolevel (meshing sense). Not the same thing. |
 | **LOD** | level of detail. LOD L samples every 2^L LOD0 voxels. |
 | **clipmap** | LOD layout of nested rings around the viewer, each twice the scale of the one inside. |
@@ -463,9 +455,6 @@ Per-system decisions:
 
 ## Open questions
 
-- Does any non-water system need a fluid layer slot in storage from the start,
-  or can Chunks add it later? (Water design is in progress; see
-  [water-surface.md](water-surface.md).)
 - Should the stubs (`terrain.rs`, `voxel.rs`, `Grid<T>`, `octree.rs`,
   `picking.rs`) be deleted, kept as reference, or grown into Chunks?
 - Is `avian3d` staying, and on which Bevy? Git `main` resolves to avian 0.4.0

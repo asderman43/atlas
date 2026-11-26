@@ -30,9 +30,6 @@ See also: [chunks.md](chunks.md) (storage, apron, LOD data side),
 | write the material type of each sample | know about edits (Chunks applies them on top) |
 | | touch the ECS or `Assets` |
 
-The water layer is not generated here; the water design is in progress (see
-[water-surface.md](water-surface.md)).
-
 ### What exists today
 
 - `test_maps.rs` returns `(samples, isolevel, size)` tuples
@@ -295,5 +292,3 @@ Tests (proposed):
 - Is a generator built as a node graph (for interval range analysis) worth it?
 - Does the Generator ever need to read edits (e.g. structures placed after
   edits)? The proposed contract says no.
-- The water layer's initial contents (oceans, lakes): the water design is in
-  progress ([water-surface.md](water-surface.md)).

@@ -67,8 +67,6 @@ flowchart LR
   Chunks write function that can refuse.
 - **Interaction does not own:** raycasts (unless INT-5 picks the voxel walk),
   colliders (section 7), meshes, or persistence of edits (a Chunks decision).
-- **Water:** the fluid layer may add reads, writes and an error variant. The
-  water design is in progress; see [`water-surface.md`](water-surface.md).
 
 All message names here are **proposed**. None exist.
 
@@ -195,7 +193,6 @@ An edit is applied immediately, in the calling system, and returns
 pub enum EditError {
     NotLoaded { chunk: IVec3 },  // a touched chunk is not in memory (or still generating)
     OutOfBounds,                 // the edit leaves the world bounds (if CH sets any)
-    // possible later: a fluid-related variant; water design in progress, see water-surface.md
 }
 ```
 
@@ -320,7 +317,7 @@ Pure functions first, so most tests need no `App`:
 | ID | question | options | recommended | affects |
 |---|---|---|---|---|
 | INT-1 | API shape | SystemParam; methods on Chunks; edit queue + result message; Commands | SystemParam: immediate `Result` without exposing Chunks | gameplay code, system ordering |
-| INT-2 | Error variants | NotLoaded, OutOfBounds; + Busy; + TooLarge; + a fluid variant later | NotLoaded + OutOfBounds now, others when a caller needs them | gameplay error handling |
+| INT-2 | Error variants | NotLoaded, OutOfBounds; + Busy; + TooLarge | NotLoaded + OutOfBounds now, others when a caller needs them | gameplay error handling |
 | INT-3 | Edits across loaded and unloaded chunks | all-or-nothing; partial; clip | all-or-nothing: no half-applied craters | CH load radius, UX near the loaded edge |
 | INT-4 | Type painting | P1 turn-solid; P2 raised occupancy; P3 paint only | P2 + separate Paint: matches what the mesh samples | RND material ID, generator types |
 | INT-5 | Hit point source | avian spatial query; voxel DDA; both | follows INT-6 | physics dependency, accuracy |

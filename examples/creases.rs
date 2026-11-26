@@ -83,11 +83,13 @@ fn setup(
             buffer: buffer.clone(),
             method: Method::FlyingEdges,
             interpolate: true,
+            crease: true,
         });
         let faceted = extract(&ExtractionJob {
             buffer,
             method: Method::MarchingCubes,
             interpolate: true,
+            crease: true,
         });
         info!(
             "{name}: welded {} vertices, creased {} (+{}), marching cubes {}",

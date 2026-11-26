@@ -152,6 +152,7 @@ fn compare(name: &str, buffer: VoxelBuffer) {
                 buffer: buffer.clone(),
                 method,
                 interpolate,
+                crease: true,
             });
             diff(&label, &expected, &triangles_of(&surface, &label));
         }
@@ -232,6 +233,7 @@ fn a_reused_pool_matches_a_fresh_one() {
                 buffer: buffer.clone(),
                 method,
                 interpolate: true,
+                crease: true,
             };
             assert_eq!(
                 extract_with(&mut scratch, &job),
@@ -254,6 +256,7 @@ fn a_warm_pool_stops_growing() {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         };
 
         extract_with(&mut scratch, &job);
@@ -278,6 +281,7 @@ fn empty_field_yields_an_empty_surface() {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         });
         assert!(surface.is_empty(), "{method:?} produced triangles");
         assert!(surface.positions.is_empty(), "{method:?} produced vertices");
@@ -292,6 +296,7 @@ fn a_buffer_too_small_to_hold_a_cell_is_handled() {
                 buffer: VoxelBuffer::new(size),
                 method,
                 interpolate: true,
+                crease: true,
             });
             assert!(surface.is_empty(), "{method:?} at size {size}");
         }
@@ -331,6 +336,7 @@ fn winding_faces_away_from_the_solid() {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         });
 
         let mut outward = 0;
@@ -413,6 +419,7 @@ fn normals_are_unit_and_finite() {
                     buffer: buffer.clone(),
                     method,
                     interpolate,
+                    crease: true,
                 });
 
                 assert_eq!(
@@ -442,6 +449,7 @@ fn vertex_normals_point_away_from_the_solid() {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         });
 
         let inward = surface
@@ -638,6 +646,7 @@ fn vertices_sit_strictly_inside_their_edges() {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         });
         let degenerate = surface
             .indices
@@ -774,4 +783,20 @@ mod passes {
             );
         }
     }
+}
+
+/// With `crease` off, flying edges is its welded mesh, untouched; on, the
+/// sphere's staircase gets some hard edges split.
+#[test]
+fn crease_off_leaves_the_welded_mesh() {
+    let buffer = test_maps::sphere(24, 8.0);
+    let job = |crease| ExtractionJob {
+        buffer: buffer.clone(),
+        method: Method::FlyingEdges,
+        interpolate: true,
+        crease,
+    };
+    let welded = flying_edges::extract(&buffer, true);
+    assert_eq!(extract(&job(false)), welded);
+    assert!(extract(&job(true)).vertex_count() > welded.vertex_count());
 }

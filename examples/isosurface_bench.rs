@@ -101,6 +101,7 @@ fn bench(name: &str, buffer: VoxelBuffer) {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         };
 
         let cold = time(&job, false, runs);
@@ -138,6 +139,7 @@ fn bench(name: &str, buffer: VoxelBuffer) {
             buffer,
             method: Method::FlyingEdges,
             interpolate: true,
+            crease: true,
         },
     );
     println!(

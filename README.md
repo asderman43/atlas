@@ -8,7 +8,7 @@ an orbit camera and an on-screen FPS overlay for inspection.
 Two extractors are implemented and interchangeable. They share a counting scan
 that sizes every buffer before anything is written, and differ in what they do
 with it: **flying edges** welds shared vertices, for smooth surfaces like
-terrain and water; **marching cubes** doesn't, for hard-faced volumetrics.
+terrain; **marching cubes** doesn't, for hard-faced volumetrics.
 Either can run with or without isosurface interpolation, chosen per request.
 
 > **Status: work in progress / prototype.** The app builds a single hardcoded
@@ -203,9 +203,8 @@ The field is a flat `Vec<u8>` indexed `x + y*size + z*size*size`, so a row of
 samples along X is contiguous — which is what flying edges scans. Samples run
 `0..=S_MAX` (15), and the isolevel is the constant `ISO` (7); both live in
 `isosurface/mod.rs`. Neither is per job. On vertical edges, samples are read as
-fill: the vertex is at `(s_solid + s_empty − 7.5)/S_MAX` from the solid end, the
-same volume formula the water mesher uses (`docs/water-surface.md`). On horizontal
-edges, vertices interpolate to `ISO + 0.5`,
+fill: the vertex is at `(s_solid + s_empty − 7.5)/S_MAX` from the solid end. On
+horizontal edges, vertices interpolate to `ISO + 0.5`,
 halfway between the highest empty value and the lowest solid one.
 
 **A sample of `<= ISO` is empty space; `> ISO` is solid.** This is
@@ -280,8 +279,8 @@ either side. Write positions and indices straight to their reserved slots via
 `TRIANGLE_TABLE` and the `ORDER` remap.
 
 The output is a **welded** indexed mesh with no deduplication step: one vertex
-per cut edge, shared by every cell touching it. That's what terrain and water
-want.
+per cut edge, shared by every cell touching it. That's what terrain
+wants.
 
 **Normals are the density gradient.** When the owner cell writes a vertex, it
 also writes its normal: the gradient at the edge's two corners (central
@@ -457,7 +456,7 @@ Reading it:
   three corners out one by one is 2.3ms faster on dense noise than collecting
   them in a `[Vec3; 3]` and looping over it. See the comment in `emit`.
 
-So: flying edges for terrain and water, marching cubes for volumetrics — chosen
+So: flying edges for terrain, marching cubes for volumetrics — chosen
 for how they shade, and roughly a wash on speed at the sizes that matter.
 
 ### Lookup tables (`tables.rs`)

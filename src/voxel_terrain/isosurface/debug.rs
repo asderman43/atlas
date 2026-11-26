@@ -39,6 +39,7 @@ fn queue_demo_surfaces(mut queue: ResMut<IsosurfaceQueue>) {
             buffer: buffer.clone(),
             method,
             interpolate: true,
+            crease: true,
         });
     }
 }

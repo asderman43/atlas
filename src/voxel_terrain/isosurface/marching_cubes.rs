@@ -23,7 +23,7 @@
 //! vertex has one normal for every face it touches. That is the point -- for
 //! volumetric shapes, hard faces are what you want, and not welding is what
 //! makes this the cheaper of the two extractors. Where a smooth surface is
-//! wanted (terrain, water), use [`super::Method::FlyingEdges`], which welds by
+//! wanted (terrain), use [`super::Method::FlyingEdges`], which welds by
 //! construction.
 //!
 //! The consequence is a larger vertex buffer: three per triangle against
