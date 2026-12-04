@@ -1,0 +1,564 @@
+// Water: the water field, sphere-traced inside brick boxes (Enshrouded's
+// way), then shaded toon-style.
+//
+// Each box is drawn by its back faces. A fragment traces the ray only
+// through its own box, from where the ray enters it (or the camera) to the
+// back face or the terrain behind, whichever is nearer. It counts only a
+// crossing from air into water, so the bricks along a ray never draw the
+// same surface twice, and a waterfall in front of a pool shows both. The
+// hit's depth goes to `frag_depth`, so the terrain's depth cuts the surface
+// exactly: that is the shoreline. Falling water is the exception: found
+// just behind the terrain (`SKIN`), it is drawn on it, so a cliff's bumps
+// don't punch holes through a waterfall lying against it.
+//
+// With the camera under water the trace looks for the way out instead, and
+// draws the surface from below (`from_below`). Each pixel decides by where its
+// ray leaves the near plane, and the overlay (one screen-covering triangle,
+// the same material) fogs whatever a pixel sees through water.
+//
+// The field is a 3D texture, one texel per cell, sampled trilinearly:
+// R is the density (s > 0 is water, in cells), G is 1 on falling water.
+// Normals are its gradient, which is continuous inside a cell but kinks at
+// cell faces: smooth water with a slight facet, in the terrain's style.
+//
+// Shading is deliberately simple and low-res: two light bands, wave lines
+// scrolling on a 1/8-cell pixel lattice, a foam ring where the ground is
+// just under the surface (from the depth prepass), white streaks running
+// down falling water.
+
+#import bevy_pbr::{
+    mesh_functions,
+    mesh_view_bindings::{view, globals, view_transmission_texture, view_transmission_sampler},
+    view_transformations::{depth_ndc_to_view_z, position_world_to_clip},
+}
+#ifdef DEPTH_PREPASS
+#import bevy_pbr::prepass_utils
+#endif
+
+struct WaterUniform {
+    sun: vec4<f32>,
+    fog_colour: vec4<f32>,
+    fog: vec4<f32>,
+    dims: vec4<f32>,
+    blend: vec4<f32>,
+    // The field's cell 0 in the world: the window's origin.
+    origin: vec4<f32>,
+}
+
+@group(2) @binding(0) var<uniform> water: WaterUniform;
+@group(2) @binding(1) var field_texture: texture_3d<f32>;
+@group(2) @binding(2) var field_sampler: sampler;
+// The field before the last update: blended toward `field_texture` over the
+// update interval, so the water moves continuously, not in steps.
+@group(2) @binding(3) var previous_texture: texture_3d<f32>;
+
+// Edge of a brick box, in cells (`volume::BRICK`).
+const BRICK: f32 = 8.0;
+// Pattern texels per cell.
+const PIXELS: f32 = 8.0;
+// Trilinear interpolation of values in [-1, 1] changes by at most 2 per
+// cell along an axis, so a step of |s| / 2 can't pass through a surface.
+const STEP_SCALE: f32 = 0.5;
+// The smallest step, in cells: thinner films than this may be missed. It
+// grows with distance, where a cell is a few pixels.
+const MIN_STEP: f32 = 0.06;
+const MAX_STEPS: i32 = 96;
+// How far past the terrain a waterfall is still drawn, in cells along the
+// ray. A cliff's mesh bulges up to about half a cell out of the cells the
+// sim calls open (QEF corners, the 1/4 snap), and a sheet lying against it
+// would show the bulge as a hole (more along a slanting ray). Falling water found within this distance
+// behind the terrain is drawn on the terrain instead: water running over
+// the bump. Standing water never is, so a shore stays exactly where the
+// terrain cuts the surface.
+const SKIN: f32 = 0.6;
+
+struct VertexIn {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    // The box's brick: its min corner (`volume::ATTRIBUTE_BRICK`).
+    @location(1) brick: vec3<f32>,
+}
+
+struct VertexOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec3<f32>,
+    @location(1) @interpolate(flat) brick: vec3<f32>,
+}
+
+struct FragmentOut {
+    @location(0) colour: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+@vertex
+fn vertex(v: VertexIn) -> VertexOut {
+    var out: VertexOut;
+    // The under-water overlay: a screen-covering triangle at the near plane
+    // (reverse z: depth 1).
+    if (v.brick.x < -1e8) {
+        out.position = vec4(v.position.xy, 1.0, 1.0);
+        out.world_position = vec3(0.0);
+        out.brick = v.brick;
+        return out;
+    }
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    let wp = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
+    out.world_position = wp.xyz;
+    out.brick = v.brick;
+    out.position = position_world_to_clip(wp.xyz);
+    return out;
+}
+
+// The field at world position `p`: s (cells, > 0 in water) and falling.
+fn field(p: vec3<f32>) -> vec2<f32> {
+    let uv = (p - water.origin.xyz) / water.dims.xyz;
+    let a = textureSampleLevel(previous_texture, field_sampler, uv, 0.0);
+    let b = textureSampleLevel(field_texture, field_sampler, uv, 0.0);
+    let f = clamp((globals.time - water.blend.x) * water.blend.y, 0.0, 1.0);
+    let t = mix(a, b, f);
+    return vec2((t.r * 255.0 - 127.5) / 127.5, t.g);
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    var h = bitcast<vec2<u32>>(vec2<i32>(p)) * vec2(1597334673u, 3812015801u);
+    var n = (h.x ^ h.y) * 1597334673u;
+    n = (n ^ (n >> 16u)) * 2246822519u;
+    n = n ^ (n >> 13u);
+    return f32(n) * (1.0 / 4294967295.0);
+}
+
+// Value noise.
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// Streak noise on a falling sheet at horizontal coordinate `u`, height
+// `y`: narrow across, long down, scrolling down.
+fn streaks(u: f32, y: f32, time: f32) -> f32 {
+    let s1 = noise(vec2(u * 2.2, y * 0.12 + time * 1.7));
+    let s2 = noise(vec2(u * 4.1 + 13.0, y * 0.2 + time * 2.6));
+    return 0.6 * s1 + 0.4 * s2;
+}
+
+// Distance along the ray (unit `dir` from the camera) to the terrain in the
+// depth prepass, or a far value.
+fn scene_distance(frag: vec4<f32>, dir: vec3<f32>) -> f32 {
+#ifdef DEPTH_PREPASS
+    let scene = prepass_utils::prepass_depth(frag, 0u);
+    if (scene > 0.0) {
+        let forward = normalize(-view.world_from_view[2].xyz);
+        return -depth_ndc_to_view_z(scene) / max(dot(dir, forward), 1e-4);
+    }
+#endif
+    return 1e9;
+}
+
+// The world point on the near plane under pixel `frag`.
+fn near_point(frag: vec4<f32>) -> vec3<f32> {
+    let uv = (frag.xy - view.viewport.xy) / view.viewport.zw;
+    let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let w = view.world_from_clip * vec4(ndc, 1.0, 1.0);
+    return w.xyz / w.w;
+}
+
+// Under water at this pixel: where its ray leaves the near plane. Per pixel,
+// so with the near plane cutting the surface each half is drawn as itself.
+fn pixel_under(frag: vec4<f32>) -> bool {
+    return field(near_point(frag)).x > 0.0;
+}
+
+// The water's colour seen through itself, and how far it takes to close in.
+const MURK: vec3<f32> = vec3(0.012, 0.13, 0.22);
+const MURK_CELLS: f32 = 6.0;
+// Screen shift of refracted ground per unit of ripple tilt, in screen
+// heights.
+const REFRACT: f32 = 0.03;
+
+// The overlay, in the transmissive pass (after the terrain, before the
+// boxes): where a pixel's ray starts in water, the terrain it sees, fogged by
+// the ray's length through water, at the terrain's own depth so the boxes
+// still draw over it. The surface seen from below fogs itself the same way
+// (`from_below`).
+fn overlay(frag: vec4<f32>) -> FragmentOut {
+    let cam = view.world_position;
+    let start = near_point(frag);
+    if (field(start).x <= 0.0) {
+        discard;
+    }
+    let dir = normalize(start - cam);
+    let t0 = length(start - cam);
+    let t_end = min(scene_distance(frag, dir), t0 + 6.0 * MURK_CELLS);
+    var t = t0;
+    for (var i = 0; i < 128; i++) {
+        let s = field(cam + dir * t).x;
+        if (s <= 0.0 || t >= t_end) {
+            break;
+        }
+        t = min(t + max(s * STEP_SCALE, MIN_STEP * (1.0 + t * 0.01)), t_end);
+    }
+    let scene = textureLoad(view_transmission_texture, vec2<i32>(frag.xy), 0).rgb;
+    var out: FragmentOut;
+    out.colour = vec4(mix(scene, MURK, murk(t - t0)), 1.0);
+    out.depth = scene_depth(frag.xy);
+    return out;
+}
+
+// How much of the water's own colour a length `l` of it shows.
+fn murk(l: f32) -> f32 {
+    return 1.0 - exp(-max(l, 0.0) / MURK_CELLS);
+}
+
+// The depth prepass at pixel `px` (0 = nothing, the far plane).
+fn scene_depth(px: vec2<f32>) -> f32 {
+#ifdef DEPTH_PREPASS
+    return prepass_utils::prepass_depth(vec4(px, 0.0, 1.0), 0u);
+#else
+    return 0.0;
+#endif
+}
+
+// World point `p` on screen: pixel position xy, NDC depth z.
+fn to_screen(p: vec3<f32>) -> vec3<f32> {
+    let clip = view.clip_from_world * vec4(p, 1.0);
+    let ndc = clip.xyz / clip.w;
+    let uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    return vec3(view.viewport.xy + uv * view.viewport.zw, ndc.z);
+}
+
+// Whether the terrain at pixel position `px` is under water (the field
+// runs on into the ground under water, and is negative on dry ground).
+fn under_water_at(px: vec2<f32>) -> bool {
+    let d = scene_depth(floor(px) + 0.5);
+    if (d <= 0.0) {
+        return false;
+    }
+    let uv = (px - view.viewport.xy) / view.viewport.zw;
+    let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    return field(w.xyz / w.w).x > 0.0;
+}
+
+// The opaque scene's colour at pixel position `px`.
+fn scene_colour(px: vec2<f32>) -> vec3<f32> {
+    let uv = (px - view.viewport.xy) / view.viewport.zw;
+    return textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv, 0.0).rgb;
+}
+
+// The reflection from `p` along `r`: the terrain it meets on screen
+// (marched against the depth prepass, in growing steps), else the sky.
+fn reflection(p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
+    var t = 0.4;
+    for (var i = 0; i < 24; i++) {
+        let q = to_screen(p + r * t);
+        let inside = q.xy - view.viewport.xy;
+        if (any(inside < vec2(0.0)) || any(inside >= view.viewport.zw) || q.z <= 0.0) {
+            break;
+        }
+        let d = scene_depth(floor(q.xy) + 0.5);
+        if (d > q.z) {
+            // The terrain is in front of the ray here: a hit if only just
+            // (not a ridge far in front that the ray passed behind).
+            let gap = depth_ndc_to_view_z(d) - depth_ndc_to_view_z(q.z);
+            if (gap < max(1.0, t * 0.25)) {
+                // Fade toward the screen's edge, where the march gives out.
+                let e = min(min(inside.x, view.viewport.z - inside.x), min(inside.y, view.viewport.w - inside.y));
+                return mix(sky(r), scene_colour(q.xy), smoothstep(0.0, 40.0, e));
+            }
+            break;
+        }
+        t *= 1.3;
+    }
+    return sky(r);
+}
+
+@fragment
+fn fragment(in: VertexOut) -> FragmentOut {
+    if (in.brick.x < -1e8) {
+        return overlay(in.position);
+    }
+    let cam = view.world_position;
+    let dir = normalize(in.world_position - cam);
+
+    // This fragment's brick, in the world (boxes are in field cells,
+    // placed at the window's origin).
+    let lo = in.brick + water.origin.xyz;
+    let inv = 1.0 / select(dir, vec3(1e-6), abs(dir) < vec3(1e-6));
+    let ta = (lo - cam) * inv;
+    let tb = (lo + BRICK - cam) * inv;
+    let t_near = max(max(max(min(ta.x, tb.x), min(ta.y, tb.y)), min(ta.z, tb.z)), 0.0);
+    // The exit from the same slab arithmetic the next brick uses for its
+    // entry, not the rasterised back face: the two must agree to the bit,
+    // or a surface right on the boundary is missed by both (a seam line).
+    let t_exit = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
+    let t_scene = scene_distance(in.position, dir);
+    // Under water at this pixel, the trace looks for the way out instead:
+    // the surface seen from below.
+    let under = pixel_under(in.position);
+    // `side * s` > 0 is the medium the ray is looking for.
+    let side = select(1.0, -1.0, under);
+    let t_far = min(t_exit, t_scene + select(SKIN, 0.0, under));
+    if (t_near >= t_far) {
+        discard;
+    }
+
+    // March: stop at the first sample on the far side of the surface.
+    var t = t_near;
+    var s = side * field(cam + dir * t).x;
+    // Starting there already: the surface was in a brick in front.
+    if (s > 0.0) {
+        discard;
+    }
+    var t_prev = t;
+    var hit = false;
+    for (var i = 0; i < MAX_STEPS; i++) {
+        t_prev = t;
+        t = min(t + max(-s * STEP_SCALE, MIN_STEP * (1.0 + t * 0.01)), t_far);
+        s = side * field(cam + dir * t).x;
+        if (s > 0.0) {
+            hit = true;
+            break;
+        }
+        if (t >= t_far) {
+            break;
+        }
+    }
+    if (!hit) {
+        discard;
+    }
+    // Refine between the last two samples.
+    var a = t_prev;
+    var b = t;
+    for (var i = 0; i < 8; i++) {
+        let m = 0.5 * (a + b);
+        if (side * field(cam + dir * m).x > 0.0) {
+            b = m;
+        } else {
+            a = m;
+        }
+    }
+    let t_hit = 0.5 * (a + b);
+    let p = cam + dir * t_hit;
+    // Behind the terrain: only falling water, drawn on the terrain (SKIN).
+    let behind = t_hit > t_scene;
+    if (behind && field(p).y < 0.25) {
+        discard;
+    }
+    let t_drawn = select(t_hit, t_scene * (1.0 - 1e-4), behind);
+
+    // Normal: the field's gradient points into the water.
+    let e = 0.3;
+    let grad = vec3(
+        field(p + vec3(e, 0.0, 0.0)).x - field(p - vec3(e, 0.0, 0.0)).x,
+        field(p + vec3(0.0, e, 0.0)).x - field(p - vec3(0.0, e, 0.0)).x,
+        field(p + vec3(0.0, 0.0, e)).x - field(p - vec3(0.0, 0.0, e)).x,
+    );
+    var n = -normalize(grad + vec3(0.0, -1e-5, 0.0));
+    if (dot(n, -dir) < 0.0) {
+        n = -n;
+    }
+    let smooth_n = n;
+    let falling = smoothstep(0.3, 0.7, field(p).y);
+
+    if (under) {
+        return from_below(in.position, p, n, dir, t_drawn);
+    }
+
+    let time = globals.time;
+    let sun = normalize(water.sun.xyz);
+
+    // Enshrouded's material ramp by slope: waves on flat water, flow on a
+    // gentle slope, white water on a steep one; falling water separately.
+    let slope = 1.0 - clamp(n.y, 0.0, 1.0);
+    let top = (1.0 - smoothstep(0.04, 0.2, slope)) * (1.0 - falling);
+    let flowing = smoothstep(0.04, 0.2, slope) * (1.0 - smoothstep(0.35, 0.6, slope)) * (1.0 - falling);
+    let rapids = smoothstep(0.35, 0.6, slope) * (1.0 - falling);
+
+    // Vertical water depth under the hit: the ray's length through the
+    // water times how steeply it looks down. A grazing view of a thin film
+    // is long along the ray but still a thin film.
+    // Not capped along the ray: the sea sheet (`sea.wgsl`) measures depth
+    // the same way, so the two meet at the window's edge without a seam.
+    let depth_behind = clamp(t_scene - t_hit, 0.0, 8.0);
+    let depth = clamp(t_scene - t_hit, 0.0, 2000.0) * max(abs(dir.y), 0.05);
+
+    // Pixel lattice for the patterns.
+    let q = floor(p * PIXELS) / PIXELS;
+    // How fine the pattern lattice is on screen. A pattern texel smaller
+    // than a pixel or two (far away, or at a grazing angle) flickers as the
+    // camera moves, so the thin patterns fade out by then.
+    let fine = pattern_fade(t_drawn, dir, smooth_n);
+
+    // Ripples tilt the normal a little, so the bands shimmer.
+    let r = vec2(
+        noise(p.xz * 1.3 + vec2(time * 0.6, 0.0)) - 0.5,
+        noise(p.xz * 1.3 + vec2(0.0, time * 0.5) + 31.0) - 0.5,
+    );
+    n = normalize(n + vec3(r.x, 0.0, r.y) * 0.35 * top);
+
+    // Toon light: three bands with soft edges.
+    let lambert = max(dot(n, sun), 0.0);
+    let band = 0.62 + 0.2 * smoothstep(0.2, 0.26, lambert) + 0.18 * smoothstep(0.62, 0.68, lambert);
+
+    let shallow = vec3(0.20, 0.62, 0.70);
+    let deep = vec3(0.05, 0.27, 0.48);
+    let depthy = smoothstep(0.3, 4.0, depth);
+    var colour = mix(shallow, deep, depthy) * band;
+    // A thin film over the ground is nearly clear.
+    var alpha = mix(0.55, 0.85, depthy) * mix(0.3, 1.0, smoothstep(0.05, 0.35, depth));
+
+    // Wave lines on open water: where two scrolling noises meet, posterised
+    // to one highlight colour.
+    let w1 = noise(q.xz * 0.32 + vec2(time * 0.12, time * 0.07));
+    let w2 = noise(q.xz * 0.45 - vec2(time * 0.09, -time * 0.11) + 17.0);
+    let line = step(0.93, 1.0 - abs(w1 - w2) * 4.0) * step(0.45, noise(q.xz * 0.15 + 5.0)) * fine;
+    colour = mix(colour, vec3(0.62, 0.88, 0.95), line * 0.7 * top);
+    alpha = max(alpha, line * 0.8 * top);
+
+    // Flow lines scrolling downhill on sloped water.
+    if (flowing > 0.01) {
+        let down = normalize(-smooth_n.xz + vec2(1e-4));
+        let along = dot(q.xz, down);
+        let across = dot(q.xz, vec2(-down.y, down.x));
+        let lane = floor(across * 3.0);
+        let dash = step(0.72, fract(along * 0.5 - time * 1.4 + hash(vec2(lane, 1.0)))) * fine;
+        colour = mix(colour, vec3(0.7, 0.9, 0.96), dash * 0.7 * flowing);
+        alpha = max(alpha, mix(0.6, 0.85, dash) * flowing);
+    }
+    // White water on steep slopes.
+    colour = mix(colour, vec3(0.86, 0.94, 0.98) * band, rapids * 0.8);
+    alpha = max(alpha, 0.85 * rapids);
+
+    // Sun glint, hard-edged and sparse: only on ripple crests, so it
+    // twinkles instead of whiting out the sun's whole reflection.
+    let crest = step(0.7, noise(q.xz * 2.3 + vec2(time * 0.8, -time * 0.5)));
+    let glint = step(0.993, max(dot(reflect(dir, n), sun), 0.0)) * crest * fine;
+    colour += vec3(0.8) * glint * top;
+
+    // The sky, reflected: more at grazing angles (Fresnel), in two hard
+    // steps for the toon look; the reflected direction picks the sky's
+    // gradient, so the horizon haze shows near the far shore.
+    // Mostly the smooth normal: full ripples scatter the mirrored bank into
+    // blotches; a quarter of them just waver it.
+    let refl = reflect(dir, normalize(smooth_n + (n - smooth_n) * 0.25));
+    let fresnel = pow(1.0 - max(dot(-dir, smooth_n), 0.0), 5.0);
+    let mirror = 0.1 + 0.25 * smoothstep(0.18, 0.22, fresnel) + 0.25 * smoothstep(0.5, 0.54, fresnel);
+    if (mirror * top > 0.01) {
+        colour = mix(colour, reflection(p, refl), mirror * top);
+    }
+    alpha = max(alpha, mirror * top);
+
+    // Foam ring where the ground comes up to the surface, wobbling: a band
+    // at a vertical depth of about a quarter cell, so a film thinner than
+    // that everywhere stays clear, and the foam traces the shore.
+    let edge = 0.3 + 0.1 * noise(q.xz * 1.7 + time * 0.6);
+    // Its edges soften to about a pixel's worth of depth, so a band seen
+    // edge-on doesn't break into flickering dashes.
+    let soft = clamp(pixel_size(t_drawn) * 0.5, 0.005, 0.06);
+    let foam = smoothstep(-soft, soft, edge - depth) * smoothstep(-soft, soft, depth - (edge - 0.12)) * (1.0 - falling);
+    colour = mix(colour, vec3(0.93, 0.97, 1.0), foam);
+    alpha = max(alpha, 0.9 * foam);
+
+    // Falling water: long white streaks running down over a pale, nearly
+    // opaque body. The streaks are noise stretched along y, posterised, on
+    // the pixel lattice, projected like a triplanar texture: one pattern
+    // across x, one across z, blended by which way the sheet faces. (An
+    // across coordinate taken from the normal turns over around a curved
+    // sheet and tangles into a maze; one fixed direction smears where the
+    // sheet faces along it.)
+    if (falling > 0.05) {
+        let wx = smooth_n.z * smooth_n.z;
+        let wz = smooth_n.x * smooth_n.x;
+        let along_x = streaks(q.x, q.y, time);
+        let along_z = streaks(q.z + 41.0, q.y, time);
+        let streak = step(0.56, (along_x * wx + along_z * wz) / max(wx + wz, 1e-3));
+        let body = mix(vec3(0.6, 0.83, 0.92), vec3(0.95, 0.98, 1.0), streak);
+        // Brighter where the sheet faces the sun, never dark.
+        let lit = 0.85 + 0.15 * max(dot(smooth_n, sun), 0.0);
+        colour = mix(colour, body * lit, falling);
+        alpha = mix(alpha, mix(0.82, 0.95, streak), falling);
+    }
+
+    // Distance fog, as the terrain gets it.
+    var out = finish(colour, alpha, cam + dir * t_drawn, t_drawn);
+    // Still water refracts: the ground under it is drawn from the opaque
+    // scene, shifted by the ripples (more in deeper water), instead of
+    // blended. Only to ground that is itself under water: a shift onto the
+    // bank beyond, or onto terrain in front, keeps the straight view. Falling water blends as
+    // before, so a pool seen through a waterfall still shows.
+    if (falling < 0.05 && !behind) {
+        let shift = (n.xz - smooth_n.xz) * REFRACT * smoothstep(0.0, 2.0, depth_behind);
+        var px = in.position.xy + shift * view.viewport.zw.y;
+        if (!under_water_at(px)) {
+            px = in.position.xy;
+        }
+        out.colour = vec4(mix(scene_colour(px), out.colour.rgb, alpha), 1.0);
+    }
+    return out;
+}
+
+// World size of a screen pixel at distance `t` along the view.
+fn pixel_size(t: f32) -> f32 {
+    return 2.0 * t / (view.clip_from_view[1][1] * view.viewport.w);
+}
+
+// 1 where pattern texels (1 / PIXELS cells) are comfortably bigger than a
+// pixel on the surface (normal `n`, seen along `dir` from `t` away), fading
+// to 0 as they shrink toward one.
+fn pattern_fade(t: f32, dir: vec3<f32>, n: vec3<f32>) -> f32 {
+    let on_surface = pixel_size(t) / max(abs(dot(dir, n)), 0.05);
+    return 1.0 - smoothstep(0.6 / PIXELS, 1.2 / PIXELS, on_surface);
+}
+
+// The sky dome's gradient (`sky.wgsl`) in direction `d`: the fog colour at
+// the horizon, deep blue at the zenith.
+fn sky(d: vec3<f32>) -> vec3<f32> {
+    let zenith = vec3(0.047, 0.188, 0.716);
+    let horizon = water.fog_colour.rgb;
+    let mid = mix(horizon, zenith, 0.55);
+    let up = max(d.y, 0.0);
+    return mix(mix(horizon, mid, smoothstep(0.0, 0.25, up)), zenith, smoothstep(0.25, 0.9, up));
+}
+
+// Fog, as the terrain gets it, and the depth of the drawn point.
+fn finish(colour: vec3<f32>, alpha: f32, drawn: vec3<f32>, t: f32) -> FragmentOut {
+    let fog = clamp((t - water.fog.x) / (water.fog.y - water.fog.x), 0.0, 1.0);
+    var out: FragmentOut;
+    out.colour = vec4(mix(colour, water.fog_colour.rgb, fog), alpha);
+    let clip = view.clip_from_world * vec4(drawn, 1.0);
+    out.depth = clip.z / clip.w;
+    return out;
+}
+
+// The surface seen from under water, at `p` with normal `n` (toward the
+// camera). Inside Snell's window (rays steeper than the critical angle,
+// about 49 degrees from the normal) the sky shows through, bright and
+// rippling; outside it the surface reflects the water below, a flat
+// darker sheen. Toon-style: a hard edge between the two, no gradient.
+fn from_below(frag: vec4<f32>, p: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, t: f32) -> FragmentOut {
+    let time = globals.time;
+    let q = floor(p * PIXELS) / PIXELS;
+    // A slow wobble on the window's edge (smooth, not on the lattice: a
+    // lattice pattern there dithers the edge into grain).
+    let r = noise(p.xz * 0.45 + vec2(time * 0.35, -time * 0.3)) - 0.5;
+    // The window is taken from the normal leaned toward vertical: a hard
+    // edge on the field's own normal turns its 8-bit wobble into grain.
+    let up = normalize(mix(n, vec3(0.0, sign(n.y + 1e-6), 0.0), 0.8));
+    let cos_i = dot(-dir, up) + r * 0.06;
+    let window = smoothstep(0.645, 0.675, cos_i);
+    let sky = vec3(0.62, 0.86, 0.95);
+    let mirror = vec3(0.10, 0.40, 0.52);
+    var colour = mix(mirror, sky, window);
+    // Caustic-like bright lines in the window, on the pattern lattice.
+    let w1 = noise(q.xz * 0.6 + vec2(time * 0.2, time * 0.13));
+    let w2 = noise(q.xz * 0.8 - vec2(time * 0.15, -time * 0.18) + 9.0);
+    let line = step(0.9, 1.0 - abs(w1 - w2) * 4.0);
+    colour = mix(colour, vec3(0.9, 0.98, 1.0), line * 0.4 * window);
+    // Outside the window the surface reflects everything: opaque.
+    let alpha = mix(1.0, 0.75, window);
+    // Seen through the water between: fogged like the terrain (`overlay`).
+    let t0 = length(near_point(frag) - view.world_position);
+    colour = mix(colour, MURK, murk(t - t0));
+    return finish(colour, alpha, p, t);
+}

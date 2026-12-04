@@ -1,5 +1,10 @@
 # Chunks
 
+> **Superseded (2026-12-03).** Written for the flying-edges extractor, which
+> has been replaced by dual marching cubes and meshed column water. See
+> [dual-contouring-and-water.md](dual-contouring-and-water.md) and the README.
+> Kept for its reasoning; its file and line references are stale.
+
 *Design notes, 2026-10-14. Only the section "What exists today" describes code.
 Everything else is an open decision: options and trade-offs, not a plan.*
 

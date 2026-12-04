@@ -1,0 +1,199 @@
+//! Edits anywhere in the world, kept over the generator.
+//!
+//! The dense window is only a cache: the generator plus these edits. Every
+//! sample an edit touches is recorded here, in world coordinates, in
+//! 16³ bricks of optional samples (`None`: the generator's). When the
+//! window moves on, what was dug stays dug: level-0 chunks anywhere lay the
+//! store over the generator, and a window coming back regenerates with it.
+
+use std::sync::Arc;
+
+use bevy::{platform::collections::HashMap, prelude::*};
+
+use super::terrain::Terrain;
+use crate::voxel_terrain::isosurface::{density_from_distance, Sample, CROSSING, RAMP, S_MAX};
+
+/// Brick edge, in samples.
+pub const BRICK: i32 = 16;
+const VOLUME: usize = (BRICK * BRICK * BRICK) as usize;
+
+type Brick = Arc<Vec<Option<Sample>>>;
+
+fn split(p: IVec3) -> (IVec3, usize) {
+    let b = p.div_euclid(IVec3::splat(BRICK));
+    let l = p - b * BRICK;
+    (b, (l.x + BRICK * (l.y + BRICK * l.z)) as usize)
+}
+
+/// Every edited sample in the world.
+#[derive(Resource, Clone, Default, Debug)]
+pub struct EditStore {
+    bricks: HashMap<IVec3, Brick>,
+}
+
+impl EditStore {
+    pub fn get(&self, p: IVec3) -> Option<Sample> {
+        let (b, i) = split(p);
+        self.bricks.get(&b).and_then(|brick| brick[i])
+    }
+
+    pub fn set(&mut self, p: IVec3, s: Sample) {
+        let (b, i) = split(p);
+        let brick = self.bricks.entry(b).or_insert_with(|| Arc::new(vec![None; VOLUME]));
+        Arc::make_mut(brick)[i] = Some(s);
+    }
+
+    /// Records the window's samples over `min..=max` (window-local) as edits.
+    pub fn record(&mut self, terrain: &Terrain, min: IVec3, max: IVec3) {
+        let o = terrain.origin();
+        for z in min.z..=max.z {
+            for y in min.y..=max.y {
+                for x in min.x..=max.x {
+                    self.set(o + IVec3::new(x, y, z), terrain.get(x as usize, y as usize, z as usize));
+                }
+            }
+        }
+    }
+
+    /// Lays every edit inside the window over it.
+    pub fn apply(&self, terrain: &mut Terrain) {
+        let o = terrain.origin();
+        let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
+        for (b, brick) in self.bricks_in(o, o + dims) {
+            for (i, s) in brick.iter().enumerate() {
+                let Some(s) = s else { continue };
+                let i = i as i32;
+                let l = b * BRICK + IVec3::new(i % BRICK, i / BRICK % BRICK, i / (BRICK * BRICK)) - o;
+                if l.cmpge(IVec3::ZERO).all() && l.cmplt(dims).all() {
+                    terrain.set(l.x as usize, l.y as usize, l.z as usize, *s);
+                }
+            }
+        }
+    }
+
+    /// The bricks meeting the box `lo..hi` (world samples), cheap to clone.
+    pub fn overlay(&self, lo: IVec3, hi: IVec3) -> Overlay {
+        Overlay { bricks: self.bricks_in(lo, hi).map(|(b, brick)| (b, brick.clone())).collect() }
+    }
+
+    fn bricks_in(&self, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, &Brick)> {
+        let blo = lo.div_euclid(IVec3::splat(BRICK));
+        let bhi = (hi - 1).div_euclid(IVec3::splat(BRICK));
+        // Few bricks exist: walk them, not the box.
+        self.bricks.iter().filter(move |(b, _)| b.cmpge(blo).all() && b.cmple(bhi).all()).map(|(b, brick)| (*b, brick))
+    }
+
+    pub fn brick_count(&self) -> usize {
+        self.bricks.len()
+    }
+
+    /// Every edited sample: world position and sample.
+    pub fn samples(&self) -> impl Iterator<Item = (IVec3, Sample)> + '_ {
+        self.bricks.iter().flat_map(|(b, brick)| {
+            brick.iter().enumerate().filter_map(move |(i, s)| {
+                let i = i as i32;
+                s.map(|s| (*b * BRICK + IVec3::new(i % BRICK, i / BRICK % BRICK, i / (BRICK * BRICK)), s))
+            })
+        })
+    }
+}
+
+/// Some of the store's bricks, for a chunk built off the main thread.
+#[derive(Clone, Debug, Default)]
+pub struct Overlay {
+    bricks: Vec<(IVec3, Brick)>,
+}
+
+impl Overlay {
+    pub fn is_empty(&self) -> bool {
+        self.bricks.is_empty()
+    }
+
+    /// Writes the edits into a block of `n³` samples whose sample `i` sits
+    /// at world `origin + i` (level 0: step 1), X-major.
+    pub fn lay_over(&self, samples: &mut [Sample], origin: IVec3, n: usize) {
+        self.lay_over_step(samples, origin, n, 1);
+    }
+
+    /// The same for a coarse block, sample `i` at world `origin + i·step`:
+    /// the edits on that lattice, point-sampled, their density ramps
+    /// rescaled to the block's step as the generator's are
+    /// (`density_from_distance(distance / step)`). Edits smaller than a
+    /// step may fall between its samples and vanish, as detail does there.
+    pub fn lay_over_step(&self, samples: &mut [Sample], origin: IVec3, n: usize, step: i32) {
+        let n = n as i32;
+        for (b, brick) in &self.bricks {
+            for (i, s) in brick.iter().enumerate() {
+                let Some(s) = s else { continue };
+                let i = i as i32;
+                let w = *b * BRICK + IVec3::new(i % BRICK, i / BRICK % BRICK, i / (BRICK * BRICK)) - origin;
+                if w.rem_euclid(IVec3::splat(step)) != IVec3::ZERO {
+                    continue;
+                }
+                let l = w / step;
+                if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(n)).all() {
+                    // Clamped ends mean "at least this far": they stay.
+                    let s = if step == 1 || s.density() == 0 || s.density() == S_MAX {
+                        *s
+                    } else {
+                        let d = (s.density() as f32 - CROSSING) / RAMP;
+                        s.with_density(density_from_distance(d / step as f32))
+                    };
+                    samples[(l.x + n * (l.y + n * l.z)) as usize] = s;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voxel_terrain::isosurface::Material;
+
+    #[test]
+    fn edits_land_where_they_were_made() {
+        let mut store = EditStore::default();
+        let s = Sample::new(200, Material::Stone);
+        for p in [IVec3::new(-1, 0, -17), IVec3::new(70, 16, 91), IVec3::new(400, 3, -900)] {
+            assert_eq!(store.get(p), None);
+            store.set(p, s);
+            assert_eq!(store.get(p), Some(s));
+        }
+        assert_eq!(store.samples().count(), 3);
+
+        // A window at an offset picks up only its own.
+        let mut terrain = Terrain::new_at(UVec3::new(1, 1, 1), IVec3::new(1, 0, 1));
+        store.apply(&mut terrain);
+        let o = terrain.origin();
+        // The others are outside it: nothing else changed.
+        assert_eq!(terrain.samples().iter().filter(|x| **x == s).count(), 1);
+        let l = IVec3::new(70, 16, 91) - o;
+        assert_eq!(terrain.get(l.x as usize, l.y as usize, l.z as usize), s);
+
+        // A block laid over by an overlay.
+        let mut block = vec![Sample::AIR; 64 * 64 * 64];
+        let at = IVec3::new(60, 0, 60);
+        store.overlay(at, at + 64).lay_over(&mut block, at, 64);
+        assert_eq!(block[10 + 64 * (16 + 64 * 31)], s);
+        assert_eq!(block.iter().filter(|x| **x == s).count(), 1);
+    }
+
+    #[test]
+    fn coarse_blocks_see_edits_on_their_lattice() {
+        let mut store = EditStore::default();
+        let air = Sample::new(0, Material::Stone);
+        let ramp = Sample::new(density_from_distance(1.0), Material::Stone);
+        store.set(IVec3::new(8, 4, 12), air);
+        store.set(IVec3::new(10, 4, 12), ramp);
+        store.set(IVec3::new(9, 4, 12), air); // off the step-2 lattice
+        let (n, step, origin) = (16, 2, IVec3::new(-4, 0, 0));
+        let mut block = vec![Sample::new(255, Material::Grass); n * n * n];
+        store.overlay(origin, origin + 64).lay_over_step(&mut block, origin, n, step);
+        let at = |x: usize, y: usize, z: usize| block[x + n * (y + n * z)];
+        assert_eq!(at(6, 2, 6), air);
+        // A ramp a sample in, at step 2, is half a sample in.
+        assert_eq!(at(7, 2, 6).density(), density_from_distance(0.5));
+        assert_eq!(block.iter().filter(|s| s.material() == Material::Stone).count(), 2);
+    }
+}

@@ -1,42 +1,20 @@
-use bevy::math::{prelude::Vec3, vec3};
+//! Cube lookup tables.
+//!
+//! Corner `i` of a cell sits at `x = i & 1`, `y = (i >> 1) & 1`,
+//! `z = (i >> 2) & 1` ([`VERTEX_POSITIONS`]). Edges are numbered by
+//! [`EDGE_VERTEX_INDICES`]: edges 0, 2, 4, 6 run along x; 1, 3, 5, 7 along y;
+//! 8-11 along z. Tables written for Bourke's corner layout cannot be reused
+//! without remapping.
+//!
+//! The dual mesher never emits the triangles in [`TRIANGLE_TABLE`]. It uses
+//! the table for **topology** only: [`PATCHES`] groups each case's cut edges
+//! into the separate surface sheets the marching cubes triangulation would
+//! draw through the cell, and the mesher places one vertex per sheet. So the
+//! table's ambiguity rule (empty corners kept apart, solid joins diagonally;
+//! see `docs/transvoxel-face-ambiguity.md`) carries over unchanged, and so does
+//! manifoldness.
 
-//
-// Lookup Tables for Marching Cubes
-//
-// These tables differ from the original paper (Marching Cubes: A High Resolution 3D Surface Construction Algorithm)
-//
-// The co-ordinate system has the more convenient properties:
-//
-//    i = cube index [0, 7]
-//    x = (i & 1) >> 0
-//    y = (i & 2) >> 1
-//    z = (i & 4) >> 2
-//
-// Axes are:
-//
-//      y
-//      |     z
-//      |   /
-//      | /
-//      +----- x
-//
-// Vertex and edge layout:
-//[3, 9, 0, 3, 11, 9, 11, 10, 9, -1, -1, -1, -1, -1, -1, -1],
-//[4, 3, 0, 7, 3, 4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1], 17
-//            6             7
-//            +-------------+               +-----3-------+
-//          / |           / |             / |            /|
-//        /   |         /   |          10   6         11   7
-//    2 +-----+-------+  3  |         +-----+2------+     |
-//      |   4 +-------+-----+ 5       |     +-----1-+-----+
-//      |   /         |   /           4   8         5   9
-//      | /           | /             | /           | /
-//    0 +-------------+ 1             +------0------+
-//
-// Triangulation cases are generated prioritising rotations over inversions, which can introduce non-manifold geometry.
-// [7, 5, 3, 3, 5, 1, -1, -1, -1, -1, -1, -1]
-// 0 4
-// Pair of vertex indices for each edge on the cube
+use bevy::math::{prelude::Vec3, vec3};
 
 pub const VERTEX_POSITIONS: [Vec3; 8] = [
     vec3(0.0, 0.0, 0.0), //0
@@ -49,6 +27,7 @@ pub const VERTEX_POSITIONS: [Vec3; 8] = [
     vec3(1.0, 1.0, 1.0), //7
 ];
 
+/// The two corners of each cube edge.
 pub const EDGE_VERTEX_INDICES: [(usize, usize); 12] = [
     (0, 1),
     (1, 3),
@@ -64,60 +43,98 @@ pub const EDGE_VERTEX_INDICES: [(usize, usize); 12] = [
     (2, 6),
 ];
 
-pub const TRIANGLE_COUNT: [u8; 256] = {
-    let mut index = 0;
-    let mut array = [0; 256];
-    loop {
-        if index >= 256 {
-            break;
+/// No patch: the edge is not cut in this case.
+pub const NO_PATCH: u8 = u8::MAX;
+
+/// Per case: how many separate surface sheets pass through the cell, and which
+/// sheet each of the 12 edges belongs to ([`NO_PATCH`] for an uncut edge).
+#[derive(Clone, Copy, Debug)]
+pub struct Patches {
+    pub count: u8,
+    pub edge_patch: [u8; 12],
+}
+
+/// [`Patches`] for every case, derived from [`TRIANGLE_TABLE`]: two cut edges
+/// are on the same sheet when a chain of the case's triangles joins them.
+pub const PATCHES: [Patches; 256] = {
+    let mut out = [Patches { count: 0, edge_patch: [NO_PATCH; 12] }; 256];
+    let mut case = 0;
+    while case < 256 {
+        // Union-find over the 12 edges.
+        let mut parent = [0usize; 12];
+        let mut i = 0;
+        while i < 12 {
+            parent[i] = i;
+            i += 1;
         }
-        let mut index_2 = 0;
-
-        while TRIANGLE_TABLE[index][index_2] != -1 {
-            index_2 += 1;
+        let mut used = [false; 12];
+        let row = &TRIANGLE_TABLE[case];
+        let mut t = 0;
+        while t + 2 < 16 && row[t] != -1 {
+            let a = row[t] as usize;
+            let mut k = 0;
+            while k < 3 {
+                let e = row[t + k] as usize;
+                used[e] = true;
+                // union(a, e)
+                let mut ra = a;
+                while parent[ra] != ra {
+                    ra = parent[ra];
+                }
+                let mut re = e;
+                while parent[re] != re {
+                    re = parent[re];
+                }
+                if ra != re {
+                    parent[re] = ra;
+                }
+                k += 1;
+            }
+            t += 3;
         }
-
-        array[index] = index_2 as u8 / 3;
-
-        index += 1;
+        // Number the roots in edge order.
+        let mut root_id = [NO_PATCH; 12];
+        let mut count = 0u8;
+        let mut e = 0;
+        while e < 12 {
+            if used[e] {
+                let mut r = e;
+                while parent[r] != r {
+                    r = parent[r];
+                }
+                if root_id[r] == NO_PATCH {
+                    root_id[r] = count;
+                    count += 1;
+                }
+                out[case].edge_patch[e] = root_id[r];
+            }
+            e += 1;
+        }
+        out[case].count = count;
+        case += 1;
     }
-
-    array
+    out
 };
-pub const ORDER: [usize; 12] = [0, 5, 2, 4, 1, 7, 3, 6, 8, 9, 11, 10];
-/// X Y Z edges, 4 bits for each edge, if they are intersected or not.
-pub const EDGE_INTERSECTION: [u16; 256] = {
-    // Creates a table of which edges are intersected.
-    // For example first 0, 8, 3 creates usize(64 bit) of
-    // (first 12 bits) 1001_0000_1000
-    let mut array = [0; 256];
 
-    let mut index = 0;
-
-    loop {
-        let mut val = 0;
-        if index >= 256 {
-            break;
-        }
-
-        let mut index_2 = 0;
-
-        while TRIANGLE_TABLE[index][index_2] != -1 {
-            // This means triangle 0, 8, 3
-            let edge = TRIANGLE_TABLE[index][index_2] as usize;
-            
-
-            // This creates the integer.
-            val |= 1 << ORDER[edge];
-
-            index_2 += 1;
-        }
-        array[index] = val;
-        index += 1;
+/// For a corner and an axis (0 = x, 1 = y, 2 = z): the cube edge running from
+/// that corner in the + direction of that axis, or `u8::MAX` if the corner is
+/// already on the + side.
+pub const EDGE_FROM_CORNER: [[u8; 3]; 8] = {
+    let mut out = [[u8::MAX; 3]; 8];
+    let mut e = 0;
+    while e < 12 {
+        let (a, b) = EDGE_VERTEX_INDICES[e];
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        let bit = hi - lo;
+        let axis = if bit == 1 { 0 } else if bit == 2 { 1 } else { 2 };
+        out[lo][axis] = e as u8;
+        e += 1;
     }
-
-    array
+    out
 };
+
+/// Marching cubes triangles per case, as edge triples; -1 ends the list. Case
+/// bit `i` is set when corner `i` is **empty**. Only [`PATCHES`] reads it.
 pub const TRIANGLE_TABLE: [[i8; 16]; 256] = [
     [
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -381,43 +398,3 @@ pub const TRIANGLE_TABLE: [[i8; 16]; 256] = [
     ],
 ];
 
-/// For each of the 12 cube edges: which axis it runs along (0 = X, 1 = Y,
-/// 2 = Z) and the cell-local offset of its lower corner.
-///
-/// This is what lets marching cubes weld its output: two neighbouring cells
-/// that share an edge see it under different edge numbers, but they agree on
-/// (axis, lower corner), so that pair is a stable key for the shared vertex.
-///
-/// Derived from [`EDGE_VERTEX_INDICES`] at compile time so it cannot drift out
-/// of sync with the rest of the tables.
-pub const EDGE_AXIS_ORIGIN: [(usize, usize, usize, usize); 12] = {
-    let mut table = [(0usize, 0usize, 0usize, 0usize); 12];
-
-    let mut edge = 0;
-    while edge < 12 {
-        let (a, b) = EDGE_VERTEX_INDICES[edge];
-
-        // Corner index -> position, per this file's coordinate convention.
-        let (ax, ay, az) = (a & 1, (a >> 1) & 1, (a >> 2) & 1);
-        let (bx, by, bz) = (b & 1, (b >> 1) & 1, (b >> 2) & 1);
-
-        let axis = if ax != bx {
-            0
-        } else if ay != by {
-            1
-        } else {
-            2
-        };
-
-        table[edge] = (
-            axis,
-            if ax < bx { ax } else { bx },
-            if ay < by { ay } else { by },
-            if az < bz { az } else { bz },
-        );
-
-        edge += 1;
-    }
-
-    table
-};

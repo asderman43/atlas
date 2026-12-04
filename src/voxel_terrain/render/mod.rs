@@ -1,0 +1,6 @@
+//! Terrain rendering: the triplanar material and its textures.
+
+pub mod terrain_material;
+pub mod textures;
+pub mod sea;
+pub mod sky;

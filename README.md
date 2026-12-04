@@ -1,21 +1,24 @@
 # bevy-verse
 
-A Bevy-based voxel terrain prototype centered on **isosurface extraction**,
-written in Rust. It turns a 3D scalar field (a grid of signed density values)
-into a triangle mesh and renders it with [Bevy](https://bevyengine.org/), using
-an orbit camera and an on-screen FPS overlay for inspection.
+A Bevy 0.16 voxel terrain prototype in Rust, after Enshrouded's look in
+miniature: low-resolution voxels meshed by **dual marching cubes**, where
+grass is smooth and stone keeps sharp ledges, with vertices snapped to a
+quarter-cell lattice for a faceted, handheld-era look (Ocarina of Time 3D
+near, Breath of the Wild vastness far). Water is **fully dynamic**:
+Enshrouded's column model (stacked rooms per column, pipes with momentum,
+overpressure, waterfall sections), voxelised, eased, and **sphere-traced
+per pixel** inside boxes around its surface, as Enshrouded draws it, then
+toon-shaded. Shores and waterfalls run on into the rock, so the terrain's
+depth cuts the water exactly where they meet. Around an editable, simulated
+valley the generated world reaches the horizon: chunks **stream in at
+coarser LOD steps** with distance, to mountains a few hundred units high
+and a sea. Terrain textures are height-blended and anti-tiled. The mesher
+also runs as a **compute shader**.
 
-Two extractors are implemented and interchangeable. They share a counting scan
-that sizes every buffer before anything is written, and differ in what they do
-with it: **flying edges** welds shared vertices, for smooth surfaces like
-terrain; **marching cubes** doesn't, for hard-faced volumetrics.
-Either can run with or without isosurface interpolation, chosen per request.
-
-> **Status: work in progress / prototype.** The app builds a single hardcoded
-> test volume and renders it through both extractors side by side. The
-> chunked-terrain layer (`VoxelTerrainPlugin`) is stubbed out, and flying edges
-> still runs single-threaded. See [Project status](#project-status) for
-> specifics.
+> **Status: playable tech demo.** A dense 4×2×4-chunk window (editable,
+> with live water) that follows the camera through a streamed, generated
+> world with LOD and a sea. Edits and water persist wherever they were
+> made, and are saved and loaded. See [Project status](#project-status).
 
 ---
 
@@ -39,14 +42,9 @@ Dependencies pinned in `Cargo.toml`:
 
 | Crate | Version | Purpose |
 |---|---|---|
-| `bevy` | `0.16.0` (features: `bevy_dev_tools`, `bevy_remote`) | Engine, rendering, FPS overlay, gizmos |
-| `bevy_panorbit_camera` | `0.26` | Orbit/pan camera for inspecting the mesh |
-| `avian3d` | git (`main`) | Physics (declared; not yet used by the meshing code) |
-| `mimalloc` | `0.1` | Global allocator (app and benchmark), see [Performance](#performance) |
-
-Because `avian3d` is pulled from a git branch, builds track upstream and may
-occasionally break if that branch changes — pin a specific rev if you want
-reproducibility.
+| `bevy` | `0.16.0` (features: `bevy_dev_tools`) | Engine, rendering, FPS overlay |
+| `bevy_panorbit_camera` | `0.26` | Orbit/pan camera |
+| `mimalloc` | `0.1` | Global allocator (app and benchmark) |
 
 ---
 
@@ -54,8 +52,9 @@ reproducibility.
 
 ### Windows — prebuilt binary
 
-A prebuilt `bevy-verse.exe` ships in the project root, so you don't need to
-compile anything. Run it from a terminal opened **in the project root** rather
+A prebuilt `bevy-verse.exe` ships in the project root. **It predates the dual
+contouring rewrite** and still shows the old flying-edges demo; rebuild it with
+`cargo build --release` to get the current world. Run it from a terminal opened **in the project root** rather
 than double-clicking, so the working directory is correct:
 
 ```powershell
@@ -64,9 +63,8 @@ than double-clicking, so the working directory is correct:
 
 The working directory matters because Bevy's `AssetServer` resolves assets
 relative to where the process starts (it looks for an `assets/` folder), not
-relative to the exe. The current build generates its mesh and uses a plain-color
-material, so it loads no external assets — but launching from the root keeps
-things correct if asset loading is added later.
+relative to the exe. The terrain and water shaders live in `assets/shaders/`,
+so launching from anywhere else renders nothing.
 
 > If the exe fails on startup with a missing `.dll` (e.g. a `bevy_dyn*` library),
 > it was built with Bevy's `dynamic_linking` feature and isn't fully
@@ -102,20 +100,61 @@ Don't ship release builds with it — a dynamically linked binary isn't portable
 its own.
 ### What you'll see
 
-On launch the app:
-1. Spawns a `PanOrbitCamera` (orbit with the mouse, zoom with the scroll wheel).
-2. Queues one hardcoded test volume through **both** extraction methods and
-   spawns the two meshes side by side — flying edges in red at the origin,
-   marching cubes in blue offset along X. Same silhouette, same triangles; the
-   red one is smooth-shaded and the blue one flat, which is the whole difference
-   between them.
-3. Draws debug gizmos: a grey wireframe bounding box of the grid, RGB axis arrows
-   at the origin (X red, Y green, Z blue), and a colored sphere at every grid
-   sample — **green** where the sample is solid, **red** where it's empty.
-4. Shows a green FPS counter in the corner.
+A valley of grass hills around a sand-rimmed lake, ringed by craggy,
+terraced stone peaks. A spring high on one of them feeds a waterfall that
+fills the pools below. Beyond the valley the world goes on: rolling hills,
+mesas, massifs a few hundred units tall growing hazier with distance, and a
+sea along the coasts. Editing and the water sim work in a window of
+244×124×244 samples around where the camera looks; it follows the camera
+two chunks at a time (and up and down between height bands), built in the
+background. The cursor reaches past it too, to anything in view up to 1500
+units away. What you dig stays dug and the water you pour stays where it
+settled after the window has moved on; water that runs out of the window
+runs on downhill outside it and waits there. Everything is generated and
+streamed around the camera.
 
-Each extraction logs its triangle and vertex counts at `INFO`, which is the
-quickest way to confirm the two methods agree.
+| Key | Action (at the mouse cursor) |
+|---|---|
+| **E** | dig a sphere (hold to repeat), in the window or beyond it |
+| **R** | build stone |
+| **F** | pour water (beyond the window it waits, loose, for the window to come) |
+| **G** | toggle the spring |
+| **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
+| **M** | remesh edits on the GPU or the CPU |
+| **V** | run the water tick on the GPU or the CPU (CPU by default) |
+| **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
+| **F6** | next save slot (1–4) |
+| **F9** | load the current slot |
+| mouse | orbit / pan / zoom (PanOrbitCamera) |
+
+Environment variables, for scripted captures:
+
+- `BEVY_VERSE_SCREENSHOT=out.png` saves a screenshot after
+  `BEVY_VERSE_SCREENSHOT_SECS` (default 6) seconds and exits.
+- `BEVY_VERSE_VIEW=x,y,z,fx,fy,fz` places the camera at `x,y,z` looking at
+  `fx,fy,fz`, and locks it there (mouse input is ignored).
+- `BEVY_VERSE_DIG=x,y,z,r;...` digs spheres anywhere in the world before it
+  starts, to look at exposed ground.
+- `BEVY_VERSE_FLY=vx,vz`: the camera and its focus glide at this speed (units
+  per second), so the window follows. Frame times are logged, and any frame
+  over 50 ms is reported.
+- `BEVY_VERSE_FRAMES=n` with `BEVY_VERSE_MOVE=dx,dy,dz,fx,fy,fz`: saves `n`
+  consecutive frames (`out_000.png`, ...), moving the camera and its focus
+  by the given amounts each frame. Used to check flicker, stepping and
+  streaming.
+- `BEVY_VERSE_SAVE=path` saves slot 1 to and loads it from `path` instead
+  of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
+  `BEVY_VERSE_FRESH=1` neither loads nor saves. Screenshot runs ignore
+  saves unless `BEVY_VERSE_SAVE` is set.
+- `BEVY_VERSE_PRESS=F6@2,F9@3`: presses keys (F5, F6, F9, G, T, M, V) at
+  those seconds, to test saving and loading without a keyboard.
+- `BEVY_VERSE_NOVSYNC=1` presents without waiting for the display, so the
+  FPS counter shows the frame's real cost even when the compositor holds
+  frames back.
+
+`cargo run --release --example world_map -- map.ppm 1000 8` draws a
+top-down shaded map of the generator (1000² pixels, 8 samples each), the
+window outlined in red: for tuning the generator without the renderer.
 
 ---
 
@@ -123,387 +162,574 @@ quickest way to confirm the two methods agree.
 
 ```
 src/
-├── main.rs                  App setup: plugins, camera, FPS overlay
-├── lib.rs                   Exposes `voxel_terrain`
-├── prototype.rs             Spawns the orbit camera + ambient light
-└── voxel_terrain/
-    ├── mod.rs               VoxelTerrainPlugin
-    ├── isosurface/          *** the extraction subsystem ***
-    │   ├── mod.rs           Queue, results, job/result types, plugin
-    │   ├── buffer.rs        VoxelBuffer: the scalar field
-    │   ├── scan.rs         Passes 1-3: counting, shared by both extractors
-    │   ├── flying_edges.rs  Pass 4: welded emission (smooth), by ownership
-    │   ├── marching_cubes.rs  Unwelded emission (hard faces)
-    │   ├── scratch.rs       ExtractionScratch: the buffer pool
-    │   ├── tables.rs        Lookup tables (the heavy data)
-    │   ├── test_maps.rs     Hardcoded fields for the demo and tests
-    │   ├── debug.rs         Demo scene
-    │   └── tests.rs         Cross-validation
-    ├── terrain.rs           Chunked terrain: HashMap of grids + global↔local coords
-    ├── voxel.rs             VoxelMap: flat Vec<i8> chunk storage
-    ├── voxels/grid/grid.rs  Generic Grid<T> with neighbor/edge accessors
-    └── utils/util.rs        XYZ iterator + bit-index helpers
+  main.rs                       app: DefaultPlugins + VoxelWorldPlugin + camera + FPS
+  voxel_terrain/
+    demo.rs                     the demo: setup, edits, water ticks, the window following the camera, HUD
+    stream.rs                   TerrainLod: streams LOD chunks around the camera, remeshes edits
+    isosurface/                 the mesher (pure, no ECS)
+      mod.rs                    Sample constants (S_MAX, ISO, CROSSING, RAMP), Surface, queue/plugin
+      buffer.rs                 Sample (u16: density | material << 8), VoxelBuffer
+      material.rs               Material ids, blend channels, sharpness bias
+      dual.rs                   dual marching cubes: patches, placement, snapping, quads
+      gpu.rs, dual.wgsl         the same mesher as a compute shader, with CPU fallback
+      qef.rs                    regularised QEF + 3×3 Jacobi eigen-solve
+      skirt.rs                  skirts on open chunk edges, to close LOD cracks
+      tables.rs                 corner/edge layout, MC triangle table, derived PATCHES
+      test_maps.rs, tests.rs    fields and tests
+    world/
+      terrain.rs                Terrain: the dense window grid at a chunk origin, chunk buffers, raycast
+      edits.rs                  EditStore: every edited sample in the world, in 16³ bricks
+      generator.rs              WorldGen: pure world-position generator, any LOD step
+      lod.rs                    LOD nodes, selection, swap rule, node buffers, bounds cache
+      noise.rs                  gradient noise 2D/3D, fbm, ridged multifractal
+      save.rs                   SaveGame: edits, water, window and camera; versioned binary, atomic writes
+    water/
+      sim.rs                    WaterSim: columns of rooms, pipes, waterfalls (+ tests.rs)
+      gpu.rs, sim.wgsl          the same tick as a compute shader (V toggles it)
+      parked.rs                 ParkedWater: water outside the window, per world column
+      cells.rs                  WaterCells: the columns voxelised per cell
+      render.rs                 WaterField (eased; shore and waterfall rules) and WaterMaterial
+      volume.rs                 the field as a 3D texture, brick boxes, partial uploads
+    render/
+      terrain_material.rs       ExtendedMaterial<StandardMaterial, TerrainExtension>
+      textures.rs               procedural 32×32 pixel-art texture array (4 materials × 4 variants), height in alpha
+      sky.rs, sea.rs            the sky dome; the sea sheet beyond the window
+assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
+assets/shaders/water.wgsl       sphere-traced water: brick march, toon bands, slope ramp, foam, falls
+assets/shaders/sea.wgsl, sky.wgsl   the far sea in the water's look; the sky
+examples/isosurface_bench.rs    mesher, generator, LOD and water timings
+examples/world_map.rs           top-down map of the generator
+docs/dual-contouring-and-water.md   design notes: mesher, water, textures
+docs/world-and-lod.md           design notes: generator, LOD, streaming, sea, the moving window
 ```
-
-Three plugins are registered in `main.rs`:
-
-- **`IsosurfacePlugin`** — the subsystem. Adds the queue and results resources
-  and the extraction system.
-- **`IsosurfaceDebugPlugin`** — the demo scene above. Optional; drop it and the
-  subsystem does nothing until you queue work yourself.
-- **`VoxelTerrainPlugin`** — currently a no-op; its body (inserting a `Terrain`
-  resource and the debug plugin) is commented out.
-
----
-
-## Using the extractor
-
-The subsystem is a queue in, finished surfaces out. Nothing in it touches
-`Assets<Mesh>` or spawns entities, so the extractors stay usable — and testable —
-outside the ECS entirely.
-
-```rust
-fn request(mut queue: ResMut<IsosurfaceQueue>) {
-    queue.push(ExtractionJob {
-        buffer: VoxelBuffer::new(32),
-        method: Method::FlyingEdges,
-        interpolate: true,
-    });
-}
-
-// Order after `ExtractSet` to pick up results in the same frame.
-fn collect(mut results: ResMut<IsosurfaceResults>, mut meshes: ResMut<Assets<Mesh>>) {
-    for result in results.drain() {
-        let handle = meshes.add(result.surface.into_mesh());
-        // ...
-    }
-}
-```
-
-`push` returns a `JobId` that comes back on the `ExtractionResult`, so you can
-match a surface to whatever asked for it. The result also echoes the `method` and
-`interpolate` it was produced with.
-
-Method and interpolation are chosen **per job**, so you can put both algorithms
-in one scene and compare them — which is exactly what the demo does. To skip the
-ECS altogether, call `extract(&job)` directly.
 
 ---
 
 ## How it works
 
-Both methods convert a scalar field into a surface mesh. The field is sampled on
-a regular 3D grid; the algorithms walk every **cell** (a cube formed by 8
-neighboring samples) and, based on which corners are inside vs. outside the
-surface, emit triangles approximating where the surface crosses that cube.
+### Samples
 
-### Conventions used in this codebase
+A `Sample` is a `u16`: **density** `0..=255` in the low byte, **material** in
+the high byte. Density `> ISO` (127) is solid. Crossings are interpolated to
+`CROSSING = ISO + 0.5`, so every crossing lands strictly inside its edge. A
+well-formed field ramps over a couple of samples (`RAMP = 64` density per
+sample, `density_from_distance`); a hard 0/255 step puts every crossing at the
+edge midpoint and gives the mesher no normals to work with.
 
-The field is a flat `Vec<u8>` indexed `x + y*size + z*size*size`, so a row of
-samples along X is contiguous — which is what flying edges scans. Samples run
-`0..=S_MAX` (15), and the isolevel is the constant `ISO` (7); both live in
-`isosurface/mod.rs`. Neither is per job. On vertical edges, samples are read as
-fill: the vertex is at `(s_solid + s_empty − 7.5)/S_MAX` from the solid end. On
-horizontal edges, vertices interpolate to `ISO + 0.5`,
-halfway between the highest empty value and the lowest solid one.
+Materials: `Grass`, `Dirt`, `Sand` (smooth) and `Stone` (sharp). Each maps to
+one of the four channels of the vertex colour, which the shader reads as
+blend weights.
 
-**A sample of `<= ISO` is empty space; `> ISO` is solid.** This is
-forced, not a preference: `TRIANGLE_TABLE` winds each triangle so its normal
-points toward the corners whose case bit is set, and the case bit is set for
-`<= ISO`. So for normals to point *out of* the solid — which back-face
-culling and lighting both assume — the set bits have to be the empty side. Feed
-in a field with the opposite sense and the mesh comes out uniformly inside-out:
-invisible from outside, lit from within. `winding_faces_away_from_the_solid`
-pins this down.
+### Meshing: dual marching cubes (`dual.rs`)
 
-The corner/edge numbering is **not** the one from the original 1987 paper —
-`tables.rs` uses a scheme where the cube index `i ∈ [0,7]` decomposes directly
-into coordinates:
+1. **Patches.** A cell's marching cubes case splits its cut edges into one or
+   more surface sheets. `PATCHES` derives that grouping, at compile time, from
+   the triangle table: edges are on one sheet when a chain of the case's
+   triangles joins them. Each sheet gets **one vertex**. So the table's face
+   ambiguity rule (empty corners kept apart, solid joins diagonally) carries
+   over unchanged.
+2. **Hermite data.** For each crossing: the point (linear to `CROSSING`) and a
+   normal, the central-difference gradient at the edge's **empty** sample. The
+   empty side of a surface is where an SDF is cleanest; inside, a box's `max`
+   gives every sample near a corner the same diagonal gradient.
+3. **Placement by material.** Each crossing votes with its solid sample's
+   material. The patch's bias λ is the geometric mean of those materials'
+   `sharpness_bias`.
+   - Smooth (λ = 100): the mass point of the crossings (surface nets).
+   - Sharp (stone, λ = 0.002): the QEF minimiser `Σ(n·(x−p))² + λk‖x−m‖²`,
+     solved relative to the mass point with eigenvalues under 10% of the
+     largest truncated (`qef.rs`). It lands on the ridge or corner the planes
+     meet at. If the result, clamped into the cell, fits worse than the mass
+     point, the mass point is kept.
+4. **Snapping.** The vertex is snapped to the centre of one of 4³ slots in its
+   cell. The slots form one global lattice of pitch ¼ offset by ⅛, so a vertex
+   never sits on a cell face and two cells can never produce the same point.
+5. **Quads.** Each cut grid edge joins the four patch vertices around it,
+   wound to face the empty side. The diagonal is chosen after snapping: a split
+   whose triangles all face the empty side is preferred, and between two valid
+   ones the flatter. A triangle whose corners snapped onto one point is
+   dropped. One whose corners merely snapped collinear is kept, or its edges
+   would open a hole.
+6. **Shading.** Smooth vertices are welded, carrying the mean crossing normal.
+   Sharp vertices are emitted per triangle with its face normal, so rock reads
+   as flat facets.
 
-```
-x = (i & 1) >> 0
-y = (i & 2) >> 1
-z = (i & 4) >> 2
-```
+### Chunks (`world/terrain.rs`)
 
-with axes laid out as Y up, X right, Z toward the viewer. All the lookup tables
-are generated for this scheme, and the triangulation cases favor rotations over
-inversions to reduce non-manifold output.
+The window is one dense sample grid. Chunk buffers are 64³ and laid out every
+`STRIDE = 60` samples. Each chunk owns the edges based in `2..62`, so there is
+an **apron of 2**: one sample for the cells around a boundary edge, one more
+for the central differences at their corners. Placement reads only a cell's
+corners and their neighbours, in cell-local coordinates, so two chunks compute
+bit-identical boundary vertices. `chunks_mesh_seamlessly` checks that chunked
+meshing reproduces the whole-field mesh exactly.
 
-### Counting first: `scan.rs`
+### World generation (`world/generator.rs`, `world/noise.rs`)
 
-The weakness of textbook marching cubes is that it can't know how big its output
-is until it has produced it, so it grows buffers as it goes. Flying edges
-([Schroeder, Maynard & Geveci
-2015](https://www.researchgate.net/publication/282975362_Flying_Edges_A_High-Performance_Scalable_Isocontouring_Algorithm))
-fixes that by **counting before it writes**, in three passes that emit nothing.
+`WorldGen` is a **pure function of world position**. It reads no array and
+doesn't know the world's size, so a chunk generated on demand anywhere, at
+any LOD step, matches the dense window bit for bit where they meet. The
+window is filled by the same function, and
+`a_block_matches_the_window_where_they_overlap` holds it to that.
 
-That counting isn't specific to how flying edges then emits, so it lives in
-`scan.rs` and **both extractors use it**. Both get exactly sized buffers and the
-same trim; what they do afterwards is the only place they differ.
+- **Noise:** gradient (Perlin) noise in 2D and 3D on integer hashes, fbm with
+  each octave rotated about 37° (no grid alignment), ridged multifractal
+  (each octave weighted by the one before: sharp crests, smooth valleys),
+  domain warping.
+- **Height** (`shape`):
+  - a continent (sea along the coasts, never within ~600 units of the
+    window);
+  - warped rolling hills, calmer in the valley;
+  - ridged massifs that grow from about 40 units near the window to about
+    370 far off;
+  - mesas: terraces of a regional step height (4.5–8). Their ledge edges are
+    pushed around by noise, so they aren't contour rings, and the mesa mask
+    switches over a narrow band (half-terraced hills grow risers that are
+    neither cliff nor slope);
+  - the valley's own smaller terraced peaks, and its lake, with lobed
+    shores;
+  - **highland lakes** (`lake_at`), on a sparse grid (one candidate per
+    600-unit cell, kept apart so no two lakes ever touch the same ground).
+    A candidate becomes a lake on land at least 4 above the sea, away from
+    the start, off bare rock, inside one height band (bed to rim). Its
+    level is what a modest rim holds: at most 8 above the ground round the
+    rim and 16 above it further out, and at most 30 below the middle (a
+    lake cut into a slope is a cirque). Each lake is stretched up to 1.8×
+    along its own axis and its shore is lobed by noise.
+    `shape` = `raw_shape` with three continuous rules over it. A **dam**
+    raises the ground to the level + 1 (+ a low bank) out to the rim, then
+    falls away. A **cap** lowers it to the bowl inside the shore, then opens
+    out as a cone that steepens until it clears any mountain. And there is
+    no rock, cave or terrace in the bowl. `water_level(x, z)` (and
+    `Shape::water`) is the lake's level inside its rim, else `SEA_LEVEL`;
+    `water_levels(min, max)` picks the few lakes over a window once, for
+    per-column lookups. About one lake per 7 km², at levels 21–37 near the
+    start; `shape` costs 12% more (620 ns against 555);
+  - **rivers** (`world/rivers.rs`): each lake's outlet, and a spring in
+    each lake cell without a lake, traced from its cell alone. The tracer
+    takes steepest descent, 16 directions 4 samples out, never turning back
+    and never re-entering ground it has crossed. It descends a potential:
+    the raw ground plus 120 × the continent noise, which falls towards the
+    coast. Out of a hollow it climbs the lowest sill up to 8 high (filling
+    and spilling, which leaves ponds along the way). An outlet leaves at
+    the lowest ground past its lake's rim. Only rivers that reach the sea,
+    directly or through a lower lake whose own river does, are kept: one
+    ending in a hollow would be fed forever into a dead end.
+    - *Levels* never rise. The water sits a sample under the ground it
+      follows, falls at most 1.2 per step while the ground drops faster (the
+      banks rise round it), and drops straight down where it would stand
+      more than 8 over the ground (a waterfall). An outlet holds its lake's
+      level, shallow, for 10 points, so its sill doesn't drain the lake.
+    - *Cut* with the lakes' rules, over every segment within reach (not just
+      the nearest, or a river bending back near itself would step): the max
+      of the dams (banks a sample over the water out to 1.5 half-widths,
+      falling away), then the min of the caps (a parabolic channel, then a
+      cut opening out until it clears any hill within 80). No dam inside a
+      lake. A lake's rim is kept against every river but its outlet and
+      those ending in it.
+    - *Lookup*: a global index of segments in 64-sample buckets, filled
+      lazily per region (every river that can reach a 600-unit region is
+      traced before the region answers), so whichever thread asks first,
+      the same rivers come out. Building it around the start takes ~200 ms
+      once; a `shape` near no river pays one bucket lookup.
+- **Distance:** `(h − y)/√(1 + |∇h|²)`.
+  - Rock adds broad 3D noise (amplitude 3 at wavelength 22). Its vertical
+    slope stays below 1, so gentle ground stays a heightfield; cliffs lean
+    and overhang.
+  - Caves are tunnels where two 3D noises are both near zero: 3–42 units
+    under the surface, above y = 6, never under water, and left out of
+    chunks coarser than step 2.
+- **Density:** `density_from_distance(distance / step)`, so the ramp spans
+  two samples at every LOD step and coarse chunks stay smooth.
+- **Materials:**
+  - stone on rock and slopes over 1.25; sand along the shore line (sea and
+    lake level); dirt on steep banks (slope ~1); grass elsewhere.
+  - Layers below the surface (dirt under grass at 1.5, stone at 5) are
+    measured from the surface less `step − 1`, or a coarse chunk's first
+    solid sample, up to a step down, would band the hills in dirt along the
+    contours.
 
-- **Pass 1** (per X row): pack the row's samples into a single `u64`, bit `x` set
-  when sample `x` is `<= ISO`. A chunk is at most 64 samples per axis, so a
-  row always fits in one word — and an edge's 2-bit case is then just
-  `(mask >> x) & 0b11`, with no per-edge storage at all. Everything the pass
-  needs falls out of two shifts: `mask ^ (mask >> 1)` marks the cut edges (its
-  popcount is how many vertices the row's X edges contribute) and
-  `mask | (mask >> 1)` marks the edges that can bound geometry, whose first and
-  last set bit are the **left/right trim** — the columns later passes clamp to,
-  so they skip empty space. Output: one `u64` per row plus per-row
-  `RowMetadata`.
+### LOD and streaming (`world/lod.rs`, `stream.rs`)
 
-- **Pass 2** (per row of cells, from the four X-edge rows bounding it): combine
-  four X-edge cases into one cell case, then use `TRIANGLE_COUNT` to accumulate
-  the triangles the row produces and `EDGE_INTERSECTION` to accumulate the Y- and
-  Z-axis vertices it owns. A row owns the Y/Z edges hanging off its own corner of
-  each cell; edges on a cell's far side belong to the next row along and are
-  added straight onto it — except at the volume boundary, where there is no next
-  row and this row has to account for them.
+- **Nodes.** A node at level `L` is the usual 64³ buffer sampled every
+  `2^L` samples: `60·2^L` per side.
+  - Sample `i` of node `index` sits at
+    `index·60·2^L + 2 + (i − 2)·2^L`: its owned cells start exactly at the
+    nominal origin, so the 8 children tile their parent exactly.
+  - Level 0 is the window's chunk layout.
+  - The mesh is built in node cells and placed with a translation and a
+    scale of `2^L`.
+- **Selection** (`select`):
+  - 3840-unit roots cover a 3400-unit view radius.
+  - A node splits when the camera is within 1.5× its size (about 12–18 px
+    per triangle). It merges back only beyond 1.25× that, so hovering
+    doesn't thrash.
+  - Nodes touching the window always split to level 0, and nothing above
+    y = 480 is selected.
+  - About 600 nodes around the camera, chosen in 10 µs.
+- **Building:**
+  - **Inside the window:** a node is copied from the dense grid.
+  - **Other level-0 nodes:** generator, with the edit store's samples laid
+    over (`EditStore::overlay`), so edits show across the window's edge and
+    stay after it moves on.
+  - **Coarser nodes:** generator, with the edits that fall on their
+    lattice laid over and their ramps rescaled to the node's step
+    (`Overlay::lay_over_step`), so a crater dug far away stays one from
+    any distance. An edit marks the coarse nodes it touches stale.
+  - **Empty stacks:** a `BoundsCache` keeps each column footprint's height
+    range, so the sky (and bedrock) over a column is known empty without
+    generating it again.
+- **Streaming.**
+  - Wanted nodes build on the async pool, nearest first, 16 in flight.
+  - Swaps never leave a hole or draw twice: an old node stays until every
+    wanted node overlapping it is built, and a built node stays hidden until
+    no old node overlapping it remains.
+  - Coarse nodes (level 3 and up) cast no shadows.
+- **Seams between levels: skirts** (`isosurface/skirt.rs`).
+  - A mesh's open edges are found by position, since flat-shaded corners
+    are duplicated.
+  - Each gets two-sided curtains into the rock: one down the negative
+    vertex normal, 3 of the node's cells long (a neighbour one level
+    coarser strays up to 2 of them), and one in the plane of each node face
+    the edge is near, longer the more the surface grazes that plane (up to
+    4×). Neither alone closes every crack: where a slope crosses a
+    horizontal face at a slant, curtains down the normal stand apart and the
+    crack shows between them, seen from above; seen along the face, an
+    in-plane curtain is edge-on. Along a node's edge, where four nodes meet,
+    the crack runs in both faces' planes.
+  - Curtains hang from one normal per position. A flat-shaded (stone)
+    corner has a copy per triangle with its face's normal, and curtains
+    hung from those splay apart and open wedges between them.
+  - A curtain stops half a cell before the node's samples along it turn to
+    air, so it never pokes out of a thin wall's far side.
+  - Across a level change that closes the crack; between equal levels it
+    hides in the rock.
+  - Window chunks get skirts only on the window's border faces, so a dug
+    tunnel never shows one.
+- **Edits** are recorded in the `EditStore` (world coordinates), and remesh
+  the level-0 nodes whose buffers hold the touched samples, window and
+  beside it alike: the GPU mesher for up to 6, the CPU threads for more.
 
-  The vertex half is skipped entirely (`count_triangles`) for an emitter that
-  doesn't weld, since it needs one vertex per index and the triangle count
-  already tells it that. That's most of the pass's per-cell work.
+### The moving window (`demo.rs`, `world/edits.rs`, `water/parked.rs`)
 
-- **Pass 3**: prefix-sum the per-row counts into absolute write offsets
-  (`RowOffsets`). Within a row the vertices are grouped X, then Y, then Z. This
-  also yields the exact final buffer sizes, so the outputs are sized once, to
-  precisely the right length, before a single vertex is written.
+- **When.** Once the camera's focus is more than 90 units (1.5 chunks) from
+  the window's centre on either axis, the window moves by whole chunks to
+  centre on it (`Window::follow`). That is at least two chunks per move.
+  Up and down it moves between **bands** as tall as itself (120 units:
+  world y 0, 120, 240, 360), once the focus is 16 units past its band, so
+  the highest peaks can be edited too. Bands never overlap, so water parked
+  in one is never half covered by another.
+- **What it is.** The window is a cache: the generator plus the edit store.
+  The store keeps every edited sample in 16³ bricks of optional samples.
+  Window chunks and the same chunks built outside it are identical sample
+  for sample, so a move redraws nothing; only skirts change.
+- **Water outside it** is parked per world column (`ParkedWater`). A column
+  that isn't stored holds what flooding it to its water level gives
+  (`WaterLevels`: the sea's, a highland lake's inside its rim, or a
+  river's in its channel, sloping along it; built with the window in the
+  background and kept in `WaterSim::levels`): the sea and the generator's
+  lakes and rivers. A lake's or river's column counts as flooded within a
+  cell, as a river flows and never quite matches its flood, so travelling
+  along rivers doesn't fill the store. Floors less than `MIN_HEAD` under the level
+  stay dry, and the tick evaporates only amounts below that
+  (`evaporate_at` = 2), so a flooded lake is exactly what the tick keeps. So only columns whose water the player changed
+  are stored (a pond on a hill, a bay drained dry), and memory grows with
+  play, not with distance travelled. Columns are keyed per band, with room
+  floors relative to it.
+- **Rivers flow** through it. The generator gives the cells where they
+  feed it (`river_inflows`: each river's head inside it, and where each
+  river enters it from outside). The sim tops these up every tick
+  (`WaterSim::inflows`, 1 cell per tick at most), and the water leaves
+  over the downstream side into the river outside, which takes it.
+- **Water leaving it** isn't lost. Edge columns keep the water level
+  outside them (per column, `WaterSim::set_edge_levels`: a lake's where
+  the window's side cuts one, the sea's elsewhere; on the GPU it rides in
+  each room's waterfall record); water above it drains over the window's
+  side, and in a band above the lowest, water
+  that reaches the window's floor drains through it
+  (`WaterParams::drain_floor`). The tick reports what it drained
+  (`WaterSim::take_drained`; on the GPU through a spare word per room in
+  `sim.wgsl`). Through the floor, it falls into the band below as *loose*
+  water. Over a side, it is *outflow* at the column just outside, until
+  `run_off` (on the async pool) walks it down the generator's ground:
+  steepest descent, looking further out across flat ledges, never into
+  the window. Water reaching the sea or a lake joins it; water stopping in
+  a hollow waits there as loose water. A window that covers loose water or
+  outflow takes it in (`ParkedWater::release`), and it flows on. Parked
+  water is drawn where it rests (below); loose water isn't.
+- **How.** The new window is built on the async pool from copies of the
+  edits and of the water it needs (the old window's as it was). That covers
+  generation on every core, rooms, flooding, the field, its texture and the
+  brick meshes. Meanwhile the old window keeps flowing and taking edits. At
+  the swap, the old window's water is parked. The new window then takes the
+  edits made meanwhile, and its water catches up wherever the old one moved
+  on (`ParkedWater::catch_up`): only the changed columns go through the
+  usual field update. The previous-field texture is filled by a GPU copy.
+  The water boxes, the water uniform's origin and the sea's hole all move
+  to the new origin.
 
-### Smooth surfaces: `flying_edges.rs`
+### Saves (`world/save.rs`)
 
-**Pass 4**, and the reason the scan counts vertices. For each cell within its
-trim range, recompute the case and step the 12 per-edge vertex IDs along X using
-the `EDGE_INTERSECTION` bitmask, so a shared edge resolves to the same ID from
-either side. Write positions and indices straight to their reserved slots via
-`TRIANGLE_TABLE` and the `ORDER` remap.
+The generator is deterministic, so a save holds only what differs from it:
+- every edited sample in the world (the edit store);
+- the water of every parked column (the window's parked with the rest);
+- loose water and outflow outside the window;
+- where the window is, the spring's state, and the camera.
 
-The output is a **welded** indexed mesh with no deduplication step: one vertex
-per cut edge, shared by every cell touching it. That's what terrain
-wants.
+Rooms are rebuilt from the terrain, and the water goes back into the room
+with the same floor. The format (version 6: water keyed by band, loose
+water and outflow; 6 is the generator with highland lakes and rivers, water at the lowest channel's level) is a small little-endian binary with a magic number.
+Loading refuses a save from another seed or window size, other versions,
+truncated files, and counts larger than the file. Writes go to a temporary
+file renamed over the old one.
 
-**Normals are the density gradient.** When the owner cell writes a vertex, it
-also writes its normal: the gradient at the edge's two corners (central
-differences of the neighbouring samples, one-sided on the buffer's faces),
-blended by the same `t` as the position and negated, since density rises into
-the solid. It needs only the voxel buffer, so it has the same owner and moment as
-the position write. Where the two gradients cancel, in a symmetric spot such
-as an empty sample between two solid ones, it falls back to the edge's direction
-from its solid end to its empty end.
+There are four slots (`saves/world.bvs`, `world-2.bvs`, ...). F6 picks one,
+F5 saves to it, exit saves to it, and start-up loads slot 1 if it exists.
+A save that fails to load at start-up (an older version, say) is reported
+and moved aside to `world.bvs.unloaded`, so the next save doesn't
+overwrite it, and the world starts fresh. F9 loads the slot while playing:
+the edits and the water outside the window are replaced at once, the
+window is rebuilt at the save's origin in the background as a move is
+(without parking the old window's water, which belongs to the world being
+left), and every terrain node rebuilds over the loaded edits.
 
-**Ownership: pass 4 writes exactly what pass 2 counted.** Pass 2 is already the
-pass that decides which row a vertex belongs to, boundary hand-offs included,
-and pass 3 turns those counts into spans — so pass 4 has no freedom left. A cell
-writes the three edges meeting at its minimum corner (table edges 0/3/8, slots
-0/4/8) and nothing else; everything else it touches belongs to a neighbour that
-writes it itself, unless that neighbour is off the end of the volume, which is
-what `owned_slots` handles. Each of its arms mirrors a counter in pass 2, case
-for case, which is the argument that it's right.
+### The cursor (`demo.rs`)
 
-Two things that buys. **Now:** a shared vertex was being computed and stored
-once per cell that reached it — identical value, and a divide each time under
-`interpolate: true`. Once each instead, worth ~25% on a dense field. **Later:**
-it makes the vertex buffer partitionable. Rows are indexed `y + z * size`, so a
-contiguous block of `z` is a contiguous block of rows, which pass 3 has already
-turned into a contiguous span; hand each thread one `split_at_mut` slice and its
-writes stay inside it, no `unsafe`. The only rows a thread reaches outside its
-own cell rows are the far-face rows at `y = size-1` and `z = size-1`, and those
-have no cell row of their own, so nothing contends for them. The concern there
-is invalidation, not copying: two cores writing one cache line bounce it between
-their L1s under MESI, hundreds of cycles a time, for writes that were redundant
-anyway.
+The cursor ray hits the window's terrain, or anything beyond it up to 1500
+units, whichever is nearer. Beyond the window, a march over the
+generator's height field (2-unit steps, then bisection; under 0.5 ms)
+finds the ground, and a patch of 2×2×2 chunks around it (generator plus
+edits, kept while the cursor stays in it) gives the exact hit. Digging and
+building there edit the patch and are recorded in the edit store, so they
+remesh like edits beside the window (and the window takes any part inside
+it). Water poured there is loose water, for the window to take when it
+comes.
 
-The ownership test has to be cheap or it eats the saving — asking "is this
-triangle corner mine?" per corner is an unpredictable branch that costs more
-than the divides it avoids (measured: 6% *slower* on dense noise). So the vertex
-writes iterate `cut & owned` directly, running exactly as many times as the cell
-has owned cut edges, and the triangle loop is left writing nothing but indices.
+### The sea (`render/sea.rs`, `sea.wgsl`)
 
-Unchanged by all this: the index writes still need all twelve `ids` entries,
-since triangles reference edges the cell doesn't own, and the index buffer was
-never the problem — `index_cursor` starts at the row's own offset and never
-leaves its span.
+Beyond the window the generator's sea lies at `SEA_LEVEL`: four large
+rectangles around the window (the hole is where the simulated water is,
+and moves with it), drawn in the near water's look. Depth and its colour
+ramp are measured exactly as the near water measures them, so the two meet
+without a seam at the window's edge. It has:
+- its colours and toon bands;
+- depth from the prepass, so shallows show the sand;
+- shore foam;
+- wave lines and glints that fade before they shrink below a pixel;
+- the sky mirrored in two Fresnel steps;
+- fog.
 
-### Hard faces: `marching_cubes.rs`
+**Far lakes, rivers and parked water** use the same shader and a second material,
+which leaves out the window's box (`SeaUniform::hole_min`/`hole_max`, set
+from the window): inside it the sim draws the water. Each highland lake
+within 3600 units of the camera gets a sheet at its level (`lake_mesh`):
+the 4-unit grid quads whose corners all lie inside its rim. That covers all
+its water, which stops at the shore, and stays under the rim, which stands
+at least a sample above the level. Each river within that distance gets a
+sheet (`river_mesh`): the unit grid cells whose centres lie within 0.9 of
+its half-width, one grid so a river winding back through a pond never
+layers translucent sheets over itself (a strip along it did, and folded).
+Each corner takes the generator's river level there (`river_carve`: the
+lowest channel it is in, and lower where another stretch's cut takes the
+bank away, so no sheet floats over cut ground); cells spanning more than a
+unit of level (waterfalls, steps) are left to the terrain. Its ripples and wave lines moving downstream (the flow is
+in its UVs, faster where it falls; two phases of a flow map, blended).
+Lakes and rivers are found and meshed on the async pool
+when the camera enters another lake cell. Water parked outside the window (a pond
+the player left, the spring's runoff) is drawn as a quad per column at its
+surface (`ParkedWater::surfaces`, `surfaces_mesh`), rebuilt within a second
+of a change.
 
-The classic cell-by-cell emission, on top of the same scan: for each cell in the
-trim, look up `TRIANGLE_TABLE[case]` and place a vertex on each listed edge.
+### Water (`water/`)
 
-The difference is that it **doesn't weld** — every triangle gets three of its
-own vertices, all carrying the triangle's face normal, so the surface reads as
-flat panels. For volumetric shapes that's the look you want, and skipping the
-sharing is what makes it the faster of the two. The costs are a vertex buffer
-roughly 6x larger, and no smooth shading available.
+Enshrouded's model, from Keen Games' GPC 2025 talk, simulated and drawn
+their way: columns on the CPU, a sphere-traced field on the GPU. Details in
+`docs/dual-contouring-and-water.md`.
 
-Not welding also makes its output partitioned by construction: vertex slot is
-index slot, so each row of cells owns one contiguous span of both buffers with
-no ownership rule needed. Flying edges gets to the same place, but has to be
-explicit about it — see ownership above.
+1. **Sim (`sim.rs`, 20 Hz).** Each column is a list of rooms: the open spans
+   between terrain, read through the mesher's `crossing_t`. Each room holds
+   integer water (`FULL = 1024` per cell).
+   - Head is surface plus `STIFFNESS` × excess (overpressure).
+   - Each side keeps a flux with momentum (`DAMPING`, `GAIN`).
+   - Water leaving a high sill is recorded as a waterfall section in the
+     column below.
+   - Only changed columns step. Sources cap at their own cell. Edges drain
+     what is above `edge_level` (sea level in the demo): water leaves the
+     window, and the sea inside meets the sea outside.
+2. **Voxelise (`cells.rs`).** Changed columns are rewritten per cell: open,
+   level, waterfall rate.
+3. **Field (`render.rs`).** Per cell, the signed vertical distance `s` to the
+   surface, as `Sample`s. Water is (below its level) ∩ (open space grown
+   into the rock):
+   - A dry cell beside standing water takes its value, and so does solid
+     rock up to `SHORE_REACH` = 2 cells in, but only through solid cells, so
+     it can't leak through a thin wall into a cave.
+   - Waterfalls become streams. Rock beside a stream takes its value, so the
+     sheet lies against the cliff. A gap inside a fall (streams on two
+     sides, or above and below) is closed, a thin wet film included: a lip
+     or ledge pool the fall runs over has its surface low in the cell.
+   - Water touching a stream is marked falling: ledge pools of a cascade
+     and the splash where it lands shade as white water.
+   - Samples ease toward their target (as Enshrouded's bricks do), so
+     changes ripple instead of pop. Only cells near water are sampled.
+4. **Volume (`volume.rs`).** The field as an `Rg8Unorm` 3D texture (density,
+   falling), one texel per cell. Changed samples are written straight into
+   the GPU texture, a box per region. The world is cut into 8³ bricks; a
+   brick holds surface when the samples its box reads are both wet and dry
+   (`WaterBricks`). Each 64³ region is one mesh of its active bricks' boxes,
+   rebuilt only when a brick turns on or off.
+5. **Trace (`water.wgsl`).** The field is two textures, before and after
+   the last update; the shader blends between them over the 0.1 s until
+   the next (`BLEND_SECS`; the GPU copies the current one into the previous
+   one just before writing new samples), so surfaces move continuously.
+   Without it, a surface jumped up to half a cell ten times a second. Each box is drawn by its back faces, and its
+   fragments march the ray through that box only (from its entry, or the
+   camera, to its exit or the terrain in the depth prepass). Steps are
+   `|s| / 2` (trilinear values change by at most 2 per cell), then
+   bisection. Only air-to-water crossings count. The hit writes
+   `frag_depth`, so the terrain's depth cuts the surface: that is the
+   shoreline, and since the water runs on into the rock, it can't miss.
+   Falling water found within `SKIN` (0.6 cells) behind the terrain is drawn
+   on it: a cliff's mesh bulges up to about half a cell out of the cells
+   the sim calls open, and would punch holes through a sheet lying against
+   it. Standing water never is, so shores stay exact.
+   Under water is decided per pixel, by the field where the pixel's ray
+   leaves the near plane. There the march looks for water-to-air crossings
+   and draws the surface from below, fogged by the water in between. An
+   overlay (one screen-covering triangle, an opaque instance of the same
+   material) runs in Bevy's transmissive pass, after the terrain and before
+   the boxes: it redraws the terrain each such pixel sees, fogged by the
+   ray's length through water, at the terrain's depth. Being transmissive,
+   it also makes Bevy copy the opaque scene each frame, which the boxes
+   read for refraction and reflections. The camera is kept off a surface
+   by `waterline_margin`: the near plane's reach (to its corners, from the
+   camera's projection) plus 0.03 cells, so the near plane never straddles
+   the surface at any pitch (tested). Resting in it, rays from below graze
+   the surface and its 8-bit level steps show as blocks.
+6. **Shade (`water.wgsl`).**
+   - normal from the field's gradient (smooth in a cell, kinked at its
+     faces), ripples, three toon bands;
+   - waves, flow dashes or white water by slope;
+   - streaks on falling water: noise stretched along y, posterised,
+     projected triplanar-style across x and z;
+   - a foam band at a vertical depth of about a quarter cell, from the
+     depth prepass, so thin films stay clear; a sparse glint; fog;
+   - reflections, more at grazing angles, in two hard Fresnel steps: the
+     terrain where the reflected ray meets it on screen (marched against
+     the depth prepass, faded at the screen's edge), else the sky's
+     gradient; from a mostly smooth normal, so the bank wavers instead of
+     breaking into blotches;
+   - refraction on still water: the ground under it drawn from the opaque
+     scene, shifted by the ripples, more in deeper water, but only onto
+     ground that is itself under water (else the bank leaks in). Falling
+     water blends, so a pool seen through a fall still shows;
+   - from below: Snell's window (sky inside about 49° from the normal,
+     an opaque reflection outside it), with a soft wobbling edge.
 
-Either way, `Surface` carries positions, normals and indices, and
-`Surface::into_mesh` moves them into a Bevy `Mesh` (`TriangleList`,
-`MAIN_WORLD | RENDER_WORLD`) as they are. Nothing is recomputed: Bevy's
-`with_computed_normals` isn't called.
+### Textures (`render/`)
 
-### The buffer pool (`scratch.rs`)
+Sixteen procedural 32×32 layers, mipmapped: four materials (grass, dirt,
+sand, stone) × four variants. The variants share a palette and character
+but use other seeds. One grass variant has flowers, dirt has damp patches,
+and stone is slabs of many sizes: cells around jittered points, of which
+only some borders crack (each by its own hash), so cells merge into slabs
+rather than cobbles, shaded by broad noise and bevelled at a crack.
+Alpha is a height map. `terrain.wgsl` samples them triplanar and:
 
-Extraction runs once per chunk, forever, and every buffer it needs is sized
-either from the chunk size or from counts the passes produce — so allocating
-them per run means asking the allocator for near-identical memory thousands of
-times.
+- keeps them **pixel-art crisp without shimmer**: the sampler is linear, and
+  each tap pulls its coordinate to the texel centre except within one screen
+  pixel of a texel edge. Up close texels are hard squares with a one-pixel
+  antialiased edge; at a texel per pixel and below it is plain trilinear.
+  Nearest filtering flipped whole texels as the camera moved (measured: 15×
+  more flickering pixels on a slow pan);
 
-`ExtractionScratch` owns all of it instead: the row bitmasks, `RowMetadata`
-and `RowOffsets`.
-Nothing in it is ever freed while the pool lives. Each run resets the buffers
-with `clear` + `resize`, which keeps the allocation and only grows it when a
-chunk needs more room than any chunk before it, so after the first few
-extractions the allocator is out of the loop entirely. `IsosurfacePlugin` keeps
-one as a resource for the life of the app; driving the extractors yourself means
-holding the pool yourself and calling `extract_with`.
+- **anti-tiles** them: the ground is cut into patches about 1.3 repeats
+  across, with edges made ragged by a slow warp plus a per-texel jag. Each
+  patch hashes to a variant, one of 8 orientations (quarter turns, mirrored
+  or not) and a whole-texel offset. The pixel grid holds across patch
+  borders, and the gradients are oriented with the coordinates, so mips
+  don't seam. Measured on a slow pan, it adds no flicker. Measured on
+  top-down shots of grass and of stone (high-passed, then autocorrelated),
+  no repeat remains: beyond 20 px the correlation stays under 0.07 for
+  grass and 0.034 for stone, where one texture repeat (~87 px) would peak;
+- **height-blends** the materials, so grass tufts stand over dirt instead of
+  averaging to mud;
+- turns **grass into dirt on steep slopes**, at a noisy threshold;
+- adds **macro variation**: broad light/dark patches, with dry grass drifts.
+  Its value noise hashes lattice points with the integer hash. The old
+  `fract(sin(..))` hash broke every noise in the shader (macro, slope
+  threshold, dry drifts, stone regions, patch warp) into hard-edged
+  squares tens of units across, some turned by fbm's rotated octave. The
+  GPU's `sin` is imprecise at these arguments, and ×43758 magnifies the
+  error, so one lattice corner hashed differently from each cell around
+  it. Found by eye in a contrast-stretched top-down shot (the
+  high-passed autocorrelation above ignores anything that broad), then
+  isolated by rendering each noise on its own;
+- samples stone at two scales (half and about a fifth of the others'),
+  height-blended by a slow world-space mask, so a mountainside shows slabs
+  of very different sizes instead of one cobbled wall; warm strata bands
+  over both;
+- adds a **hemisphere fill** (sky blue from above, warm ground bounce from
+  below) after Bevy's PBR lighting, so shadowed sides aren't flat grey.
 
-The output isn't pooled. A `Surface` outlives its extraction and ends up owned
-by a `Mesh`, so its memory has to be new every time anyway. Pooling it only
-added a zero-fill before emission and a full copy after. Emission writes
-straight into the `Vec`s the `Surface` will own, allocated at exactly the size
-the scan counted, and they move into the result without a copy (`output.rs`).
-They are left uninitialized until written, because every slot is written
-exactly once. `Output::finish` is the one `unsafe` step. Debug builds pre-fill
-a sentinel and panic if any slot survives unwritten, so `cargo test` checks the
-invariant the release build relies on.
+### Sky (`render/sky.rs`, `sky.wgsl`)
 
-### Performance
+A dome that follows the camera: a horizon-to-zenith gradient whose horizon
+is the fog colour, a hard sun disc with a halo, and toon clouds (one fbm
+field, posterised into two tones). The noise hashes integers, not
+`fract(sin(..))`: that loses precision at the large coordinates the cloud
+plane reaches near the horizon and breaks the clouds into shards.
 
-```bash
-cargo run --release --example isosurface_bench
-```
+### GPU meshing (`isosurface/gpu.rs`, `dual.wgsl`)
 
-Each field is run four ways: both methods, each with a fresh pool per extraction
-("cold", what allocating per chunk costs) and with one reused ("pooled", what
-the subsystem does). A separate column times `Surface::into_mesh` on the result,
-including dropping the mesh. The benchmark uses the same allocator as the app,
-mimalloc. Mean ms per extraction, one machine (i5-13500H, pinned to one
-performance core), release build:
+`dual::mesh` as two compute passes:
+- `place`: one thread per cell writes its patch vertices;
+- `quads`: one thread per owned edge writes its triangles.
 
-| field | FE cold | FE pooled | MC cold | MC pooled |
-|---|---|---|---|---|
-| sphere 64³ | 2.68 | **2.67** | 1.74 | **1.73** |
-| sphere 32³ | 0.37 | **0.37** | 0.28 | **0.28** |
-| noise 32³ | 1.71 | **1.68** | 2.30 | **2.25** |
-| slab 32³ | 0.20 | **0.20** | 0.14 | **0.14** |
-| cube 16³ | 0.071 | **0.070** | 0.062 | **0.062** |
-
-`into_mesh` is 0.001–0.002ms on every field.
-
-Reading it:
-
-- **These times include the normals and the output allocation.** Until the
-  extractors wrote normals themselves, Bevy computed them in `into_mesh`, which
-  then took 0.28ms (FE) and 0.53ms (MC) on the 64³ sphere, and 1.2ms and 2.7ms
-  on dense noise. So compare extraction + `into_mesh`, which is what a mesh
-  really costs. Pooled, original code (Bevy's normals, glibc) → own normals on
-  glibc → own normals on mimalloc:
-
-  | field | FE | MC |
-  |---|---|---|
-  | sphere 64³ | 2.49 → 2.73 → 2.67 | 2.09 → 2.13 → 1.73 |
-  | sphere 32³ | 0.33 → 0.37 → 0.37 | 0.29 → 0.28 → 0.28 |
-  | noise 32³ | 2.24 → 2.16 → 1.68 | 4.41 → 4.27 → 2.25 |
-  | slab 32³ | 0.18 → 0.19 → 0.20 | 0.14 → 0.14 → 0.14 |
-  | cube 16³ | 0.061 → 0.070 → 0.070 | 0.072 → 0.062 → 0.062 |
-
-- **Marching cubes is now up to twice as fast as the original** on big outputs,
-  and never slower. Its face normal is one cross product per triangle, while
-  Bevy's `compute_smooth_normals` made about five passes over the mesh: a
-  zero-filled buffer, a `Vec<usize>` copy of every index, a scatter-add per
-  corner, a normalize per vertex, and a format conversion.
-- **Flying edges is faster on dense noise but ~7–10% slower on sparse fields.**
-  That's the gradient, about 17–20ns per vertex: two central differences (12
-  sample reads, with boundary tests), a blend, and a normalize. The cost per
-  vertex is the same from 16³ to 64³, so it's arithmetic, not cache misses. On
-  sparse fields it costs more than Bevy's face averaging did. Caching each
-  sample's gradient (reused by ~1.8 vertices on curved surfaces) and skipping
-  boundary tests for interior cells are the obvious ways to cut it.
-- **Why the allocator matters.** The output is new memory for every mesh. glibc
-  hands out large blocks as fresh pages from the OS, and the first write to each
-  4KB page traps into the kernel, which zeroes it first. Freeing returns the block
-  to the OS right away (`munmap`), which is most of what the old `into_mesh`
-  column measured, since it includes dropping the mesh. mimalloc keeps freed
-  memory and hands it out again, so a new mesh lands on pages that are already
-  mapped. Small outputs don't change, because glibc was already reusing memory
-  for them.
-
-  This benchmark is the allocator's best case: it frees a mesh and immediately
-  allocates one the same size. In the game, meshes stay alive while their chunks
-  are visible, so memory is reused as old chunk meshes are dropped. With chunk
-  streaming that is constant. While the world is still growing, first-touch
-  faults remain.
-- **Cold and pooled are now the same.** The pool only holds the scan's buffers
-  (masks, row metadata, offsets). The output was always fresh memory, and now
-  it's allocated at exactly the counted size and written once, instead of being
-  zero-filled in the pool and copied out.
-- **Neither method wins everywhere, and the crossover is the vertex count.**
-  Marching cubes is ~1.3–1.5x faster on sparse and structured fields, where
-  emission is cheap and not welding is pure saving. Flying edges is 1.3x faster
-  on dense noise, where the surface reaches nearly every cell and marching cubes
-  pays for 282k vertices against its 45k. Real terrain chunks look far more like
-  the sphere than like the noise.
-- Both are much faster than before the scan was shared. The old welding marching
-  cubes took 4.95ms on dense noise, without normals. Flying edges took 3.45ms on
-  the 64³ sphere and 1.40ms on dense noise, also without normals, before it
-  stopped gathering corners for uniform cells and started writing only the
-  vertices it owns.
-- **Code shape matters in the marching-cubes loop.** Writing each triangle's
-  three corners out one by one is 2.3ms faster on dense noise than collecting
-  them in a `[Vec3; 3]` and looping over it. See the comment in `emit`.
-
-So: flying edges for terrain, marching cubes for volumetrics — chosen
-for how they shade, and roughly a wash on speed at the sizes that matter.
-
-### Lookup tables (`tables.rs`)
-
-The standard 256-case marching cubes data, adapted to this project's numbering:
-
-- `VERTEX_POSITIONS` — the 8 cube-corner offsets (unit cube).
-- `EDGE_VERTEX_INDICES` — for each of the 12 edges, the pair of corners it joins.
-- `TRIANGLE_TABLE[256]` — per case, the sequence of edges to triangulate,
-  `-1`-terminated.
-- `TRIANGLE_COUNT[256]` — precomputed triangle count per case (validated in tests
-  against `TRIANGLE_TABLE`).
-- `EDGE_INTERSECTION[256]` — per-case bitmask of which edges carry a vertex;
-  flying edges relies on this for both counting and vertex sharing.
-- `ORDER` — remaps edge index to the slot used in pass 4's vertex-ID array.
-- `EDGE_AXIS_ORIGIN` — per edge, its axis and lower corner; derived from
-  `EDGE_VERTEX_INDICES` at compile time. An edge identity both sharing cells
-  agree on. Nothing uses it now that welding is flying edges' job and it does it
-  by counting, but it's the key any hash-based welding would need, so it stays
-  (and stays tested).
-
-### Helpers (`util.rs`)
-
-- `XYZ` — an iterator yielding every `(x,y,z)` in a `size³` grid in `x`-fastest
-  order, so loops stay flat.
-- `position_from_index` — decodes a `0..8` corner index into its `(x,y,z)` bits.
+Readback is two-stage: first the counters, then only the used ranges. A chunk
+that overflows the fixed buffers is meshed on the CPU instead. Edits (up to 6
+chunks) remesh on the GPU; the whole world goes to the CPU's threads, which
+are faster for a big batch.
 
 ---
 
-## Test volumes
+## Performance
 
-`test_maps.rs` ships hardcoded fields used by the demo and the tests. Remember
-that `> ISO` is solid, so *raising* a sample fills it in. Most maps write their
-samples relative to `ISO`, on an empty background of `ISO - 2`.
+Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`):
 
-- `terrain()` — an 8³ grid with a carved shape.
-- `solid_cube(size)` — a solid cube inset by a one-sample border.
-- `single_voxel()` — one solid voxel in a 3³ grid.
-- `scattered()` — a handful of solid voxels, including two touching only at a corner.
-- `flat_slab(size)` — a horizontal slab. The surface cuts only Y edges, never an
-  X edge, which is the shape a trim keyed on cut X edges throws away entirely.
-- `sphere(size, radius)` — a solid ball; long runs of uniform interior, which is
-  what the trim exists for.
-- `pseudo_random(size, seed)` — a deterministic noise field, dense and ugly on
-  purpose, to reach cases a tidy field never will.
+| Case | CPU | GPU |
+|---|---|---|
+| 64³ grass sphere | 5.2 ms | 1.8 ms |
+| 64³ stone sphere | 9.0 ms | 4.4 ms |
+| world chunk (mountains / hills) | 5.0 / 2.5 ms | 2.5 / 1.1 ms |
+| 64³ pure noise (worst case) | 165 ms | overflows → CPU |
+| window, 32 chunks | 21 ms (all cores) | 30 ms (sequential) |
+| window generation, 244×124×244 | 15 ms (all cores; 81 ms on one) | |
+| river index around the start (first `shape` calls) | ~200 ms once | |
+| window move: build in the background (terrain, rooms, water, field, bricks) | 130–150 ms | |
+| window move: the swap, on the main thread | 2–4 ms (worst seen 9 ms) | |
+| LOD node, generate + mesh with skirts (level 0 / 2 / 4) | 7 + 10 / 3.5 + 3 / 3.5 + 3 ms | |
+| LOD node, sky (known empty from the bounds cache) | 0 (no build) | |
+| LOD selection, ~600 nodes | 10 µs | |
+| whole view at startup (~600 nodes, 3.2 M triangles) | 0.44 s (all cores) | |
+| streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst | |
+| water rooms for 243×243 columns | 24 ms | |
+| water tick with spring and lake | 0.1 ms mean, 0.9 ms worst | 1.3 ms (every room, with readback) |
+| water field, whole world (startup) | 21 ms | |
+| water brick flags, whole world (startup) | 4 ms | |
+| water update (voxelise, field, upload, boxes), per 0.1 s | 1–3 ms | |
 
-Change `demo_field()` in `debug.rs` to render a different one.
+About half the GPU time per chunk is the submit-and-wait round trip.
+
+Frame rate in the demo (release, RTX 3050 laptop, 120 Hz display, under X11:
+`WAYLAND_DISPLAY= cargo run --release`): 110–121 fps at the shore with
+reflections and refraction, by the waterfall, under water and looking up
+at the surface, i.e. at the display's rate. A window the compositor
+doesn't show (scripted runs under Wayland, or a blanked screen) is
+throttled to 1 fps; that is not the renderer. `BEVY_VERSE_NOVSYNC=1`
+measures past it. With the streamed world the frame rate is unchanged:
+window-only and full LOD measured the same (59 vs 60 fps on a display
+held to 60).
 
 ---
 
@@ -513,112 +739,200 @@ Change `demo_field()` in `debug.rs` to render a different one.
 cargo test
 ```
 
-The load-bearing test is the cross-validation in `isosurface/tests.rs`: it runs
-each field through a deliberately naive marching cubes written out longhand in
-the test file, then through **every (method, interpolate) combination**, and
-requires all of them to agree triangle for triangle. That catches the class of
-bug flying edges is prone to — a mis-counted vertex, a trim that clips real
-geometry, an ID that drifts by one along a row — which is invisible in a mesh
-that merely looks plausible.
-
-Alongside it:
-
-- **Buffer exactness** — every vertex slot the scan allocates must end up
-  referenced. Over-counting leaves holes, under-counting runs off the end.
-- **Ownership** — summing the cut edges each cell *owns* across the whole field
-  must equal the vertex count the scan produced, checked without going through
-  emission at all: pass 2 counts, `owned_slots` writes, and the two have to
-  agree. One slot too few and some vertex is never written; one too many and two
-  cells write the same one. A second test runs emission over NaN-filled buffers
-  and requires no NaN to survive — zero is no sentinel, since the origin is a
-  legitimate vertex position.
-- **Welding exactness** — marching cubes emits every triangle corner separately,
-  so the number of *distinct* positions it produces is by definition the number
-  of cut edges the surface uses, which is exactly how many vertices flying edges
-  should allocate. Weld one too few and the counts diverge; one too many and two
-  surfaces get stitched together.
-- **Unweldedness** — marching cubes' index buffer must be the identity, or a row
-  wrote outside its own span.
-- **Scan agreement** — skipping the vertex counting must not change the triangle
-  counting it shares a loop with.
-- **Winding** — normals must point away from the solid, for both methods.
-- **Normals** — one per vertex, unit length and finite on every field, including
-  noise full of zero-area triangles and a size-2 field that is all boundary.
-  They must point out of the sphere. Flying edges' gradient normals must lean the
-  same way as every face that uses them. A slab's normals must be exactly
-  vertical, which pins the one-sided differences at the buffer's faces. A
-  cancelled gradient must fall back to the edge direction, not NaN. Marching
-  cubes' three normals per triangle must equal its face normal.
-- **Table consistency** — `TRIANGLE_COUNT` matches `TRIANGLE_TABLE`,
-  `EDGE_INTERSECTION` marks exactly the edges each case's corners cut, and `EDGE_AXIS_ORIGIN` agrees with
-  `EDGE_VERTEX_INDICES`.
-- **Degenerate inputs** — empty fields, buffers too small to hold one cell, and
-  a chunk at the 64-sample row-bitmask limit (plus one over it, which must be
-  rejected loudly rather than silently wrap).
-- **Pool reuse** — a warm `ExtractionScratch` must give the same answer as a
-  cold one across a large/small/large sequence of chunks (stale rows from a
-  bigger chunk are the bug), and must stop reallocating once warmed up.
-
-The coordinate-mapping logic in `terrain.rs` (`pos_div_size`, global↔local chunk
-coordinates including negatives) and the generic `Grid<T>` accessors are tested too.
+- **Mesher:**
+  - every case's patches cover exactly its cut edges;
+  - closed shapes are watertight (manifold for smooth shapes; noise and a
+    diagonal pair may pinch, see below), snapped and unsnapped;
+  - every face and vertex normal points away from the solid;
+  - every vertex is on the snap lattice and used;
+  - the sphere is where it should be;
+  - stone keeps box corners (0.12 cells) while grass rounds them (0.92);
+  - stone is flat-shaded, and material weights follow and blend;
+  - chunked meshing matches whole-field meshing triangle for triangle.
+- **QEF:** eigen-decomposition, planes meeting at a corner, the flat-patch
+  and large-bias limits.
+- **GPU water tick:** it conserves water and settles flat, agrees with the
+  CPU tick on a ledge waterfall, and picks up edits made between ticks.
+- **GPU mesher:** it matches the CPU mesher (counts, and triangles to 0.5%)
+  on spheres, boxes, hills and noise, snapped, chunked and unsnapped; an
+  overflowing chunk falls back to the CPU. These tests skip without a GPU.
+- **Water sim:**
+  - conservation;
+  - water added high lands as a waterfall;
+  - a pool settling flat and going quiet;
+  - momentum carrying a dam-break wave;
+  - a U-tube equalising;
+  - stacked rooms keeping their own water;
+  - a source never rising above itself;
+  - a ledge making a steady waterfall;
+  - edges draining;
+  - rooms matching the mesher's crossing;
+  - raised ground lifting the water;
+  - a pit dug beside a lake filling from it.
+- **Water field:**
+  - it crosses zero at the level;
+  - shallow layers and dry neighbours keep a surface;
+  - a shore runs two cells into solid rock, and not through a thin wall;
+  - waterfalls become streams, run on into the rock behind them, and have
+    their dry gaps closed;
+  - building it skips only cells that sample to air;
+  - incremental updates match a rebuild;
+  - a pool traced as the shader traces it is flat at its level.
+- **Generator:** a block generated on its own matches the window where
+  they overlap; coarse blocks keep a ramp; blocks reported uniform are;
+  coarse chunks show the top layer; rock never floats on gentle ground;
+  the window is inland, with a lake and a spring; every highland lake
+  near the start holds water (a bowl under its level, a rim at least a
+  sample above it all round, its water inside the shore), reaches never
+  overlap, `water_level` agrees with `shape`, and the ground stays
+  continuous across the cut; rivers near the start never rise, hold water
+  in their channel between banks over it, stay continuous across it, end
+  at the sea or a lake, and the index holds what tracing gives.
+- **LOD:** level 0 is the window layout; children tile their parent; edits
+  find every chunk that reads them; selection tiles space without overlap,
+  keeps the window, and coarsens with distance; hysteresis holds a split
+  past the threshold; a chunk beside the window sees its edits; a moved
+  window is selected and owned; the bounds cache knows the sky is empty;
+  swaps never leave a hole or a double.
+- **Skirts:** they hang only from open edges, below the surface, on the
+  faces asked for; a closed surface gets none; on a mountainside where a
+  level-1 node meets level-0 ones (below a high window), rays from the
+  camera at the terrain by the nodes' faces all hit a triangle; curtains
+  stay inside a wall thinner than they are long.
+- **Sea:** the sheet faces up and leaves the window open; a lake's sheet
+  covers every point under its level inside its rim and nothing outside.
+- **Saves:** edits, water (parked, loose and running off) and the window
+  round-trip exactly; truncated, foreign, oversized and other-seed saves
+  are refused; writes are atomic.
+- **Moving window:** it follows the focus by whole chunks (also far into
+  negative coordinates); a moved window's chunks match the chunks built
+  outside it, edits included; edits land where they were made; parked water
+  comes back where it was, and only columns never covered flood; a window
+  built from a copy of the water catches up with what flowed meanwhile;
+  water drained over the window's side runs off and comes back into a
+  window over where it went, none made or lost; running off only goes
+  downhill and never into the window; the window changes band with
+  hysteresis; a high band's window matches its chunks built outside it;
+  coarse blocks see edits on their lattice; the cursor's height-field
+  march and patch find the ground past the window; a window across a
+  lake's shore floods it to the lake's level, keeps it at its edge (nothing
+  drains in 200 ticks) and parks nothing; a window on a river is fed
+  where the river enters, flows out downstream, keeps its channel wet and
+  parks under a fifth of the river's columns; parked water is drawn at
+  its surface.
+- **Noise:** deterministic, in range, zero on the lattice, continuous.
+- **Water volume:**
+  - brick boxes are wound outward;
+  - a brick sees every sample its box reads, and a changed sample rechecks
+    exactly the bricks that read it;
+  - brick flags kept up to date match a rebuild.
 
 ---
 
 ## Project status
 
-What's done:
-- Two interchangeable extractors over one shared counting scan — welded/smooth
-  and unwelded/hard-faced — each with and without interpolation, per job.
-- A self-contained subsystem: push buffers onto a queue, collect surfaces.
-- A buffer pool that reaches its high-water mark and then stops allocating.
-- A full set of lookup tables in this project's coordinate convention.
-- Cross-validation tying every method against a longhand reference.
-- A benchmark harness (`cargo run --release --example isosurface_bench`).
-- Debug visualization (bounding box, axes, per-sample spheres) and FPS overlay.
+Done:
+- Dual marching cubes with per-material sharpness, grid snapping and seamless
+  chunks.
+- u16 samples with materials; triplanar, height-blended textures with
+  4 variants per material, anti-tiled by ragged patches.
+- Saving and loading edits and water: four slots (F5, F6, F9; on exit and
+  on start).
+- The cursor digs, builds and pours beyond the window too.
+- Water that leaves the window runs off downhill and comes back with it:
+  none is lost.
+- The editable, simulated window follows the camera through the world,
+  sideways and between height bands, built in the background (2–4 ms
+  swaps). Coarse LOD shows edits too. Edits and water persist wherever
+  they were made.
+- A position-pure world generator (continents, massifs, mesas, caves,
+  overhangs, highland lakes, rivers that flow to the sea), LOD chunks
+  streamed around the camera with skirts, and a sea; lakes, rivers and
+  water left outside the window are drawn from afar.
+- Dynamic water after Enshrouded (columns, momentum, overpressure,
+  waterfalls), sphere-traced in brick boxes and toon-shaded; shores and
+  waterfalls meet the terrain exactly.
+- Continuous editing (dig, build, pour) with remeshing and water updates.
+- Configurable snapping, and meshing on the GPU with CPU fallback.
 
-What's stubbed or in flight:
-- **Both extractors run single-threaded**, which gives up flying edges' main
-  selling point. Emission is ready for it in both: partition by contiguous
-  blocks of `z` and each thread gets one `split_at_mut` slice of each buffer
-  that all its writes stay inside — marching cubes by construction, flying edges
-  because of the ownership rule above. The remaining blocker is the scan's pass
-  2 cross-row counter writes at the volume boundary, which the paper avoids by
-  having each row own its counters and resolving boundaries in the prefix-sum
-  pass.
-- **The trim only skips one side.** It bounds edges with at least one *set*
-  corner, so it skips solid interiors but not open air. Tracking two intervals
-  per row — first/last non-empty and first/last non-solid — and intersecting them
-  would skip both. Correctness doesn't depend on it; speed on mostly-air chunks
-  does.
-- Emission re-reads all 8 corners of any cell that produces geometry; flying
-  edges normally carries the edge cases forward. Uniform cells no longer pay
-  this, which is most of them.
-- `VoxelTerrainPlugin::build` is commented out — no chunk streaming yet; the app
-  meshes one hardcoded volume.
-- `terrain.rs` / `voxel.rs` / `Grid<T>` define a chunked-storage layer that
-  overlaps `VoxelBuffer` and isn't wired into the renderer.
-- `octree.rs` and `picking.rs` are empty placeholders.
-- `avian3d` is a declared dependency but unused so far.
+Not done:
+- Water is simulated only in the window. Outside it, water waits (parked
+  in its columns, or loose where it ran off to) and doesn't flow; rivers
+  outside are drawn at their generated level. Parked water, lakes, rivers
+  and the sea are drawn; loose water isn't. Rivers are few (most springs
+  sit in basins with no way out), and they wander into ponds where they
+  fill hollows. Running off is
+  instant and follows the generator's ground, not the edits. Far sheets
+  follow the generator, not edits: a lake drained by digging through its
+  rim still shows from afar.
+- The water's voxelise and field steps run in the frame (1–3 ms every
+  0.1 s, the sampling spread over the compute threads).
+- The water tick on the GPU is slower than the CPU's at this size, because
+  of the readback; it pays off only for a much bigger world or with no
+  readback at all.
+- GPU meshing is one chunk per round trip; batching would make it win for
+  the whole world too.
+- No water physics for gameplay (buoyancy, flow velocity).
+- Reflections are screen-space: what is off screen or hidden reflects as
+  sky. Water does not reflect or refract other water (the copy holds the
+  opaque scene only).
 
 ---
 
 ## Notes & gotchas
 
-- **The sign convention is load-bearing.** `<= ISO` is empty, `> ISO`
-  is solid. Get it backwards and the mesh is inside-out — and because back-face
-  culling then hides it, the symptom is "nothing renders" rather than anything
-  that points at the cause. See [Conventions](#conventions-used-in-this-codebase).
-- **Inside test is `<=`, not `<`.** A sample exactly equal to `ISO` counts as
-  empty. Vertices interpolate to `ISO + 0.5`, not `ISO`, so such a sample is
-  harmless: every crossing lands at least half a unit from either corner,
-  strictly inside its edge. No vertex sits on a grid point, and no triangle
-  collapses to zero area. Interpolating to `ISO` would put the vertex right on
-  that sample (`t = 0`), which is what this avoids.
-- **The methods produce the same triangles but different vertices.** Only flying
-  edges welds, so switching method changes the shading — smooth to flat — and
-  the vertex count, by design. The *geometry* must not change: if the triangles
-  differ, that's a bug, and the cross-validation test is the place to reproduce
-  it.
-- Some inline comments are in Hungarian.
-- Versions above reflect the committed `Cargo.toml`; the `avian3d` git dependency
-  tracks `main`, so it can move under you.
+- **The sign convention is load-bearing.** Density `<= ISO` is empty. Faces
+  are wound to face the empty side. Get it backwards and the mesh is
+  inside-out, which under back-face culling looks like nothing rendering.
+- **Dual marching cubes is not manifold everywhere.** Where an ambiguous
+  face's two contour segments belong to one patch in both cells, the two
+  vertices share four quads: a pinch where two sheets touch along an edge. It
+  is closed and consistently wound, and smooth terrain doesn't hit it. Manifold
+  DMC (splitting such vertices) is the fix if it ever matters.
+- **Snapping caps corner accuracy.** The lattice is offset by ⅛, so a stone
+  corner lands up to half a slot diagonal (≈ 0.22 cells) from the true one.
+- **GPU parity needs corrected division.** WGSL's `/` and `sqrt` may be off
+  by an ulp or two, which moves a crossing that sits exactly on a snap
+  boundary into the next slot. `dual.wgsl` corrects both with one FMA step.
+  Keep that when touching the shader.
+- **Water bricks must agree to the bit.** A brick traces from its entry to
+  its exit, both from the same slab arithmetic its neighbour uses; the
+  rasterised back face is a hair off, and a surface on the boundary was
+  missed by both bricks. The brick itself comes from a flat vertex
+  attribute: worked out from the fragment's position it picks a neighbour
+  along an edge, which draws that neighbour's surface twice (a line of
+  pixels).
+- **Water writes `frag_depth`.** That turns off early depth testing for the
+  boxes, which is why a box fragment first checks the depth prepass and
+  discards when the terrain is in front.
+- **`--features dev` and mimalloc.** With Bevy as a dylib, the binary's
+  `#[global_allocator]` and the dylib's disagree, and memory freed across
+  the boundary aborts with `free(): invalid size`. `main.rs` drops mimalloc
+  under `dev`.
+- **Low FPS in scripted runs.** Windows launched from a script often run at
+  1–4 frames a second. Measured during such a run:
+  - the app's threads are idle (0% CPU), and the GPU is at its idle clock;
+  - the main thread waits in the event loop, and one thread waits in
+    `drm_syncobj_wait` for presentation;
+  - vsync off and continuous unfocused updates don't change it.
+
+  So the compositor is presenting the window rarely: GNOME on Wayland does
+  that for windows that aren't on screen, without sending an occlusion
+  event. The app isn't doing work. The same build runs at full rate when the
+  window is visible, so the overlay's number is only meaningful then.
+- **The headless adapter.** `GpuMesher::headless` asks for high
+  performance. The default picked the integrated GPU here, which was 3× slower.
+- **Edits must write ramps, not steps.** Brushes use `density_from_distance`;
+  a hard step gives the QEF nothing to work with.
+- **Window-local and world coordinates.** `Terrain`, `WaterSim`,
+  `WaterCells` and `WaterField` work in window-local samples and cells
+  (index 0 at `Terrain::origin()`). `NodeKey`s, the `EditStore`,
+  `ParkedWater`, the spring and everything drawn are in world coordinates.
+  The water boxes are local, placed by their entity's transform, and the
+  shader subtracts the uniform's `origin` before sampling the field.
+  Convert at the boundary: the cursor ray, the brush box, the dirty chunk
+  keys, the waterline check.
+- **The window is a cache.** Anything that changes terrain must also go
+  into the `EditStore` (`EditStore::record`), or it is lost when the window
+  moves. A change to the generator changes every chunk that isn't edited:
+  bump the save `VERSION`.

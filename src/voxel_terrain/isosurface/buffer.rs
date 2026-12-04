@@ -1,29 +1,52 @@
-//! Storage for the scalar field that gets turned into a surface.
+//! Storage for the field that gets turned into a surface.
 
-/// A cubic block of voxel samples, laid out X-major so that a row of samples
-/// along X is contiguous.
+use super::{Material, ISO};
+
+/// One voxel sample: density in the low byte, [`Material`] in the high byte.
 ///
-/// Flying edges scans the field one X row at a time, so that layout is not
-/// incidental -- [`VoxelBuffer::row`] handing back a plain slice is what keeps
-/// its first pass cache friendly.
-///
-/// Samples run `0..=`[`S_MAX`]. A sample of `<= `[`ISO`] is empty space and
-/// `> ISO` is solid; see the module docs for why that direction is forced by
-/// the triangle table.
-///
-/// [`S_MAX`]: super::S_MAX
-/// [`ISO`]: super::ISO
+/// Density runs `0..=`[`S_MAX`](super::S_MAX). A density `<= ISO` is empty
+/// space and `> ISO` is solid. The material of an empty sample is ignored; the
+/// mesher reads the material of the solid end of each cut edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct Sample(pub u16);
+
+impl Sample {
+    pub const AIR: Sample = Sample(0);
+
+    pub const fn new(density: u8, material: Material) -> Self {
+        Sample(density as u16 | (material as u16) << 8)
+    }
+
+    pub const fn density(self) -> u8 {
+        self.0 as u8
+    }
+
+    pub fn material(self) -> Material {
+        Material::from_id((self.0 >> 8) as u8)
+    }
+
+    pub const fn is_solid(self) -> bool {
+        self.density() > ISO
+    }
+
+    pub const fn with_density(self, density: u8) -> Self {
+        Sample(self.0 & 0xFF00 | density as u16)
+    }
+}
+
+/// A cubic block of samples, X-major: a row along X is contiguous.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoxelBuffer {
-    samples: Vec<u8>,
+    samples: Vec<Sample>,
     size: usize,
 }
 
 impl VoxelBuffer {
-    /// An all-empty buffer `size` samples along each axis.
+    /// An all-air buffer `size` samples along each axis.
     pub fn new(size: usize) -> Self {
         VoxelBuffer {
-            samples: vec![0; size.pow(3)],
+            samples: vec![Sample::AIR; size.pow(3)],
             size,
         }
     }
@@ -32,7 +55,7 @@ impl VoxelBuffer {
     ///
     /// # Panics
     /// If `samples.len()` is not `size.pow(3)`.
-    pub fn from_samples(samples: Vec<u8>, size: usize) -> Self {
+    pub fn from_samples(samples: Vec<Sample>, size: usize) -> Self {
         assert_eq!(
             samples.len(),
             size.pow(3),
@@ -43,22 +66,34 @@ impl VoxelBuffer {
         VoxelBuffer { samples, size }
     }
 
-    /// Samples per axis. Extraction needs at least 2 to form a single cell.
+    /// Builds a buffer by evaluating `f` at every sample.
+    pub fn from_fn(size: usize, mut f: impl FnMut(usize, usize, usize) -> Sample) -> Self {
+        let mut samples = Vec::with_capacity(size.pow(3));
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
+                    samples.push(f(x, y, z));
+                }
+            }
+        }
+        VoxelBuffer { samples, size }
+    }
+
+    /// Samples per axis. Meshing needs at least 2 to form a single cell.
     pub fn size(&self) -> usize {
         self.size
     }
 
-    /// Cells per axis, i.e. `size - 1` (saturating, so a degenerate buffer
-    /// reports no cells rather than underflowing).
+    /// Cells per axis, i.e. `size - 1`.
     pub fn cells_per_axis(&self) -> usize {
         self.size.saturating_sub(1)
     }
 
-    pub fn samples(&self) -> &[u8] {
+    pub fn samples(&self) -> &[Sample] {
         &self.samples
     }
 
-    pub fn samples_mut(&mut self) -> &mut [u8] {
+    pub fn samples_mut(&mut self) -> &mut [Sample] {
         &mut self.samples
     }
 
@@ -67,69 +102,62 @@ impl VoxelBuffer {
         x + y * self.size + z * self.size * self.size
     }
 
-    pub fn get(&self, x: usize, y: usize, z: usize) -> u8 {
+    pub fn get(&self, x: usize, y: usize, z: usize) -> Sample {
         self.samples[self.index(x, y, z)]
     }
 
-    pub fn set(&mut self, x: usize, y: usize, z: usize, value: u8) {
+    pub fn set(&mut self, x: usize, y: usize, z: usize, value: Sample) {
         let index = self.index(x, y, z);
         self.samples[index] = value;
     }
 
-    /// The contiguous run of `size` samples along X at `(y, z)`.
-    pub fn row(&self, y: usize, z: usize) -> &[u8] {
-        let start = self.index(0, y, z);
-        &self.samples[start..start + self.size]
-    }
-
-    /// The eight corners of the cell whose lowest corner is `(x, y, z)`,
-    /// ordered so that corner `i` sits at
-    /// `x + (i & 1)`, `y + ((i >> 1) & 1)`, `z + ((i >> 2) & 1)`.
-    ///
-    /// That order is what the triangle tables index by, so it must not change.
-    pub fn cell_corners(&self, x: usize, y: usize, z: usize) -> [u8; 8] {
+    /// The eight corners of the cell whose lowest corner is `(x, y, z)`, in
+    /// table order: corner `i` at `x + (i & 1)`, `y + (i >> 1 & 1)`,
+    /// `z + (i >> 2 & 1)`.
+    pub fn cell_corners(&self, x: usize, y: usize, z: usize) -> [Sample; 8] {
+        let i = self.index(x, y, z);
+        let (sy, sz) = (self.size, self.size * self.size);
+        let s = &self.samples;
         [
-            self.get(x, y, z),
-            self.get(x + 1, y, z),
-            self.get(x, y + 1, z),
-            self.get(x + 1, y + 1, z),
-            self.get(x, y, z + 1),
-            self.get(x + 1, y, z + 1),
-            self.get(x, y + 1, z + 1),
-            self.get(x + 1, y + 1, z + 1),
+            s[i],
+            s[i + 1],
+            s[i + sy],
+            s[i + sy + 1],
+            s[i + sz],
+            s[i + sz + 1],
+            s[i + sz + sy],
+            s[i + sz + sy + 1],
         ]
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::VoxelBuffer;
+    use super::*;
 
     #[test]
-    fn row_is_contiguous_along_x() {
-        let size = 4;
-        let mut buffer = VoxelBuffer::new(size);
-        for x in 0..size {
-            buffer.set(x, 2, 3, x as u8);
-        }
-        assert_eq!(buffer.row(2, 3), &[0, 1, 2, 3]);
+    fn sample_packs_density_and_material() {
+        let s = Sample::new(200, Material::Stone);
+        assert_eq!(s.density(), 200);
+        assert_eq!(s.material(), Material::Stone);
+        assert!(s.is_solid());
+        assert_eq!(s.with_density(3).material(), Material::Stone);
+        assert!(!s.with_density(ISO).is_solid());
     }
 
     #[test]
     fn cell_corners_follow_the_table_convention() {
-        let size = 2;
-        let mut buffer = VoxelBuffer::new(size);
-        // Store each corner's own index, so the returned array should come
-        // back as 0..8 exactly when the ordering is right.
+        let mut buffer = VoxelBuffer::new(2);
         for i in 0..8usize {
-            buffer.set(i & 1, (i >> 1) & 1, (i >> 2) & 1, i as u8);
+            buffer.set(i & 1, (i >> 1) & 1, (i >> 2) & 1, Sample(i as u16));
         }
-        assert_eq!(buffer.cell_corners(0, 0, 0), [0, 1, 2, 3, 4, 5, 6, 7]);
+        let corners = buffer.cell_corners(0, 0, 0).map(|s| s.0);
+        assert_eq!(corners, [0, 1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]
     #[should_panic(expected = "needs 27 samples")]
     fn from_samples_rejects_a_bad_length() {
-        VoxelBuffer::from_samples(vec![0; 26], 3);
+        VoxelBuffer::from_samples(vec![Sample::AIR; 26], 3);
     }
 }

@@ -25,7 +25,3 @@ impl Iterator for XYZ {
         Some((x, y, z))
     }
 }
-/// Gets the position of the vert from the range of 0-7.
-pub const fn position_from_index(index: usize) -> (usize, usize, usize) {
-    ((index & 1) >> 0, (index & 2) >> 1, (index & 4) >> 2)
-}

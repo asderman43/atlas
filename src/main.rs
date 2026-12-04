@@ -1,47 +1,40 @@
 use bevy::{
     dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin},
     prelude::*,
-    text::FontSmoothing,
+    window::PresentMode,
 };
 use bevy_panorbit_camera::PanOrbitCameraPlugin;
-use bevy_verse::voxel_terrain::{
-    isosurface::{debug::IsosurfaceDebugPlugin, IsosurfacePlugin},
-    VoxelTerrainPlugin,
-};
+use bevy_verse::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePlugin};
 
-mod prototype;
-
-/// mimalloc instead of the system allocator. It keeps freed memory for reuse
-/// rather than handing large blocks straight back to the OS, so a chunk's new
-/// mesh lands on pages that are already mapped instead of faulting in fresh
-/// ones. Measured on dense noise: marching cubes 4.22ms -> 2.25ms, flying
-/// edges 2.15ms -> 1.68ms per extraction (README, Performance).
+/// mimalloc instead of the system allocator: it keeps freed memory for reuse,
+/// so a chunk's new mesh lands on pages that are already mapped.
+///
+/// Not with `--features dev`: Bevy is then a separate dylib built against the
+/// system allocator, and memory allocated on one side and freed on the other
+/// aborts with `free(): invalid size`.
+#[cfg(not(feature = "dev"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // BEVY_VERSE_NOVSYNC: present without waiting for the display, so the
+    // FPS counter measures the frame's cost even when the compositor holds
+    // frames back (a blanked or hidden screen).
+    let present_mode = if std::env::var("BEVY_VERSE_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     App::new()
         .add_plugins((
-            DefaultPlugins,
-            prototype::PrototypePlugin,
-            VoxelTerrainPlugin,
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window { present_mode, ..default() }),
+                ..default()
+            }),
             IsosurfacePlugin,
-            IsosurfaceDebugPlugin,
+            VoxelWorldPlugin,
             FpsOverlayPlugin {
                 config: FpsOverlayConfig {
-                    text_config: TextFont {
-                        // Here we define size of our overlay
-                        font_size: 42.0,
-                        // If we want, we can use a custom font
-                        font: Default::default(),
-                        // We could also disable font smoothing,
-                        font_smoothing: FontSmoothing::default(),
-                        ..Default::default()
-                    },
-                    // We can also change color of the overlay
+                    text_config: TextFont { font_size: 18.0, ..default() },
                     text_color: Color::srgb(0.0, 1.0, 0.0),
                     enabled: true,
-                    ..Default::default()
+                    ..default()
                 },
             },
             PanOrbitCameraPlugin,
