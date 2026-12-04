@@ -15,14 +15,19 @@
 //! exits (after `BEVY_VERSE_SCREENSHOT_SECS`, default 6);
 //! `BEVY_VERSE_VIEW=x,y,z,fx,fy,fz` sets the camera position and focus;
 //! `BEVY_VERSE_DIG=x,y,z,r;...` digs spheres into the world before it
-//! starts, to look at exposed ground.
+//! starts, to look at exposed ground; `BEVY_VERSE_FAR_POUR=x,z,cells;...`
+//! pours water into the far sim (outside the window) at start, as F does
+//! out there.
 //!
 //! The window (the editable, simulated box) follows the camera's focus
 //! ([`LodWindow::follow`]): when it moves, the water of the columns it
 //! leaves is parked ([`ParkedWater`]), the edits stay in the [`EditStore`],
 //! and the new window is generated with both laid back over it.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bevy::{
     core_pipeline::prepass::DepthPrepass,
@@ -40,7 +45,7 @@ use super::{
     isosurface::{density_from_distance, dual, gpu::GpuMesher, Material, Sample, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
-        sea::{lake_mesh, river_mesh, spawn_sea, surfaces_mesh, SeaMaterial, SeaMaterials},
+        sea::{far_mesh, lake_mesh, river_mesh, spawn_sea, surfaces_mesh, SeaMaterial, SeaMaterials},
         sky::{follow_camera, spawn_sky, SkyMaterial},
         textures::terrain_textures,
     },
@@ -49,7 +54,8 @@ use super::{
         cells::WaterCells,
         volume::{blank_like, clear_uploads, field_image, region_dims, WaterBricks, WaterVolume, WaterVolumePlugin},
         gpu::GpuWaterSim,
-        parked::{run_off, window_levels, ParkedWater},
+        far::{self, Ground},
+        parked::{window_covers, window_levels, world_ground, ParkedWater},
         sim::{Source, WaterSim, FULL},
     },
     stream::{remesh_now, stream_terrain, TerrainLod},
@@ -100,7 +106,8 @@ impl Plugin for VoxelWorldPlugin {
         .init_resource::<EditStore>()
         .init_resource::<ParkedWater>()
         .init_resource::<WindowMove>()
-        .init_resource::<RunOff>()
+        .init_resource::<FarGrounds>()
+        .init_resource::<FarJob>()
         .init_resource::<FarPatch>()
         .init_resource::<SaveSlot>()
         .init_resource::<LakeSheets>()
@@ -125,7 +132,7 @@ impl Plugin for VoxelWorldPlugin {
                 save_on_key,
                 load_on_key,
                 remesh_dirty_chunks,
-                run_off_water,
+                step_far_water,
                 stream_terrain,
                 show_lake_sheets,
                 update_water,
@@ -314,6 +321,18 @@ fn dig_override() -> Vec<(Vec3, f32)> {
         .collect()
 }
 
+/// Water to pour into the far sim at start, from `BEVY_VERSE_FAR_POUR`:
+/// `x,z,cells` each (world columns, fine cells), separated by `;`.
+fn far_pour_override() -> Vec<(IVec2, f32)> {
+    let Ok(spec) = std::env::var("BEVY_VERSE_FAR_POUR") else { return Vec::new() };
+    spec.split(';')
+        .filter_map(|part| {
+            let v: Vec<f32> = part.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+            (v.len() == 3).then(|| (Vec2::new(v[0], v[1]).floor().as_ivec2(), v[2]))
+        })
+        .collect()
+}
+
 /// Level-0 nodes an edit touched.
 #[derive(Resource, Default)]
 struct DirtyChunks(HashSet<NodeKey>);
@@ -493,6 +512,19 @@ fn setup(
         edits.record(&terrain, lo, hi);
     }
     let (terrain, mut grid) = build_window(&generator, &edits, &mut parked, origin);
+    // The far sim's ground changed where a dig was (as for an edit in play):
+    // a lake dug through drains.
+    for (centre, radius) in dig_override() {
+        let ground = |k: IVec2| world_ground(&generator, &edits, k);
+        let (lo, hi) = ((centre - radius - 1.0).floor().as_ivec3(), (centre + radius + 1.0).ceil().as_ivec3());
+        parked.far.ground_changed(far::coarse(lo.xz()), far::coarse(hi.xz()), &ground);
+    }
+    for (at, cells) in far_pour_override() {
+        let ground = |k: IVec2| world_ground(&generator, &edits, k);
+        parked.far.add(far::coarse(at), (cells * FULL as f32) as u64, &ground);
+    }
+    let ground = |k: IVec2| world_ground(&generator, &edits, k);
+    parked.take_far(terrain.origin(), grid.dims(), &ground);
     parked.release(&mut grid, terrain.origin());
 
     // A spring on the start valley's highest peak (a pure function of the
@@ -759,6 +791,8 @@ fn edit(
     mut lod: ResMut<TerrainLod>,
     mut patch: ResMut<FarPatch>,
     mut parked: ResMut<ParkedWater>,
+    mut grounds: ResMut<FarGrounds>,
+    mut far_job: ResMut<FarJob>,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyF].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -799,10 +833,11 @@ fn edit(
             let Some(far) = patch.0.as_mut() else { return };
             let po = far.origin();
             if action == KeyCode::KeyF {
-                // No water is simulated out there: it waits, loose, for the
-                // window.
+                // Out there the far sim takes it.
                 let cell = (hit - dir * 1.5).floor().as_ivec3() + po;
-                parked.insert_loose(cell, (POUR_RATE * dt * FULL as f32).round().max(1.0) as u64);
+                let units = (POUR_RATE * dt * FULL as f32).round().max(1.0) as u64;
+                let parked = &mut *parked;
+                with_ground(&mut grounds, &lod.gen, &edits, |g| parked.far.add(far::coarse(cell.xz()), units, &g));
                 return;
             }
             let (min, max) = brush(far, hit, radius, dig, strength);
@@ -818,6 +853,15 @@ fn edit(
     };
     dirty.0.extend(NodeKey::level_zero_reading(min, max));
     lod.edited(min, max);
+    // The far sim's ground there changed too.
+    grounds.invalidate(min, max);
+    if far_job.running() {
+        far_job.edited.push((min, max));
+    } else {
+        let parked = &mut *parked;
+        let (a, b) = (far::coarse(min.xz()), far::coarse(max.xz()));
+        with_ground(&mut grounds, &lod.gen, &edits, |g| parked.far.ground_changed(a, b, &g));
+    }
     if let Some(job) = &mut moving.0 {
         job.edited.push((min, max));
     }
@@ -934,14 +978,23 @@ struct SaveSources<'w, 's> {
     lod: Res<'w, TerrainLod>,
     terrain: Res<'w, Terrain>,
     edits: Res<'w, EditStore>,
-    grid: Res<'w, WaterSim>,
-    parked: Res<'w, ParkedWater>,
+    grid: ResMut<'w, WaterSim>,
+    parked: ResMut<'w, ParkedWater>,
+    grounds: ResMut<'w, FarGrounds>,
+    far_job: ResMut<'w, FarJob>,
+    changes: ResMut<'w, WaterChanges>,
     spring: Res<'w, Spring>,
     camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), With<Camera3d>>,
 }
 
-fn save_world(w: &SaveSources, slot: u8) -> String {
+fn save_world(w: &mut SaveSources, slot: u8) -> String {
     let path = save_path(slot);
+    // The far tick in flight lands first: the save needs the real far water.
+    if finish_far(&mut w.far_job, &mut w.parked, &mut w.grounds, &w.lod.gen, &w.edits) {
+        let o = w.terrain.origin();
+        let changed = w.parked.release(&mut w.grid, o);
+        w.changes.columns.extend(changed);
+    }
     let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |(t, orbit)| {
         (t.translation, orbit.map_or(t.translation + *t.forward() * 10.0, |o| o.focus))
     });
@@ -966,12 +1019,12 @@ fn save_world(w: &SaveSources, slot: u8) -> String {
 fn save_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    sources: SaveSources,
+    mut sources: SaveSources,
     mut slot: ResMut<SaveSlot>,
     mut status: ResMut<SaveStatus>,
 ) {
     if keys.just_pressed(KeyCode::F5) {
-        status.message = save_world(&sources, slot.0);
+        status.message = save_world(&mut sources, slot.0);
     } else if keys.just_pressed(KeyCode::F6) {
         slot.0 = slot.0 % SLOTS + 1;
         let path = save_path(slot.0);
@@ -985,9 +1038,9 @@ fn save_on_key(
 }
 
 /// Saves to the slot on the way out, unless scripted.
-fn save_on_exit(mut exits: EventReader<AppExit>, sources: SaveSources, slot: Res<SaveSlot>) {
+fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSources, slot: Res<SaveSlot>) {
     if exits.read().next().is_some() && saves_enabled() {
-        info!("{}", save_world(&sources, slot.0));
+        info!("{}", save_world(&mut sources, slot.0));
     }
 }
 
@@ -998,7 +1051,8 @@ struct LoadTargets<'w, 's> {
     parked: ResMut<'w, ParkedWater>,
     spring: ResMut<'w, Spring>,
     patch: ResMut<'w, FarPatch>,
-    run_off: ResMut<'w, RunOff>,
+    grounds: ResMut<'w, FarGrounds>,
+    far_job: ResMut<'w, FarJob>,
     pending: ResMut<'w, WindowMove>,
     camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), With<Camera3d>>,
 }
@@ -1032,10 +1086,13 @@ fn load_on_key(
     };
     *to.edits = edits;
     *to.parked = parked;
+    // A far tick in flight belongs to the world being left.
+    to.far_job.task = None;
+    to.far_job.edited.clear();
     to.spring.on = save.spring_on;
     to.patch.0 = None;
-    // Routes and a move in flight belong to the world being left.
-    to.run_off.0 = None;
+    // The edits changed: the far ground goes with them.
+    to.grounds.0.clear();
     let window = LodWindow { chunks: WORLD_CHUNKS, origin: save.origin };
     let d = (WORLD_CHUNKS * STRIDE as u32).xz() + 3;
     let part = to.parked.extract(save.origin * STRIDE as i32, d);
@@ -1078,6 +1135,18 @@ struct LakeSheets {
     parked: Option<Entity>,
     parked_from: (usize, u64),
     parked_check: f32,
+    /// The sheet over the far sim's moving water, and what it was built
+    /// from (columns and water held).
+    far: Option<Entity>,
+    far_from: (usize, i64),
+    /// Lake columns drained below their level (coarse columns): from parked
+    /// water (rebuilt when it changes) and from the far sim.
+    parked_drained: HashSet<IVec2>,
+    drained: Arc<HashSet<IVec2>>,
+    /// Per lake cell, its drained columns as its sheet was last built with,
+    /// and the lakes whose sheet must be rebuilt for a change.
+    lake_holes: HashMap<IVec2, Vec<IVec2>>,
+    stale: HashSet<SheetKey>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1094,7 +1163,8 @@ const LAKE_VIEW: f32 = 3600.0;
 
 /// The far water sheets around `eye`: every one wanted, with a mesh and
 /// its translation for those not in `have`.
-fn far_sheets(gen: &WorldGen, eye: Vec2, have: &HashSet<SheetKey>) -> FarSheets {
+fn far_sheets(gen: &WorldGen, eye: Vec2, have: &HashSet<SheetKey>, drained: &HashSet<IVec2>) -> FarSheets {
+    let dry = |p: Vec2| drained.contains(&far::coarse(p.floor().as_ivec2()));
     let mut out = Vec::new();
     let cell = (eye / LAKE_CELL).floor().as_ivec2();
     let n = (LAKE_VIEW / LAKE_CELL).ceil() as i32;
@@ -1103,7 +1173,7 @@ fn far_sheets(gen: &WorldGen, eye: Vec2, have: &HashSet<SheetKey>) -> FarSheets 
             let c = cell + IVec2::new(dx, dz);
             let Some(lake) = gen.lake_at(c) else { continue };
             let key = SheetKey::Lake(c);
-            let mesh = (!have.contains(&key)).then(|| (lake_mesh(&lake, gen.seed), Vec3::new(lake.centre.x, lake.level, lake.centre.y)));
+            let mesh = (!have.contains(&key)).then(|| (lake_mesh(&lake, gen.seed, dry), Vec3::new(lake.centre.x, lake.level, lake.centre.y)));
             out.push((key, mesh));
         }
     }
@@ -1125,15 +1195,72 @@ fn show_lake_sheets(
     mut sea_materials: ResMut<Assets<SeaMaterial>>,
     handles: Option<Res<SeaMaterials>>,
     parked: Res<ParkedWater>,
+    far_job: Res<FarJob>,
     time: Res<Time>,
 ) {
     let Some(handles) = handles else { return };
     // Water parked outside the window: drawn as it rests.
     sheets.parked_check -= time.delta_secs();
-    if sheets.parked_check <= 0.0 {
+    // (Not while a far tick runs: the far water then is a stand-in. Ticks
+    // take a frame or two, so the check waits for the next frame without.)
+    if sheets.parked_check <= 0.0 && !far_job.running() {
         sheets.parked_check = 1.0;
+        // The far sim's moving water.
+        let from = (parked.far.len(), parked.far.held());
+        if from != sheets.far_from {
+            sheets.far_from = from;
+            if let Some(e) = sheets.far.take() {
+                commands.entity(e).despawn();
+            }
+            let surfaces = parked.far.surfaces(FAR_RATE);
+            if !surfaces.is_empty() {
+                let e = commands
+                    .spawn((
+                        Name::new("Far water"),
+                        Mesh3d(meshes.add(far_mesh(&surfaces))),
+                        MeshMaterial3d(handles.lakes.clone()),
+                        Transform::IDENTITY,
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                    ))
+                    .id();
+                sheets.far = Some(e);
+            }
+        }
         let from = (parked.column_count(), parked.total());
-        if from != sheets.parked_from {
+        let parked_changed = from != sheets.parked_from;
+        if parked_changed {
+            sheets.parked_drained = parked.drained_lakes(&lod.gen).into_iter().collect();
+        }
+        // Lakes drained through a dug rim: their sheets leave those columns
+        // out. A change makes the lakes it touches stale, rebuilt by the
+        // next search.
+        let mut drained = sheets.parked_drained.clone();
+        drained.extend(parked.far.drained());
+        if drained != *sheets.drained {
+            let mut holes: HashMap<IVec2, Vec<IVec2>> = HashMap::new();
+            for &k in &drained {
+                if let Some((lake, _)) = lod.gen.lake_near(far::centre(k).as_vec2()) {
+                    holes.entry((lake.centre / LAKE_CELL).floor().as_ivec2()).or_default().push(k);
+                }
+            }
+            for v in holes.values_mut() {
+                v.sort_unstable_by_key(|k| (k.y, k.x));
+            }
+            let changed: Vec<IVec2> = holes
+                .iter()
+                .filter(|(c, v)| sheets.lake_holes.get(*c) != Some(*v))
+                .map(|(c, _)| *c)
+                .chain(sheets.lake_holes.keys().filter(|c| !holes.contains_key(*c)).copied())
+                .collect();
+            sheets.stale.extend(changed.into_iter().map(SheetKey::Lake));
+            sheets.lake_holes = holes;
+            sheets.drained = Arc::new(drained);
+            if !sheets.stale.is_empty() {
+                sheets.cell = None;
+            }
+        }
+        if parked_changed {
             sheets.parked_from = from;
             if let Some(e) = sheets.parked.take() {
                 commands.entity(e).despawn();
@@ -1205,9 +1332,10 @@ fn show_lake_sheets(
         return;
     }
     sheets.cell = Some(cell);
-    let (gen, eye) = (lod.gen.clone(), camera.translation.xz());
-    let have: HashSet<SheetKey> = sheets.shown.keys().copied().collect();
-    sheets.task = Some(AsyncComputeTaskPool::get().spawn(async move { far_sheets(&gen, eye, &have) }));
+    let (gen, eye, drained) = (lod.gen.clone(), camera.translation.xz(), sheets.drained.clone());
+    let have: HashSet<SheetKey> = sheets.shown.keys().filter(|k| !sheets.stale.contains(*k)).copied().collect();
+    sheets.stale.clear();
+    sheets.task = Some(AsyncComputeTaskPool::get().spawn(async move { far_sheets(&gen, eye, &have, &drained) }));
 }
 
 /// A window being built in the background.
@@ -1292,6 +1420,8 @@ fn follow_camera_with_window(
     regions: Query<&Mesh3d, Without<Sea>>,
     mut sea: SeaSheet,
     sea_meshes: Res<SeaMeshes>,
+    mut grounds: ResMut<FarGrounds>,
+    mut far_job: ResMut<FarJob>,
 ) {
     let Some(mut job) = pending.0.take() else {
         let Ok((transform, orbit)) = camera.single() else { return };
@@ -1314,11 +1444,25 @@ fn follow_camera_with_window(
     };
     let t = std::time::Instant::now();
 
+    // The far tick in flight lands first: the swap needs the real far
+    // water, and what it sent into the old window goes in before it parks.
+    if job.load {
+        far_job.task = None;
+        far_job.edited.clear();
+    } else if finish_far(&mut far_job, &mut parked, &mut grounds, &lod.gen, &edits) {
+        let o = live.terrain.origin();
+        let changed = parked.release(&mut live.grid, o);
+        live.changes.columns.extend(changed);
+    }
+
     // The water: the old window's parks; the new one takes the edits made
     // since it was generated, then catches up.
     if !job.load {
         let o = live.terrain.origin();
         parked.park(&live.grid, o, &live.grid.levels);
+        // Water still flowing goes on in the far sim.
+        let parked = &mut *parked;
+        with_ground(&mut grounds, &lod.gen, &edits, |g| parked.park_moving(&live.grid, o, &live.grid.levels, &g));
     }
     let mut changed = Vec::new();
     if !job.edited.is_empty() {
@@ -1341,7 +1485,8 @@ fn follow_camera_with_window(
     let o = build.terrain.origin();
     let levels = build.grid.levels.clone();
     changed.extend(parked.catch_up(&mut build.grid, o, &levels));
-    // Water outside that the new window covers: run off or still running.
+    // Far water the new window covers, and water waiting to enter it.
+    with_ground(&mut grounds, &lod.gen, &edits, |g| parked.take_far(o, build.grid.dims(), &g));
     changed.extend(parked.release(&mut build.grid, build.terrain.origin()));
     build.grid.succeed(&live.grid);
     build.grid.sources = spring.sources(build.terrain.origin(), build.grid.dims());
@@ -1433,6 +1578,7 @@ fn remesh_dirty_chunks(
     remesh_now(&mut lod, &mut commands, &mut meshes, &handles, &terrain, &edits, keys, settings.snap, gpu);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_water(
     mut grid: ResMut<WaterSim>,
     mut changes: ResMut<WaterChanges>,
@@ -1440,6 +1586,9 @@ fn step_water(
     mut parked: ResMut<ParkedWater>,
     terrain: Res<Terrain>,
     moving: Res<WindowMove>,
+    lod: Res<TerrainLod>,
+    edits: Res<EditStore>,
+    mut grounds: ResMut<FarGrounds>,
 ) {
     let changed = match gpu {
         Some(mut gpu) if gpu.enabled => gpu.sim.step(&mut grid),
@@ -1450,50 +1599,210 @@ fn step_water(
     // loading: then the window belongs to the world being left).
     let drained = grid.take_drained();
     if !drained.is_empty() && !moving.0.as_ref().is_some_and(|job| job.load) {
-        parked.drain(&drained, &grid, terrain.origin());
+        let o = terrain.origin();
+        with_ground(&mut grounds, &lod.gen, &edits, |g| parked.drain(&drained, &grid, o, &g));
     }
 }
 
-/// Where each column's outflow ran off to: loose water at a cell, or the
-/// sea (`None`).
-type Routes = Vec<(IVec3, Option<IVec3>)>;
-
-/// Water running off outside the window, being routed in the background.
+/// The far sim's ground per coarse column ([`world_ground`]), cached: it
+/// costs a generator sample and a lake and river lookup. Edits clear the
+/// columns they touch.
 #[derive(Resource, Default)]
-struct RunOff(Option<Task<Routes>>);
+pub struct FarGrounds(HashMap<IVec2, Ground>);
 
-/// Routes the window's outflow downhill ([`run_off`]) on the async pool,
-/// then settles it: into the sea, or loose in a hollow. Loose water and
-/// outflow that the window now covers (it moved meanwhile) go into it.
-fn run_off_water(
-    mut task: ResMut<RunOff>,
+impl FarGrounds {
+    /// Forgets the coarse columns over world samples `min..=max`.
+    fn invalidate(&mut self, min: IVec3, max: IVec3) {
+        let (a, b) = (far::coarse(min.xz() - 1), far::coarse(max.xz() + 1));
+        self.0.retain(|k, _| k.cmplt(a).any() || k.cmpgt(b).any());
+    }
+}
+
+/// Calls `f` with the far sim's ground, through the cache.
+fn with_ground<T>(grounds: &mut FarGrounds, gen: &WorldGen, edits: &EditStore, f: impl FnOnce(&dyn Fn(IVec2) -> Ground) -> T) -> T {
+    if grounds.0.len() > 400_000 {
+        grounds.0.clear();
+    }
+    let cache = std::cell::RefCell::new(std::mem::take(&mut grounds.0));
+    let ground = |k: IVec2| *cache.borrow_mut().entry(k).or_insert_with(|| world_ground(gen, edits, k));
+    let out = f(&ground);
+    grounds.0 = cache.into_inner();
+    out
+}
+
+/// Far sim ticks a second.
+const FAR_RATE: f32 = 5.0;
+
+/// The far sim's tick in flight on the async pool. Meanwhile
+/// `ParkedWater::far` is a stand-in that takes what arrives (drains, pours);
+/// it is merged into the ticked water when the tick lands. Anything that
+/// needs the real far water (a window swap, a save) lands it first
+/// ([`finish_far`]), waiting for it if need be (a tick is a few ms at most).
+#[derive(Resource, Default)]
+pub struct FarJob {
+    task: Option<Task<FarDone>>,
+    /// Edit boxes (world samples) made while it ran: their ground changes
+    /// once it lands.
+    edited: Vec<(IVec3, IVec3)>,
+    /// The far water's columns, held units and awake columns when the tick
+    /// set off, for the HUD meanwhile.
+    shown: (usize, i64, usize),
+}
+
+impl FarJob {
+    pub fn running(&self) -> bool {
+        self.task.is_some()
+    }
+}
+
+struct FarDone {
+    far: far::FarWater,
+    cache: HashMap<IVec2, Ground>,
+    tick: far::Tick,
+    /// The window the tick saw.
+    origin: IVec3,
+    dims: UVec3,
+}
+
+/// Lands the tick in flight, if any (waiting for it): the ticked water
+/// replaces the stand-in, which is merged in; edits made meanwhile change
+/// its ground; what flowed into the window it saw is outflow, for
+/// [`ParkedWater::release`]. Returns whether one landed.
+fn finish_far(job: &mut FarJob, parked: &mut ParkedWater, grounds: &mut FarGrounds, gen: &WorldGen, edits: &EditStore) -> bool {
+    let Some(task) = job.task.take() else { return false };
+    let done = block_on(task);
+    let inbox = std::mem::replace(&mut parked.far, done.far);
+    // Ground the main thread looked up meanwhile is newer: it wins.
+    let mut cache = done.cache;
+    cache.extend(grounds.0.drain());
+    grounds.0 = cache;
+    let boxes = std::mem::take(&mut job.edited);
+    for &(min, max) in &boxes {
+        grounds.invalidate(min, max);
+    }
+    with_ground(grounds, gen, edits, |g| {
+        parked.far.merge(inbox, &g);
+        for &(min, max) in &boxes {
+            parked.far.ground_changed(far::coarse(min.xz()), far::coarse(max.xz()), &g);
+        }
+    });
+    let size = IVec2::new(done.dims.x as i32, done.dims.z as i32);
+    for (k, units) in done.tick.to_window {
+        parked.give(k, units, done.origin.xz(), size);
+    }
+    true
+}
+
+/// The far sim's tick ([`FarWater::tick`](far::FarWater::tick)), 5 times a
+/// second on the async pool: it sees the window as a wall except its border
+/// columns, at their water's head. When it lands, what flowed into the
+/// window is put onto its columns' top rooms, and the window's edge columns
+/// hold water up to the far water's head outside them, so the two meet
+/// level instead of trading the same water back and forth.
+#[allow(clippy::too_many_arguments)]
+fn step_far_water(
+    time: Res<Time>,
+    mut clock: Local<f32>,
     mut parked: ResMut<ParkedWater>,
     lod: Res<TerrainLod>,
+    edits: Res<EditStore>,
+    mut grounds: ResMut<FarGrounds>,
+    mut job: ResMut<FarJob>,
     mut grid: ResMut<WaterSim>,
     terrain: Res<Terrain>,
     mut changes: ResMut<WaterChanges>,
+    moving: Res<WindowMove>,
 ) {
-    if let Some(t) = task.0.as_mut() {
-        let Some(routes) = block_on(poll_once(t)) else { return };
-        task.0 = None;
-        for (start, to) in routes {
-            parked.settle(start, to);
-        }
-        let released = parked.release(&mut grid, terrain.origin());
-        changes.columns.extend(released);
-        return;
-    }
-    let outflow = parked.outflow();
-    if outflow.is_empty() {
-        return;
-    }
     let o = terrain.origin();
     let d = grid.dims();
-    let window = (o.xz(), o.xz() + IVec2::new(d.x as i32, d.z as i32));
-    let gen = lod.gen.clone();
-    task.0 = Some(AsyncComputeTaskPool::get().spawn(async move {
-        outflow.into_iter().map(|(start, _)| (start, run_off(&gen, start.xz(), window))).collect()
+    if job.task.as_ref().is_some_and(|t| t.is_finished()) {
+        finish_far(&mut job, &mut parked, &mut grounds, &lod.gen, &edits);
+        changes.columns.extend(parked.release(&mut grid, o));
+        set_far_edge_levels(&mut grid, &parked, o);
+    }
+    *clock += time.delta_secs();
+    if *clock < 1.0 / FAR_RATE || job.running() {
+        return;
+    }
+    *clock = (*clock - 1.0 / FAR_RATE).min(1.0 / FAR_RATE);
+    if moving.0.as_ref().is_some_and(|job| job.load) || parked.far.awake() == 0 {
+        return;
+    }
+    let size = IVec2::new(d.x as i32, d.z as i32);
+    // The window's border columns: the highest water (or floor) of each
+    // coarse column's top rooms.
+    let mut border: bevy::platform::collections::HashMap<IVec2, f32> = Default::default();
+    let (lo, hi) = (far::coarse(o.xz()), far::coarse(o.xz() + size - 1));
+    for kz in lo.y..=hi.y {
+        for kx in lo.x..=hi.x {
+            if kx != lo.x && kx != hi.x && kz != lo.y && kz != hi.y {
+                continue;
+            }
+            let k = IVec2::new(kx, kz);
+            let mut head: Option<f32> = None;
+            for z in 0..far::STEP {
+                for x in 0..far::STEP {
+                    let l = k * far::STEP + IVec2::new(x, z) - o.xz();
+                    if l.cmplt(IVec2::ZERO).any() || l.cmpge(size).any() {
+                        continue;
+                    }
+                    if let Some(r) = grid.column(l.x as u32, l.y as u32).rooms.last() {
+                        let h = o.y as f32 + r.surface() as f32 / FULL as f32;
+                        head = Some(head.map_or(h, |m: f32| m.max(h)));
+                    }
+                }
+            }
+            if let Some(h) = head {
+                border.insert(k, h);
+            }
+        }
+    }
+    let mut far = std::mem::take(&mut parked.far);
+    job.shown = (far.len(), far.held(), far.awake());
+    if grounds.0.len() > 400_000 {
+        grounds.0.clear();
+    }
+    let cache = std::mem::take(&mut grounds.0);
+    let (gen, edits) = (lod.gen.clone(), edits.clone());
+    job.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let cache = std::cell::RefCell::new(cache);
+        let ground = |k: IVec2| *cache.borrow_mut().entry(k).or_insert_with(|| world_ground(&gen, &edits, k));
+        let tick = far.tick(&ground, &window_covers(o, d, &ground), &border);
+        FarDone { far, cache: cache.into_inner(), tick, origin: o, dims: d }
     }));
+}
+
+/// The window's edge columns hold water up to the far water's head just
+/// outside them (else their flood level).
+fn set_far_edge_levels(grid: &mut WaterSim, parked: &ParkedWater, o: IVec3) {
+    let d = grid.dims();
+    let far_head = |grid: &WaterSim, x: u32, z: u32| {
+        let side = if x == 0 {
+            IVec2::NEG_X
+        } else if x + 1 == d.x {
+            IVec2::X
+        } else if z == 0 {
+            IVec2::NEG_Y
+        } else {
+            IVec2::Y
+        };
+        let w = o.xz() + IVec2::new(x as i32, z as i32);
+        let flood = grid.levels.at(w);
+        let head = parked.far.get(far::coarse(w + side)).filter(|c| c.water > c.flood).map_or(flood, |c| c.head().max(flood));
+        ((head - o.y as f32).max(0.0) * FULL as f32) as u32
+    };
+    let mut differs = false;
+    for z in 0..d.z {
+        for x in 0..d.x {
+            if (x == 0 || z == 0 || x + 1 == d.x || z + 1 == d.z) && far_head(grid, x, z).abs_diff(grid.edge_level(grid.column_index(x, z))) > FULL / 4 {
+                differs = true;
+            }
+        }
+    }
+    if differs {
+        let levels: Vec<u32> = (0..d.x * d.z).map(|i| far_head(grid, i % d.x, i / d.x)).collect();
+        grid.set_edge_levels(|x, z| levels[(x + d.x * z) as usize]);
+    }
 }
 
 /// Puts water region `r`'s brick boxes in place: spawns, replaces or
@@ -1663,6 +1972,7 @@ mod waterline_tests {
 fn hud(
     grid: Res<WaterSim>,
     parked: Res<ParkedWater>,
+    far_job: Res<FarJob>,
     lod: Res<TerrainLod>,
     time: Res<Time>,
     status: Res<SaveStatus>,
@@ -1692,8 +2002,10 @@ fn hud(
         Some(g) if g.enabled => "GPU",
         _ => "CPU",
     };
+    // While a tick runs, the far water is a stand-in: show it as it set off.
+    let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     **text = format!(
-        "E dig   R build   F pour   G spring ({spring})   T snap ({snap})   M mesher ({mesher})   V water ({water_on})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building   window at chunk {}, {:.0} cells of water parked",
+        "E dig   R build   F pour   G spring ({spring})   T snap ({snap})   M mesher ({mesher})   V water ({water_on})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
         slot.0,
         grid.total() as f64 / FULL as f64,
         grid.active_count(),
@@ -1701,6 +2013,9 @@ fn hud(
         lod.counts().1,
         lod.window.origin.xz(),
         parked.cells(),
+        far_shown.1.max(0) as f64 / FULL as f64,
+        far_shown.0,
+        far_shown.2,
     );
     if time.elapsed_secs() < status.shown_until {
         text.push_str(&format!("\n{}", status.message));

@@ -288,7 +288,8 @@ editable, and keeps what was done wherever it was done.
 
 ### Water outside the window
 
-- Only the window is simulated. When it moves, the water of the columns it
+- The window is simulated finely; water that moves outside it runs in the
+  coarse far sim (below). When the window moves, the water of the columns it
   leaves is **parked** per world column (`ParkedWater`): each room's floor,
   water and outflow. When the window comes back they take it back.
 - **The flood rule.** A column that isn't stored holds what flooding it to
@@ -320,23 +321,34 @@ editable, and keeps what was done wherever it was done.
   sea does. In a band
   above the lowest, rooms open at the window's floor drain too
   (`drain_floor`): the band below isn't simulated meanwhile.
-- **Drained water runs off.** The tick reports what it drained, per column
+- **Drained water runs on.** The tick reports what it drained, per column
   (`WaterSim::take_drained`; the GPU tick writes it into a spare word of
   each room's waterfall record). Through the floor it becomes *loose* water
-  in the cell just below the band. Over a side it is *outflow* at the
-  column just outside, until `run_off` (on the async pool) walks it down
-  the generator's height field: steepest descent over 8 directions,
-  looking 6 and then 16 units out where a ledge is flat, never into the
-  window. Reaching the sea, it joins it; stopping in a hollow, it is loose
-  water at the cell above the ground there. A window that covers loose
-  water or outflow takes it in (`ParkedWater::release`: into the room at or
-  below the cell, outflow onto the top room's floor), at start-up, at each
-  swap, and after each run-off. So water is conserved: tests pour a pond by
-  the edge and count every unit back.
-- Running off is instant and follows the generator's ground, not edits or
-  caves; water outside the window isn't drawn, except the sea. A far-water
-  renderer (sheets over parked and loose water, at their levels) and a
-  coarse outside sim are the next steps.
+  in the cell just below the band, for a window over that band, unless the
+  surface is below it in open air: then it falls into the far sim. Over a
+  side it goes into the far sim's column just outside. A coarse column is
+  the window's only if its surface is inside the window's height
+  (`window_covers`), so water under a high window stays outside.
+- **The far sim** (`water/far.rs`; design and decisions in
+  `docs/far-water.md`) runs it on: 4 × 4 coarse columns, one room each,
+  pipe flow with momentum, 5 Hz, sparse (a column not stored holds its
+  flood; only awake columns step, at most 5000 a tick in turn). Lakes rise
+  and drain back over their rim; the sea and rivers hold their level and
+  take what reaches them, counted (`absorbed`), as are films that
+  evaporate, so totals add up. The window is a wall to it except its
+  border, whose heads the window passes in: water flowing into the window
+  is *outflow* at its columns, and `ParkedWater::release` puts it onto the
+  top room (the nearest open column within 4 if that one has none). Edge
+  columns hold up to the far head outside, so the two meet level.
+- **Exact until disturbed.** At a swap, parked columns still flowing (flux
+  over `MOVING` on any side) give their water above flood to the far sim
+  (`park_moving`); a still pond stays parked, fine and exact. A window that
+  covers far columns takes them (`take_far`) before releasing. So water is
+  conserved: tests pour a pond by the edge, run it outside, and count every
+  unit back into a window over where it went.
+- Far water is drawn as a sheet of 4-unit quads at the coarse surfaces,
+  corners averaged, flow in the UVs; parked water as a quad per column;
+  loose water isn't drawn.
 
 ### Building in the background
 
@@ -363,7 +375,8 @@ main thread that was a visible hitch, so:
      filled by a GPU copy.
    - The water boxes are respawned at the new origin, and the water
      uniform's `origin` is set (`field()` samples at `p − origin`).
-   - Loose water and outflow the new window covers go into it.
+   - Far columns the new window covers are taken, and loose water and
+     outflow it covers go into it.
    - The sea's hole moves (and closes when the window is above the sea),
      and `TerrainLod::set_window` marks the old and new window chunks for a
      skirt rebuild.
@@ -379,13 +392,14 @@ then the exact hit in a 2×2×2-chunk patch around it (generator plus edits,
 kept while the cursor stays in it). Digging and building edit the patch
 and are recorded in the store, remeshing level-0 nodes there and marking
 coarse ones stale; any part inside the window is applied to it too.
-Pouring there adds loose water. The window doesn't need to follow the
+Pouring there adds water to the far sim. The window doesn't need to follow the
 cursor.
 
-### Saves (version 6: the generator with highland lakes and rivers, at the lowest channel's level)
+### Saves (version 8: the generator's regions; 7 the far sim's columns)
 
 A save holds the store's samples, every parked column per band (the
-window's parked with the rest), loose water and outflow, the window
+window's parked with the rest), loose water and outflow, the far sim's
+columns (water and momentum) and absorbed count, the window
 origin, the spring and the camera. Loading builds the window where it
 was. Older versions are refused (and moved aside at start-up). Four slots:
 F6 picks, F5 saves, F9 loads while playing. A load replaces the store and
@@ -398,14 +412,14 @@ every terrain node for a rebuild.
 
 Done since the second phase began: vertical bands, coarse nodes showing
 edits (`Overlay::lay_over_step`: edits on a coarse node's lattice, their
-ramps rescaled to its step), water that leaves the window running off
-instead of vanishing, save slots, and the cursor beyond the window.
+ramps rescaled to its step), water that leaves the window flowing on
+in a coarse far sim instead of vanishing, save slots, and the cursor beyond the window.
 
-- **Water outside the window** is parked, loose, a lake, a river or the
-  sea, and it isn't simulated (a river outside is its generated level,
-  its ripples drawn flowing).
-  Parked water is drawn as a quad per column at its surface, lakes and
-  rivers as a sheet each, the sea as its sheet; loose water isn't drawn.
+- **Water outside the window** runs coarsely, one room per 4 × 4 columns:
+  caves outside keep what the window left. Rivers and the sea outside are
+  held at their generated level (a river's ripples drawn flowing), not
+  simulated. Loose water (fallen through a window's floor into a cave)
+  isn't drawn.
   Rivers wander into ponds where they fill hollows, and don't merge.
   Far sheets follow the generator, not the edits.
 - **Coarse edits are point samples** of the store on the node's lattice:

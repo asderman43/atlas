@@ -31,7 +31,7 @@ const TEXELS: f32 = 32.0;
 // picked by world-space noise: one slab size over a whole mountain reads as
 // a cobbled wall, however the patches are varied.
 const STONE_SCALE: f32 = 0.5;
-const STONE_LARGE: f32 = 0.19;
+const STONE_LARGE: f32 = 0.3;
 // Hemisphere fill, in the same units as `AmbientLight::brightness`: sky
 // from above, warm bounce from the ground below.
 const HEMI: f32 = 700.0;
@@ -94,8 +94,10 @@ fn ihash(v: u32) -> u32 {
 
 // Texture variants per material (`textures::VARIANTS`).
 const VARIANTS: i32 = 4;
-// Patch size, in texture repeats.
-const PATCH: f32 = 1.3;
+// Patch size, in texture repeats. Under one repeat, so a point one repeat
+// away is nearly always in another patch: at 1.3, mid-range views still
+// correlated at the repeat (0.24 over a 0.11 floor; now flat).
+const PATCH: f32 = 0.8;
 
 // `uv` turned by orientation `o`: bit 2 mirrors, bits 0-1 turn by quarter
 // turns. Whole texels map to whole texels, so the pixel grid stays intact.

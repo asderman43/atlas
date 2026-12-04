@@ -12,14 +12,18 @@
 //! columns:u32  (x:i32 band_y:i32 z:i32 rooms:u32 (floor:u32 water:u32 flux:4×f32)*)*
 //! loose:u32    (x:i32 y:i32 z:i32 units:u64)*
 //! outflow:u32  (x:i32 z:i32 units:u64)*
+//! far:u32      (x:i32 z:i32 water:u64 flux:4×f32)*  absorbed:i64
 //! ```
+//!
+//! Far columns are coarse ([`STEP`](crate::voxel_terrain::water::far::STEP) samples a side); their floors come
+//! from the ground on load.
 //!
 //! Writes go to a temporary file renamed over the old one, so a crash mid
 //! save never leaves a broken file.
 
 use std::path::Path;
 
-use bevy::math::{IVec3, UVec3, Vec3};
+use bevy::math::{IVec2, IVec3, UVec3, Vec3};
 
 use super::{
     edits::EditStore,
@@ -28,7 +32,7 @@ use super::{
 use crate::voxel_terrain::{
     isosurface::Sample,
     water::{
-        parked::{ParkedRoom, ParkedWater},
+        parked::{world_ground, ParkedRoom, ParkedWater},
         sim::WaterSim,
     },
 };
@@ -36,7 +40,7 @@ use crate::voxel_terrain::{
 const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
-const VERSION: u32 = 6;
+const VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -53,9 +57,13 @@ pub struct SaveGame {
     pub water: Vec<(IVec3, Vec<ParkedRoom>)>,
     /// Water at rest outside the window, not in a room, per world cell.
     pub loose: Vec<(IVec3, u64)>,
-    /// Water drained over the window's side, still to run off, per world
-    /// column (y 0).
+    /// Water waiting to enter a window, per world column (y 0).
     pub outflow: Vec<(IVec3, u64)>,
+    /// The far sim's columns: coarse column, water, flux per side.
+    pub far: Vec<(IVec2, u64, [f32; 4])>,
+    /// What the far sim's sinks took
+    /// ([`FarWater::absorbed`](crate::voxel_terrain::water::far::FarWater::absorbed)).
+    pub absorbed: i64,
 }
 
 /// What a save puts back.
@@ -86,9 +94,12 @@ impl SaveGame {
         let mut loose: Vec<(IVec3, u64)> = water.loose().collect();
         loose.sort_unstable_by_key(|(c, _)| (c.y, c.z, c.x));
         let outflow = water.outflow();
+        let mut far: Vec<(IVec2, u64, [f32; 4])> = water.far.columns().map(|(k, c)| (k, c.water, c.flux)).collect();
+        far.sort_unstable_by_key(|(k, _, _)| (k.y, k.x));
+        let absorbed = water.far.absorbed;
         let mut water: Vec<(IVec3, Vec<ParkedRoom>)> = water.columns().map(|(c, r)| (c, r.to_vec())).collect();
         water.sort_unstable_by_key(|(c, _)| (c.y, c.z, c.x));
-        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow }
+        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed }
     }
 
     /// The edits and water, checked against this world's seed and window.
@@ -113,6 +124,11 @@ impl SaveGame {
         for &(c, units) in &self.outflow {
             parked.insert_outflow(c, units);
         }
+        let ground = |k: IVec2| world_ground(gen, &edits, k);
+        for &(k, water, flux) in &self.far {
+            parked.far.insert(k, water, flux, &ground);
+        }
+        parked.far.absorbed = self.absorbed;
         Ok(Loaded { edits, parked })
     }
 
@@ -164,6 +180,17 @@ impl SaveGame {
             }
             out.extend_from_slice(&units.to_le_bytes());
         }
+        out.extend_from_slice(&(self.far.len() as u32).to_le_bytes());
+        for &(k, water, flux) in &self.far {
+            for v in [k.x, k.y] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&water.to_le_bytes());
+            for f in flux {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&self.absorbed.to_le_bytes());
         out
     }
 
@@ -203,10 +230,15 @@ impl SaveGame {
                 Ok((IVec3::new(x, 0, z), r.u64()?))
             })
             .collect::<Result<_, String>>()?;
+        let n = r.count(32)?;
+        let far = (0..n)
+            .map(|_| Ok((IVec2::new(r.i32()?, r.i32()?), r.u64()?, [r.f32()?, r.f32()?, r.f32()?, r.f32()?])))
+            .collect::<Result<_, String>>()?;
+        let absorbed = r.u64()? as i64;
         if r.at != bytes.len() {
             return Err("trailing bytes after the save".into());
         }
-        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow })
+        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed })
     }
 
     /// Writes atomically: a temporary file, then a rename.
@@ -269,7 +301,7 @@ mod tests {
     use crate::voxel_terrain::{
         demo::{build_window, brush},
         isosurface::S_MAX,
-        water::sim::FULL,
+        water::{far, sim::FULL},
         world::{generator::WINDOW_CHUNKS, terrain::Terrain},
     };
 
@@ -294,9 +326,13 @@ mod tests {
         let mut parked = ParkedWater::default();
         let (terrain, mut sim) = build_window(&gen, &edits, &mut parked, IVec3::ZERO);
         sim.add(UVec3::new(60, 40, 60), 20 * FULL);
-        // Water outside: run off into a hollow, and still running off.
+        // Water outside: loose under a band, waiting to enter a window,
+        // and moving in the far sim.
         parked.insert_loose(IVec3::new(-300, 25, 400), 999);
         parked.insert_outflow(IVec3::new(-1, 0, 50), 77);
+        let ground = |k: IVec2| world_ground(&gen, &edits, k);
+        parked.far.add(IVec2::new(-80, 100), 5 * far::CELL, &ground);
+        parked.far.absorbed = 1234;
         for _ in 0..50 {
             sim.step();
         }
@@ -312,7 +348,7 @@ mod tests {
     fn a_save_restores_the_edits_and_the_water() {
         let w = world();
         let save = capture(&w);
-        assert!(!save.edits.is_empty() && !save.water.is_empty() && !save.loose.is_empty() && !save.outflow.is_empty());
+        assert!(!save.edits.is_empty() && !save.water.is_empty() && !save.loose.is_empty() && !save.outflow.is_empty() && !save.far.is_empty());
         let loaded = SaveGame::from_bytes(&save.to_bytes()).unwrap();
         assert_eq!(loaded, save);
 
@@ -323,6 +359,8 @@ mod tests {
         assert_eq!(sim.water_state(), w.sim.water_state());
         assert_eq!(parked.column_count(), 0, "the window took its columns back");
         assert_eq!(parked.total(), 999 + 77, "loose water and outflow wait outside");
+        assert_eq!(parked.far.excess(), w.parked.far.excess(), "the far water is back");
+        assert_eq!(parked.far.get(IVec2::new(-80, 100)), w.parked.far.get(IVec2::new(-80, 100)));
     }
 
     #[test]

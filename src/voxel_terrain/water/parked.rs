@@ -16,18 +16,31 @@
 //! a column is parked per band: the key is the column and the band's world
 //! y, and room floors are relative to the band, as the sim has them.
 //!
-//! Water the window drains ([`Drained`]) isn't lost either. Over a side it
-//! is *outflow*, at the column just outside, until [`run_off`] finds where
-//! it ends up: downhill over the generator's ground, into the sea or a lake
-//! (which take it) or a hollow, where it waits as *loose* water at a world cell.
-//! Through the floor (a window above the lowest band) it falls straight
-//! down: loose water just below the band. A window that covers loose water
-//! or outflow takes it in ([`ParkedWater::release`]).
+//! Water that moves outside the window runs on in the coarse far sim
+//! ([`FarWater`], in [`ParkedWater::far`]): what the window drains over a
+//! side ([`Drained`]), what is poured out there, and parked columns that
+//! were still flowing when the window left them ([`ParkedWater::park_moving`]).
+//! Water parked at rest stays exact here until the far water reaches it.
+//! Through the floor (a window above the lowest band) drained water falls
+//! straight down: *loose* water just below the band, which waits for a
+//! window. Water the far sim hands to the window, and far water a window
+//! comes to cover, is *outflow*: per world column, put onto its top room's
+//! floor when a window covers it ([`ParkedWater::release`]).
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
-use super::sim::{Drained, WaterSim, FULL, MIN_VISIBLE};
-use crate::voxel_terrain::world::generator::{WaterLevels, WorldGen};
+use super::{
+    far::{self, FarWater, Ground},
+    sim::{Drained, WaterSim, FULL, MIN_VISIBLE},
+};
+use crate::voxel_terrain::world::{
+    edits::EditStore,
+    generator::{WaterLevels, WorldGen, LAKE_RIM, SEA_LEVEL, WINDOW_CHUNKS},
+    terrain::STRIDE,
+};
 
 /// One room's water: floor, water, outflow per side (as
 /// [`WaterSim::water_state`]).
@@ -40,10 +53,16 @@ pub struct ParkedWater {
     /// Water at rest outside any window, not in a room: units per world
     /// cell (the cell above the ground it ran down to).
     loose: HashMap<IVec3, u64>,
-    /// Water drained over the window's side, still to run off: units per
-    /// world column (y 0) just outside the window where it left.
+    /// Water for a window to take in, onto the column's top room: units
+    /// per world column (y 0).
     outflow: HashMap<IVec3, u64>,
+    /// The coarse sim of water moving outside the window.
+    pub far: FarWater,
 }
+
+/// A parked room moving faster than this (units a tick over a side) is
+/// still flowing: [`ParkedWater::park_moving`] hands it to the far sim.
+const MOVING: f32 = 2.0;
 
 impl ParkedWater {
     /// Parks every column of `sim`, a window whose cell 0 is world sample
@@ -133,21 +152,34 @@ impl ParkedWater {
         changed
     }
 
-    /// The water parked, in units: in columns, loose, and still running
-    /// off.
+    /// The water parked, in units: in columns, loose, and waiting to enter
+    /// a window (the far sim's is [`FarWater::excess`]).
     pub fn total(&self) -> u64 {
         self.columns.values().flatten().map(|r| r.1 as u64).sum::<u64>() + self.loose.values().sum::<u64>() + self.outflow.values().sum::<u64>()
     }
 
     /// Takes what `sim` (cell 0 at world sample `origin`) drained: over a
-    /// side, outflow at the column just outside; through the floor, loose
-    /// water in the cell below.
-    pub fn drain(&mut self, drained: &[Drained], sim: &WaterSim, origin: IVec3) {
+    /// side, into the far sim at the column just outside; through the
+    /// floor, loose water in the cell below.
+    pub fn drain(&mut self, drained: &[Drained], sim: &WaterSim, origin: IVec3, ground: &impl Fn(IVec2) -> Ground) {
         let d = sim.dims();
         for w in drained {
             let c = sim.column_xz(w.column as usize).as_ivec2();
             if w.floor {
-                *self.loose.entry(origin + IVec3::new(c.x, -1, c.y)).or_default() += w.units;
+                // Open air down to the surface: it falls there and runs on
+                // in the far sim. Into a cave below, it waits as loose
+                // water for a window over that band.
+                let below = origin + IVec3::new(c.x, -1, c.y);
+                let k = far::coarse(below.xz());
+                let surface = match ground(k) {
+                    Ground::Open { floor, .. } => floor,
+                    Ground::Sink { level } => level,
+                };
+                if surface < below.y as f32 {
+                    self.far.add(k, w.units, ground);
+                } else {
+                    *self.loose.entry(below).or_default() += w.units;
+                }
                 continue;
             }
             // Out over the nearest side.
@@ -160,24 +192,72 @@ impl ParkedWater {
             } else {
                 IVec2::new(c.x, c.y + 1)
             };
-            *self.outflow.entry(IVec3::new(origin.x + out.x, 0, origin.z + out.y)).or_default() += w.units;
+            self.far.add(far::coarse(origin.xz() + out), w.units, ground);
         }
     }
 
-    /// The outflow still to run off: world columns (y 0) and units.
+    /// Hands the far sim the columns of `sim` (cell 0 at world `origin`)
+    /// that were parked still flowing: what they hold over their flood
+    /// goes on in the far sim, and they go back to the flood rule. Columns
+    /// at rest stay exact.
+    pub fn park_moving(&mut self, sim: &WaterSim, origin: IVec3, levels: &WaterLevels, ground: &impl Fn(IVec2) -> Ground) {
+        let d = sim.dims();
+        for z in 0..d.z {
+            for x in 0..d.x {
+                let c = key(origin, x, z);
+                let Some(rooms) = self.columns.get(&c) else { continue };
+                if !rooms.iter().any(|(_, _, f)| f.iter().any(|f| *f > MOVING)) {
+                    continue;
+                }
+                let flood: u64 = sim.flood_state(sim.column_index(x, z), level(levels, origin, x, z)).iter().map(|r| r.1 as u64).sum();
+                let water: u64 = self.columns.remove(&c).unwrap().iter().map(|r| r.1 as u64).sum();
+                let k = far::coarse(c.xz());
+                if water >= flood {
+                    self.far.add(k, water - flood, ground);
+                } else {
+                    self.far.absorbed -= (flood - water) as i64;
+                    self.far.wake(k);
+                }
+            }
+        }
+    }
+
+    /// Takes the far water a window (`dims` cells from world sample
+    /// `origin`) now covers into outflow, spread over each coarse column's
+    /// world columns, for [`release`](Self::release).
+    pub fn take_far(&mut self, origin: IVec3, dims: UVec3, ground: &impl Fn(IVec2) -> Ground) {
+        let covers = window_covers(origin, dims, ground);
+        let size = IVec2::new(dims.x as i32, dims.z as i32);
+        for (k, units) in self.far.take(&covers) {
+            self.give(k, units, origin.xz(), size);
+        }
+    }
+
+    /// Spreads `units` over coarse column `k`'s world columns, as outflow
+    /// for the window of `size` columns from world column `origin`. A coarse
+    /// column counts as the window's when its centre is, so one can reach
+    /// past the window's last column (its width isn't a multiple of
+    /// [`far::STEP`]): that share goes to the last column inside.
+    pub fn give(&mut self, k: IVec2, units: u64, origin: IVec2, size: IVec2) {
+        let n = (far::STEP * far::STEP) as u64;
+        let mut i = 0;
+        for z in 0..far::STEP {
+            for x in 0..far::STEP {
+                let share = units / n + u64::from(i < units % n);
+                i += 1;
+                if share > 0 {
+                    let c = (k * far::STEP + IVec2::new(x, z)).clamp(origin, origin + size - 1);
+                    *self.outflow.entry(IVec3::new(c.x, 0, c.y)).or_default() += share;
+                }
+            }
+        }
+    }
+
+    /// The outflow still to enter a window: world columns (y 0) and units.
     pub fn outflow(&self) -> Vec<(IVec3, u64)> {
         let mut out: Vec<_> = self.outflow.iter().map(|(k, v)| (*k, *v)).collect();
         out.sort_unstable_by_key(|(k, _)| k.to_array());
         out
-    }
-
-    /// Settles column `start`'s outflow where it ran off to: loose water at
-    /// `to`, or into the sea (`None`).
-    pub fn settle(&mut self, start: IVec3, to: Option<IVec3>) {
-        let Some(units) = self.outflow.remove(&start) else { return };
-        if let Some(to) = to {
-            *self.loose.entry(to).or_default() += units;
-        }
     }
 
     /// Loose water, by world cell.
@@ -218,12 +298,37 @@ impl ParkedWater {
             }
             *units > 0
         });
+        // Onto the top room's floor; a column with no room (solid to the
+        // window's top) passes it to the nearest one within a few columns
+        // that has one, or it would wait there for ever.
+        let top_room = |sim: &WaterSim, l: IVec2| -> Option<UVec3> {
+            let inside = l.cmpge(IVec2::ZERO).all() && l.cmplt(d.xz()).all();
+            let r = sim.column(l.x as u32, l.y as u32).rooms.last().filter(|_| inside)?;
+            // The first cell whose centre is in the room: `add` looks
+            // for the room at or below the centre.
+            (r.capacity() > r.water).then(|| UVec3::new(l.x as u32, ((r.lo + FULL / 2 - 1) / FULL).min(d.y as u32 - 1), l.y as u32))
+        };
         self.outflow.retain(|&c, units| {
             let c = IVec3::new(c.x, origin.y, c.z);
             if inside(c) {
-                let l = (c - origin).as_uvec3();
-                let floor = sim.column(l.x, l.z).rooms.last().map_or(0, |r| r.lo / FULL);
-                put(sim, UVec3::new(l.x, floor.min(d.y as u32 - 1), l.z), units);
+                let l = (c - origin).xz();
+                let mut target = None;
+                'search: for r in 0..=4i32 {
+                    for dz in -r..=r {
+                        for dx in -r..=r {
+                            if dx.abs().max(dz.abs()) != r {
+                                continue;
+                            }
+                            if let Some(cell) = top_room(sim, l + IVec2::new(dx, dz)) {
+                                target = Some(cell);
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                if let Some(cell) = target {
+                    put(sim, cell, units);
+                }
             }
             *units > 0
         });
@@ -265,59 +370,90 @@ impl ParkedWater {
         out
     }
 
+    /// Parked lake columns whose water is below their lake's level (a rim
+    /// dug through while the window was there), as coarse columns: the
+    /// lake's sheet leaves them out, and their own water is drawn as
+    /// parked. A column counts in the band holding its lake's level, by its
+    /// room with the highest floor under that level.
+    pub fn drained_lakes(&self, gen: &WorldGen) -> HashSet<IVec2> {
+        let band = (WINDOW_CHUNKS.y as usize * STRIDE) as i32;
+        let mut out = HashSet::new();
+        for (c, rooms) in &self.columns {
+            let Some((lake, d)) = gen.lake_near(c.xz().as_vec2() + 0.5) else { continue };
+            let level = lake.level.floor() as i32;
+            if d >= LAKE_RIM || level < c.y || level >= c.y + band {
+                continue;
+            }
+            let at = |units: u32| c.y as f32 + units as f32 / FULL as f32;
+            let surface = rooms
+                .iter()
+                .filter(|(lo, _, _)| at(*lo) < lake.level)
+                .max_by_key(|(lo, _, _)| *lo)
+                .map_or(f32::MIN, |(lo, w, _)| at(lo + w));
+            if surface < lake.level - far::DRAWN_DOWN as f32 / far::CELL as f32 {
+                out.insert(far::coarse(c.xz()));
+            }
+        }
+        out
+    }
+
     /// Puts back a column read from a save.
     pub fn insert(&mut self, column: IVec3, rooms: Vec<ParkedRoom>) {
         self.columns.insert(column, rooms);
     }
 }
 
-/// Where water leaving the window at world column `start` ends up: it runs
-/// down the generator's ground (steepest descent, looking further out
-/// across flat ledges) until it reaches the sea or a highland lake (`None`:
-/// they take it, as standing water outside the window never changes) or a
-/// hollow, never into the window's columns `window.0..window.1`.
-/// Returns the world cell above the hollow's ground.
-pub fn run_off(gen: &WorldGen, start: IVec2, window: (IVec2, IVec2)) -> Option<IVec3> {
-    let outside = |p: IVec2| p.cmplt(window.0).any() || p.cmpge(window.1).any();
-    let height = |p: IVec2| gen.shape(p.x as f32, p.y as f32).height;
-    let (mut p, mut h) = (start, height(start));
-    let under_water = |p: IVec2, h: f32| h < gen.water_level(p.x as f32, p.y as f32);
-    const DIRS: [IVec2; 8] = [
-        IVec2::new(1, 0),
-        IVec2::new(-1, 0),
-        IVec2::new(0, 1),
-        IVec2::new(0, -1),
-        IVec2::new(1, 1),
-        IVec2::new(1, -1),
-        IVec2::new(-1, 1),
-        IVec2::new(-1, -1),
-    ];
-    for _ in 0..512 {
-        if under_water(p, h) {
-            return None;
+/// The far sim's ground at coarse column `k`: the generator's surface at
+/// its middle with the edits over it (the top solid sample within 24 of
+/// the generator's height), and its water there: the sea and rivers are
+/// sinks, held at their level; a lake floods to its level; elsewhere it is
+/// Whether coarse column `k` is a window's (`dims` cells from world sample
+/// `origin`) to the far sim: its centre is inside the window's columns and
+/// its surface (ground, or a sink's level) inside its height. A far column
+/// under a high window, or over a deep one, stays the far sim's: handed
+/// to the window, its water would drain back out through the floor.
+pub fn window_covers<'a>(origin: IVec3, dims: UVec3, ground: &'a impl Fn(IVec2) -> Ground) -> impl Fn(IVec2) -> bool + 'a {
+    let (lo, hi) = (origin, origin + dims.as_ivec3());
+    move |k: IVec2| {
+        let c = far::centre(k);
+        if c.cmplt(lo.xz()).any() || c.cmpge(hi.xz()).any() {
+            return false;
         }
-        let mut next = None;
-        for reach in [2, 6, 16] {
-            for d in DIRS {
-                let q = p + d * reach;
-                if !outside(q) {
-                    continue;
-                }
-                let hq = height(q);
-                if hq < next.map_or(h, |(_, best)| best) {
-                    next = Some((q, hq));
-                }
-            }
-            if next.is_some() {
-                break;
-            }
-        }
-        match next {
-            Some((q, hq)) => (p, h) = (q, hq),
-            None => break,
+        let surface = match ground(k) {
+            Ground::Open { floor, .. } => floor,
+            Ground::Sink { level } => level,
+        };
+        surface >= lo.y as f32 && surface < hi.y as f32
+    }
+}
+
+/// dry.
+pub fn world_ground(gen: &WorldGen, edits: &EditStore, k: IVec2) -> Ground {
+    let c = far::centre(k);
+    let (x, z) = (c.x as f32, c.y as f32);
+    let h = gen.shape(x, z).height;
+    let top = h.ceil() as i32 + 24;
+    let mut floor = h;
+    for y in (h.floor() as i32 - 24..=top).rev() {
+        let solid = match edits.get(IVec3::new(c.x, y, c.y)) {
+            Some(s) => s.is_solid(),
+            None => y as f32 <= h,
+        };
+        if solid {
+            floor = if y as f32 <= h && edits.get(IVec3::new(c.x, y + 1, c.y)).is_none() { h } else { y as f32 + 0.5 };
+            break;
         }
     }
-    Some(IVec3::new(p.x, h.floor() as i32 + 1, p.y))
+    let level = gen.water_level(x, z);
+    if floor >= level {
+        return Ground::Open { floor, level };
+    }
+    let lake = gen.lake_near(Vec2::new(x, z)).is_some_and(|(_, d)| d < LAKE_RIM);
+    if level != SEA_LEVEL && lake {
+        Ground::Open { floor, level }
+    } else {
+        Ground::Sink { level }
+    }
 }
 
 /// The water levels over `sim`, a window whose cell 0 is world `origin`.
@@ -342,6 +478,7 @@ mod tests {
     use crate::voxel_terrain::{
         water::sim::WaterParams,
         world::{
+            edits::EditStore,
             generator::WorldGen,
             terrain::{Terrain, STRIDE},
         },
@@ -353,6 +490,67 @@ mod tests {
         let mut sim = WaterSim::for_terrain(&t);
         sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
         (t, sim)
+    }
+
+    /// Water falling through a high window's floor over open ground goes on
+    /// in the far sim; under a window in a cave band, below the surface, it
+    /// waits as loose water. Far water under a high window isn't the
+    /// window's: ticked there, none of it is handed in.
+    #[test]
+    fn water_through_a_floor_falls_to_the_surface_and_stays_outside_a_high_window() {
+        let gen = WorldGen::default();
+        let edits = EditStore::default();
+        let ground = |k: IVec2| world_ground(&gen, &edits, k);
+        let (high, sim) = sim_at(&gen, IVec3::new(0, 3, 0));
+        let o = high.origin();
+        let column = sim.column_index(20, 20) as u32;
+        let k = far::coarse(o.xz() + IVec2::new(20, 20));
+        let Ground::Open { floor, .. } = ground(k) else { panic!("open ground expected at the start") };
+        assert!(floor < o.y as f32, "the window is above the ground");
+        let mut parked = ParkedWater::default();
+        parked.drain(&[Drained { column, units: 5 * FULL as u64, floor: true }], &sim, o, &ground);
+        assert_eq!(parked.loose().count(), 0);
+        assert_eq!(parked.far.excess(), 5 * FULL as i64, "into the far sim");
+        // Under the window but not its: nothing goes in.
+        let covers = window_covers(o, sim.dims(), &ground);
+        assert!(!covers(k));
+        let border = HashMap::new();
+        for _ in 0..200 {
+            assert!(parked.far.tick(&ground, &covers, &border).to_window.is_empty());
+        }
+        assert_eq!(parked.far.excess(), 5 * FULL as i64);
+        // A window in a band below the surface keeps it loose.
+        let (deep, sim) = sim_at(&gen, IVec3::new(0, -2, 0));
+        let mut parked = ParkedWater::default();
+        parked.drain(&[Drained { column, units: 5 * FULL as u64, floor: true }], &sim, deep.origin(), &ground);
+        assert_eq!(parked.loose().map(|(_, u)| u).sum::<u64>(), 5 * FULL as u64);
+        assert_eq!(parked.far.excess(), 0);
+        // A window at the ground covers it.
+        let (low, sim) = sim_at(&gen, IVec3::new(0, (floor as i32).div_euclid(STRIDE as i32), 0));
+        assert!(window_covers(low.origin(), sim.dims(), &ground)(k));
+    }
+
+    /// Outflow handed to any column of a dry window enters it, whatever
+    /// height its floor has within a cell (a floor above its cell's centre
+    /// once kept it out for ever).
+    #[test]
+    fn outflow_enters_every_column_of_a_window() {
+        let gen = WorldGen::default();
+        let (t, mut a) = sim_at(&gen, IVec3::ZERO);
+        let o = t.origin();
+        let d = a.dims();
+        let size = IVec2::new(d.x as i32, d.z as i32);
+        let mut parked = ParkedWater::default();
+        for kz in 0..(d.z as i32 + far::STEP - 1) / far::STEP {
+            for kx in 0..(d.x as i32 + far::STEP - 1) / far::STEP {
+                parked.give(far::coarse(o.xz()) + IVec2::new(kx, kz), 16 * FULL as u64, o.xz(), size);
+            }
+        }
+        let given = parked.total();
+        let before = a.total();
+        parked.release(&mut a, o);
+        assert_eq!(parked.total(), 0, "outflow left waiting: {:?}", &parked.outflow()[..parked.outflow().len().min(4)]);
+        assert_eq!(a.total() - before, given);
     }
 
     /// Water parked by one window comes back in an overlapping one, in the
@@ -406,70 +604,82 @@ mod tests {
         assert_eq!(b.total(), 0);
     }
 
-    /// Water drained over a window's side runs off outside, and comes back
-    /// into a window that covers where it went: none is made or lost.
+    /// Water drained over a window's side goes on in the far sim, which
+    /// runs it downhill; whatever it doesn't hand back to the window or let
+    /// the sea take is still there: none is made or lost.
     #[test]
-    fn drained_water_runs_off_and_comes_back() {
+    fn drained_water_runs_on_outside_and_comes_back() {
         let gen = WorldGen::default();
+        let edits = EditStore::default();
+        let ground = |k: IVec2| world_ground(&gen, &edits, k);
         let (t, mut a) = sim_at(&gen, IVec3::ZERO);
         let o = t.origin();
         a.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 0 };
         // A pond poured by the window's -x side.
         a.add(UVec3::new(1, 60, 30), 400 * FULL);
-        let total = a.total();
+        let total = a.total() as i64;
         let mut parked = ParkedWater::default();
         for _ in 0..400 {
             a.step();
             let drained = a.take_drained();
-            parked.drain(&drained, &a, o);
+            parked.drain(&drained, &a, o, &ground);
         }
-        assert!(parked.total() > 0, "nothing drained");
-        assert_eq!(a.total() + parked.total(), total);
+        assert!(parked.far.excess() > 0, "nothing drained");
+        assert_eq!(a.total() as i64 + parked.far.excess(), total);
         // All of it left over the -x side.
-        assert!(parked.outflow().iter().all(|(c, _)| c.x == o.x - 1), "{:?}", parked.outflow());
-        // Run off, then a window over where each went takes it back
-        // (whatever went into the sea is the sea's).
-        let window = (o.xz(), o.xz() + IVec2::new(a.dims().x as i32, a.dims().z as i32));
-        let mut sea = 0;
-        for (start, units) in parked.outflow() {
-            let to = run_off(&gen, start.xz(), window);
-            if to.is_none() {
-                sea += units;
+        assert!(parked.far.columns().all(|(k, _)| k.x * far::STEP < o.x), "into the window");
+        // The far sim runs it on; what it hands to the window is outflow.
+        let size = IVec2::new(a.dims().x as i32, a.dims().z as i32);
+        let window = |k: IVec2| {
+            let c = far::centre(k);
+            c.cmpge(o.xz()).all() && c.cmplt(o.xz() + size).all()
+        };
+        let border = HashMap::new();
+        for _ in 0..500 {
+            for (k, units) in parked.far.tick(&ground, &window, &border).to_window {
+                parked.give(k, units, o.xz(), size);
             }
-            parked.settle(start, to);
         }
-        assert_eq!(a.total() + parked.total() + sea, total);
-        // A window around each loose cell takes all of it in its box.
-        loop {
-            let Some(cell) = parked.loose().map(|(c, _)| c).next() else { break };
-            let (t2, mut b) = sim_at(&gen, (cell - 2).div_euclid(IVec3::splat(60)));
+        assert_eq!(a.total() as i64 + parked.far.excess() + parked.total() as i64, total);
+        // A window over the far water takes it all back in.
+        let held = parked.far.held();
+        let first = parked.far.columns().next().map(|(k, _)| k);
+        if let Some(k) = first {
+            let at = far::centre(k);
+            let (t2, mut b) = sim_at(&gen, IVec3::new(at.x, 0, at.y).div_euclid(IVec3::splat(60)));
+            let o2 = t2.origin();
+            parked.take_far(o2, b.dims(), &ground);
+            assert!(parked.far.held() < held, "nothing taken");
             let before = parked.total();
-            parked.release(&mut b, t2.origin());
+            parked.release(&mut b, o2);
             assert_eq!(b.total(), before - parked.total());
-            assert!(parked.loose().all(|(c, _)| c != cell), "loose water at {cell} not taken");
         }
     }
 
-    /// Running off only goes down, never into the window, and ends in the
-    /// sea or at a cell above the ground.
+    /// A parked column still flowing goes to the far sim with what it held
+    /// over its flood; one at rest stays exact.
     #[test]
-    fn run_off_goes_downhill_outside_the_window() {
+    fn moving_water_goes_to_the_far_sim_and_still_water_stays() {
         let gen = WorldGen::default();
-        let window = (IVec2::new(2, 2), IVec2::new(242, 242));
-        let mut seas = 0;
-        for start in [IVec2::new(-1, 100), IVec2::new(242, 60), IVec2::new(120, -1), IVec2::new(-400, 900), IVec2::new(700, -300)] {
-            let h0 = gen.shape(start.x as f32, start.y as f32).height;
-            match run_off(&gen, start, window) {
-                Some(to) => {
-                    let h = gen.shape(to.x as f32, to.z as f32).height;
-                    assert!(h <= h0 && h >= gen.water_level(to.x as f32, to.z as f32), "{start} ({h0}) ran to {to} ({h})");
-                    assert_eq!(to.y, h.floor() as i32 + 1);
-                    assert!(to.xz().cmplt(window.0).any() || to.xz().cmpge(window.1).any(), "into the window: {to}");
-                }
-                None => seas += 1,
-            }
+        let edits = EditStore::default();
+        let ground = |k: IVec2| world_ground(&gen, &edits, k);
+        let (t, mut a) = sim_at(&gen, IVec3::ZERO);
+        let o = t.origin();
+        a.add(UVec3::new(40, 60, 30), 50 * FULL);
+        a.settle(2000);
+        let still = a.total();
+        a.add(UVec3::new(10, 60, 50), 30 * FULL);
+        for _ in 0..3 {
+            a.step();
         }
-        assert!(seas < 5, "everything ran into the sea");
+        let total = a.total() as i64;
+        let levels = WaterLevels::flat(-1.0);
+        let mut parked = ParkedWater::default();
+        parked.park(&a, o, &levels);
+        parked.park_moving(&a, o, &levels, &ground);
+        assert!(parked.far.excess() > 0, "nothing was moving");
+        assert_eq!(parked.total() as i64 + parked.far.excess(), total);
+        assert!(parked.total() >= still / 2, "the still pond went too");
     }
 
     /// A window built in the background from a copy of the store, while
@@ -520,25 +730,47 @@ mod tests {
     #[test]
     fn a_window_across_a_lake_keeps_it() {
         let gen = WorldGen::default();
-        let lake = (-6..6)
-            .flat_map(|z| (-6..6).map(move |x| IVec2::new(x, z)))
-            .find_map(|c| gen.lake_at(c))
-            .expect("a lake near the start");
-        // Window edge 30 short of the centre, the lake inside it.
+        // The first lake near the start with a window across its shore
+        // (reaching 30 past its centre from one side) that holds no river:
+        // a river leaving a lake drains downstream, as it should, and is
+        // tested on its own.
         let chunk = |v: f32| (v / STRIDE as f32).floor() as i32;
-        let origin_chunk = IVec3::new(chunk(lake.centre.x - 30.0), chunk(lake.level - 20.0), chunk(lake.centre.y) - 1);
-        let mut t = Terrain::new_at(UVec3::new(2, 1, 2), origin_chunk);
-        gen.generate(&mut t);
+        let (_lake, t, mut sim, levels) = (-6..6)
+            .flat_map(|z| (-6..6).map(move |x| IVec2::new(x, z)))
+            .filter_map(|c| gen.lake_at(c))
+            .flat_map(|lake| {
+                // Windows reaching 30 past the centre from each side.
+                let c = lake.centre;
+                [(c.x - 30.0, c.y - 60.0), (c.x - 210.0, c.y - 60.0), (c.x - 60.0, c.y - 30.0), (c.x - 60.0, c.y - 210.0)].map(move |at| (lake, at))
+            })
+            .find_map(|(lake, (x, z))| {
+                let origin_chunk = IVec3::new(chunk(x), chunk(lake.level - 20.0), chunk(z));
+                let mut t = Terrain::new_at(UVec3::new(2, 1, 2), origin_chunk);
+                gen.generate(&mut t);
+                let o = t.origin();
+                let mut sim = WaterSim::for_terrain(&t);
+                sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2 };
+                let levels = window_levels(&gen, &sim, o);
+                let d = sim.dims();
+                let columns = || (0..d.z as i32).flat_map(move |z| (0..d.x as i32).map(move |x| o.xz() + IVec2::new(x, z)));
+                let holds = columns().any(|c| levels.at(c) == lake.level);
+                // (`flowing` is a lake's water too.)
+                let river = columns().any(|c| levels.flowing(c) && levels.at(c) != lake.level);
+                (holds && !river).then_some((lake, t, sim, levels))
+            })
+            .expect("a lake near the start, without a river through its window");
         let o = t.origin();
-        let mut sim = WaterSim::for_terrain(&t);
-        sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2 };
-        let levels = window_levels(&gen, &sim, o);
-        assert!((0..sim.dims().x as i32).any(|x| levels.at(o.xz() + IVec2::new(x, 0)) == lake.level));
         sim.set_edge_levels(|x, z| ((levels.at(o.xz() + IVec2::new(x as i32, z as i32)) - o.y as f32).max(0.0) * FULL as f32) as u32);
         let mut parked = ParkedWater::default();
         assert_eq!(parked.unpark(&mut sim, o, &levels), 0);
         let total = sim.total();
-        let edge_wet = (0..sim.dims().z).filter(|&z| sim.column_water(sim.column_index(0, z)).iter().any(|r| r.1 > 0)).count();
+        // Wet columns on the edges (the side cutting the lake).
+        let dims = sim.dims();
+        let edge_wet = (0..dims.z)
+            .flat_map(|z| (0..dims.x).map(move |x| (x, z)))
+            .filter(|&(x, z)| x == 0 || z == 0 || x + 1 == dims.x || z + 1 == dims.z)
+            .filter(|&(x, z)| sim.column_water(sim.column_index(x, z)).iter().any(|r| r.1 > 0))
+            .count();
         assert!(total > 1000 * FULL as u64 && edge_wet > 10, "{total} units, {edge_wet} wet edge columns");
         for _ in 0..200 {
             sim.step();
@@ -547,6 +779,25 @@ mod tests {
         assert!(drained * 1000 < total, "{drained} of {total} drained");
         parked.park(&sim, o, &levels);
         assert_eq!(parked.column_count(), 0, "the lake moved");
+    }
+
+    /// A parked lake column counts as drained when its water is below the
+    /// lake's level, in the band holding that level only.
+    #[test]
+    fn a_parked_lake_column_below_its_level_is_drained() {
+        let gen = WorldGen::default();
+        let lake = (-6..6).flat_map(|z| (-6..6).map(move |x| IVec2::new(x, z))).find_map(|c| gen.lake_at(c)).unwrap();
+        let c = lake.centre.floor().as_ivec2();
+        let band_height = (WINDOW_CHUNKS.y as usize * STRIDE) as i32;
+        let band = (lake.level.floor() as i32).div_euclid(band_height) * band_height;
+        let lo = ((lake.level - 3.0 - band as f32) * FULL as f32) as u32;
+        let mut parked = ParkedWater::default();
+        parked.insert(IVec3::new(c.x, band, c.y), vec![(lo, 3 * FULL, [0.0; 4])]);
+        assert!(parked.drained_lakes(&gen).is_empty(), "full to its level");
+        parked.insert(IVec3::new(c.x, band, c.y), vec![(lo, FULL, [0.0; 4])]);
+        parked.insert(IVec3::new(c.x, band - band_height, c.y), vec![(0, 0, [0.0; 4])]);
+        let drained: Vec<IVec2> = parked.drained_lakes(&gen).into_iter().collect();
+        assert_eq!(drained, vec![far::coarse(c)]);
     }
 
     /// A window on a river: fed where the river enters, it flows through
@@ -558,8 +809,10 @@ mod tests {
         use crate::voxel_terrain::water::sim::Source;
         let gen = WorldGen::default();
         let river = gen.rivers_over(Vec2::splat(-1500.0), Vec2::splat(1700.0), 0.0).into_iter().max_by_key(|r| r.points.len()).unwrap();
-        // A stretch well along it, a window round it.
-        let q = river.points[river.points.len() * 3 / 4];
+        // A stretch well along it (above the sea: a river can run its last
+        // stretch at sea level across a plain), a window round it.
+        let above: Vec<_> = river.points.iter().filter(|q| q.level > crate::voxel_terrain::world::generator::SEA_LEVEL + 3.0).collect();
+        let q = *above[above.len() * 3 / 4];
         let chunk = |v: f32| (v / STRIDE as f32).floor() as i32;
         let origin_chunk = IVec3::new(chunk(q.p.x) - 1, chunk(q.level - 20.0).max(0), chunk(q.p.y) - 1);
         let mut t = Terrain::new_at(UVec3::new(2, 1, 2), origin_chunk);

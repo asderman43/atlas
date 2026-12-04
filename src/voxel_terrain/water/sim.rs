@@ -259,7 +259,7 @@ impl WaterSim {
     }
 
     /// Column `i`'s edge level (meaningful on the window's edge only).
-    pub(super) fn edge_level(&self, i: usize) -> u32 {
+    pub fn edge_level(&self, i: usize) -> u32 {
         self.edge_levels.get(i).copied().unwrap_or(self.params.edge_level)
     }
 

@@ -58,4 +58,35 @@ fn main() {
         };
         f.write_all(&c.map(|v| v.clamp(0.0, 255.0) as u8)).unwrap();
     }
+    // Regional variety: the map cut into tiles of about 4 km, each tile's
+    // water, rock and mean height; a world with regions varies between
+    // tiles, one stamped with the same mix everywhere doesn't.
+    let tile = (4000 / step).max(1) as usize;
+    let n = size / tile;
+    if n >= 2 {
+        let (mut water, mut rock, mut height) = (Vec::new(), Vec::new(), Vec::new());
+        for tz in 0..n {
+            for tx in 0..n {
+                let (mut w, mut r, mut h, mut c) = (0.0, 0.0, 0.0, 0.0);
+                for z in tz * tile..(tz + 1) * tile {
+                    for x in tx * tile..(tx + 1) * tile {
+                        let s = shapes[x + size * z];
+                        w += (s.height < s.water) as u8 as f32;
+                        r += (s.rock > 0.5 && s.height >= s.water) as u8 as f32;
+                        h += s.height;
+                        c += 1.0;
+                    }
+                }
+                water.push(w / c);
+                rock.push(r / c);
+                height.push(h / c);
+            }
+        }
+        let spread = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (m, (v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len() as f32).sqrt())
+        };
+        let ((wm, ws), (rm, rs), (hm, hs)) = (spread(&water), spread(&rock), spread(&height));
+        eprintln!("{n}×{n} tiles of {} units: water {wm:.2} ± {ws:.2}, rock {rm:.2} ± {rs:.2}, mean height {hm:.1} ± {hs:.1}", tile as i32 * step);
+    }
 }

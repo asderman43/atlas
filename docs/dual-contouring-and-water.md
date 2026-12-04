@@ -238,7 +238,7 @@ blended into mud.
   attempt) still repeated: the same 32×32 picture, only shifted. Now:
   - Four variants per material: the array has `MATERIALS × VARIANTS` = 16
     layers (`render/textures.rs`).
-  - The ground is cut into patches `PATCH` = 1.3 repeats across. Their
+  - The ground is cut into patches `PATCH` = 0.8 repeats across (1.3 left a correlation peak at one repeat in mid-range views). Their
     borders are warped by a slow noise and jagged per texel, so no straight
     seam lines up.
   - Each patch hashes (integer PCG; `fract(sin)` breaks down at large

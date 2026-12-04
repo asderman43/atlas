@@ -3,6 +3,7 @@
 //! the terrain's mesher ([`render`]).
 
 pub mod cells;
+pub mod far;
 pub mod gpu;
 pub mod parked;
 pub mod render;

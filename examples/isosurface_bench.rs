@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use bevy::{
-    math::{IVec3, UVec3, Vec3},
+    math::{IVec2, IVec3, UVec3, Vec3},
     platform::collections::HashSet,
 };
 use bevy_verse::voxel_terrain::{
@@ -22,7 +22,8 @@ use bevy_verse::voxel_terrain::{
     water::{
         cells::WaterCells,
         gpu::GpuWaterSim,
-        parked::{window_levels, ParkedWater},
+        far::{self, FarWater},
+        parked::{window_levels, world_ground, ParkedWater},
         render::WaterField,
         volume::{region_dims, WaterBricks},
         sim::{Source, WaterSim, FULL},
@@ -212,4 +213,50 @@ fn main() {
     let regions: Vec<UVec3> = (0..rd.z).flat_map(|z| (0..rd.y).flat_map(move |y| (0..rd.x).map(move |x| UVec3::new(x, y, z)))).collect();
     let (mean, best, boxes) = time(20, || regions.iter().filter(|&&r| bricks.region_mesh(r).is_some()).count());
     println!("brick boxes for all {} regions ({boxes} with surface): mean {mean:.2?}, best {best:.2?}", regions.len());
+
+    println!("-- far water --");
+    // A hundred ponds poured over a square kilometre outside any window,
+    // ticked as the app does (5 Hz), the ground cached across ticks.
+    let gen = WorldGen::default();
+    let edits = EditStore::default();
+    let cache = std::cell::RefCell::new(bevy::platform::collections::HashMap::<IVec2, far::Ground>::default());
+    let ground = |k: IVec2| *cache.borrow_mut().entry(k).or_insert_with(|| world_ground(&gen, &edits, k));
+    let mut water = FarWater::default();
+    for i in 0..100 {
+        let at = IVec2::new(2000 + (i % 10) * 100, 2000 + (i / 10) * 100);
+        water.add(far::coarse(at), 200 * far::CELL, &ground);
+    }
+    let border = Default::default();
+    let mut worst = Duration::ZERO;
+    let (mut total, mut stepped) = (Duration::ZERO, 0);
+    for t in 0..300 {
+        let start = Instant::now();
+        let tick = water.tick(&ground, &|_| false, &border);
+        let took = start.elapsed();
+        // The first ticks fill the ground cache.
+        if t >= 10 {
+            total += took;
+            worst = worst.max(took);
+            stepped += tick.stepped;
+        }
+    }
+    println!(
+        "300 ticks, 100 ponds: mean {:.2?}, worst {:.2?}, {} columns stepped a tick, {} stored at the end, {:.0} cells absorbed",
+        total / 290,
+        worst,
+        stepped / 290,
+        water.len(),
+        water.absorbed as f64 / far::CELL as f64 * 16.0
+    );
+    // Drained lakes (for their sheets) over 20 000 parked columns round
+    // lakes near the start: run when the parked water changes.
+    let mut parked = ParkedWater::default();
+    let lakes: Vec<_> = (-4..4).flat_map(|z| (-4..4).map(move |x| IVec2::new(x, z))).filter_map(|c| gen.lake_at(c)).collect();
+    for i in 0..20_000 {
+        let lake = &lakes[i % lakes.len()];
+        let c = lake.centre.floor().as_ivec2() + IVec2::new((i / lakes.len()) as i32 % 40 - 20, (i / lakes.len() / 40) as i32 - 20);
+        parked.insert(IVec3::new(c.x, 0, c.y), vec![(0, FULL, [0.0; 4])]);
+    }
+    let (mean, best, n) = time(5, || parked.drained_lakes(&gen).len());
+    println!("drained lakes over 20 000 parked columns: mean {mean:.2?}, best {best:.2?}, {n} coarse columns");
 }

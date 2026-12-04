@@ -613,7 +613,9 @@ mod tests {
             }
             z += 0.25;
         }
-        assert!(rays > 1000, "{rays}");
+        // Enough rays near the faces to mean something (the regional
+        // fields left less mountainside in this box: about 750).
+        assert!(rays > 500, "{rays}");
         assert!(cracks.is_empty(), "{} of {rays} rays through cracks, e.g. {:?}", cracks.len(), &cracks[..cracks.len().min(5)]);
     }
 

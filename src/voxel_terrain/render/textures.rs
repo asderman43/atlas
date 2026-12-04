@@ -120,13 +120,15 @@ fn texel(material: u32, variant: u32, x: u32, y: u32) -> (usize, f32) {
         }
         // Dirt: browns with pebbles standing out; darker damp patches.
         1 => {
-            let damp = tile_noise(x, y, 4, seed + 3) > 0.62;
+            // Damp patches only a shade darker: the darkest brown made
+            // blobs that repeated visibly from tile to tile.
+            let damp = tile_noise(x, y, 4, seed + 3) > 0.66;
             if rnd < 3 + variant {
                 (3, 0.75)
             } else if rnd < 8 + variant {
                 (4, 0.6)
             } else if damp {
-                (5, 0.2)
+                (2, 0.2)
             } else if n > 0.55 {
                 (1, 0.4)
             } else if n < 0.35 {
@@ -164,18 +166,29 @@ fn texel(material: u32, variant: u32, x: u32, y: u32) -> (usize, f32) {
             let bevel = (edge / 2.5).min(1.0);
             let broad = tile_noise(x, y, 2, seed + 11);
             let h = (0.35 + 0.3 * n) + 0.3 * bevel;
-            if edge < 0.6 {
-                (4, 0.05)
-            } else if edge < 1.4 {
-                (2, h)
-            } else if rnd < 5 {
-                (3, h)
-            } else if broad > 0.62 {
-                (if n > 0.55 { 3 } else { 1 }, h)
-            } else if broad < 0.36 {
-                (if n > 0.6 { 0 } else { 5 }, h)
+            // A crack is a one-texel line, shaded on one side of it and
+            // caught by light on the other (which side is fixed per border):
+            // shading both sides made thick dark worms that read as camo.
+            let shaded = (a < b) == (border & 0x100 == 0);
+            // Slab faces take their tone from broad noise, with a speckle
+            // only now and then: per-texel tones speckled every slab alike.
+            let tone = if broad > 0.6 {
+                1
+            } else if broad < 0.38 {
+                5
             } else {
-                (if n > 0.62 { 1 } else { 0 }, h)
+                0
+            };
+            if edge < 0.36 {
+                (4, 0.05)
+            } else if edge < 1.0 {
+                (if shaded { 2 } else { 3 }, h)
+            } else if rnd < 3 {
+                (2, h)
+            } else if rnd < 6 || (n > 0.74 && tone != 1) {
+                (3, h)
+            } else {
+                (tone, h)
             }
         }
     }

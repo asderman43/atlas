@@ -110,19 +110,27 @@ pub struct SeaMaterials {
     pub lakes: Handle<SeaMaterial>,
 }
 
-/// Lake sheet grid spacing, in samples.
-const LAKE_GRID: f32 = 4.0;
+/// Lake sheet grid spacing, in samples: the far sim's column width, and its
+/// grid is the world's, so a drained lake's sheet leaves out exactly the far
+/// columns drawn below it.
+const LAKE_GRID: f32 = crate::voxel_terrain::water::far::STEP as f32;
 
 /// A sheet over `lake`'s water, in samples from its centre at its level
 /// (`y` 0): the grid quads all of whose corners are inside its rim, less a
 /// margin. That covers its water (which stops at
 /// [`LAKE_SHORE`](crate::voxel_terrain::world::generator::LAKE_SHORE)) and stays
 /// under the rim, at least a sample above the level out to [`LAKE_RIM`].
-pub fn lake_mesh(lake: &Lake, seed: u32) -> Mesh {
+///
+/// The grid is aligned to the world's (multiples of [`LAKE_GRID`]).
+/// `dry(p)`: whether the lake's water has gone from the quad whose centre
+/// is world point `p` (its rim dug through outside the window): it is left
+/// out, and the water left there is drawn as it is (far or parked water).
+pub fn lake_mesh(lake: &Lake, seed: u32, dry: impl Fn(Vec2) -> bool) -> Mesh {
     let half = lake.radius * lake.stretch * (LAKE_RIM + 0.4);
     let n = (half / LAKE_GRID).ceil() as i32;
     let side = (2 * n + 1) as usize;
-    let at = |i: i32, k: i32| Vec2::new(i as f32, k as f32) * LAKE_GRID;
+    let offset = (lake.centre / LAKE_GRID).round() * LAKE_GRID - lake.centre;
+    let at = |i: i32, k: i32| offset + Vec2::new(i as f32, k as f32) * LAKE_GRID;
     let inside: Vec<bool> = (-n..=n)
         .flat_map(|k| (-n..=n).map(move |i| (i, k)))
         .map(|(i, k)| lake.distance(lake.centre + at(i, k), seed) < LAKE_RIM - 0.08)
@@ -141,7 +149,8 @@ pub fn lake_mesh(lake: &Lake, seed: u32) -> Mesh {
     for k in 0..side - 1 {
         for i in 0..side - 1 {
             let c = [i + side * k, i + 1 + side * k, i + 1 + side * (k + 1), i + side * (k + 1)];
-            if c.iter().all(|&j| inside[j]) {
+            let wet = !dry(lake.centre + at(i as i32 - n, k as i32 - n) + LAKE_GRID / 2.0);
+            if wet && c.iter().all(|&j| inside[j]) {
                 let [a, b, c, d] = c.map(|j| vertex(j, &mut positions));
                 indices.extend_from_slice(&[a, c, b, a, d, c]);
             }
@@ -261,6 +270,47 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
+/// A sheet over the far sim's moving water ([`FarWater::surfaces`]): a
+/// quad per coarse column at its surface, each corner the mean of the
+/// columns with water round it, so flowing water slopes instead of
+/// stepping; flow in the UVs, as a river's.
+///
+/// [`FarWater::surfaces`]: crate::voxel_terrain::water::far::FarWater::surfaces
+pub fn far_mesh(surfaces: &[(IVec2, f32, Vec2)]) -> Mesh {
+    use crate::voxel_terrain::water::far::STEP;
+    use std::collections::HashMap;
+    let at: HashMap<IVec2, (f32, Vec2)> = surfaces.iter().map(|&(k, h, f)| (k, (h, f))).collect();
+    let corner = |c: IVec2| {
+        let (mut h, mut f, mut n) = (0.0, Vec2::ZERO, 0.0);
+        for k in [c - IVec2::ONE, c - IVec2::X, c - IVec2::Y, c] {
+            if let Some(&(hk, fk)) = at.get(&k) {
+                (h, f, n) = (h + hk, f + fk, n + 1.0);
+            }
+        }
+        (h / n, f / n)
+    };
+    let (mut positions, mut flows, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    let mut index: HashMap<IVec2, u32> = HashMap::new();
+    for &(k, _, _) in surfaces {
+        let quad = [k, k + IVec2::X, k + IVec2::ONE, k + IVec2::Y].map(|c| {
+            *index.entry(c).or_insert_with(|| {
+                let (h, f) = corner(c);
+                let p = c * STEP;
+                positions.push([p.x as f32, h, p.y as f32]);
+                flows.push([f.x, f.y]);
+                positions.len() as u32 - 1
+            })
+        });
+        indices.extend_from_slice(&[quad[0], quad[2], quad[1], quad[0], quad[3], quad[2]]);
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, flows)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// How fast a far river's ripples move on the level, in world units a
 /// second.
 const RIVER_FLOW: f32 = 1.2;
@@ -346,6 +396,23 @@ mod tests {
         assert!(covered_outside);
     }
 
+    /// Where a lake's water has gone, its sheet leaves the quads out.
+    #[test]
+    fn a_lake_sheet_leaves_out_where_it_drained() {
+        use crate::voxel_terrain::world::generator::WorldGen;
+        let gen = WorldGen::default();
+        let lake = (-4..4).flat_map(|z| (-4..4).map(move |x| IVec2::new(x, z))).find_map(|c| gen.lake_at(c)).unwrap();
+        let count = |m: &Mesh| m.indices().map_or(0, |i| i.len());
+        let full = count(&lake_mesh(&lake, gen.seed, |_| false));
+        let half = lake_mesh(&lake, gen.seed, |p| p.x > lake.centre.x);
+        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) = half.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        assert!(p.iter().all(|v| v[0] <= LAKE_GRID / 2.0 + 1e-3), "a quad on the dry side");
+        // On the world's grid.
+        assert!(p.iter().all(|v| ((lake.centre.x + v[0]) / LAKE_GRID).fract().abs().min(1.0 - ((lake.centre.x + v[0]) / LAKE_GRID).fract().abs()) < 1e-3));
+        assert!(count(&half) > full / 4 && count(&half) < full * 3 / 4, "{} of {full}", count(&half));
+        assert_eq!(count(&lake_mesh(&lake, gen.seed, |_| true)), 0);
+    }
+
     /// A lake's sheet covers every point under its level inside its rim
     /// (where its water is) and nothing outside the rim.
     #[test]
@@ -355,7 +422,7 @@ mod tests {
         let lakes: Vec<_> = (-4..4).flat_map(|z| (-4..4).map(move |x| IVec2::new(x, z))).filter_map(|c| gen.lake_at(c)).collect();
         assert!(!lakes.is_empty());
         for lake in &lakes {
-            let mesh = lake_mesh(lake, gen.seed);
+            let mesh = lake_mesh(lake, gen.seed, |_| false);
             let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
             let Some(Indices::U32(idx)) = mesh.indices() else { panic!() };
             let tris: Vec<[Vec2; 3]> = idx.as_chunks::<3>().0.iter().map(|t| t.map(|i| Vec2::new(p[i as usize][0], p[i as usize][2]))).collect();

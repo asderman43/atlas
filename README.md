@@ -117,7 +117,7 @@ streamed around the camera.
 |---|---|
 | **E** | dig a sphere (hold to repeat), in the window or beyond it |
 | **R** | build stone |
-| **F** | pour water (beyond the window it waits, loose, for the window to come) |
+| **F** | pour water (beyond the window it runs on in the far sim) |
 | **G** | toggle the spring |
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
 | **M** | remesh edits on the GPU or the CPU |
@@ -135,6 +135,8 @@ Environment variables, for scripted captures:
   `fx,fy,fz`, and locks it there (mouse input is ignored).
 - `BEVY_VERSE_DIG=x,y,z,r;...` digs spheres anywhere in the world before it
   starts, to look at exposed ground.
+- `BEVY_VERSE_FAR_POUR=x,z,cells;...` pours that much water into the far
+  sim at world column `x,z` at start, to watch it run outside the window.
 - `BEVY_VERSE_FLY=vx,vz`: the camera and its focus glide at this speed (units
   per second), so the window follows. Frame times are logged, and any frame
   over 50 ms is reported.
@@ -198,6 +200,7 @@ assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials 
 assets/shaders/water.wgsl       sphere-traced water: brick march, toon bands, slope ramp, foam, falls
 assets/shaders/sea.wgsl, sky.wgsl   the far sea in the water's look; the sky
 examples/isosurface_bench.rs    mesher, generator, LOD and water timings
+examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
 docs/dual-contouring-and-water.md   design notes: mesher, water, textures
 docs/world-and-lod.md           design notes: generator, LOD, streaming, sea, the moving window
@@ -277,6 +280,15 @@ window is filled by the same function, and
   (each octave weighted by the one before: sharp crests, smooth valleys),
   domain warping.
 - **Height** (`shape`):
+  - **regions** (`docs/regions.md`): slow fields that set the weights of
+    everything below, so a journey crosses country with a character. The
+    continent noise at 9 km (oceans and land masses tens of km across);
+    mountain **ranges** along ridged noise at 6 km, with the massif noise
+    shaping peaks along them plus rare lone massifs; `wild` at 7 km, from
+    gentle plains to rough uplands; mesa country at 4 km; a lake district
+    at 5 km. Near the window the old weights hold, so the start is
+    unchanged. Over 4 km tiles the spread went from water ±0.07, rock
+    ±0.04, mean height ±6.4 to ±0.20, ±0.12, ±16 (`world_map` prints it);
   - a continent (sea along the coasts, never within ~600 units of the
     window);
   - warped rolling hills, calmer in the valley;
@@ -450,13 +462,34 @@ window is filled by the same function, and
   (`WaterParams::drain_floor`). The tick reports what it drained
   (`WaterSim::take_drained`; on the GPU through a spare word per room in
   `sim.wgsl`). Through the floor, it falls into the band below as *loose*
-  water. Over a side, it is *outflow* at the column just outside, until
-  `run_off` (on the async pool) walks it down the generator's ground:
-  steepest descent, looking further out across flat ledges, never into
-  the window. Water reaching the sea or a lake joins it; water stopping in
-  a hollow waits there as loose water. A window that covers loose water or
-  outflow takes it in (`ParkedWater::release`), and it flows on. Parked
-  water is drawn where it rests (below); loose water isn't.
+  water, for a window over that band to take, unless open air runs down to
+  the surface, where it goes on in the far sim. Over a side, it goes on in
+  the far sim (below).
+- **The far sim** (`water/far.rs`, `docs/far-water.md`) runs water that
+  moves outside the window, coarsely: 4 × 4 columns, one room each (the
+  surface's), pipe flow with momentum, 5 times a second on the async pool
+  (meanwhile a stand-in takes what arrives, merged in when the tick lands;
+  swaps and saves wait for it, a few ms at most). It is sparse: a
+  column not stored holds its flood, and only *awake* columns (those that
+  moved, and their neighbours) step, at most `BUDGET` = 5000 a tick in turn
+  (the water slows past that; the frame doesn't). Lakes are simulated:
+  water reaching one raises it, and it drains back out over its rim. The
+  sea and rivers are held at their level and take what reaches them,
+  counted in `FarWater::absorbed` so totals still add up. Films thinner than
+  `FILM` on dry ground evaporate (counted too), and a column back within
+  `TOLERANCE` of its flood leaves the store. A coarse column is the
+  window's (`window_covers`) when its centre is in the window's columns and
+  its surface in the window's height, so far water under a high window
+  stays outside. The window is a wall to it except its border, whose heads the window passes in: water flowing in
+  becomes *outflow* at the window's columns, which `ParkedWater::release`
+  puts onto the top room (or the nearest open one within 4 columns), and
+  edge columns hold up to the far head outside them, so the two meet
+  level. Parked columns stay exact until they move: a window leaving water
+  that still flows (any side's flux over `MOVING`) gives it to the far sim
+  (`park_moving`); a still pond stays parked, fine. A window that covers
+  far columns takes them back (`take_far`). Ground per coarse column
+  (`world_ground`: the top solid sample near the generator's height, with
+  edits) is cached (`FarGrounds`) and invalidated by edits.
 - **How.** The new window is built on the async pool from copies of the
   edits and of the water it needs (the old window's as it was). That covers
   generation on every core, rooms, flooding, the field, its texture and the
@@ -474,11 +507,13 @@ The generator is deterministic, so a save holds only what differs from it:
 - every edited sample in the world (the edit store);
 - the water of every parked column (the window's parked with the rest);
 - loose water and outflow outside the window;
+- the far sim's columns (water and momentum) and its absorbed count;
 - where the window is, the spring's state, and the camera.
 
 Rooms are rebuilt from the terrain, and the water goes back into the room
-with the same floor. The format (version 6: water keyed by band, loose
-water and outflow; 6 is the generator with highland lakes and rivers, water at the lowest channel's level) is a small little-endian binary with a magic number.
+with the same floor. The format (version 8: the generator's regions; 7 added
+water keyed by band, loose water and outflow, then the far sim's columns
+and absorbed count) is a small little-endian binary with a magic number.
 Loading refuses a save from another seed or window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
 file renamed over the old one.
@@ -502,8 +537,8 @@ finds the ground, and a patch of 2×2×2 chunks around it (generator plus
 edits, kept while the cursor stays in it) gives the exact hit. Digging and
 building there edit the patch and are recorded in the edit store, so they
 remesh like edits beside the window (and the window takes any part inside
-it). Water poured there is loose water, for the window to take when it
-comes.
+it). Water poured there goes into the far sim, which runs it downhill and
+draws it.
 
 ### The sea (`render/sea.rs`, `sea.wgsl`)
 
@@ -538,7 +573,9 @@ Lakes and rivers are found and meshed on the async pool
 when the camera enters another lake cell. Water parked outside the window (a pond
 the player left, the spring's runoff) is drawn as a quad per column at its
 surface (`ParkedWater::surfaces`, `surfaces_mesh`), rebuilt within a second
-of a change.
+of a change. Far-sim water is a sheet of 4-unit quads (`far_mesh`), corners
+averaged over their four columns so a slope of running water is a slope,
+its flow in the UVs so the ripples run with it; rebuilt every second.
 
 ### Water (`water/`)
 
@@ -633,7 +670,11 @@ sand, stone) × four variants. The variants share a palette and character
 but use other seeds. One grass variant has flowers, dirt has damp patches,
 and stone is slabs of many sizes: cells around jittered points, of which
 only some borders crack (each by its own hash), so cells merge into slabs
-rather than cobbles, shaded by broad noise and bevelled at a crack.
+rather than cobbles. A crack is a one-texel line, shaded on one side and
+lit on the other; slab faces take their tone from broad noise with only a
+rare speckle (per-texel tones and cracks shaded on both sides read as camo
+in play). `cargo run --release --example texture_sheet -- sheet.ppm` writes
+every layer tiled 3×3, which shows repeating motifs at a glance.
 Alpha is a height map. `terrain.wgsl` samples them triplanar and:
 
 - keeps them **pixel-art crisp without shimmer**: the sampler is linear, and
@@ -643,15 +684,27 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
   Nearest filtering flipped whole texels as the camera moved (measured: 15×
   more flickering pixels on a slow pan);
 
-- **anti-tiles** them: the ground is cut into patches about 1.3 repeats
-  across, with edges made ragged by a slow warp plus a per-texel jag. Each
+- **anti-tiles** them: the ground is cut into patches about 0.8 repeats
+  across (smaller than a repeat, so a point one repeat away is nearly
+  always in another patch: at 1.3, mid-range views still correlated at the
+  repeat), with edges made ragged by a slow warp plus a per-texel jag. Each
   patch hashes to a variant, one of 8 orientations (quarter turns, mirrored
   or not) and a whole-texel offset. The pixel grid holds across patch
   borders, and the gradients are oriented with the coordinates, so mips
   don't seam. Measured on a slow pan, it adds no flicker. Measured on
   top-down shots of grass and of stone (high-passed, then autocorrelated),
   no repeat remains: beyond 20 px the correlation stays under 0.07 for
-  grass and 0.034 for stone, where one texture repeat (~87 px) would peak;
+  grass and 0.034 for stone, where one texture repeat (~87 px) would peak.
+  At mid-range (top-down from 60 and 150 units; high-pass
+  σ 6 px, then the peak beyond 20 px), patches of 1.3 repeats left a peak
+  of 0.24 at the repeat (24 px) over a 0.11 floor, and from 300 units 0.31
+  at 12 px over 0.22; at 0.8 every profile is flat at its floor, for stone
+  too. In an oblique view over grass (camera 40 units up, strips of rows
+  at one depth each, autocorrelated along x), 1.3 peaked at 0.065–0.089 at
+  the repeat (17 px far to 38 px near); 0.8 stays at or below 0.039 at
+  every depth. A raw tiled texture scores 0.56 at
+  its period on the same measure. Flicker on a slow pan is unchanged (0.78%
+  of pixels a frame, against 0.82%);
 - **height-blends** the materials, so grass tufts stand over dirt instead of
   averaging to mud;
 - turns **grass into dirt on steep slopes**, at a noisy threshold;
@@ -665,7 +718,8 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
   it. Found by eye in a contrast-stretched top-down shot (the
   high-passed autocorrelation above ignores anything that broad), then
   isolated by rendering each noise on its own;
-- samples stone at two scales (half and about a fifth of the others'),
+- samples stone at two scales (half and 0.3 of the others': at a fifth, its texels were 5-unit squares
+  near the camera),
   height-blended by a slow world-space mask, so a mountainside shows slabs
   of very different sizes instead of one cobbled wall; warm strata bands
   over both;
@@ -718,6 +772,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | water field, whole world (startup) | 21 ms | |
 | water brick flags, whole world (startup) | 4 ms | |
 | water update (voxelise, field, upload, boxes), per 0.1 s | 1–3 ms | |
+| far sim tick, 100 ponds over 1 km² (at its 5000-column budget), per 0.2 s | 1.2 ms mean, 2.7 ms worst | |
 
 About half the GPU time per chunk is the submit-and-wait round trip.
 
@@ -769,6 +824,12 @@ cargo test
   - rooms matching the mesher's crossing;
   - raised ground lifting the water;
   - a pit dug beside a lake filling from it.
+- **Far sim:** water on a slope reaches the sea and is counted; a lake
+  rises, spreads and keeps what its rim holds; a still lake is never
+  stored and a disturbed one goes back to the flood rule; water reaching
+  the window is handed over; a window takes columns with their excess; a
+  tick over budget steps in turn and loses nothing; an inbox filled while
+  a tick ran merges in, conserved.
 - **Water field:**
   - it crosses zero at the level;
   - shallow layers and dry neighbours keep a surface;
@@ -801,7 +862,7 @@ cargo test
   stay inside a wall thinner than they are long.
 - **Sea:** the sheet faces up and leaves the window open; a lake's sheet
   covers every point under its level inside its rim and nothing outside.
-- **Saves:** edits, water (parked, loose and running off) and the window
+- **Saves:** edits, water (parked, loose, outflow and the far sim's) and the window
   round-trip exactly; truncated, foreign, oversized and other-seed saves
   are refused; writes are atomic.
 - **Moving window:** it follows the focus by whole chunks (also far into
@@ -809,9 +870,10 @@ cargo test
   outside it, edits included; edits land where they were made; parked water
   comes back where it was, and only columns never covered flood; a window
   built from a copy of the water catches up with what flowed meanwhile;
-  water drained over the window's side runs off and comes back into a
-  window over where it went, none made or lost; running off only goes
-  downhill and never into the window; the window changes band with
+  water drained over the window's side runs on in the far sim and comes
+  back into a window over where it went, none made or lost; parked water
+  still moving goes to the far sim and a still pond stays parked; outflow
+  enters every column of a window; the window changes band with
   hysteresis; a high band's window matches its chunks built outside it;
   coarse blocks see edits on their lattice; the cursor's height-field
   march and patch find the ground past the window; a window across a
@@ -839,14 +901,16 @@ Done:
 - Saving and loading edits and water: four slots (F5, F6, F9; on exit and
   on start).
 - The cursor digs, builds and pours beyond the window too.
-- Water that leaves the window runs off downhill and comes back with it:
-  none is lost.
+- Water outside the window keeps flowing in a coarse, sparse sim (lakes
+  rise and drain, slopes run to the sea) and is drawn; it comes back into
+  the window exactly: none is lost.
 - The editable, simulated window follows the camera through the world,
   sideways and between height bands, built in the background (2–4 ms
   swaps). Coarse LOD shows edits too. Edits and water persist wherever
   they were made.
-- A position-pure world generator (continents, massifs, mesas, caves,
-  overhangs, highland lakes, rivers that flow to the sea), LOD chunks
+- A position-pure world generator (regions: oceans, plains, mountain
+  ranges, mesa country and lake districts tens of km across; massifs,
+  mesas, caves, overhangs, highland lakes, rivers that flow to the sea), LOD chunks
   streamed around the camera with skirts, and a sea; lakes, rivers and
   water left outside the window are drawn from afar.
 - Dynamic water after Enshrouded (columns, momentum, overpressure,
@@ -856,15 +920,16 @@ Done:
 - Configurable snapping, and meshing on the GPU with CPU fallback.
 
 Not done:
-- Water is simulated only in the window. Outside it, water waits (parked
-  in its columns, or loose where it ran off to) and doesn't flow; rivers
-  outside are drawn at their generated level. Parked water, lakes, rivers
-  and the sea are drawn; loose water isn't. Rivers are few (most springs
-  sit in basins with no way out), and they wander into ponds where they
-  fill hollows. Running off is
-  instant and follows the generator's ground, not the edits. Far sheets
-  follow the generator, not edits: a lake drained by digging through its
-  rim still shows from afar.
+- By design (decided): outside the window, water runs at 4 × 4 columns with one room each: caves
+  out there keep what the window left, and water falling through a window's
+  floor into a cave waits as loose water (undrawn) for a window over that
+  band. Rivers and
+  the sea outside are held at their generated level, not simulated. Rivers
+  are few (most springs sit in basins with no way out), and they wander
+  into ponds where they fill hollows. Far river sheets follow the generator,
+  not edits: a river dammed outside the window still shows its sheet. (A
+  lake drained through a dug rim does show drained: its sheet leaves out
+  the columns the far sim or the parked water hold below its level.)
 - The water's voxelise and field steps run in the frame (1–3 ms every
   0.1 s, the sampling spread over the compute threads).
 - The water tick on the GPU is slower than the CPU's at this size, because

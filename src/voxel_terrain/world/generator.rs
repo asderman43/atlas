@@ -425,6 +425,16 @@ impl WorldGen {
         if (centre - self.window_centre()).length() < 500.0 {
             return None;
         }
+        // Lake country (`docs/regions.md`): lakes gather in their own
+        // regions; elsewhere only one candidate in about seven keeps its
+        // lake, or every high plain carries the same evenly spaced dots.
+        // Around the start (within about 2 km) lakes stay as dense as they
+        // were: it is lake country, and its rivers start from them.
+        let start = smoothstep(2500.0, 1500.0, (centre - self.window_centre()).length());
+        let district = smoothstep(-0.1, 0.3, fbm2(centre.x / 5000.0, centre.y / 5000.0, 2, self.seed + 83)).max(start);
+        if (priority * 53.0).fract() > lerp(0.15, 1.0, district) {
+            return None;
+        }
         let radius = LAKE_RADIUS.0 + (LAKE_RADIUS.1 - LAKE_RADIUS.0) * (priority - LAKE_ODDS) / (1.0 - LAKE_ODDS);
         let depth = 4.0 + 6.0 * ((priority * 7.0).fract());
         let turn = (priority * 13.0).fract() * std::f32::consts::PI;
@@ -467,11 +477,23 @@ impl WorldGen {
         let near = smoothstep(1500.0, 600.0, from_window);
         let around = smoothstep(260.0, 110.0, from_window);
 
+        // Regions (`docs/regions.md`): slow fields that weight the terms
+        // below, so a journey crosses plains, uplands, ranges and mesa
+        // country instead of one mix everywhere. Near the window they give
+        // way to the old weights, so the start stays as it was.
+        // `wild`: 0 for low, gentle plains, 1 for rough uplands.
+        let wild = smoothstep(-0.25, 0.25, fbm2(q.x / 7000.0, q.y / 7000.0, 2, s + 71));
+        // Long mountain chains: crests of a slow ridged noise.
+        let range = smoothstep(0.55, 0.9, ridged2(q.x / 6000.0, q.y / 6000.0, 2, s + 73));
+        let mesa_country = smoothstep(0.0, 0.2, fbm2(q.x / 4000.0, q.y / 4000.0, 2, s + 79));
+
         // Land, 0 on the sea floor to 1 inland; the window is always inland.
-        let continent = fbm2(q.x / 2600.0, q.y / 2600.0, 4, s + 3) + 0.1;
+        // Continents and oceans tens of km across, with detailed coasts.
+        let continent = fbm2(q.x / 9000.0, q.y / 9000.0, 6, s + 3) + 0.1;
         let land = smoothstep(-0.12, 0.18, continent.max(0.6 * near));
         let calm = 0.45 + 0.55 * smoothstep(140.0, 420.0, from_window);
-        let hills = calm * (8.0 * fbm2(q.x / 190.0, q.y / 190.0, 3, s + 4) + 2.5 * fbm2(q.x / 45.0, q.y / 45.0, 2, s + 5));
+        let roughness = lerp(lerp(0.45, 1.7, wild), 1.0, near);
+        let hills = calm * (8.0 * roughness * fbm2(q.x / 190.0, q.y / 190.0, 3, s + 4) + 2.5 * fbm2(q.x / 45.0, q.y / 45.0, 2, s + 5));
         let base = lerp(SEA_LEVEL - 11.0, SEA_LEVEL + 7.0, land) + land * hills;
 
         // The start lake, its shore pushed into lobes by noise.
@@ -483,13 +505,18 @@ impl WorldGen {
         // Mountains: massifs that grow taller away from the window, terraced
         // where a regional mask says mesa; and the window's own smaller
         // peaks, always terraced.
-        let massif = smoothstep(-0.05, 0.35, fbm2(q.x / 950.0, q.y / 950.0, 3, s + 11)) * land;
+        // Away from the start, massifs rise along the ranges (the massif
+        // noise shapes peaks along them), plus a few lone ones in the wilds.
+        let massif_noise = fbm2(q.x / 950.0, q.y / 950.0, 3, s + 11);
+        let lone = smoothstep(-0.05, 0.35, massif_noise);
+        let regional = (range * smoothstep(-0.35, 0.15, massif_noise)).max(0.35 * lone * wild);
+        let massif = lerp(regional, lone, near) * land;
         let ridges = ridged2(q.x / 330.0, q.y / 330.0, 5, s + 23);
         let tall = 40.0 + 330.0 * smoothstep(250.0, 1400.0, from_window);
         let massif = massif * tall * ridges.powf(1.3);
         // A narrow transition: half-terraced hills grow risers that are
         // neither cliff nor slope.
-        let mesa = smoothstep(0.2, 0.26, fbm2(q.x / 700.0, q.y / 700.0, 2, s + 41));
+        let mesa = smoothstep(0.2, 0.26, fbm2(q.x / 700.0, q.y / 700.0, 2, s + 41)) * lerp(mesa_country, 1.0, near);
         let step = 4.5 + 3.5 * (0.5 + 0.5 * perlin2(q.x / 500.0, q.y / 500.0, s + 43));
         // Only real heights terrace: low swells stay smooth hills.
         let massif = lerp(massif, self.terrace(massif, step, q), mesa * smoothstep(4.0, 14.0, massif)) * off_lake;
