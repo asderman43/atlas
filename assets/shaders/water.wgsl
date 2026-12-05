@@ -114,10 +114,13 @@ fn vertex(v: VertexIn) -> VertexOut {
 // under the sky (0 in a cave).
 fn field(p: vec3<f32>) -> vec3<f32> {
     let uv = (p - water.origin.xyz) / water.dims.xyz;
-    let a = textureSampleLevel(previous_texture, field_sampler, uv, 0.0);
-    let b = textureSampleLevel(field_texture, field_sampler, uv, 0.0);
+    var t = textureSampleLevel(field_texture, field_sampler, uv, 0.0);
+    // The blend from the previous field, while it runs: a branch on
+    // uniforms only, so the still water (most of the time) fetches once.
     let f = clamp((globals.time - water.blend.x) * water.blend.y, 0.0, 1.0);
-    let t = mix(a, b, f);
+    if (f < 1.0) {
+        t = mix(textureSampleLevel(previous_texture, field_sampler, uv, 0.0), t, f);
+    }
     return vec3((t.r * 255.0 - 127.5) / 127.5, t.g, t.b);
 }
 

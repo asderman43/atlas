@@ -997,6 +997,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | whole view from the valley floor (~1400 nodes, 13 M triangles, 8 M of them caves below y 2) | 1.9 s (all cores) | |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst | |
 | water rooms for 243×243 columns | 24 ms | |
+| water boxes over open sea filling the window (2560×1440, from 110 up) | | 6.5 ms (8.3 before `field` fetched the previous field only while a blend runs; 1.5 of it rasterising, the reflection march 1.2) |
 | water tick with spring and lake | 0.1 ms mean, 0.9 ms worst | 1.3 ms (every room, with readback) |
 | water field, whole world (startup) | 21 ms | |
 | water brick flags, whole world (startup) | 4 ms | |
