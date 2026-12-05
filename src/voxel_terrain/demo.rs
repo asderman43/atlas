@@ -692,6 +692,9 @@ fn build_world(progress: &StartProgress) -> World0 {
     // generator: no need to generate it).
     let spring = Spring { cell: generator.spring_cell(&Terrain::new(WORLD_CHUNKS)).as_ivec3(), on: spring_on };
     grid.sources = spring.sources(terrain.origin(), grid.dims());
+    // The first tick wakes every column (8 ms): a copy's tick picks those
+    // that move, as for a window move.
+    grid.sleep_still();
     info!("water: {} cells, {:.0} cells of water, spring at {}", grid.dims(), grid.total() as f64 / FULL as f64, spring.cell);
 
     // Water: the field, its texture, and the brick boxes around its surface.
