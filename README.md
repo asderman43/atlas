@@ -208,11 +208,13 @@ src/
       textures.rs               procedural 32×32 pixel-art texture array (8 materials × 4 variants), height in alpha
       sky.rs, sea.rs            the sky dome; the sea sheet beyond the window
       trees.rs                  a node's trees as one packed mesh, by level; the tree material
+      impostors.rs              far trees as cards: the atlas bake, card meshes, the card material
       cave.rs                   underground: the lantern and the cave fog, by how enclosed the eye is
 assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
 assets/shaders/water.wgsl       sphere-traced water: brick march, toon bands, slope ramp, foam, falls
 assets/shaders/sea.wgsl, sky.wgsl   the far sea in the water's look; the sky
 assets/shaders/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
+assets/shaders/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 examples/isosurface_bench.rs    mesher, generator, LOD, culling and water timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
@@ -223,7 +225,7 @@ docs/character.md               design notes: the playable character
 docs/culling.md                 design notes: culling from chunk data
 docs/cave-lod.md                design notes: building only the caves the eye can reach
 docs/foliage.md                 design notes: trees and forests
-docs/far-trees.md               proposal: crossfade between tree levels, impostor cards far out
+docs/far-trees.md               crossfade between tree levels, impostor cards far out
 docs/source-water.md            design notes: source and flowing water
 ```
 
@@ -656,11 +658,23 @@ trees felled.
   - Full shapes (icosahedron blobs, 7-sided cones, 6-sided trunks) to
     level 1;
   - octahedra and 5-sided cones to level 3;
-  - one shape per tree beyond.
+  - impostor cards from level 4 (`render/impostors.rs`, `cards.wgsl`):
+    one upright billboard per tree, turned to the camera, from an atlas
+    baked at load on the CPU (about 40 ms: 5 kinds × 8 directions, albedo
+    and a card-space normal, mips that keep alpha coverage). The two
+    nearest directions blend by the view's azimuth to the tree's turn,
+    and the baked normal is lit by the same PBR as the meshes, so a far
+    forest shades as soft masses instead of glittering facets.
+    `BEVY_VERSE_NO_CARDS=1` keeps the single shapes.
   
   Past level 2 a node keeps every `2^(L−2)`th cell each way (at most 1600
   candidates), the same trees as nearer, drawn up to 3× wider so forests
   keep their mass. Trees cast shadows to level 1.
+- **Crossfade:** when a node changes level its trees don't pop. The old
+  node's tree mesh is detached and kept 0.4 s while the new one fades in;
+  a `MeshTag` per entity holds the fade's start and direction, and the two
+  dither on complementary patterns, so each pixel shows one of them (in
+  every pass, shadows too). `BEVY_VERSE_TREE_FADE` sets the seconds.
 - **Memory:** vertices are shared and packed: position `Float32x3` plus
   sRGB colour `Unorm8x4`, 16 bytes. Flat faces get their normal from the
   position's derivatives, as the terrain's do. That is about 17 bytes a

@@ -11,7 +11,7 @@ use bevy::{
     pbr::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{primitives::Aabb, view::RenderLayers},
+    render::{mesh::MeshTag, primitives::Aabb, view::RenderLayers},
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
@@ -19,7 +19,8 @@ use super::{
     isosurface::{dual::{self, APRON}, skirt::add_skirts, MeshOptions, Surface, VoxelBuffer},
     render::{
         terrain_material::{terrain_mesh, TerrainMaterial},
-        trees::{foliage_mesh, trunk_triangles, TreeMaterial},
+        trees::{foliage_mesh, tree_fade, trunk_triangles, widening, TreeMaterial},
+        impostors::{cards_mesh, CardMaterial, CARD_LEVEL, KINDS},
     },
     world::{
         generator::WorldGen,
@@ -43,6 +44,13 @@ const SHADOW_LEVELS: u8 = 3;
 /// Trees at this level and coarser cast no shadow (many small shapes are
 /// what the cascades pay for).
 const TREE_SHADOW_LEVELS: u8 = 2;
+
+/// A tree mesh's `MeshTag` for a crossfade starting now: the start in ms of
+/// the shaders' (wrapped) time plus 1, bit 31 set when fading out.
+fn fade_tag(time: &Time, out: bool) -> MeshTag {
+    let start = (time.elapsed_secs_wrapped() * 1000.0) as u32 + 1;
+    MeshTag(start | if out { 1 << 31 } else { 0 })
+}
 
 /// The render layer culled nodes go to: the sun's shadows see it, the
 /// camera doesn't (`docs/culling.md`), so a ridge out of sight still
@@ -83,6 +91,8 @@ pub struct Built {
     buried: bool,
     /// Its trees as one mesh (`render/trees.rs`): mesh, box, triangles.
     trees_mesh: Option<(Mesh, Aabb, usize)>,
+    /// The trees are cards ([`CardMaterial`]), not meshes.
+    cards: bool,
     /// The trees themselves, kept for level 0 (felling).
     trees: Vec<Plant>,
 }
@@ -90,7 +100,7 @@ pub struct Built {
 impl Built {
     /// No surface: all rock, or all air.
     fn uniform(solid: bool) -> Built {
-        Built { parts: Vec::new(), collider: None, cull: CullData::uniform(solid), buried: false, trees_mesh: None, trees: Vec::new() }
+        Built { parts: Vec::new(), collider: None, cull: CullData::uniform(solid), buried: false, trees_mesh: None, cards: false, trees: Vec::new() }
     }
 }
 
@@ -118,6 +128,11 @@ pub struct TerrainLod {
     pub window: Window,
     pub material: Handle<TerrainMaterial>,
     pub tree_material: Handle<TreeMaterial>,
+    /// Far trees' cards (`render/impostors.rs`): their material, and the
+    /// baked kinds' extents (`None` until the atlas is baked: one shape per
+    /// tree, as before).
+    pub card_material: Handle<CardMaterial>,
+    pub card_extents: Option<[Vec2; KINDS.len()]>,
     /// Trees felled: gone for good (saved). Change it through
     /// [`Self::fell`].
     pub felled: Felled,
@@ -158,6 +173,11 @@ pub struct TerrainLod {
     cold: HashSet<NodeKey>,
     /// Resident nodes that are such stand-ins.
     stand_ins: HashSet<NodeKey>,
+    /// Tree meshes crossfading: until when (elapsed seconds), and whether
+    /// they go then (an old node's, detached from it) or stay (a new one's).
+    fading: Vec<(Entity, f32, bool)>,
+    /// Seconds a crossfade takes ([`tree_fade`]).
+    tree_fade: f32,
 }
 
 /// What the last culling pass did.
@@ -178,6 +198,8 @@ impl TerrainLod {
             window,
             material,
             tree_material: Handle::default(),
+            card_material: Handle::default(),
+            card_extents: None,
             felled: Felled::default(),
             trees: HashMap::default(),
             split: HashSet::default(),
@@ -201,6 +223,8 @@ impl TerrainLod {
             hot: HashMap::default(),
             cold: HashSet::default(),
             stand_ins: HashSet::default(),
+            fading: Vec::new(),
+            tree_fade: tree_fade(),
         }
     }
 
@@ -367,8 +391,8 @@ impl TerrainLod {
             self.cancel(key);
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), self.felled.clone());
-            let collide = collides(self.window, key);
-            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) })));
+            let (collide, cards) = (collides(self.window, key), self.card_extents);
+            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled, cards) })));
         }
         if !tasks.is_empty() {
             self.remeshes.push_back(EditBatch { window: self.window, tasks });
@@ -403,7 +427,7 @@ impl TerrainLod {
     /// Puts a built node in place: a new node is spawned hidden (the swap
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
-        let Built { parts, collider, cull, buried, trees_mesh, trees } = built;
+        let Built { parts, collider, cull, buried, trees_mesh, cards, trees } = built;
         self.stand_ins.remove(&key);
         if trees.is_empty() {
             self.trees.remove(&key);
@@ -461,7 +485,12 @@ impl TerrainLod {
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
                 if let Some((mesh, aabb, triangles)) = trees_mesh {
-                    let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.tree_material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                    let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                    if cards {
+                        child.insert(MeshMaterial3d(self.card_material.clone()));
+                    } else {
+                        child.insert(MeshMaterial3d(self.tree_material.clone()));
+                    }
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
@@ -490,8 +519,8 @@ impl TerrainLod {
         for key in keys {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, collide) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), collides(self.window, key));
-            let felled = self.felled.clone();
-            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) }));
+            let (felled, cards) = (self.felled.clone(), self.card_extents);
+            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled, cards) }));
         }
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
@@ -566,7 +595,7 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCach
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, snap: u32, collide: bool, felled: &Felled) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, snap: u32, collide: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>) -> Built {
     // No buffer: all one side of the surface, which the bounds now know.
     let Some(buffer) = build_buffer(key, gen, source, cache) else { return Built::uniform(cache.known_uniform(key).unwrap_or(false)) };
     let mut surface = dual::mesh(&buffer, &MeshOptions::chunk(CHUNK, snap));
@@ -580,7 +609,12 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
     let (mut cull, spaces) = CullData::labelled(key, &buffer, &surface);
     // Grass only near the camera: the window and the ring round it.
     let tufts = if collide && !surface.is_empty() { grass(gen, key, &buffer) } else { Vec::new() };
-    let trees_mesh = foliage_mesh(key, &trees, &tufts);
+    // Far out, cards once the atlas is baked.
+    let cards = cards.filter(|_| key.level >= CARD_LEVEL);
+    let trees_mesh = match &cards {
+        Some(extents) => cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents),
+        None => foliage_mesh(key, &trees, &tufts),
+    };
     // The culling tests the node by its box: the trees' too.
     if let Some((_, aabb, _)) = &trees_mesh {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
@@ -603,7 +637,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    Built { parts, collider, cull, buried, trees_mesh, trees }
+    Built { parts, collider, cull, buried, trees_mesh, cards: cards.is_some(), trees }
 }
 
 /// The surface's triangles in parts by open space (`spaces`, per
@@ -659,10 +693,26 @@ pub fn stream_terrain(
     camera: Query<&GlobalTransform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
+    time: Res<Time>,
 ) {
     let Ok(camera) = camera.single() else { return };
     let eye = camera.translation();
     let lod = &mut *lod;
+    // Crossfades done: old trees go, new ones lose their tag.
+    let secs = time.elapsed_secs();
+    let mut fading = std::mem::take(&mut lod.fading);
+    fading.retain(|&(e, until, goes)| {
+        if until > secs {
+            return true;
+        }
+        if goes {
+            despawn(&mut commands, &mut meshes, &handles, e);
+        } else {
+            commands.entity(e).try_insert(MeshTag(0));
+        }
+        false
+    });
+    lod.fading = fading;
 
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
@@ -716,17 +766,25 @@ pub fn stream_terrain(
             let faces = lod.window.skirt_faces(key);
             let snap = settings.snap;
             let collide = collides(lod.window, key);
-            let felled = lod.felled.clone();
-            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) }));
+            let (felled, cards) = (lod.felled.clone(), lod.card_extents);
+            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled, cards) }));
         }
     }
 
     let (retire, shown) = swap(&lod.wanted, &lod.resident);
     for key in retire {
+        let was_shown = lod.resident.get(&key).is_some_and(|r| r.shown);
         for part in lod.parts.remove(&key).unwrap_or_default() {
             lod.culled.remove(&part.entity);
             lod.dark.remove(&part.entity);
-            despawn(&mut commands, &mut meshes, &handles, part.entity);
+            if part.tree && was_shown {
+                // Its trees stay a moment on their own, fading out while the
+                // new node's fade in.
+                commands.entity(part.entity).remove::<ChildOf>().insert((key.transform(), fade_tag(&time, true)));
+                lod.fading.push((part.entity, secs + lod.tree_fade, true));
+            } else {
+                despawn(&mut commands, &mut meshes, &handles, part.entity);
+            }
         }
         if let Some(Resident { entity: Some(e), .. }) = lod.resident.remove(&key) {
             commands.entity(e).despawn();
@@ -742,6 +800,12 @@ pub fn stream_terrain(
         let r = lod.resident.get_mut(&key).unwrap();
         if r.shown != show {
             r.shown = show;
+            if show {
+                for part in lod.parts.get(&key).into_iter().flatten().filter(|p| p.tree) {
+                    commands.entity(part.entity).insert(fade_tag(&time, false));
+                    lod.fading.push((part.entity, secs + lod.tree_fade, false));
+                }
+            }
             if let Some(e) = r.entity {
                 commands.entity(e).insert(if show { Visibility::Inherited } else { Visibility::Hidden });
             }

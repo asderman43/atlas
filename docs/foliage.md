@@ -116,9 +116,9 @@ level, every chunk and every reload agrees without storing anything.
   mesh per node, by level (full to level 1, simple to 3, one shape
   beyond). Packed vertices take about 17 B a triangle: 1.4 M triangles in a
   wide view take about 23 MB.
-- **No impostors yet:** past level 4 a tree is one octahedron or 4-sided
-  cone, a few hundred thousand triangles in all. Cards and the crossfade
-  (step 2) would cut that further and hide the pop at level changes.
+- **Impostors and the crossfade (step 2):** built 2026-12-05, see
+  `docs/far-trees.md` "As built": cards from level 4, a 0.4 s dithered
+  crossfade at every level change.
 - **Felling:** E on a tree, nearer than the ground; saved (v11).
 - **Collision:** trunk prisms in the level-0 colliders.
 - **Canopy fade:** `trees.wgsl` dithers canopies near the camera and on
@@ -133,5 +133,4 @@ level, every chunk and every reload agrees without storing anything.
   
   Grass is per node on the CPU, not a GPU field: about 0.2 ms a node, and
   it comes with edits for free.
-- **Not yet:** impostors and the crossfade (step 2). Far trees are cheap
-  enough as single shapes for now.
+- **Step 2** (impostors and the crossfade) followed: `docs/far-trees.md`.

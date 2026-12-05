@@ -98,6 +98,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<SeaMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::trees::TreeMaterial>::default(),
+            MaterialPlugin::<crate::voxel_terrain::render::impostors::CardMaterial>::default(),
             WaterVolumePlugin,
             // Scripted runs (a fixed view, a fly-through) keep the free camera.
             // BEVY_VERSE_PLAY plays the character in them too.
@@ -710,6 +711,7 @@ fn finish_loading(
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut sea_materials: ResMut<Assets<SeaMaterial>>,
     mut tree_materials: ResMut<Assets<crate::voxel_terrain::render::trees::TreeMaterial>>,
+    mut card_materials: ResMut<Assets<crate::voxel_terrain::render::impostors::CardMaterial>>,
 ) {
     use std::sync::atomic::Ordering::Relaxed;
     let dots = ".".repeat(1 + (time.elapsed_secs() * 2.0) as usize % 3);
@@ -795,6 +797,17 @@ fn finish_loading(
 
     lod.material = terrain_materials.add(terrain_material(images.add(textures)));
     lod.tree_material = tree_materials.add(crate::voxel_terrain::render::trees::tree_material());
+    // Far trees as cards (`docs/far-trees.md`); BEVY_VERSE_NO_CARDS keeps
+    // one shape per tree, to compare.
+    if std::env::var_os("BEVY_VERSE_NO_CARDS").is_none() {
+        use crate::voxel_terrain::render::{impostors, trees::tree_fade};
+        let started = std::time::Instant::now();
+        let atlas = impostors::bake();
+        let (albedo, normal) = impostors::atlas_images(&atlas);
+        lod.card_material = card_materials.add(impostors::card_material(images.add(albedo), images.add(normal), tree_fade()));
+        lod.card_extents = Some(atlas.extents);
+        info!("tree cards baked in {:.1?}", started.elapsed());
+    }
     lod.start_all(&terrain, &edits, eye, dual::SNAP);
     commands.insert_resource(Starting);
     // The under-water overlay (`underwater_overlay`): the same material type

@@ -1,0 +1,204 @@
+// Far trees as cards (`render/impostors.rs`, `docs/far-trees.md`): each
+// card turns toward the camera about its upright axis, shows the two
+// atlas views nearest the camera's azimuth round the tree, blended, and is
+// lit from the baked normals with Bevy's PBR, as the tree meshes are.
+//
+// The level-change crossfade is the trees' (`trees.wgsl`): a node's
+// `MeshTag` says when it began, the two sides dither on complementary
+// patterns, in every pass.
+
+#import bevy_pbr::{
+    mesh_functions,
+    mesh_view_bindings::view,
+    view_transformations::position_world_to_clip,
+}
+
+#ifdef PREPASS_PIPELINE
+#ifdef PREPASS_FRAGMENT
+#import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
+#else
+#import bevy_pbr::prepass_io::VertexOutput
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+#import bevy_pbr::prepass_bindings
+#endif
+#import bevy_render::globals::Globals
+// The prepass view layout has the globals at binding 1.
+@group(0) @binding(1) var<uniform> globals: Globals;
+#else
+#import bevy_pbr::{
+    forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::globals,
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+}
+#endif
+
+@group(2) @binding(100) var albedo_atlas: texture_2d_array<f32>;
+@group(2) @binding(101) var albedo_sampler: sampler;
+@group(2) @binding(102) var normal_atlas: texture_2d_array<f32>;
+@group(2) @binding(103) var normal_sampler: sampler;
+// x: seconds a crossfade takes.
+@group(2) @binding(104) var<uniform> params: vec4<f32>;
+
+// `impostors.rs` `VIEWS`.
+const VIEWS: f32 = 8.0;
+const TAU: f32 = 6.2831853;
+// `globals.time` wraps after this many seconds.
+const TIME_WRAP: f32 = 3600.0;
+
+struct CardVertex {
+    @builtin(instance_index) instance_index: u32,
+    // The tree's root.
+    @location(0) position: vec3<f32>,
+    // Half width, height (world units), the tree's yaw, its tint.
+    @location(1) card: vec4<f32>,
+    // Bits 0–1: the corner (x, y); from bit 2: the kind.
+    @location(2) corner: u32,
+};
+
+// The crossfade from a node's tag, as `trees.wgsl` `fade`.
+fn fade(tag: u32) -> f32 {
+    if tag == 0u {
+        return 2.0;
+    }
+    let start = f32((tag & 0x7fffffffu) - 1u) / 1000.0;
+    var elapsed = globals.time - start;
+    if elapsed < 0.0 {
+        elapsed += TIME_WRAP;
+    }
+    let f = clamp(elapsed / params.x, 0.0, 1.0);
+    return select(f, -1.0 - f, (tag & 0x80000000u) != 0u);
+}
+
+fn faded(v: f32, b: f32) -> bool {
+    if v >= 2.0 {
+        return false;
+    }
+    if v >= 0.0 {
+        return v <= b;
+    }
+    return b < -1.0 - v;
+}
+
+// The card's horizontal direction toward the camera from `p`.
+fn toward(p: vec3<f32>) -> vec3<f32> {
+    let d = view.world_position.xz - p.xz;
+    let l = length(d);
+    let t = select(vec2(0.0, 1.0), d / l, l > 1e-4);
+    return vec3(t.x, 0.0, t.y);
+}
+
+@vertex
+fn vertex(v: CardVertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    let root = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
+    let t = toward(root);
+    let right = vec3(t.z, 0.0, -t.x);
+    let cx = f32(v.corner & 1u) * 2.0 - 1.0;
+    let cy = f32((v.corner >> 1u) & 1u);
+    let world = vec4(root + right * cx * v.card.x + vec3(0.0, cy * v.card.y, 0.0), 1.0);
+    out.world_position = world;
+    out.position = position_world_to_clip(world.xyz);
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    out.previous_world_position = world;
+#endif
+    // The camera's azimuth round the tree, in its own frame: the views.
+    let a = atan2(t.x, t.z) - v.card.z;
+    let f = fract(a / TAU) * VIEWS;
+    let i0 = u32(floor(f)) % u32(VIEWS);
+    let i1 = (i0 + 1u) % u32(VIEWS);
+    let kind = v.corner >> 2u;
+    out.uv = vec2((cx + 1.0) * 0.5, 1.0 - cy);
+    out.uv_b = vec2(fade(mesh_functions::get_tag(v.instance_index)), fract(f));
+    out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), v.card.w, 0.0);
+#ifndef PREPASS_PIPELINE
+    out.world_normal = t;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+    return out;
+}
+
+// A 4×4 ordered dither, 0 to 1.
+fn bayer(p: vec2<f32>) -> f32 {
+    let i = vec2<u32>(p) % vec2(4u);
+    let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (m[i.y * 4u + i.x] + 0.5) / 16.0;
+}
+
+// The two views' albedo and coverage, blended.
+fn albedo(in: VertexOutput) -> vec4<f32> {
+    let a = textureSample(albedo_atlas, albedo_sampler, in.uv, i32(in.color.x + 0.5));
+    let b = textureSample(albedo_atlas, albedo_sampler, in.uv, i32(in.color.y + 0.5));
+    return mix(a, b, in.uv_b.y);
+}
+
+fn discarded(in: VertexOutput, a: f32) -> bool {
+    return faded(in.uv_b.x, bayer(in.position.xy)) || a < 0.5;
+}
+
+#ifdef PREPASS_PIPELINE
+#ifdef PREPASS_FRAGMENT
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if discarded(in, albedo(in).a) {
+        discard;
+    }
+    var out: FragmentOutput;
+#ifdef NORMAL_PREPASS
+    out.normal = vec4(0.5, 1.0, 0.5, 1.0);
+#endif
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.frag_depth = in.unclipped_depth;
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+    let clip_position = clip_position_t.xy / clip_position_t.w;
+    let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.world_position;
+    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+    out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
+#endif
+    return out;
+}
+#else
+@fragment
+fn fragment(in: VertexOutput) {
+    if discarded(in, albedo(in).a) {
+        discard;
+    }
+}
+#endif
+#else
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    let c = albedo(in);
+    if discarded(in, c.a) {
+        discard;
+    }
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // The baked normal is in card space: right, up, toward the camera.
+    let n0 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.x + 0.5)).xyz;
+    let n1 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.y + 0.5)).xyz;
+    let nc = normalize(mix(n0, n1, in.uv_b.y) * 2.0 - 1.0);
+    let t = toward(in.world_position.xyz);
+    let right = vec3(t.z, 0.0, -t.x);
+    let n = normalize(right * nc.x + vec3(0.0, nc.y, 0.0) + t * nc.z);
+    pbr_input.world_normal = n;
+    pbr_input.N = n;
+    // Some trees yellower, some bluer (`trees.rs` `colours`).
+    let tint = in.color.z;
+    let shade = vec3(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
+    pbr_input.material.base_color = vec4(c.rgb * shade, 1.0);
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}
+#endif

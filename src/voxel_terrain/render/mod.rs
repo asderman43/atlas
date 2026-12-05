@@ -5,4 +5,5 @@ pub mod textures;
 pub mod sea;
 pub mod sky;
 pub mod trees;
+pub mod impostors;
 pub mod cave;

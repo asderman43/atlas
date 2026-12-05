@@ -26,7 +26,7 @@ use crate::voxel_terrain::world::{
 
 /// How much shape a tree gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Detail {
+pub(super) enum Detail {
     Full,
     Mid,
     Far,
@@ -38,6 +38,12 @@ fn detail(level: u8) -> Detail {
         2 | 3 => Detail::Mid,
         _ => Detail::Far,
     }
+}
+
+/// How much wider a coarse node draws its canopies: it keeps fewer trees
+/// ([`thinning`]), and forests should keep their mass.
+pub fn widening(level: u8) -> f32 {
+    (thinning(level) as f32).powf(0.75).min(3.0)
 }
 
 /// sRGB to the linear values vertex colours take.
@@ -53,10 +59,11 @@ pub const ATTRIBUTE_TREE_COLOR: MeshVertexAttribute = MeshVertexAttribute::new("
 /// the position's derivatives, as the terrain's are), so a vertex serves
 /// every face round it.
 #[derive(Default)]
-struct Builder {
-    positions: Vec<Vec3>,
-    colors: Vec<[u8; 4]>,
-    indices: Vec<u32>,
+pub(super) struct Builder {
+    pub(super) positions: Vec<Vec3>,
+    /// sRGB colour; alpha: the sway.
+    pub(super) colors: Vec<[u8; 4]>,
+    pub(super) indices: Vec<u32>,
 }
 
 impl Builder {
@@ -198,7 +205,7 @@ fn colours(tree: &Tree) -> (Vec3, Vec3) {
 }
 
 /// Adds one tree, in world units relative to `origin`.
-fn add_tree(b: &mut Builder, tree: &Tree, origin: Vec3, detail: Detail, wide: f32) {
+pub(super) fn add_tree(b: &mut Builder, tree: &Tree, origin: Vec3, detail: Detail, wide: f32) {
     let h = tree.height();
     let root = tree.root - origin;
     let (canopy, bark) = colours(tree);
@@ -297,7 +304,7 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
         return None;
     }
     let detail = detail(key.level);
-    let wide = (thinning(key.level) as f32).powf(0.75).min(3.0);
+    let wide = widening(key.level);
     let origin = key.sample_origin().as_vec3();
     let mut b = Builder::default();
     for tree in trees {
@@ -356,7 +363,8 @@ pub struct TreeExtension {
     #[uniform(100)]
     pub focus: Vec4,
     /// x: the wind's strength (0 holds still: screenshot runs, so two runs
-    /// compare pixel for pixel).
+    /// compare pixel for pixel); y: seconds a level change's crossfade
+    /// takes ([`tree_fade`]).
     #[uniform(101)]
     pub wind: Vec4,
 }
@@ -408,6 +416,12 @@ impl MaterialExtension for TreeExtension {
     }
 }
 
+/// Seconds a level change's tree crossfade takes (`docs/far-trees.md`):
+/// 0.4, or `BEVY_VERSE_TREE_FADE` (to watch one).
+pub fn tree_fade() -> f32 {
+    std::env::var("BEVY_VERSE_TREE_FADE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4f32).max(0.01)
+}
+
 pub fn tree_material() -> TreeMaterial {
     ExtendedMaterial {
         base: StandardMaterial {
@@ -421,7 +435,7 @@ pub fn tree_material() -> TreeMaterial {
         },
         extension: TreeExtension {
             focus: Vec4::ZERO,
-            wind: Vec4::new(if std::env::var_os("BEVY_VERSE_SCREENSHOT").is_some() { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0),
+            wind: Vec4::new(if std::env::var_os("BEVY_VERSE_SCREENSHOT").is_some() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
         },
     }
 }

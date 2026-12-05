@@ -1,7 +1,8 @@
-# Far trees: impostor cards and the crossfade (proposal)
+# Far trees: impostor cards and the crossfade
 
-Status: **proposal, not built.** It needs agreement before implementation.
-This is step 2 of `docs/foliage.md`.
+Status: **built (both steps, agreed 2026-12-05).** See "As built" at the end:
+the atlas is baked on the CPU, not by an offscreen camera. This is step 2
+of `docs/foliage.md`.
 
 ## Where things stand
 
@@ -121,3 +122,70 @@ This is step 2 of `docs/foliage.md`.
 
 My recommendation is to build step 1, then judge far forests by eye before
 starting step 2.
+
+## As built
+
+### Crossfade
+
+- **Tag.** `stream.rs` `fade_tag`: a `MeshTag` holding the fade's start in
+  ms of `globals.time` (which wraps at 3600 s) plus 1, with bit 31 set when
+  fading out. Tag 0 means no fade. Both `trees.wgsl` and `cards.wgsl` read
+  it with `get_tag`. `fade()` gives how far along the fade is, and `faded()`
+  hides a pixel on the 4×4 bayer pattern: below `f` fading in, at or above
+  `f` fading out. Every pass runs it, shadows included.
+- **Swap.** When `swap` retires a shown node, its tree part is detached
+  (`remove::<ChildOf>`, given the node's transform) and tagged to fade out.
+  The new node's tree parts are tagged to fade in. `TerrainLod::fading`
+  despawns the old trees, and resets the new ones' tag to 0, after
+  `tree_fade()` (0.4 s, or `BEVY_VERSE_TREE_FADE`). The terrain still swaps
+  at once.
+- Once the fades finish, screenshots are pixel-identical to those from
+  before the change.
+
+### Cards
+
+- **Atlas** (`render/impostors.rs`). Each kind's level 2–3 shape (the
+  shapes `trees.rs` builds) goes through a small CPU rasteriser, from 8
+  azimuths:
+  - `TILE` 64 px per view, 4×4 supersampled;
+  - colour dilated into the transparent texels;
+  - mips halved with alpha rescaled, so each mip keeps the coverage at the
+    alpha test (0.5);
+  - two 2D-array images of 40 layers (kind·8 + view): albedo
+    `Rgba8UnormSrgb` and the card-space normal `Rgba8Unorm`.
+
+  The bake takes about 40 ms at load, is deterministic and is tested. The
+  proposed 30°-up view was dropped: cards start at level 4, about 1.4 km
+  out, where the view is close to the horizon.
+- **Mesh.** `cards_mesh`: 4 vertices per tree, all at its root:
+  - `ATTRIBUTE_CARD` holds half width, height, yaw and tint;
+  - `ATTRIBUTE_CARD_CORNER` holds the corner and the kind.
+
+  Its `Aabb` grows by each card's radius, and so do the culling bounds.
+- **Shader** (`cards.wgsl`).
+  - The vertex stage turns the card about its upright axis toward the
+    camera. It picks the two nearest views by `atan2` of the view
+    direction less the tree's yaw, and passes the blend.
+  - The fragment blends the two samples and alpha-tests them, with the
+    crossfade dither.
+  - The main pass lights the baked normal with Bevy's PBR, as the meshes
+    are lit, and applies the tree's tint.
+- **Shadows.** Cards cast none: no tree past level 1 does.
+- `BEVY_VERSE_NO_CARDS=1` keeps the single shapes, to compare.
+
+### Results (2026-12-05, release, 2560×1440)
+
+- A horizon view from 140 up differs from the single shapes in about 3800
+  pixels, all of them distant canopy outlines. There is no colour step at
+  the level 3 → 4 band.
+- Tree triangles in two wide views: 1554 k instead of 1626 k, and 1377 k
+  instead of 1445 k. As expected, the gain is the look, not the count.
+- Moving: flying at 120 units/s with a 4 s fade (`BEVY_VERSE_TREE_FADE=4`,
+  `BEVY_VERSE_FRAMES=3`), the swapping nodes' trees show the dither in place,
+  in consecutive frames, with no tree doubled or missing. No frame went over
+  60 ms.
+- With `CARD_LEVEL` set to 1 for a close check, cards beside meshes were
+  hard to tell apart in a still frame.
+- Tests:
+  - `impostors::tests::the_atlas_holds_every_view_with_its_coverage`;
+  - `impostors::tests::a_card_is_two_triangles_inside_its_box`.

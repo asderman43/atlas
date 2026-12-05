@@ -10,6 +10,10 @@
 //   sight to what it orbits (the character), in the depth prepass too, or
 //   its depth would still hide what is behind. The sun's shadow pass (an
 //   orthographic view) keeps every leaf, so shadows don't flicker.
+// - Level changes crossfade (`docs/far-trees.md`): a node's `MeshTag` says
+//   when its trees began fading in or out; the two sides dither on
+//   complementary patterns, so each pixel shows one of them. In every pass,
+//   shadows included, or the shadow would pop instead.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -40,8 +44,11 @@
 
 // xyz: the point the camera looks at (the character); w: 1 to fade.
 @group(2) @binding(100) var<uniform> focus: vec4<f32>;
-// x: the wind's strength.
+// x: the wind's strength; y: seconds a crossfade takes.
 @group(2) @binding(101) var<uniform> wind: vec4<f32>;
+
+// `globals.time` wraps after this many seconds.
+const TIME_WRAP: f32 = 3600.0;
 
 // Grass is drawn to here, faded out over the last stretch.
 const GRASS_FAR: vec2<f32> = vec2(75.0, 50.0);
@@ -82,8 +89,8 @@ fn vertex(v: TreeVertex) -> VertexOutput {
 #ifdef MOTION_VECTOR_PREPASS
     out.previous_world_position = world;
 #endif
-    // uv.x: 1 for grass.
-    out.uv = vec2(select(0.0, 1.0, grass), 0.0);
+    // uv.x: 1 for grass; uv.y: the crossfade (`fade`).
+    out.uv = vec2(select(0.0, 1.0, grass), fade(mesh_functions::get_tag(v.instance_index)));
 #ifndef PREPASS_PIPELINE
     out.world_normal = vec3(0.0, 1.0, 0.0);
     out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
@@ -92,6 +99,34 @@ fn vertex(v: TreeVertex) -> VertexOutput {
     out.instance_index = v.instance_index;
 #endif
     return out;
+}
+
+// The crossfade from a node's tag: 0 for none, else bit 31 set when fading
+// out and the fade's start in ms (of `globals.time`) plus 1 below. Returns
+// 2 for none, `f` in 0..1 fading in, `-1 - f` fading out (f: how far along).
+fn fade(tag: u32) -> f32 {
+    if tag == 0u {
+        return 2.0;
+    }
+    let start = f32((tag & 0x7fffffffu) - 1u) / 1000.0;
+    var elapsed = globals.time - start;
+    if elapsed < 0.0 {
+        elapsed += TIME_WRAP;
+    }
+    let f = clamp(elapsed / wind.y, 0.0, 1.0);
+    return select(f, -1.0 - f, (tag & 0x80000000u) != 0u);
+}
+
+// Whether the crossfade hides this pixel: fading in it shows where the
+// dither is under `f`, fading out where it isn't, so the two never overlap.
+fn faded(v: f32, b: f32) -> bool {
+    if v >= 2.0 {
+        return false;
+    }
+    if v >= 0.0 {
+        return v <= b;
+    }
+    return b < -1.0 - v;
 }
 
 // A 4×4 ordered dither, 0 to 1.
@@ -130,7 +165,8 @@ fn keep(p: vec3<f32>, grass: bool) -> f32 {
 }
 
 fn discarded(in: VertexOutput) -> bool {
-    return keep(in.world_position.xyz, in.uv.x > 0.5) <= bayer(in.position.xy);
+    let b = bayer(in.position.xy);
+    return faded(in.uv.y, b) || keep(in.world_position.xyz, in.uv.x > 0.5) <= b;
 }
 
 #ifdef PREPASS_PIPELINE
