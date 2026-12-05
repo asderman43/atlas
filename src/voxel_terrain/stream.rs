@@ -753,8 +753,15 @@ pub fn stream_terrain(
     let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !lod.cold.contains(*k)).copied().collect();
     lod.stale.extend(warmed);
 
+    // Finished builds go in, up to a budget a frame: installing makes the
+    // meshes' assets and entities, and a burst of them was a 5–14 ms frame.
+    // The rest wait, still finished, for the next frame.
+    let started = std::time::Instant::now();
     let done: Vec<NodeKey> = lod.pending.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
     for key in done {
+        if started.elapsed() > INSTALL_BUDGET {
+            break;
+        }
         let task = lod.pending.remove(&key).unwrap();
         let built = block_on(task);
         lod.install(&mut commands, &mut meshes, &handles, key, built);
@@ -835,6 +842,9 @@ pub fn stream_terrain(
         }
     }
 }
+
+/// Main-thread time a frame for putting finished builds in place.
+const INSTALL_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
 
 /// Whether a node gets a collider: level 0, in the window or the ring of
 /// nodes round it (the character never leaves the window: it follows
