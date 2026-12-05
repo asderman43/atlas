@@ -1,23 +1,35 @@
 //! Streams terrain LOD nodes around the camera (`world/lod.rs` picks them):
 //! builds wanted nodes on the async pool, nearest first, and swaps them in
 //! without holes. The window's own chunks are built at startup and remeshed
-//! on edits; everything else comes and goes as the camera moves.
+//! on edits ([`TerrainLod::remesh`]: on the compute pool, from copies, put
+//! in place a frame or two later, so the frame never waits for a mesh);
+//! everything else comes and goes as the camera moves.
+
+use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
     pbr::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    render::{primitives::Aabb, view::RenderLayers},
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
 use super::{
-    isosurface::{gpu::GpuMesher, MeshOptions, Surface, VoxelBuffer},
-    render::terrain_material::TerrainMaterial,
+    isosurface::{dual::{self, APRON}, skirt::add_skirts, MeshOptions, Surface, VoxelBuffer},
+    render::{
+        terrain_material::{terrain_mesh, TerrainMaterial},
+        trees::{foliage_mesh, trunk_triangles, TreeMaterial},
+    },
     world::{
         generator::WorldGen,
+        collide::TriCollider,
         edits::{EditStore, Overlay},
-        lod::{node_buffer, node_surface, select, swap, BoundsCache, NodeKey, Resident, Window},
-        terrain::{Terrain, CHUNK},
+        foliage::{grass, place, Felled, Tree as Plant},
+        light::{light_at, sky_light},
+        lod::{node_buffer, select, swap, BoundsCache, NodeKey, Resident, Window},
+        occlusion::{cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE},
+        terrain::{Terrain, CHUNK, STRIDE},
     },
 };
 
@@ -28,9 +40,59 @@ const IN_FLIGHT: usize = 16;
 /// shadow cascades anyway.
 const SHADOW_LEVELS: u8 = 3;
 
-/// The node a terrain mesh entity draws.
+/// Trees at this level and coarser cast no shadow (many small shapes are
+/// what the cascades pay for).
+const TREE_SHADOW_LEVELS: u8 = 2;
+
+/// The render layer culled nodes go to: the sun's shadows see it, the
+/// camera doesn't (`docs/culling.md`), so a ridge out of sight still
+/// shadows the valley in sight.
+pub const CULLED_LAYER: usize = 1;
+
+
+/// The node a terrain entity draws: a parent (shown or hidden by the swap)
+/// whose children are its mesh's parts, one per open space it has enough
+/// triangles of, and one for the rest, so the cave walk hides the caves in
+/// a node without the ground over them.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Chunk(pub NodeKey);
+
+/// A space with fewer triangles than this shares the node's last part.
+const PART_MIN: usize = 1500;
+
+/// A drawn part of a node's mesh (a child of its entity).
+struct Part {
+    entity: Entity,
+    /// Its open space, or `NO_SPACE`: drawn whenever the node is.
+    space: u16,
+    triangles: usize,
+    /// Its trees (`render/trees.rs`), not ground.
+    tree: bool,
+}
+
+/// A built node: its mesh, and for level 0 its collider (the mesh's
+/// triangles before skirts, in world space: `docs/character.md`).
+pub struct Built {
+    /// The mesh's parts: space, mesh (GPU only), its box, triangles.
+    parts: Vec<(u16, Mesh, Aabb, usize)>,
+    collider: Option<Arc<TriCollider>>,
+    /// What the culling needs: open spaces, occluders, the mesh's box.
+    cull: CullData,
+    /// All of it under the ground: it casts no shadow (the ground above it
+    /// already keeps the sun off anything it could shade).
+    buried: bool,
+    /// Its trees as one mesh (`render/trees.rs`): mesh, box, triangles.
+    trees_mesh: Option<(Mesh, Aabb, usize)>,
+    /// The trees themselves, kept for level 0 (felling).
+    trees: Vec<Plant>,
+}
+
+impl Built {
+    /// No surface: all rock, or all air.
+    fn uniform(solid: bool) -> Built {
+        Built { parts: Vec::new(), collider: None, cull: CullData::uniform(solid), buried: false, trees_mesh: None, trees: Vec::new() }
+    }
+}
 
 /// What a node's build needs from the main thread.
 enum Source {
@@ -40,19 +102,63 @@ enum Source {
     Generated(Overlay),
 }
 
+/// Edit remeshes started together: put in place together, once all are
+/// built, so a seam between two of them never shows one side new and the
+/// other old.
+struct EditBatch {
+    /// The window they were started under: their skirts follow it.
+    window: Window,
+    tasks: Vec<(NodeKey, Task<Built>)>,
+}
+
 /// The terrain's LOD state.
 #[derive(Resource)]
 pub struct TerrainLod {
     pub gen: WorldGen,
     pub window: Window,
     pub material: Handle<TerrainMaterial>,
+    pub tree_material: Handle<TreeMaterial>,
+    /// Trees felled: gone for good (saved). Change it through
+    /// [`Self::fell`].
+    pub felled: Felled,
+    /// Level-0 nodes' trees, for felling.
+    trees: HashMap<NodeKey, Vec<Plant>>,
     split: HashSet<NodeKey>,
     wanted: HashSet<NodeKey>,
     resident: HashMap<NodeKey, Resident>,
-    pending: HashMap<NodeKey, Task<Option<Mesh>>>,
+    pending: HashMap<NodeKey, Task<Built>>,
+    /// Level-0 nodes' colliders, swapped in with their meshes.
+    colliders: HashMap<NodeKey, Arc<TriCollider>>,
     bounds: BoundsCache,
     /// Built with old settings (the snap): rebuilt, then replaced in place.
     stale: HashSet<NodeKey>,
+    /// Edit remeshes in flight, oldest first.
+    remeshes: VecDeque<EditBatch>,
+    /// Per built node, what the culling reads, and its mesh's parts.
+    cull: HashMap<NodeKey, CullData>,
+    parts: HashMap<NodeKey, Vec<Part>>,
+    /// Culling on (C toggles it), the parts it hides, and the eye and
+    /// state it last worked from.
+    pub culling: bool,
+    culled: HashSet<Entity>,
+    /// Of those, the ones in spaces closed in rock: hidden from the sun
+    /// too.
+    dark: HashSet<Entity>,
+    cull_eye: Option<Vec3>,
+    cull_dirty: bool,
+    cull_task: Option<CullTask>,
+    pub cull_stats: CullStats,
+}
+
+/// What the last culling pass did.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CullStats {
+    pub hidden: usize,
+    pub by_caves: usize,
+    pub by_horizon: usize,
+    pub triangles: usize,
+    pub hidden_triangles: usize,
+    pub micros: u128,
 }
 
 impl TerrainLod {
@@ -61,18 +167,44 @@ impl TerrainLod {
             gen,
             window,
             material,
+            tree_material: Handle::default(),
+            felled: Felled::default(),
+            trees: HashMap::default(),
             split: HashSet::default(),
             wanted: HashSet::default(),
             resident: HashMap::default(),
             pending: HashMap::default(),
+            colliders: HashMap::default(),
             bounds: BoundsCache::default(),
             stale: HashSet::default(),
+            remeshes: VecDeque::new(),
+            cull: HashMap::default(),
+            parts: HashMap::default(),
+            culling: true,
+            culled: HashSet::default(),
+            dark: HashSet::default(),
+            cull_eye: None,
+            cull_dirty: true,
+            cull_task: None,
+            cull_stats: CullStats::default(),
         }
+    }
+
+    /// Turns culling on or off; the next pass shows the difference.
+    pub fn set_culling(&mut self, on: bool) {
+        self.culling = on;
+        self.cull_dirty = true;
     }
 
     /// Nodes drawn (with a mesh), and being built.
     pub fn counts(&self) -> (usize, usize) {
         (self.resident.values().filter(|r| r.entity.is_some() && r.shown).count(), self.pending.len())
+    }
+
+    /// Nodes with trees drawn, and their triangles.
+    pub fn tree_counts(&self) -> (usize, usize) {
+        let trees = self.parts.values().flatten().filter(|p| p.tree);
+        trees.fold((0, 0), |(n, t), p| (n + 1, t + p.triangles))
     }
 
     pub fn is_resident(&self, key: NodeKey) -> bool {
@@ -87,11 +219,6 @@ impl TerrainLod {
         }
     }
 
-    /// The node's buffer, on this thread; `None` if it is all one side.
-    pub fn buffer(&self, key: NodeKey, terrain: &Terrain, edits: &EditStore) -> Option<VoxelBuffer> {
-        build_buffer(key, &self.gen, self.source(key, terrain, edits), &self.bounds)
-    }
-
     /// Moves the window. The chunks it owned and now owns have the same
     /// samples either way (the window is the generator plus the edits), so
     /// they stay drawn; only their skirts change, so they rebuild in the
@@ -101,11 +228,16 @@ impl TerrainLod {
         self.window = window;
         let keys: Vec<NodeKey> = self.resident.keys().filter(|k| old.owns(**k) || new.owns(**k)).copied().collect();
         self.stale.extend(keys);
+        // Colliders only round the window: the ones it left go, the ones it
+        // came to are built.
+        self.colliders.retain(|k, _| collides(new, *k));
+        let missing: Vec<NodeKey> = self.resident.keys().filter(|k| collides(new, **k) && !collides(old, **k)).copied().collect();
+        self.stale.extend(missing);
     }
 
     /// Marks the coarse nodes whose buffers read the world samples
     /// `min..=max` for a rebuild in the background (level 0 remeshes at
-    /// once: [`remesh_now`]).
+    /// at once: [`Self::remesh`]).
     pub fn edited(&mut self, min: IVec3, max: IVec3) {
         let keys: Vec<NodeKey> = self
             .resident
@@ -120,17 +252,11 @@ impl TerrainLod {
         self.stale.extend(keys);
     }
 
-    /// Finishes a node's mesh: skirts, then the Bevy mesh.
-    pub fn finish(&self, key: NodeKey, buffer: &VoxelBuffer, surface: Surface) -> Option<Mesh> {
-        let mut surface = surface;
-        crate::voxel_terrain::isosurface::skirt::add_skirts(&mut surface, buffer, self.window.skirt_faces(key));
-        (!surface.is_empty()).then(|| surface.into_mesh())
-    }
-
     /// Marks every resident node for a rebuild, and drops the builds in
     /// flight: the edits changed everywhere (a save was loaded).
     pub fn rebuild_all(&mut self) {
         self.pending.clear();
+        self.remeshes.clear();
         let keys: Vec<NodeKey> = self.resident.keys().copied().collect();
         self.stale.extend(keys);
     }
@@ -141,6 +267,120 @@ impl TerrainLod {
         self.stale.extend(keys);
     }
 
+    /// The colliders of the level-0 nodes whose cells meet the world box
+    /// `lo..=hi`.
+    pub fn colliders_near(&self, lo: Vec3, hi: Vec3) -> Vec<Arc<TriCollider>> {
+        let (a, b) = (level_zero_index(lo), level_zero_index(hi));
+        let mut out = Vec::new();
+        for z in a.z..=b.z {
+            for y in a.y..=b.y {
+                for x in a.x..=b.x {
+                    if let Some(c) = self.colliders.get(&NodeKey { level: 0, index: IVec3::new(x, y, z) }) {
+                        out.push(c.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the level-0 node holding world point `p` is built (with a
+    /// collider, or known empty): something to stand on is known there.
+    pub fn level_zero_built(&self, p: Vec3) -> bool {
+        self.resident.contains_key(&NodeKey { level: 0, index: level_zero_index(p) })
+    }
+
+    /// The nearest standing tree the ray from `origin` along `dir` (unit)
+    /// meets within `reach`: its node, the tree, and the distance. Trunks
+    /// and canopies are upright cylinders.
+    pub fn tree_hit(&self, origin: Vec3, dir: Vec3, reach: f32) -> Option<(NodeKey, Plant, f32)> {
+        let mut best: Option<(NodeKey, Plant, f32)> = None;
+        for (&key, trees) in &self.trees {
+            let (lo, hi) = (key.min().as_vec3() - 20.0, key.max().as_vec3() + 20.0);
+            if !ray_meets_box(origin, dir, reach, lo, hi) {
+                continue;
+            }
+            for tree in trees {
+                if self.felled.contains(tree.cell) {
+                    continue;
+                }
+                let h = tree.height();
+                let crown = if tree.kind == crate::voxel_terrain::world::foliage::Kind::Bush { 0.0 } else { 0.45 * h };
+                let pieces = [(tree.trunk() + 0.3, tree.root.y - 1.0, tree.root.y + crown), (0.3 * h, tree.root.y + crown, tree.root.y + h)];
+                for (r, y0, y1) in pieces {
+                    if let Some(t) = ray_cylinder(origin, dir, tree.root.xz(), r, y0, y1) {
+                        if t <= reach && best.as_ref().is_none_or(|b| t < b.2) {
+                            best = Some((key, *tree, t));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Fells `tree` for good, and marks the coarse nodes over it for a
+    /// rebuild; the caller remeshes its level-0 node. False if it was
+    /// already felled.
+    pub fn fell(&mut self, tree: &Plant) -> bool {
+        if !self.felled.insert(tree.cell) {
+            return false;
+        }
+        let r = IVec3::splat(4);
+        let p = tree.root.as_ivec3();
+        self.edited(p - r, p + r);
+        true
+    }
+
+    /// Whether edit remeshes are in flight.
+    pub fn remeshing(&self) -> bool {
+        !self.remeshes.is_empty()
+    }
+
+    /// Starts remeshing level-0 nodes after an edit: their sources are
+    /// copied here (the window's chunk buffers, the edits in reach), the
+    /// meshes built on the compute pool, all at once, and put in place by
+    /// [`Self::finish_remeshes`] when every one is done. The old meshes
+    /// stay drawn until then.
+    pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>, snap: u32) {
+        let pool = ComputeTaskPool::get();
+        let mut tasks = Vec::new();
+        for key in keys {
+            if !self.is_resident(key) {
+                continue;
+            }
+            // A background build of it read the old samples.
+            self.cancel(key);
+            let source = self.source(key, terrain, edits);
+            let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), self.felled.clone());
+            let collide = collides(self.window, key);
+            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) })));
+        }
+        if !tasks.is_empty() {
+            self.remeshes.push_back(EditBatch { window: self.window, tasks });
+        }
+    }
+
+    /// Puts finished edit remeshes in place, oldest batch first, each only
+    /// once all of its meshes are built.
+    pub fn finish_remeshes(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>) {
+        while self.remeshes.front().is_some_and(|b| b.tasks.iter().all(|(_, t)| t.is_finished())) {
+            let batch = self.remeshes.pop_front().unwrap();
+            for (key, task) in batch.tasks {
+                let built = block_on(task);
+                // Retired meanwhile (the camera moved on): nothing to replace.
+                if !self.is_resident(key) {
+                    continue;
+                }
+                self.install(commands, meshes, handles, key, built);
+                // The window moved meanwhile: its skirts are the old window's.
+                if batch.window != self.window && batch.window.skirt_faces(key) != self.window.skirt_faces(key) {
+                    self.stale.insert(key);
+                }
+            }
+        }
+    }
+
     /// Drops a build in flight: its inputs changed.
     pub fn cancel(&mut self, key: NodeKey) {
         self.pending.remove(&key);
@@ -148,77 +388,120 @@ impl TerrainLod {
 
     /// Puts a built node in place: a new node is spawned hidden (the swap
     /// shows it); a rebuilt one keeps its visibility.
-    pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, mesh: Option<Mesh>) {
+    pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
+        let Built { parts, collider, cull, buried, trees_mesh, trees } = built;
+        if trees.is_empty() {
+            self.trees.remove(&key);
+        } else {
+            self.trees.insert(key, trees);
+        }
+        self.cull.insert(key, cull);
+        self.cull_dirty = true;
+        match collider {
+            Some(c) => {
+                self.colliders.insert(key, c);
+            }
+            None => {
+                self.colliders.remove(&key);
+            }
+        }
         self.stale.remove(&key);
         let shown = self.resident.get(&key).is_some_and(|r| r.shown);
         let old = self.resident.get(&key).and_then(|r| r.entity);
-        let entity = match (old, mesh) {
-            (Some(e), Some(mesh)) => {
-                if let Ok(Mesh3d(h)) = handles.get(e) {
-                    meshes.remove(h.id());
-                }
-                commands.entity(e).insert(Mesh3d(meshes.add(mesh)));
-                Some(e)
-            }
-            (Some(e), None) => {
-                despawn(commands, meshes, handles, e);
+        // The old parts go; the new ones are spawned fresh (so each gets its
+        // mesh's bounds) and drawn until the next culling pass says
+        // otherwise.
+        for part in self.parts.remove(&key).unwrap_or_default() {
+            self.culled.remove(&part.entity);
+            self.dark.remove(&part.entity);
+            despawn(commands, meshes, handles, part.entity);
+        }
+        let entity = match (old, parts.is_empty()) {
+            (Some(e), true) => {
+                commands.entity(e).despawn();
                 None
             }
-            (None, Some(mesh)) => {
-                let mut e = commands.spawn((
-                    Name::new(format!("Terrain L{} {}", key.level, key.index)),
-                    Chunk(key),
-                    Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(self.material.clone()),
-                    key.transform(),
-                    if shown { Visibility::Inherited } else { Visibility::Hidden },
-                ));
-                if key.level >= SHADOW_LEVELS {
-                    e.insert(NotShadowCaster);
+            (None, true) => None,
+            (old, false) => {
+                let e = old.unwrap_or_else(|| {
+                    commands
+                        .spawn((
+                            Name::new(format!("Terrain L{} {}", key.level, key.index)),
+                            Chunk(key),
+                            key.transform(),
+                            if shown { Visibility::Inherited } else { Visibility::Hidden },
+                        ))
+                        .id()
+                });
+                let no_shadow = key.level >= SHADOW_LEVELS || buried;
+                let mut parts: Vec<Part> = parts
+                    .into_iter()
+                    .map(|(space, mesh, aabb, triangles)| {
+                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                        if no_shadow {
+                            child.insert(NotShadowCaster);
+                        }
+                        Part { entity: child.id(), space, triangles, tree: false }
+                    })
+                    .collect();
+                // The trees: drawn whenever the node is (on its surface).
+                if let Some((mesh, aabb, triangles)) = trees_mesh {
+                    let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.tree_material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                    if key.level >= TREE_SHADOW_LEVELS {
+                        child.insert(NotShadowCaster);
+                    }
+                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true });
                 }
-                Some(e.id())
+                self.parts.insert(key, parts);
+                Some(e)
             }
-            (None, None) => None,
         };
         self.resident.insert(key, Resident { entity, shown });
     }
 
-    /// Builds the selection around `camera` at once, on every core: the
-    /// first frame shows the whole world.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build_now(
-        &mut self,
-        commands: &mut Commands,
-        meshes: &mut Assets<Mesh>,
-        handles: &Query<&Mesh3d>,
-        terrain: &Terrain,
-        edits: &EditStore,
-        camera: Vec3,
-        snap: u32,
-    ) {
+    /// Starts building the whole selection around `camera` at once (not
+    /// [`IN_FLIGHT`] at a time): the start-up build. [`stream_terrain`]
+    /// installs the nodes as they land, so each mesh goes to the GPU and
+    /// leaves main memory as soon as it is built; [`Self::start_progress`]
+    /// says when all are in.
+    pub fn start_all(&mut self, terrain: &Terrain, edits: &EditStore, camera: Vec3, snap: u32) {
         let selection = select(camera, self.window, &self.split);
-        // Bottom-up, so the sky over a column finds its bounds cached.
+        // The surface's row first, bottom-up, so the sky over a column and
+        // the rock under it (the row below) find its bounds cached and are
+        // known uniform without generating it again.
         let mut keys = selection.leaves.clone();
-        keys.sort_by_key(|k| k.index.y);
-        let jobs: Vec<(NodeKey, Source)> = keys.iter().map(|&k| (k, self.source(k, terrain, edits))).collect();
-        let (gen, cache, window) = (&self.gen, &self.bounds, self.window);
-        let built = ComputeTaskPool::get().scope(|scope| {
-            for (key, source) in jobs {
-                scope.spawn(async move { (key, build_mesh(key, gen, source, cache, window.skirt_faces(key), snap)) });
-            }
-        });
-        for (key, mesh) in built {
-            self.install(commands, meshes, handles, key, mesh);
+        keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
+        let pool = AsyncComputeTaskPool::get();
+        for key in keys {
+            let source = self.source(key, terrain, edits);
+            let (gen, cache, faces, collide) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), collides(self.window, key));
+            let felled = self.felled.clone();
+            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) }));
         }
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
-        for r in self.resident.values_mut() {
-            r.shown = true;
+    }
+
+    /// Wanted nodes built, out of all wanted.
+    pub fn start_progress(&self) -> (usize, usize) {
+        (self.wanted.iter().filter(|k| self.resident.contains_key(*k)).count(), self.wanted.len())
+    }
+}
+
+/// Gives entity `e` a new mesh together with its bounds (`Aabb`), which Bevy
+/// computes only for entities without one: kept from the old mesh, they
+/// cull the new one wherever it reaches past the old box.
+pub fn replace_mesh(commands: &mut Commands, meshes: &mut Assets<Mesh>, e: Entity, mesh: Mesh) {
+    use bevy::render::mesh::MeshAabb;
+    let aabb = mesh.compute_aabb();
+    let mut entity = commands.entity(e);
+    entity.insert(Mesh3d(meshes.add(mesh)));
+    match aabb {
+        Some(aabb) => {
+            entity.insert(aabb);
         }
-        for r in self.resident.values() {
-            if let Some(e) = r.entity {
-                commands.entity(e).insert(Visibility::Inherited);
-            }
+        None => {
+            entity.remove::<bevy::render::primitives::Aabb>();
         }
     }
 }
@@ -243,9 +526,86 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCach
     }
 }
 
-fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, snap: u32) -> Option<Mesh> {
-    let buffer = build_buffer(key, gen, source, cache)?;
-    node_surface(&buffer, faces, snap).map(Surface::into_mesh)
+#[allow(clippy::too_many_arguments)]
+fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, snap: u32, collide: bool, felled: &Felled) -> Built {
+    // No buffer: all one side of the surface, which the bounds now know.
+    let Some(buffer) = build_buffer(key, gen, source, cache) else { return Built::uniform(cache.known_uniform(key).unwrap_or(false)) };
+    let mut surface = dual::mesh(&buffer, &MeshOptions::chunk(CHUNK, snap));
+    let trees = if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) };
+    let collider = (collide && !surface.is_empty()).then(|| {
+        let o = key.sample_origin().as_vec3();
+        let ground = surface.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| surface.positions[i as usize] + o));
+        Arc::new(TriCollider::from_triangles(ground.chain(trunk_triangles(&trees))))
+    });
+    add_skirts(&mut surface, &buffer, faces);
+    let (mut cull, spaces) = CullData::labelled(key, &buffer, &surface);
+    // Grass only near the camera: the window and the ring round it.
+    let tufts = if collide && !surface.is_empty() { grass(gen, key, &buffer) } else { Vec::new() };
+    let trees_mesh = foliage_mesh(key, &trees, &tufts);
+    // The culling tests the node by its box: the trees' too.
+    if let Some((_, aabb, _)) = &trees_mesh {
+        let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
+        let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
+        cull.bounds = Some(cull.bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+    }
+    // Sky light: a node wholly under its footprint's lowest ground has no
+    // sky over its top face.
+    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
+    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
+    let light = sky_light(&buffer, open_top);
+    let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
+    let parts = split_by_space(surface, &spaces)
+        .into_iter()
+        .filter_map(|(space, s)| {
+            let n = s.triangle_count();
+            let lo = s.positions.iter().copied().reduce(Vec3::min)?;
+            let hi = s.positions.iter().copied().reduce(Vec3::max)?;
+            Some((space, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n))
+        })
+        .collect();
+    let trees = if key.level == 0 { trees } else { Vec::new() };
+    Built { parts, collider, cull, buried, trees_mesh, trees }
+}
+
+/// The surface's triangles in parts by open space (`spaces`, per
+/// triangle): one per space with at least [`PART_MIN`] of them, the rest
+/// together as [`NO_SPACE`] (last).
+fn split_by_space(surface: Surface, spaces: &[u16]) -> Vec<(u16, Surface)> {
+    if surface.is_empty() {
+        return Vec::new();
+    }
+    let mut count: HashMap<u16, usize> = HashMap::default();
+    for &s in spaces {
+        *count.entry(s).or_default() += 1;
+    }
+    let part_of = |s: u16| if s != NO_SPACE && count[&s] >= PART_MIN { s } else { NO_SPACE };
+    let mut keys: Vec<u16> = count.keys().map(|&s| part_of(s)).collect::<HashSet<_>>().into_iter().collect();
+    keys.sort();
+    if keys.len() == 1 {
+        return vec![(keys[0], surface)];
+    }
+    keys.into_iter()
+        .map(|k| {
+            let mut part = Surface::default();
+            let mut remap = vec![u32::MAX; surface.positions.len()];
+            for (t, tri) in surface.indices.as_chunks::<3>().0.iter().enumerate() {
+                if part_of(spaces[t]) != k {
+                    continue;
+                }
+                for &v in tri {
+                    let v = v as usize;
+                    if remap[v] == u32::MAX {
+                        remap[v] = part.positions.len() as u32;
+                        part.positions.push(surface.positions[v]);
+                        part.normals.push(surface.normals[v]);
+                        part.weights.push(surface.weights[v]);
+                    }
+                    part.indices.push(remap[v]);
+                }
+            }
+            (k, part)
+        })
+        .collect()
 }
 
 /// Each frame: select around the camera, collect finished builds, start new
@@ -274,8 +634,8 @@ pub fn stream_terrain(
     let done: Vec<NodeKey> = lod.pending.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
     for key in done {
         let task = lod.pending.remove(&key).unwrap();
-        let mesh = block_on(task);
-        lod.install(&mut commands, &mut meshes, &handles, key, mesh);
+        let built = block_on(task);
+        lod.install(&mut commands, &mut meshes, &handles, key, built);
     }
 
     if lod.pending.len() < IN_FLIGHT {
@@ -289,25 +649,41 @@ pub fn stream_terrain(
         let (empty, mut todo): (Vec<NodeKey>, Vec<NodeKey>) =
             todo.into_iter().partition(|k| !lod.window.owns(*k) && lod.bounds.known_empty(*k) && edits_for(*k, &edits).is_empty());
         for key in empty {
-            lod.install(&mut commands, &mut meshes, &handles, key, None);
+            let solid = lod.bounds.known_uniform(key).unwrap_or(false);
+            lod.install(&mut commands, &mut meshes, &handles, key, Built::uniform(solid));
         }
-        todo.sort_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)).then(a.index.y.cmp(&b.index.y)));
+        // Nearest first; the rock row below the surface last, by when its
+        // footprints' bounds are cached (it is mostly known solid).
+        todo.sort_by(|a, b| {
+            (a.index.y < 0).cmp(&(b.index.y < 0)).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
+        });
         let pool = AsyncComputeTaskPool::get();
         for key in todo.into_iter().take(IN_FLIGHT - lod.pending.len()) {
             let source = lod.source(key, &terrain, &edits);
             let (gen, cache) = (lod.gen.clone(), lod.bounds.clone());
             let faces = lod.window.skirt_faces(key);
             let snap = settings.snap;
-            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap) }));
+            let collide = collides(lod.window, key);
+            let felled = lod.felled.clone();
+            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, snap, collide, &felled) }));
         }
     }
 
     let (retire, shown) = swap(&lod.wanted, &lod.resident);
     for key in retire {
-        if let Some(Resident { entity: Some(e), .. }) = lod.resident.remove(&key) {
-            despawn(&mut commands, &mut meshes, &handles, e);
+        for part in lod.parts.remove(&key).unwrap_or_default() {
+            lod.culled.remove(&part.entity);
+            lod.dark.remove(&part.entity);
+            despawn(&mut commands, &mut meshes, &handles, part.entity);
         }
+        if let Some(Resident { entity: Some(e), .. }) = lod.resident.remove(&key) {
+            commands.entity(e).despawn();
+        }
+        lod.colliders.remove(&key);
+        lod.trees.remove(&key);
         lod.stale.remove(&key);
+        lod.cull.remove(&key);
+        lod.cull_dirty = true;
     }
     for (key, show) in shown {
         let r = lod.resident.get_mut(&key).unwrap();
@@ -320,45 +696,166 @@ pub fn stream_terrain(
     }
 }
 
-/// Remeshes level-0 nodes after an edit, on this thread: the GPU mesher for
-/// a few, the CPU's threads for many.
-#[allow(clippy::too_many_arguments)]
-pub fn remesh_now(
-    lod: &mut TerrainLod,
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    handles: &Query<&Mesh3d>,
-    terrain: &Terrain,
-    edits: &EditStore,
-    keys: Vec<NodeKey>,
-    snap: u32,
-    gpu: Option<&GpuMesher>,
-) {
-    let keys: Vec<NodeKey> = keys
-        .into_iter()
-        .filter(|k| {
-            lod.cancel(*k);
-            lod.is_resident(*k)
-        })
-        .collect();
-    let options = MeshOptions::chunk(CHUNK, snap);
-    let built: Vec<(NodeKey, Option<Mesh>)> = match gpu {
-        Some(gpu) => keys
-            .iter()
-            .map(|&k| (k, lod.buffer(k, terrain, edits).and_then(|b| lod.finish(k, &b, gpu.mesh_or_cpu(&b, &options)))))
-            .collect(),
-        None => {
-            let jobs: Vec<(NodeKey, Source)> = keys.iter().map(|&k| (k, lod.source(k, terrain, edits))).collect();
-            let (gen, cache, window) = (&lod.gen, &lod.bounds, lod.window);
-            ComputeTaskPool::get().scope(|scope| {
-                for (key, source) in jobs {
-                    scope.spawn(async move { (key, build_mesh(key, gen, source, cache, window.skirt_faces(key), snap)) });
-                }
-            })
-        }
-    };
-    for (key, mesh) in built {
-        lod.install(commands, meshes, handles, key, mesh);
-    }
+/// Whether a node gets a collider: level 0, in the window or the ring of
+/// nodes round it (the character never leaves the window: it follows
+/// it). Colliders are as big as the meshes, so the rest go without.
+fn collides(window: Window, key: NodeKey) -> bool {
+    let l = key.index - window.origin;
+    key.level == 0 && l.cmpge(IVec3::NEG_ONE).all() && l.cmple(window.chunks.as_ivec3()).all()
 }
 
+/// Whether the ray from `o` along `d` meets the box `lo..hi` within `reach`.
+fn ray_meets_box(o: Vec3, d: Vec3, reach: f32, lo: Vec3, hi: Vec3) -> bool {
+    let inv = d.recip();
+    let (a, b) = ((lo - o) * inv, (hi - o) * inv);
+    let (near, far) = (a.min(b).max_element().max(0.0), a.max(b).min_element().min(reach));
+    near <= far
+}
+
+/// Where the ray from `o` along unit `d` enters the upright cylinder round
+/// `axis` of radius `r` from height `y0` to `y1` (its side, or from
+/// inside).
+fn ray_cylinder(o: Vec3, d: Vec3, axis: Vec2, r: f32, y0: f32, y1: f32) -> Option<f32> {
+    let (p, v) = (o.xz() - axis, d.xz());
+    let a = v.length_squared();
+    let inside = p.length_squared() <= r * r;
+    let t = if inside {
+        0.0
+    } else {
+        if a < 1e-9 {
+            return None;
+        }
+        let b = p.dot(v);
+        let disc = b * b - a * (p.length_squared() - r * r);
+        if disc < 0.0 {
+            return None;
+        }
+        let t = (-b - disc.sqrt()) / a;
+        if t < 0.0 {
+            return None;
+        }
+        t
+    };
+    let y = o.y + d.y * t;
+    if (y0..=y1).contains(&y) {
+        return Some(t);
+    }
+    // Through the top or bottom cap.
+    for cap in [y0, y1] {
+        if d.y.abs() > 1e-6 {
+            let t = (cap - o.y) / d.y;
+            if t >= 0.0 && (o + d * t).xz().distance_squared(axis) <= r * r {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+/// The level-0 node whose owned cells hold world point `p`.
+fn level_zero_index(p: Vec3) -> IVec3 {
+    ((p - APRON as f32) / STRIDE as f32).floor().as_ivec3()
+}
+
+/// A culling pass in flight: its inputs were copied, so it runs on the pool.
+pub struct CullTask(Task<CullResult>);
+
+struct CullResult {
+    /// What the cave walk reached (`None`: the eye is in no node, so
+    /// everything).
+    reached: Option<Reached>,
+    /// The spaces joined to the sky ([`sky_spaces`]): a hidden part of any
+    /// other space casts no shadow worth drawing either.
+    sky: HashSet<(NodeKey, u16)>,
+    behind: HashSet<NodeKey>,
+    micros: u128,
+}
+
+/// After streaming: hides the drawn nodes the camera can't see
+/// (`docs/culling.md`), by moving them to [`CULLED_LAYER`]. The pass runs on
+/// the async pool from copies whenever the camera has moved or the nodes
+/// changed, and is applied when it lands, to the nodes then drawn (one it
+/// never saw stays drawn).
+pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain: Res<Terrain>, camera: Query<&GlobalTransform, With<Camera3d>>) {
+    let Ok(camera) = camera.single() else { return };
+    let eye = camera.translation();
+    let lod = &mut *lod;
+    if let Some(task) = lod.cull_task.take() {
+        if !task.0.is_finished() {
+            lod.cull_task = Some(task);
+            return;
+        }
+        let result = block_on(task.0);
+        apply_culling(&mut commands, lod, result);
+    }
+    let moved = lod.cull_eye.is_none_or(|e| e.distance(eye) > EYE_SLACK);
+    if !moved && !lod.cull_dirty {
+        return;
+    }
+    lod.cull_eye = Some(eye);
+    lod.cull_dirty = false;
+    if !lod.culling {
+        apply_culling(&mut commands, lod, CullResult { reached: None, sky: HashSet::default(), behind: HashSet::default(), micros: 0 });
+        return;
+    }
+    let (split, leaves, data) = (lod.split.clone(), lod.wanted.clone(), lod.cull.clone());
+    // The eye's node's buffer, when the window holds it (it nearly always
+    // does): the walk starts from the open space the eye is in.
+    let cell = eye.floor().as_ivec3();
+    let start = Tree { split: &split, leaves: &leaves }
+        .leaf_at(cell)
+        .filter(|k| lod.window.owns(*k))
+        .map(|k| (terrain.chunk_buffer(lod.window.local(k)), (cell - k.min()).as_uvec3()));
+    lod.cull_task = Some(CullTask(AsyncComputeTaskPool::get().spawn(async move {
+        let started = std::time::Instant::now();
+        let tree = Tree { split: &split, leaves: &leaves };
+        let space = start.and_then(|(buffer, cell)| eye_space(&buffer, cell));
+        let reached = cave_walk(eye, &tree, &data, space);
+        let sky = sky_spaces(&tree, &data);
+        let behind = horizon_hidden(eye, &tree, &data);
+        CullResult { reached, sky, behind, micros: started.elapsed().as_micros() }
+    })));
+}
+
+fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResult) {
+    let (mut hidden, mut dark, mut by_caves, mut by_horizon) = (HashSet::default(), HashSet::default(), 0, 0);
+    let (mut triangles, mut hidden_triangles) = (0, 0);
+    for (&key, r) in &lod.resident {
+        if r.entity.is_none() || !r.shown {
+            continue;
+        }
+        let behind = lod.culling && lod.wanted.contains(&key) && result.behind.contains(&key);
+        for part in lod.parts.get(&key).into_iter().flatten() {
+            triangles += part.triangles;
+            if !lod.culling || !lod.wanted.contains(&key) {
+                continue;
+            }
+            let cave = result.reached.as_ref().is_some_and(|r| !r.sees(key, part.space));
+            by_caves += cave as usize;
+            by_horizon += behind as usize;
+            if cave || behind {
+                hidden.insert(part.entity);
+                hidden_triangles += part.triangles;
+                // Closed in rock: no shadow either.
+                if part.space != NO_SPACE && !result.sky.contains(&(key, part.space)) {
+                    dark.insert(part.entity);
+                }
+            }
+        }
+    }
+    for &e in hidden.difference(&lod.culled) {
+        commands.entity(e).try_insert(RenderLayers::layer(CULLED_LAYER));
+    }
+    for &e in lod.culled.difference(&hidden) {
+        commands.entity(e).try_remove::<RenderLayers>();
+    }
+    for &e in dark.difference(&lod.dark) {
+        commands.entity(e).try_insert(Visibility::Hidden);
+    }
+    for &e in lod.dark.difference(&dark) {
+        commands.entity(e).try_insert(Visibility::Inherited);
+    }
+    lod.dark = dark;
+    lod.cull_stats = CullStats { hidden: hidden.len(), by_caves, by_horizon, triangles, hidden_triangles, micros: result.micros };
+    lod.culled = hidden;
+}

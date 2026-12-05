@@ -18,11 +18,30 @@ pub enum Material {
     Dirt = 2,
     Sand = 3,
     Stone = 4,
+    /// Dark, dense rock deep down (`docs/caves-and-mountains.md` §4).
+    DeepStone = 5,
+    Snow = 6,
+    /// Cave floors, ravine bottoms, sea beds.
+    Gravel = 7,
+    /// Green patches in caverns.
+    Moss = 8,
 }
+
+/// Blend channels: one per solid material.
+pub const CHANNELS: usize = 8;
 
 impl Material {
     /// Every solid material, in id order.
-    pub const SOLID: [Material; 4] = [Material::Grass, Material::Dirt, Material::Sand, Material::Stone];
+    pub const SOLID: [Material; CHANNELS] = [
+        Material::Grass,
+        Material::Dirt,
+        Material::Sand,
+        Material::Stone,
+        Material::DeepStone,
+        Material::Snow,
+        Material::Gravel,
+        Material::Moss,
+    ];
 
     /// Unknown ids read as [`Material::Stone`], so corrupt data stays visible
     /// rather than vanishing.
@@ -32,12 +51,16 @@ impl Material {
             1 => Material::Grass,
             2 => Material::Dirt,
             3 => Material::Sand,
+            5 => Material::DeepStone,
+            6 => Material::Snow,
+            7 => Material::Gravel,
+            8 => Material::Moss,
             _ => Material::Stone,
         }
     }
 
-    /// Which of the four blend channels (the vertex colour's r, g, b, a) this
-    /// material is painted into. Air has none.
+    /// Which of the [`CHANNELS`] blend channels this material is painted
+    /// into (the packed vertex's two weight attributes). Air has none.
     pub fn channel(self) -> Option<usize> {
         match self {
             Material::Air => None,
@@ -55,7 +78,7 @@ impl Material {
     /// on a rock ledge softens gradually instead of switching modes.
     pub fn sharpness_bias(self) -> f32 {
         match self {
-            Material::Stone => 0.002,
+            Material::Stone | Material::DeepStone => 0.002,
             _ => SMOOTH_BIAS,
         }
     }
@@ -75,7 +98,7 @@ mod tests {
     fn ids_round_trip() {
         for m in Material::SOLID {
             assert_eq!(Material::from_id(m as u8), m);
-            assert!(m.channel().unwrap() < 4);
+            assert!(m.channel().unwrap() < CHANNELS);
         }
         assert_eq!(Material::from_id(0), Material::Air);
     }

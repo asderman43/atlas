@@ -20,13 +20,17 @@ pub struct WaterCells {
     open: Vec<bool>,
     /// Waterfall flow, units per tick; 0 = none.
     stream: Vec<u16>,
+    /// Whether the cell is in its column's top room, open to the window's
+    /// top: under the sky. Water in a room below a ceiling is in a cave,
+    /// and drawn dark.
+    sky: Vec<bool>,
 }
 
 impl WaterCells {
     /// All open and dry.
     pub fn new(dims: UVec3) -> Self {
         let n = (dims.x * dims.y * dims.z) as usize;
-        WaterCells { dims, level: vec![0; n], open: vec![true; n], stream: vec![0; n] }
+        WaterCells { dims, level: vec![0; n], open: vec![true; n], stream: vec![0; n], sky: vec![true; n] }
     }
 
     /// The whole sim, voxelised.
@@ -58,6 +62,11 @@ impl WaterCells {
     /// Whether any of the cell is open (not solid through).
     pub fn is_open(&self, c: UVec3) -> bool {
         self.open[self.index(c)]
+    }
+
+    /// Whether the cell is open to the sky (in its column's top room).
+    pub fn is_sky(&self, c: UVec3) -> bool {
+        self.sky[self.index(c)]
     }
 
     /// Waterfall flow through the cell, units per tick.
@@ -97,12 +106,14 @@ impl WaterCells {
             let c = UVec3::new(xz.x, y, xz.y);
             let (lo, hi) = (y * FULL, (y + 1) * FULL);
             let mut open = false;
+            let mut sky = false;
             let mut level = 0u8;
             for r in &col.rooms {
                 if r.hi <= lo || r.lo >= hi {
                     continue;
                 }
                 open = true;
+                sky |= r.hi >= self.dims.y * FULL;
                 if r.water < MIN_VISIBLE {
                     continue;
                 }
@@ -120,10 +131,11 @@ impl WaterCells {
             }
             let k = self.index(c);
             let stream = stream.min(u16::MAX as u32) as u16;
-            if self.level[k] != level || self.open[k] != open || self.stream[k] != stream {
+            if self.level[k] != level || self.open[k] != open || self.stream[k] != stream || self.sky[k] != sky {
                 self.level[k] = level;
                 self.open[k] = open;
                 self.stream[k] = stream;
+                self.sky[k] = sky;
                 changed.push(k as u32);
             }
         }

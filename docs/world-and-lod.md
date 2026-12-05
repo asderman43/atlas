@@ -161,7 +161,7 @@ with one step height, and a lake bowl placed relative to the world size.
   - It merges back only beyond `1.2·K·size` (hysteresis), so hovering
     doesn't thrash.
   - *As built:* `K` = 1.5 (about 12–18 px per triangle), merge at 1.25,
-    view radius 3400, nothing above y = 480. Before that cap and with
+    view radius 3400, nothing above y = 480 (720 since the great peaks). Before that cap and with
     `K` = 2, the octree split the empty sky as finely as the ground: over
     1300 leaves instead of about 600.
   - Nodes touching the window always split down to `L = 0`: the water and
@@ -172,6 +172,11 @@ with one step height, and a lake bowl placed relative to the world size.
   known empty without filling its buffer.
   - *As built:* `BoundsCache`. When the cache already knows a node is
     empty, the stream installs it as empty with no task at all.
+  - Roots come in two rows, y index 0 and −1, so ground dug or generated
+    below y = 2 is drawn beyond the window too. Nothing is generated below
+    `GROUND_FLOOR` (4: the sea floor is about 6, caves stop at 6), so a node
+    owning nothing above it is solid rock with no surface: `lod::below_ground`
+    skips it unbuilt (a test samples 80 km to hold that).
 - **Streaming.**
   - Wanted nodes are generated and meshed on the async compute pool,
     nearest first, a bounded number in flight.
@@ -281,7 +286,9 @@ editable, and keeps what was done wherever it was done.
 - Up and down it moves between **bands** as tall as itself (120 units:
   origin y a multiple of its height in chunks, so world y 0, 120, 240,
   360), once the focus is 16 units (`BAND_MARGIN`) past its band, never
-  below 0. Bands never overlap, so water parked for one is never half
+  below the band holding `DEEP_FLOOR` (−120..0: the deep caves). Only rooms
+  reaching the window's top flood to their level (`WaterSim::open_above`),
+  so in a band under the sea a sealed cave stays dry. Bands never overlap, so water parked for one is never half
   covered by another: parked columns are keyed by world column and the
   band's world y, with room floors relative to the band, as the sim has
   them.
@@ -294,7 +301,10 @@ editable, and keeps what was done wherever it was done.
   water and outflow. When the window comes back they take it back.
 - **The flood rule.** A column that isn't stored holds what flooding it to
   its water level gives: the generator's sea, lakes and rivers, or nothing
-  above them. The level is per column (`WaterLevels`, from
+  above them. Only where the generator put water: a column whose
+  generated ground is `DRY_MARGIN` (a cell) or more above its level gets
+  `NO_WATER`, so a hole dug below the sea on dry land stays dry instead of
+  filling when a window is built over it (decided 2026-12-04). The level is per column (`WaterLevels`, from
   `WorldGen::water_levels` over the window, built with the window in the
   background and kept in `WaterSim::levels`: a highland lake's inside its
   rim, a river's in its channel, else sea level), as pure as the generator, so flooding never needs

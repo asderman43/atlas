@@ -2,8 +2,9 @@
 //! field in a 3D texture, sphere-traced per pixel inside boxes ("bricks")
 //! that hold the surface.
 //!
-//! - **Texture.** One texel per field sample, `Rg8Unorm`: R the density
-//!   (`s` from [`super::render::field_value`]), G 1 on falling water. Its
+//! - **Texture.** One texel per field sample, `Rgba8Unorm`: R the density
+//!   (`s` from [`super::render::field_value`]), G 1 on falling water, B 1
+//!   under the sky (0 in caves: drawn dark). Its
 //!   texel centres are the cell centres, so world position `p` samples at
 //!   `p / dims` with hardware trilinear filtering.
 //! - **Uploads.** When samples change, only a box around them is written
@@ -38,7 +39,7 @@ use bevy::{
 
 use std::collections::HashSet;
 
-use super::render::{WaterField, FALLING};
+use super::render::{is_falling, is_lit, WaterField};
 use crate::voxel_terrain::isosurface::Sample;
 
 /// Edge of a brick, in cells.
@@ -53,15 +54,16 @@ const BRICKS_PER_REGION: u32 = REGION / BRICK;
 /// neighbour's surface gets drawn twice (a line of pixels).
 pub const ATTRIBUTE_BRICK: MeshVertexAttribute = MeshVertexAttribute::new("WaterBrick", 0x5754_4252, VertexFormat::Float32x3);
 
-/// A sample's two texel bytes.
-fn texel(s: Sample) -> [u8; 2] {
-    [s.density(), if s.material() == FALLING { 255 } else { 0 }]
+/// A sample's texel: density, falling, lit (under the sky), unused.
+fn texel(s: Sample) -> [u8; 4] {
+    let m = s.material();
+    [s.density(), if is_falling(m) { 255 } else { 0 }, if is_lit(m) { 255 } else { 0 }, 0]
 }
 
 /// The whole field as a 3D texture.
 pub fn field_image(field: &WaterField) -> Image {
     let d = field.dims();
-    let mut data = Vec::with_capacity((d.x * d.y * d.z * 2) as usize);
+    let mut data = Vec::with_capacity((d.x * d.y * d.z * 4) as usize);
     for z in 0..d.z {
         for y in 0..d.y {
             for x in 0..d.x {
@@ -73,7 +75,7 @@ pub fn field_image(field: &WaterField) -> Image {
         Extent3d { width: d.x, height: d.y, depth_or_array_layers: d.z },
         TextureDimension::D3,
         data,
-        TextureFormat::Rg8Unorm,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
     // The current field is copied into the previous one on the GPU.
@@ -146,7 +148,7 @@ impl WaterVolume {
         }
         for (lo, hi) in boxes.into_values() {
             let size = hi - lo + UVec3::ONE;
-            let mut data = Vec::with_capacity((size.x * size.y * size.z * 2) as usize);
+            let mut data = Vec::with_capacity((size.x * size.y * size.z * 4) as usize);
             for z in lo.z..=hi.z {
                 for y in lo.y..=hi.y {
                     for x in lo.x..=hi.x {
@@ -222,7 +224,7 @@ fn write_uploads(mut volume: ResMut<RenderWaterVolume>, images: Res<RenderAssets
                 aspect: TextureAspect::All,
             },
             &u.data,
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u.size.x * 2), rows_per_image: Some(u.size.y) },
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u.size.x * 4), rows_per_image: Some(u.size.y) },
             Extent3d { width: u.size.x, height: u.size.y, depth_or_array_layers: u.size.z },
         );
     }
@@ -472,7 +474,7 @@ mod tests {
     fn brick_updates_match_a_rebuild() {
         use crate::voxel_terrain::water::{cells::WaterCells, sim::{WaterParams, WaterSim, FULL}};
         let mut sim = WaterSim::new(UVec3::new(40, 12, 40));
-        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         for z in 0..40 {
             for x in 0..40 {
                 sim.set_rooms(x, z, &[(FULL, 12 * FULL)]);

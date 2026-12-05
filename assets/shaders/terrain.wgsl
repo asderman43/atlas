@@ -1,8 +1,9 @@
 // Terrain: PBR lighting over a triplanar, height-blended mix of per-material
 // textures.
 //
-// The vertex colour carries the material weights (r grass, g dirt, b sand,
-// a stone), written by the mesher. Three things keep it from looking like
+// The vertex colour carries material weights 0–3 (grass, dirt, sand,
+// stone) and the tangent slot 4–7 (deep stone, snow, gravel, moss), written
+// by the mesher. Three things keep it from looking like
 // one tile stamped a thousand times:
 //
 // - **Anti-tiling**: ragged, texel-aligned patches, each with its own
@@ -18,7 +19,39 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_functions,
     mesh_view_bindings::view,
+    view_transformations::position_world_to_clip,
+}
+
+// The packed vertex (`terrain_material.rs`, `terrain_mesh`).
+struct TerrainVertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    // xyz: a smooth vertex's normal (zero for a flat one); w: 1 if flat.
+    @location(1) normal: vec4<f32>,
+    @location(2) weights: vec4<f32>,
+    @location(3) weights2: vec4<f32>,
+};
+
+@vertex
+fn vertex(v: TerrainVertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+    // Nodes are only translated and uniformly scaled: normals keep their
+    // direction. Not normalised: a flat vertex's is zero.
+    out.world_normal = v.normal.xyz;
+    // uv.x: 1 if flat; uv.y: the sky light, 0 to 1 (`world/light.rs`),
+    // packed in w as 1–127, negative when flat.
+    out.uv = vec2(select(0.0, 1.0, v.normal.w < 0.0), (abs(v.normal.w) * 127.0 - 1.0) / 126.0);
+    out.color = v.weights;
+    out.world_tangent = v.weights2;
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+    return out;
 }
 
 @group(2) @binding(100) var textures: texture_2d_array<f32>;
@@ -142,12 +175,40 @@ fn triplanar(layer: i32, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32
     return c;
 }
 
+// Stone (`layer` 3) or deep stone (4): two scales height-blended by a slow
+// world-space mask, so a mountainside shows slabs of very different sizes,
+// with strata bands over both.
+fn stone(layer: i32, world: vec3<f32>, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
+    let fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
+    let large = triplanar(layer, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE);
+    // Height-blended, so where the scales meet one's slabs overlap the
+    // other's instead of the two fading into a double image.
+    let region = fbm(world.xz * 0.012 + vec2(world.y * 0.008, 51.0));
+    let hf = fine.a + (1.0 - region);
+    let hl = large.a + region;
+    let wf = max(hf - max(hf, hl) + BLEND_DEPTH, 0.0);
+    let wl = max(hl - max(hf, hl) + BLEND_DEPTH, 0.0);
+    let c = (fine * wf + large * wl) / max(wf + wl, 1e-4);
+    // Strata: bands a little lighter or warmer by height, wavering.
+    let band = fract(world.y * 0.23 + 0.6 * fbm(world.xz * 0.05));
+    let strata = mix(vec3(0.92, 0.9, 0.88), vec3(1.1, 1.05, 0.97), smoothstep(0.35, 0.45, band) * (1.0 - smoothstep(0.75, 0.85, band)));
+    let warm = select(vec3(1.06, 1.01, 0.95), vec3(1.0), layer == 4);
+    return vec4(c.rgb * strata * warm, c.a);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
-    let n = normalize(in.world_normal);
     let world = in.world_position.xyz;
+    // Flat corners take the triangle's face normal, from the position's
+    // derivatives (facing the camera: back faces are culled); smooth ones
+    // their normal, interpolated as before.
+    var face = normalize(cross(dpdx(world), dpdy(world)));
+    face = select(face, -face, dot(face, view.world_position - world) < 0.0);
+    let n = normalize(in.world_normal + in.uv.x * face);
+    pbr_input.world_normal = n;
+    pbr_input.N = n;
     let p = world * params.x;
     // Derivatives up front, in uniform control flow.
     let dx = dpdx(p);
@@ -156,63 +217,92 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var w = pow(abs(n), vec3(6.0));
     w = w / (w.x + w.y + w.z);
 
+    // Weights per channel (`Material::channel`).
+    var m: array<f32, 8>;
 #ifdef VERTEX_COLORS
-    var m = max(in.color, vec4(0.0));
+    m[0] = in.color.r; m[1] = in.color.g; m[2] = in.color.b; m[3] = in.color.a;
+    m[4] = in.world_tangent.x; m[5] = in.world_tangent.y; m[6] = in.world_tangent.z; m[7] = in.world_tangent.w;
 #else
-    var m = vec4(1.0, 0.0, 0.0, 0.0);
+    m[0] = 1.0;
 #endif
-    m = m / max(m.r + m.g + m.b + m.a, 1e-4);
+    var total = 0.0;
+    for (var i = 0; i < 8; i++) {
+        m[i] = max(m[i], 0.0);
+        total += m[i];
+    }
+    for (var i = 0; i < 8; i++) {
+        m[i] = m[i] / max(total, 1e-4);
+    }
 
     // Broad noise, in world units, for slope thresholds and macro colour.
     let flat_p = world.xz + vec2(world.y * 0.37);
     let broad = fbm(flat_p * 0.11);
     let macro_n = fbm(flat_p * 0.031 + 7.0);
 
-    // Grass gives way to dirt on steep ground, at a ragged line.
+    // Grass gives way to dirt on steep ground, at a ragged line; moss and
+    // snow hold on a little steeper, then give way to the rock under them.
     let up = smoothstep(0.5, 0.72, n.y + 0.22 * (broad - 0.5));
-    m = vec4(m.r * up, m.g + m.r * (1.0 - up), m.b, m.a);
+    m[1] += m[0] * (1.0 - up);
+    m[0] *= up;
+    // High up (above 380) snow clings to steeper faces still.
+    let alpine = smoothstep(380.0, 560.0, world.y);
+    let clings = smoothstep(0.3 - 0.14 * alpine, 0.55 - 0.18 * alpine, n.y + 0.22 * (broad - 0.5));
+    m[3] += m[5] * (1.0 - clings);
+    m[5] *= clings;
 
     // Sample each material present; blend by height plus weight.
-    var c: array<vec4<f32>, 4>;
-    var h = vec4(-10.0);
-    if (m.r > 0.01) { c[0] = triplanar(0, p, w, dx, dy); h.x = c[0].a + m.r; }
-    if (m.g > 0.01) { c[1] = triplanar(1, p, w, dx, dy); h.y = c[1].a + m.g; }
-    if (m.b > 0.01) { c[2] = triplanar(2, p, w, dx, dy); h.z = c[2].a + m.b; }
-    if (m.a > 0.01) {
-        let fine = triplanar(3, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
-        let large = triplanar(3, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE);
-        // Height-blended, so where the scales meet one's slabs overlap the
-        // other's instead of the two fading into a double image.
-        let region = fbm(world.xz * 0.012 + vec2(world.y * 0.008, 51.0));
-        let hf = fine.a + (1.0 - region);
-        let hl = large.a + region;
-        let wf = max(hf - max(hf, hl) + BLEND_DEPTH, 0.0);
-        let wl = max(hl - max(hf, hl) + BLEND_DEPTH, 0.0);
-        c[3] = (fine * wf + large * wl) / max(wf + wl, 1e-4);
-        // Strata: bands a little lighter or warmer by height, wavering.
-        let band = fract(world.y * 0.23 + 0.6 * fbm(world.xz * 0.05));
-        let strata = mix(vec3(0.92, 0.9, 0.88), vec3(1.1, 1.05, 0.97), smoothstep(0.35, 0.45, band) * (1.0 - smoothstep(0.75, 0.85, band)));
-        c[3] = vec4(c[3].rgb * strata * vec3(1.06, 1.01, 0.95), c[3].a);
-        h.w = c[3].a + m.a;
+    var c: array<vec4<f32>, 8>;
+    var h: array<f32, 8>;
+    var top = -10.0;
+    for (var i = 0; i < 8; i++) {
+        h[i] = -10.0;
+        if (m[i] <= 0.01) {
+            continue;
+        }
+        if (i == 3 || i == 4) {
+            c[i] = stone(i, world, p, w, dx, dy);
+        } else {
+            c[i] = triplanar(i, p, w, dx, dy);
+        }
+        h[i] = c[i].a + m[i];
+        top = max(top, h[i]);
     }
-    let top = max(max(h.x, h.y), max(h.z, h.w)) - BLEND_DEPTH;
-    let b = max(h - vec4(top), vec4(0.0));
-    var colour = (c[0].rgb * b.x + c[1].rgb * b.y + c[2].rgb * b.z + c[3].rgb * b.w) / max(b.x + b.y + b.z + b.w, 1e-4);
+    top -= BLEND_DEPTH;
+    var colour = vec3(0.0);
+    var sum = 0.0;
+    var grassy = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let b = max(h[i] - top, 0.0);
+        colour += c[i].rgb * b;
+        sum += b;
+        if (i == 0) {
+            grassy = b;
+        }
+    }
+    colour /= max(sum, 1e-4);
+    grassy /= max(sum, 1e-4);
+    // Bare rock high up turns cold and pale, with frost in its hollows.
+    let rocky = (m[3] + m[4]) * smoothstep(340.0, 600.0, world.y);
+    colour = mix(colour, colour * vec3(0.92, 1.0, 1.12) + vec3(0.06, 0.07, 0.09), rocky * 0.8);
 
     // Macro variation: patches a little lighter or darker; grass also
     // drifts between lush and dry.
-    let grassy = b.x / max(b.x + b.y + b.z + b.w, 1e-4);
     colour *= 0.84 + 0.26 * macro_n + 0.1 * (broad - 0.5);
     let dry = smoothstep(0.55, 0.9, fbm(flat_p * 0.024 + 31.0)) * grassy;
     colour = mix(colour, colour * vec3(1.22, 1.08, 0.55), dry * 0.6);
 
     pbr_input.material.base_color = vec4(colour, 1.0);
+    // Sky light dims the ambient and the sky fill, on Minecraft's curve (a
+    // fifth less per level): caves go dark, overhangs dim. The sun is left
+    // to the shadows.
+    let sky = pow(0.8, 15.0 * (1.0 - clamp(in.uv.y, 0.0, 1.0)));
+    pbr_input.diffuse_occlusion = vec3(sky);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     // Hemisphere fill, so faces away from the sun keep their shape.
     let hemi = mix(GROUND_FILL, SKY_FILL, n.y * 0.5 + 0.5);
-    out.color = vec4(out.color.rgb + colour * hemi * HEMI * view.exposure, out.color.a);
+    out.color = vec4(out.color.rgb + colour * hemi * HEMI * view.exposure * sky, out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

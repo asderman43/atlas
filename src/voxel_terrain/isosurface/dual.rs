@@ -60,7 +60,7 @@ use super::{
     material::{SHARP_BELOW, SMOOTH_BIAS},
     qef::Qef,
     tables::{EDGE_FROM_CORNER, EDGE_VERTEX_INDICES, NO_PATCH, PATCHES, VERTEX_POSITIONS},
-    Sample, Surface, VoxelBuffer, CROSSING, ISO,
+    Sample, Surface, VoxelBuffer, Weights, CHANNELS, CROSSING, ISO,
 };
 
 /// The default snap: slots per cell per axis. See [`MeshOptions::snap`].
@@ -111,7 +111,7 @@ impl MeshOptions {
 struct PatchVertex {
     position: Vec3,
     normal: Vec3,
-    weights: [f32; 4],
+    weights: Weights,
     sharp: bool,
     /// Index of the welded output vertex, once emitted (smooth vertices only).
     emitted: u32,
@@ -185,7 +185,7 @@ fn place_cell(
     };
     let mut qefs = [Qef::default(); 4];
     let mut normals = [Vec3::ZERO; 4];
-    let mut weights = [[0.0f32; 4]; 4];
+    let mut weights = [[0.0f32; CHANNELS]; 4];
     let mut log_bias = [0.0f32; 4];
 
     for (e, &(a, b)) in EDGE_VERTEX_INDICES.iter().enumerate() {
@@ -393,7 +393,7 @@ fn emit_quad(surface: &mut Surface, verts: &mut [PatchVertex], quad: [u32; 4], d
     }
 }
 
-fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, weights: [f32; 4]) -> u32 {
+fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, weights: Weights) -> u32 {
     let index = surface.positions.len() as u32;
     surface.positions.push(position);
     surface.normals.push(normal);

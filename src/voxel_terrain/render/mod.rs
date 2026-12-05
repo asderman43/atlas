@@ -4,3 +4,5 @@ pub mod terrain_material;
 pub mod textures;
 pub mod sea;
 pub mod sky;
+pub mod trees;
+pub mod cave;

@@ -9,7 +9,7 @@ use crate::voxel_terrain::isosurface::{density_from_distance, Material, Sample};
 /// above.
 fn tank(dims: UVec3) -> WaterSim {
     let mut g = WaterSim::new(dims);
-    g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+    g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
     for z in 0..dims.z {
         for x in 0..dims.x {
             let wall = x == 0 || z == 0 || x + 1 == dims.x || z + 1 == dims.z;
@@ -210,7 +210,7 @@ fn rooms_come_from_the_terrain_crossing() {
 fn raising_the_ground_lifts_the_water() {
     let mut t = flat_terrain(10.3);
     let mut g = WaterSim::for_terrain(&t);
-    g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+    g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
     let c = UVec3::new(20, 10, 20);
     g.add(c, 600);
     let total = g.total();
@@ -227,3 +227,114 @@ fn raising_the_ground_lifts_the_water() {
     assert!(room.lo > 11 * FULL && room.water == 600, "the water didn't ride up");
 }
 
+
+/// Source water (`docs/source-water.md`): a tank with `source_water` on.
+fn source_tank(dims: UVec3) -> WaterSim {
+    let mut g = tank(dims);
+    g.params.source_water = true;
+    g
+}
+
+/// Water held plus water that vanished: what the source rules conserve.
+fn accounted(g: &WaterSim) -> u64 {
+    g.total() + g.vanished
+}
+
+#[test]
+fn a_thin_spread_goes_when_the_pour_stops() {
+    // 3 cells over a 10×10 floor: a film a third of a cell deep, too thin
+    // to settle. It runs on while poured, and goes once the pour stops.
+    let mut g = source_tank(UVec3::new(12, 8, 12));
+    for _ in 0..3 {
+        g.add(UVec3::new(5, 5, 5), FULL);
+        g.step();
+    }
+    let poured = accounted(&g);
+    for _ in 0..2000 {
+        g.step();
+    }
+    assert_eq!(accounted(&g), poured, "every unit is held or vanished");
+    assert!(g.total() < poured / 10, "{} of {poured} units left", g.total());
+}
+
+#[test]
+fn a_filled_pond_settles_and_stays() {
+    // A 3×3 pit two cells deep in a floor otherwise solid to y = 3: the
+    // water poured in comes to rest deep enough to settle.
+    let mut g = source_tank(UVec3::new(9, 8, 9));
+    for z in 1..8 {
+        for x in 1..8 {
+            let pit = (3..6).contains(&x) && (3..6).contains(&z);
+            g.set_rooms(x, z, &[(if pit { FULL } else { 3 * FULL }, 8 * FULL)]);
+        }
+    }
+    for _ in 0..12 {
+        g.add(UVec3::new(4, 6, 4), FULL);
+        g.step();
+    }
+    for _ in 0..400 {
+        g.step();
+    }
+    let pond: Vec<&Room> = (3..6).flat_map(|z| (3..6).map(move |x| (x, z))).map(|(x, z)| &g.column(x, z).rooms[0]).collect();
+    assert!(pond.iter().all(|r| r.source), "the pond settled into sources: {:?}", pond.iter().map(|r| (r.water, r.source, r.still, r.flux)).collect::<Vec<_>>());
+    let held = g.total();
+    assert!(held > 8 * FULL as u64, "most of it stayed: {held}");
+    for _ in 0..1000 {
+        g.step();
+    }
+    assert_eq!(g.total(), held, "a source stays");
+}
+
+#[test]
+fn a_stream_dries_up_when_its_source_stops() {
+    // A spring at one end of a long trough: the water runs along it while
+    // it flows, and is gone some time after it stops.
+    let mut g = source_tank(UVec3::new(30, 6, 5));
+    // Open at the far end, which drains: the stream runs out there.
+    g.params.drain_edges = true;
+    for z in 1..4 {
+        g.set_rooms(29, z, &[(FULL, 6 * FULL)]);
+    }
+    g.sources.push(Source { cell: UVec3::new(1, 2, 2), rate: FULL / 4 });
+    for _ in 0..600 {
+        g.step();
+    }
+    assert!(g.column(20, 2).rooms[0].water > 0, "the stream reached along the trough");
+    g.sources.clear();
+    for _ in 0..3000 {
+        g.step();
+    }
+    assert!(g.total() < FULL as u64, "{} units left after the spring stopped", g.total());
+}
+
+#[test]
+fn still_water_between_two_sources_becomes_one() {
+    // Minecraft's rule: two source columns either side of a flowing one at
+    // their level make it a source.
+    let mut g = source_tank(UVec3::new(5, 4, 3));
+    for x in [1, 3] {
+        g.set_column_water(g.column_index(x, 1), &[(FULL, FULL / 4, [0.0; 4])]);
+    }
+    g.add(UVec3::new(2, 1, 1), FULL / 4);
+    for _ in 0..20 {
+        g.step();
+    }
+    assert!(g.column(2, 1).rooms[0].source, "the middle became a source");
+}
+
+#[test]
+fn only_rooms_open_upward_flood() {
+    // Deep down, under the sea's level: one column's top room is a sealed
+    // cave (rock above it to the window's top), the other's runs up out of
+    // the window (a shaft to the sea).
+    let mut g = WaterSim::new(UVec3::new(2, 8, 1));
+    g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
+    g.set_rooms(0, 0, &[(FULL, 4 * FULL)]);
+    g.set_rooms(1, 0, &[(FULL, 8 * FULL)]);
+    let level = 20.0;
+    assert!(g.flood_state(g.column_index(0, 0), level).is_empty(), "sealed cave flooded");
+    assert_eq!(g.flood_state(g.column_index(1, 0), level), vec![(FULL, 7 * FULL, [0.0; 4])]);
+    g.flood_below(level, UVec3::ZERO, UVec3::new(1, 7, 0));
+    assert_eq!(g.column(0, 0).rooms[0].water, 0);
+    assert_eq!(g.column(1, 0).rooms[0].water, 7 * FULL);
+}

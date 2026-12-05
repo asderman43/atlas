@@ -85,7 +85,7 @@ pub fn pseudo_random(size: usize, seed: u32) -> VoxelBuffer {
     VoxelBuffer::from_fn(size, |_, _, _| {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let density = ISO as u32 - 100 + (state >> 16) % 201;
-        let material = Material::SOLID[((state >> 8) % 4) as usize];
+        let material = Material::SOLID[((state >> 8) % Material::SOLID.len() as u32) as usize];
         Sample::new(density as u8, material)
     })
 }

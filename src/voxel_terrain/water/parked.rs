@@ -38,7 +38,7 @@ use super::{
 };
 use crate::voxel_terrain::world::{
     edits::EditStore,
-    generator::{WaterLevels, WorldGen, LAKE_RIM, SEA_LEVEL, WINDOW_CHUNKS},
+    generator::{WaterLevels, WorldGen, DRY_MARGIN, LAKE_RIM, SEA_LEVEL, WINDOW_CHUNKS},
     terrain::STRIDE,
 };
 
@@ -448,6 +448,11 @@ pub fn world_ground(gen: &WorldGen, edits: &EditStore, k: IVec2) -> Ground {
     if floor >= level {
         return Ground::Open { floor, level };
     }
+    // Dug below the water on ground the generator left dry: a dry hole,
+    // not the sea or a lake.
+    if h >= level + DRY_MARGIN {
+        return Ground::Open { floor, level: floor };
+    }
     let lake = gen.lake_near(Vec2::new(x, z)).is_some_and(|(_, d)| d < LAKE_RIM);
     if level != SEA_LEVEL && lake {
         Ground::Open { floor, level }
@@ -476,10 +481,11 @@ fn key(origin: IVec3, x: u32, z: u32) -> IVec3 {
 mod tests {
     use super::*;
     use crate::voxel_terrain::{
+        isosurface::Sample,
         water::sim::WaterParams,
         world::{
             edits::EditStore,
-            generator::WorldGen,
+            generator::{WorldGen, NO_WATER},
             terrain::{Terrain, STRIDE},
         },
     };
@@ -488,7 +494,7 @@ mod tests {
         let mut t = Terrain::new_at(UVec3::new(1, 1, 1), origin_chunk);
         gen.generate(&mut t);
         let mut sim = WaterSim::for_terrain(&t);
-        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         (t, sim)
     }
 
@@ -604,6 +610,48 @@ mod tests {
         assert_eq!(b.total(), 0);
     }
 
+    /// A hole dug below the sea on dry land stays dry when a window is
+    /// built over it, in the window and in the far sim: only water the
+    /// generator put there floods.
+    #[test]
+    fn a_hole_dug_below_the_sea_on_dry_land_stays_dry() {
+        let gen = WorldGen::default();
+        let (mut t, _) = sim_at(&gen, IVec3::ZERO);
+        let o = t.origin();
+        let [nx, ny, nz] = t.dims();
+        // Dry ground a little above the sea at a far column's centre, and
+        // the window reaching below it.
+        let (x, z) = (4..nx - 4)
+            .flat_map(|x| (4..nz - 4).map(move |z| (x, z)))
+            .find(|&(x, z)| {
+                let w = o.xz() + IVec2::new(x as i32, z as i32);
+                let h = gen.shape(w.x as f32 + 0.5, w.y as f32 + 0.5).height.min(gen.shape(w.x as f32, w.y as f32).height);
+                far::centre(far::coarse(w)) == w && (SEA_LEVEL + 2.0..o.y as f32 + ny as f32 - 4.0).contains(&h)
+            })
+            .expect("dry ground just above the sea in the start window");
+        let bottom = (SEA_LEVEL - 6.0 - o.y as f32) as usize;
+        assert!(bottom > 1 && bottom < ny);
+        let mut edits = EditStore::default();
+        for y in bottom..ny {
+            for dz in 0..3 {
+                for dx in 0..3 {
+                    t.set(x + dx - 1, y, z + dz - 1, Sample::AIR);
+                }
+            }
+        }
+        edits.record(&t, IVec3::new(x as i32 - 1, bottom as i32, z as i32 - 1), IVec3::new(x as i32 + 1, ny as i32 - 1, z as i32 + 1));
+        let mut sim = WaterSim::for_terrain(&t);
+        let levels = window_levels(&gen, &sim, o);
+        assert_eq!(levels.at(o.xz() + IVec2::new(x as i32, z as i32)), NO_WATER);
+        ParkedWater::default().unpark(&mut sim, o, &levels);
+        let i = sim.column_index(x as u32, z as u32);
+        assert!(sim.column_water(i).is_empty(), "the dug hole flooded: {:?}", sim.column_water(i));
+        // The far sim's ground there is a dry hole, not a sink.
+        let k = far::coarse(o.xz() + IVec2::new(x as i32, z as i32));
+        let g = world_ground(&gen, &edits, k);
+        assert!(matches!(g, Ground::Open { .. }) && g.flood() == 0, "far ground {g:?}");
+    }
+
     /// Water drained over a window's side goes on in the far sim, which
     /// runs it downhill; whatever it doesn't hand back to the window or let
     /// the sea take is still there: none is made or lost.
@@ -614,7 +662,7 @@ mod tests {
         let ground = |k: IVec2| world_ground(&gen, &edits, k);
         let (t, mut a) = sim_at(&gen, IVec3::ZERO);
         let o = t.origin();
-        a.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        a.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         // A pond poured by the window's -x side.
         a.add(UVec3::new(1, 60, 30), 400 * FULL);
         let total = a.total() as i64;
@@ -692,7 +740,7 @@ mod tests {
             let mut t = Terrain::new_at(chunks, at);
             gen.generate(&mut t);
             let mut sim = WaterSim::for_terrain(&t);
-            sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+            sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
             (t.origin(), sim)
         };
         let (oa, mut a) = window(IVec3::ZERO);
@@ -749,7 +797,7 @@ mod tests {
                 gen.generate(&mut t);
                 let o = t.origin();
                 let mut sim = WaterSim::for_terrain(&t);
-                sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2 };
+                sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2, source_water: false };
                 let levels = window_levels(&gen, &sim, o);
                 let d = sim.dims();
                 let columns = || (0..d.z as i32).flat_map(move |z| (0..d.x as i32).map(move |x| o.xz() + IVec2::new(x, z)));
@@ -819,7 +867,7 @@ mod tests {
         gen.generate(&mut t);
         let o = t.origin();
         let mut sim = WaterSim::for_terrain(&t);
-        sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2 };
+        sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2, source_water: false };
         let levels = window_levels(&gen, &sim, o);
         sim.set_edge_levels(|x, z| ((levels.at(o.xz() + IVec2::new(x as i32, z as i32)) - o.y as f32).max(0.0) * FULL as f32) as u32);
         let d = sim.dims().as_ivec3();

@@ -27,15 +27,16 @@ struct Params {
     // Owned edge bases, [lo, hi) per axis.
     owned_lo: vec4<u32>,
     owned_hi: vec4<u32>,
-    // Sharpness bias per material id (ids past 4 read as stone).
-    bias: array<vec4<f32>, 2>,
+    // Sharpness bias per material id (ids past 8 read as stone).
+    bias: array<vec4<f32>, 3>,
 }
 
-// Position (w: 1 if sharp), normal, weights.
+// Position (w: 1 if sharp), normal, weights (channels 0–3, 4–7).
 struct Vert {
     p: vec4<f32>,
     n: vec4<f32>,
     w: vec4<f32>,
+    w2: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -152,8 +153,13 @@ fn normalize_or(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return fallback;
 }
 
+// Material ids past the last read as stone (4), as `Material::from_id`.
+fn material_id(material: u32) -> u32 {
+    return select(4u, material, material <= 8u);
+}
+
 fn material_bias(material: u32) -> f32 {
-    let id = min(material, 4u);
+    let id = material_id(material);
     return params.bias[id / 4u][id % 4u];
 }
 
@@ -293,6 +299,7 @@ fn place(@builtin(global_invocation_id) gid: vec3<u32>) {
     var normals: array<vec3<f32>, 4>;
     var points: array<vec3<f32>, 4>;
     var weights: array<vec4<f32>, 4>;
+    var weights2: array<vec4<f32>, 4>;
     var log_bias: array<f32, 4>;
     var counts: array<f32, 4>;
 
@@ -323,7 +330,12 @@ fn place(@builtin(global_invocation_id) gid: vec3<u32>) {
         counts[p] += 1.0;
         normals[p] += normal;
         if (material >= 1u) {
-            weights[p][min(material, 4u) - 1u] += 1.0;
+            let ch = material_id(material) - 1u;
+            if (ch < 4u) {
+                weights[p][ch] += 1.0;
+            } else {
+                weights2[p][ch - 4u] += 1.0;
+            }
         }
         log_bias[p] += log(material_bias(material));
     }
@@ -351,11 +363,13 @@ fn place(@builtin(global_invocation_id) gid: vec3<u32>) {
             local = vec3(snap_local(local.x, params.snap), snap_local(local.y, params.snap), snap_local(local.z, params.snap));
         }
         let w = weights[p];
-        let total = w.x + w.y + w.z + w.w;
+        let w2 = weights2[p];
+        let total = w.x + w.y + w.z + w.w + w2.x + w2.y + w2.z + w2.w;
         var v: Vert;
         v.p = vec4(origin + local, select(0.0, 1.0, bias < SHARP_BELOW));
         v.n = vec4(normalize_or(normals[p], vec3(0.0, 1.0, 0.0)), 0.0);
         v.w = w / max(total, 1.0);
+        v.w2 = w2 / max(total, 1.0);
         patch_verts[first + p] = v;
     }
 }

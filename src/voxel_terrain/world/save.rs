@@ -1,18 +1,21 @@
 //! Saving and loading the world: the edits, the water, where the window is.
 //!
-//! The generator is deterministic, so a save holds only what differs from
-//! it: every edited sample (the [`EditStore`], in world coordinates), and
-//! the water of every column the window has covered (the window's own,
-//! parked like the rest: [`ParkedWater`]). Rooms are rebuilt from the
-//! terrain. The format is little-endian binary:
+//! The terrain is saved as whole chunks beside this file, every chunk the
+//! window has held, compressed, in region files (`regions.rs`, as
+//! Minecraft does). This file holds the rest: the water of every column
+//! the window has covered (the window's own, parked like the rest:
+//! [`ParkedWater`]), where the window and camera are. Rooms are rebuilt
+//! from the terrain. The format is little-endian binary (version 9 also
+//! had the edited samples, `edits:u32 (x:i32 y:i32 z:i32 sample:u16)*`,
+//! after the camera; it still loads):
 //!
 //! ```text
 //! "BVSV" version:u32 seed:u32 chunks:3×u32 origin:3×i32 spring:u8 camera:6×f32
-//! edits:u32    (x:i32 y:i32 z:i32 sample:u16)*
 //! columns:u32  (x:i32 band_y:i32 z:i32 rooms:u32 (floor:u32 water:u32 flux:4×f32)*)*
 //! loose:u32    (x:i32 y:i32 z:i32 units:u64)*
 //! outflow:u32  (x:i32 z:i32 units:u64)*
 //! far:u32      (x:i32 z:i32 water:u64 flux:4×f32)*  absorbed:i64
+//! felled:u32   (x:i32 z:i32)*      felled trees' cells (from version 11)
 //! ```
 //!
 //! Far columns are coarse ([`STEP`](crate::voxel_terrain::water::far::STEP) samples a side); their floors come
@@ -23,11 +26,16 @@
 
 use std::path::Path;
 
-use bevy::math::{IVec2, IVec3, UVec3, Vec3};
+use bevy::{
+    math::{IVec2, IVec3, UVec3, Vec3},
+    platform::collections::HashSet,
+};
 
 use super::{
     edits::EditStore,
+    foliage::Felled,
     generator::WorldGen,
+    regions::{decode, lay_over, Regions},
 };
 use crate::voxel_terrain::{
     isosurface::Sample,
@@ -40,7 +48,11 @@ use crate::voxel_terrain::{
 const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
-const VERSION: u32 = 8;
+const VERSION: u32 = 11;
+/// The last version with the edits in the save file itself (still read).
+const EDITS_IN_FILE: u32 = 9;
+/// The last version without felled trees (still read).
+const NO_FELLED: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -51,7 +63,9 @@ pub struct SaveGame {
     pub spring_on: bool,
     /// Camera position and focus.
     pub camera: (Vec3, Vec3),
-    /// Every edited sample: world position, sample bits.
+    /// Every edited sample: world position, sample bits. Only in saves of
+    /// version 9 and before: since, the chunks themselves are saved beside
+    /// the file (`regions.rs`).
     pub edits: Vec<(IVec3, u16)>,
     /// Water per world column and height band (x, band's world y, z).
     pub water: Vec<(IVec3, Vec<ParkedRoom>)>,
@@ -64,12 +78,17 @@ pub struct SaveGame {
     /// What the far sim's sinks took
     /// ([`FarWater::absorbed`](crate::voxel_terrain::water::far::FarWater::absorbed)).
     pub absorbed: i64,
+    /// Felled trees' cells ([`Felled`]), sorted.
+    pub felled: Vec<IVec2>,
 }
 
 /// What a save puts back.
 pub struct Loaded {
     pub edits: EditStore,
     pub parked: ParkedWater,
+    /// The chunks saved beside it: the window had held them.
+    pub chunks: HashSet<IVec3>,
+    pub felled: Felled,
 }
 
 impl SaveGame {
@@ -86,11 +105,12 @@ impl SaveGame {
         parked: &ParkedWater,
         spring_on: bool,
         camera: (Vec3, Vec3),
+        felled: &Felled,
     ) -> Self {
         let mut water = parked.clone();
         water.park(sim, window_origin, &sim.levels);
-        let mut edits: Vec<(IVec3, u16)> = edits.samples().map(|(p, s)| (p, s.0)).collect();
-        edits.sort_unstable_by_key(|(p, _)| (p.z, p.y, p.x));
+        let _ = edits;
+        let edits = Vec::new();
         let mut loose: Vec<(IVec3, u64)> = water.loose().collect();
         loose.sort_unstable_by_key(|(c, _)| (c.y, c.z, c.x));
         let outflow = water.outflow();
@@ -99,11 +119,15 @@ impl SaveGame {
         let absorbed = water.far.absorbed;
         let mut water: Vec<(IVec3, Vec<ParkedRoom>)> = water.columns().map(|(c, r)| (c, r.to_vec())).collect();
         water.sort_unstable_by_key(|(c, _)| (c.y, c.z, c.x));
-        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed }
+        let mut felled: Vec<IVec2> = felled.0.iter().copied().collect();
+        felled.sort_unstable_by_key(|c| (c.y, c.x));
+        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled }
     }
 
-    /// The edits and water, checked against this world's seed and window.
-    pub fn load(&self, gen: &WorldGen, chunks: UVec3) -> Result<Loaded, String> {
+    /// The terrain (the chunks in `regions`, laid over the generator where
+    /// they differ from it) and the water, checked against this world's
+    /// seed and window.
+    pub fn load(&self, gen: &WorldGen, chunks: UVec3, regions: &Regions) -> Result<Loaded, String> {
         if self.seed != gen.seed || self.chunks != chunks {
             return Err(format!(
                 "save is for seed {} and window {}, this world is seed {} and window {}",
@@ -114,6 +138,12 @@ impl SaveGame {
         for &(p, s) in &self.edits {
             edits.set(p, Sample(s));
         }
+        let mut saved = HashSet::default();
+        for (c, blob) in regions.read_all()? {
+            lay_over(gen, c, &decode(&blob)?, &mut edits);
+            saved.insert(c);
+        }
+        edits.take_changed();
         let mut parked = ParkedWater::default();
         for (c, rooms) in &self.water {
             parked.insert(*c, rooms.clone());
@@ -129,7 +159,11 @@ impl SaveGame {
             parked.far.insert(k, water, flux, &ground);
         }
         parked.far.absorbed = self.absorbed;
-        Ok(Loaded { edits, parked })
+        let mut felled = Felled::default();
+        for &c in &self.felled {
+            felled.insert(c);
+        }
+        Ok(Loaded { edits, parked, chunks: saved, felled })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -144,13 +178,6 @@ impl SaveGame {
         out.push(self.spring_on as u8);
         for v in self.camera.0.to_array().into_iter().chain(self.camera.1.to_array()) {
             out.extend_from_slice(&v.to_le_bytes());
-        }
-        out.extend_from_slice(&(self.edits.len() as u32).to_le_bytes());
-        for &(p, s) in &self.edits {
-            for v in p.to_array() {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-            out.extend_from_slice(&s.to_le_bytes());
         }
         out.extend_from_slice(&(self.water.len() as u32).to_le_bytes());
         for (c, rooms) in &self.water {
@@ -191,6 +218,12 @@ impl SaveGame {
             }
         }
         out.extend_from_slice(&self.absorbed.to_le_bytes());
+        out.extend_from_slice(&(self.felled.len() as u32).to_le_bytes());
+        for c in &self.felled {
+            for v in [c.x, c.y] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -200,7 +233,7 @@ impl SaveGame {
             return Err("not a bevy-verse save".into());
         }
         let version = r.u32()?;
-        if version != VERSION {
+        if !(EDITS_IN_FILE..=VERSION).contains(&version) {
             return Err(format!("save version {version}, expected {VERSION}"));
         }
         let seed = r.u32()?;
@@ -208,8 +241,12 @@ impl SaveGame {
         let origin = IVec3::new(r.i32()?, r.i32()?, r.i32()?);
         let spring_on = r.take(1)?[0] != 0;
         let camera = (Vec3::new(r.f32()?, r.f32()?, r.f32()?), Vec3::new(r.f32()?, r.f32()?, r.f32()?));
-        let n = r.count(14)?;
-        let edits = (0..n).map(|_| Ok((IVec3::new(r.i32()?, r.i32()?, r.i32()?), r.u16()?))).collect::<Result<_, String>>()?;
+        let edits = if version == EDITS_IN_FILE {
+            let n = r.count(14)?;
+            (0..n).map(|_| Ok((IVec3::new(r.i32()?, r.i32()?, r.i32()?), r.u16()?))).collect::<Result<_, String>>()?
+        } else {
+            Vec::new()
+        };
         let n = r.count(16)?;
         let water = (0..n)
             .map(|_| {
@@ -235,10 +272,16 @@ impl SaveGame {
             .map(|_| Ok((IVec2::new(r.i32()?, r.i32()?), r.u64()?, [r.f32()?, r.f32()?, r.f32()?, r.f32()?])))
             .collect::<Result<_, String>>()?;
         let absorbed = r.u64()? as i64;
+        let felled = if version > NO_FELLED {
+            let n = r.count(8)?;
+            (0..n).map(|_| Ok(IVec2::new(r.i32()?, r.i32()?))).collect::<Result<_, String>>()?
+        } else {
+            Vec::new()
+        };
         if r.at != bytes.len() {
             return Err("trailing bytes after the save".into());
         }
-        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed })
+        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled })
     }
 
     /// Writes atomically: a temporary file, then a rename.
@@ -311,6 +354,7 @@ mod tests {
         edits: EditStore,
         sim: WaterSim,
         parked: ParkedWater,
+        felled: Felled,
     }
 
     fn world() -> World {
@@ -325,6 +369,8 @@ mod tests {
         // Rebuilt over the edits, as the demo does.
         let mut parked = ParkedWater::default();
         let (terrain, mut sim) = build_window(&gen, &edits, &mut parked, IVec3::ZERO);
+        // Conserved, so the poured water is all still there to save.
+        sim.params.source_water = false;
         sim.add(UVec3::new(60, 40, 60), 20 * FULL);
         // Water outside: loose under a band, waiting to enter a window,
         // and moving in the far sim.
@@ -336,23 +382,57 @@ mod tests {
         for _ in 0..50 {
             sim.step();
         }
-        World { gen, terrain, edits, sim, parked }
+        let mut felled = Felled::default();
+        felled.insert(IVec2::new(12, -7));
+        felled.insert(IVec2::new(-3, 40));
+        World { gen, terrain, edits, sim, parked, felled }
+    }
+
+    impl World {
+        /// The window as the generator makes it.
+        fn generated(&self) -> Terrain {
+            let mut t = Terrain::new_at(WINDOW_CHUNKS, IVec3::ZERO);
+            self.gen.generate(&mut t);
+            t
+        }
     }
 
     fn capture(w: &World) -> SaveGame {
         let camera = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera)
+        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera, &w.felled)
+    }
+
+    /// The window's chunks saved whole, as the demo does, in a fresh
+    /// directory.
+    fn save_chunks(w: &World, name: &str) -> Regions {
+        use crate::voxel_terrain::world::regions::{encode, owned_of};
+        let regions = Regions { dir: std::env::temp_dir().join(format!("bevy-verse-{name}-{}", std::process::id())) };
+        let d = WINDOW_CHUNKS;
+        let chunks = (0..d.x * d.y * d.z).map(|i| UVec3::new(i % d.x, i / d.x % d.y, i / (d.x * d.y))).map(|c| (c.as_ivec3() + w.terrain.origin_chunk(), encode(&owned_of(&w.terrain, c)))).collect();
+        regions.write(chunks, true).unwrap();
+        regions
     }
 
     #[test]
     fn a_save_restores_the_edits_and_the_water() {
         let w = world();
         let save = capture(&w);
-        assert!(!save.edits.is_empty() && !save.water.is_empty() && !save.loose.is_empty() && !save.outflow.is_empty() && !save.far.is_empty());
+        assert!(save.edits.is_empty(), "the terrain is in the chunks");
+        assert!(!save.water.is_empty() && !save.loose.is_empty() && !save.outflow.is_empty() && !save.far.is_empty());
         let loaded = SaveGame::from_bytes(&save.to_bytes()).unwrap();
         assert_eq!(loaded, save);
 
-        let Loaded { edits, mut parked } = loaded.load(&w.gen, WINDOW_CHUNKS).unwrap();
+        let regions = save_chunks(&w, "restore");
+        let Loaded { edits, mut parked, chunks, felled } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
+        assert_eq!(felled, w.felled, "felled trees stay felled");
+        std::fs::remove_dir_all(&regions.dir).unwrap();
+        assert_eq!(chunks.len(), 32);
+        let plain = w.generated();
+        let differ = w.edits.samples().filter(|&(p, s)| {
+            let l = p - plain.origin();
+            plain.get(l.x as usize, l.y as usize, l.z as usize) != s
+        });
+        assert_eq!(edits.samples().count(), differ.count(), "only what differs from the generator");
         let (terrain, sim) = build_window(&w.gen, &edits, &mut parked, loaded.origin);
         assert_eq!(terrain.samples(), w.terrain.samples());
         assert_eq!(sim.total(), w.sim.total());
@@ -374,7 +454,8 @@ mod tests {
         huge[61..65].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(SaveGame::from_bytes(&huge).is_err());
         let other = WorldGen { seed: 8, ..WorldGen::default() };
-        assert!(SaveGame::from_bytes(&bytes).unwrap().load(&other, WINDOW_CHUNKS).is_err());
+        let none = Regions { dir: std::env::temp_dir().join("bevy-verse-no-regions") };
+        assert!(SaveGame::from_bytes(&bytes).unwrap().load(&other, WINDOW_CHUNKS, &none).is_err());
     }
 
     #[test]

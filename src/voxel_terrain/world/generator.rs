@@ -13,7 +13,9 @@
 //! - **Distance**: `(h − y) / √(1 + |∇h|²)`, so the density ramp is the
 //!   same width on a cliff as on a meadow. Rock adds 3D noise, too weak to
 //!   lift anything off a slope but enough to hollow and overhang a cliff.
-//!   Caves are tunnels where two 3D noises are both near zero.
+//!   Caves are tunnels where two 3D noises are both near zero; away from
+//!   the start, caverns, tunnels and crawlways reach down to [`DEEP_FLOOR`],
+//!   with entrances and ravines (`docs/caves-and-mountains.md`).
 //! - **Density** is `density_from_distance(distance / step)`: at every LOD
 //!   step the ramp spans about two samples, so coarse chunks stay smooth.
 
@@ -29,6 +31,20 @@ use crate::voxel_terrain::isosurface::{density_from_distance, dual::APRON, Mater
 
 /// The sea's and the start lake's water level, in samples.
 pub const SEA_LEVEL: f32 = 17.3;
+/// No generated surface lies below this: the sea floor bottoms out at
+/// `SEA_LEVEL - 11` (hills only raise land above it), lakes and rivers sit
+/// above the sea, and the deepest caves stop at [`DEEP_FLOOR`]. Below it the
+/// generator is solid rock (`lod::below_ground` skips such nodes unbuilt).
+pub const GROUND_FLOOR: f32 = -124.0;
+/// The deep caves (caverns, tunnels, crawlways) close above this.
+pub const DEEP_FLOOR: f32 = -116.0;
+
+/// A [`WaterLevels`] level for a column the generator left dry: below
+/// any floor, so flooding gives it nothing.
+pub const NO_WATER: f32 = -1.0e6;
+/// How far above its water level a column's generated ground must be for
+/// the column to count as dry land ([`WorldGen::water_levels`]).
+pub const DRY_MARGIN: f32 = 1.0;
 
 /// Chunks in the dense, editable, simulated window.
 pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
@@ -40,10 +56,9 @@ pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
 const ROCK_AMPLITUDE: f32 = 3.0;
 const ROCK_NOISE: f32 = 1.0 / 22.0;
 
-/// Caves lie between these depths below the column's surface.
+/// The start's shallow tunnels lie between these depths below the column's
+/// surface, and above [`CAVE_FLOOR`].
 const CAVE_DEPTH: (f32, f32) = (3.0, 42.0);
-/// No cave reaches below this height, so nothing but solid rock lies under
-/// the world's lowest chunk layer.
 const CAVE_FLOOR: f32 = 6.0;
 /// Cave noise wavelength, and its distance per noise unit (wavelength over
 /// the noise's typical slope).
@@ -52,6 +67,52 @@ const CAVE_DISTANCE: f32 = CAVE_SCALE / 1.6;
 /// Caves are left out of chunks sampled coarser than this: they're
 /// underground, and their tunnels would alias.
 const CAVE_MAX_STEP: i32 = 2;
+
+/// Deep caves (`docs/caves-and-mountains.md`): caverns are big blobs of a
+/// squashed noise above a threshold, with pillars where a tall thin noise
+/// is high; tunnels and crawlways are the two-noise kind, long and wide or
+/// short and narrow. Wavelengths (x/z, y), and distance per noise unit.
+/// They are in level-0 chunks only (step 1, about 90 to 180 units round
+/// the camera): further out they would only be walls hidden underground,
+/// millions of triangles of them.
+const CAVERN_SCALE: (f32, f32) = (90.0, 45.0);
+const CAVERN_DISTANCE: f32 = CAVERN_SCALE.1 / 1.6;
+const DEEP_MAX_STEP: i32 = 1;
+const PILLAR_SCALE: (f32, f32) = (16.0, 70.0);
+const PILLAR_DISTANCE: f32 = PILLAR_SCALE.0 / 1.6;
+const TUNNEL_SCALE: f32 = 70.0;
+const CRAWL_SCALE: f32 = 24.0;
+/// No cavern this near the surface.
+const CAVERN_COVER: f32 = 12.0;
+/// The sea's band, below and above its level, that no deep cave enters
+/// next to low ground: water can't reach a cave below it or above it.
+const SEA_BAND: (f32, f32) = (20.0, 2.0);
+
+/// Stone turns to deep stone below this height, over a dithered band
+/// `DEEP_STONE_BLEND` deep (`docs/caves-and-mountains.md` §4).
+const DEEP_STONE_Y: f32 = -10.0;
+const DEEP_STONE_BLEND: f32 = 8.0;
+/// Snow lies above this height, give or take `SNOW_WAVER`, where the
+/// ground is gentler than `SNOW_SLOPE` (a height gradient); higher on
+/// slopes facing the sun, lower in frozen regions, never on stony peaks.
+const SNOW_LINE: f32 = 300.0;
+const SNOW_WAVER: f32 = 30.0;
+const SNOW_SLOPE: f32 = 0.75;
+/// The sun's direction over the ground (`demo.rs` `SUN`), for sunny slopes.
+const SUNWARD: Vec2 = Vec2::new(-0.707, 0.707);
+/// How much the great peaks add along the ranges, at most.
+const PEAK_HEIGHT: f32 = 400.0;
+/// Meadow plateaus' height range.
+const MEADOW: (f32, f32) = (150.0, 250.0);
+/// Beds this far below their water are gravel, not sand.
+const GRAVEL_DEPTH: f32 = 6.0;
+/// Stalactites and stalagmites: at most one per this many units square,
+/// in this share of cells (`formations`).
+const FORM_CELL: f32 = 8.0;
+const FORM_CHANCE: u32 = 80;
+/// Moss grows in caves where a slow 3D noise is over this.
+const MOSS: f32 = 0.4;
+const MOSS_SCALE: f32 = 40.0;
 
 /// Parameters of the generated world.
 #[derive(Clone, Debug)]
@@ -83,6 +144,21 @@ pub struct Shape {
     /// The continent noise, before the start is raised out of the sea:
     /// lower towards the coasts (rivers route down it).
     pub continent: f32,
+    /// Deep caves and ravines here: 0 round the start (which stays as it
+    /// was), 1 from 450 out.
+    pub deep: f32,
+    /// 0 in and near a lake or river (where deep caves stay 30 under the
+    /// ground), 1 well away from them.
+    pub dry: f32,
+    /// Where tunnels may break the surface, 0 to 1.
+    pub entrance: f32,
+    /// A ravine: distance from its centre line, half width at the top, and
+    /// depth (half width 0: none).
+    pub ravine: Vec3,
+    /// Mountain kinds (`docs/caves-and-mountains.md` §5), 0 to 1: frozen
+    /// peaks (snow lower and on steeper ground) and stony peaks (no snow).
+    pub frozen: f32,
+    pub stony: f32,
 }
 
 /// A highland lake ([`WorldGen::lake_at`]).
@@ -188,6 +264,37 @@ thread_local! {
     /// [`WorldGen::lake_at`] by seed and cell: a lake costs a dozen shape
     /// samples to place, and every column near it asks.
     static LAKES: RefCell<HashMap<(u32, IVec2), Option<Lake>>> = RefCell::new(HashMap::default());
+    /// [`WorldGen::formations`] by seed and cell: each scans its column of
+    /// cavern noise.
+    static FORMS: FormationCache = RefCell::new(HashMap::default());
+}
+
+type FormationCache = RefCell<HashMap<(u32, IVec2), std::sync::Arc<[Formation]>>>;
+
+/// A stalactite or stalagmite: an upright cone from `base` (in the rock)
+/// to `tip`, `radius` wide at the base, round `centre` (world xz).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Formation {
+    pub centre: Vec2,
+    pub base: f32,
+    pub tip: f32,
+    pub radius: f32,
+}
+
+impl Formation {
+    /// Signed distance-ish to the cone at `p`: positive inside.
+    fn inside(&self, p: Vec3) -> f32 {
+        let (lo, hi) = (self.base.min(self.tip), self.base.max(self.tip));
+        if p.y < lo - 1.0 || p.y > hi + 1.0 {
+            return f32::MIN;
+        }
+        let along = ((p.y - self.tip) / (self.base - self.tip)).clamp(0.0, 1.0);
+        let r = self.radius * along;
+        let side = r - p.xz().distance(self.centre);
+        // Past the tip, outside; the base runs on into the rock.
+        let end = (self.base - self.tip).signum() * (p.y - self.tip);
+        side.min(end) * 0.85
+    }
 }
 
 /// One column, ready to fill.
@@ -197,6 +304,9 @@ struct Column {
     /// `1 / √(1 + |∇h|²)`: turns a height difference into a distance.
     scale: f32,
     top: Material,
+    /// The lowest of the eight columns round it: low ground beside the sea
+    /// band keeps deep caves out of it.
+    low: f32,
 }
 
 /// What decides whether a block over some columns has any surface: kept
@@ -208,6 +318,10 @@ pub struct Bounds {
     pub max: f32,
     pub step: i32,
     pub caves: bool,
+    /// Deep caves: carved anywhere down to [`DEEP_FLOOR`].
+    pub deep: bool,
+    /// How far below the surface a ravine reaches.
+    pub ravine: f32,
 }
 
 impl Bounds {
@@ -217,10 +331,12 @@ impl Bounds {
         let step = self.step as f32;
         let top = y0 as f32 + (ny as f32 - 1.0) * step;
         let margin = ROCK_AMPLITUDE + 2.0 * step + 1.0;
-        let caves = if self.caves { CAVE_DEPTH.1 } else { 0.0 };
+        let caves = if self.caves { CAVE_DEPTH.1 } else { 0.0 }.max(self.ravine);
+        // Deep caves can be anywhere above their floor.
+        let floor = if self.deep { DEEP_FLOOR } else { f32::INFINITY };
         if y0 as f32 > self.max + margin {
             Some(false)
-        } else if top < self.min - margin - caves {
+        } else if top < (self.min - margin - caves).min(floor - margin) {
             Some(true)
         } else {
             None
@@ -238,11 +354,15 @@ pub struct Columns {
     pub min: f32,
     pub max: f32,
     any_caves: bool,
+    /// Deep caves sampled here (they reach down to [`DEEP_FLOOR`]).
+    any_deep: bool,
+    /// The deepest ravine.
+    ravine: f32,
 }
 
 impl Columns {
     pub fn bounds(&self) -> Bounds {
-        Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves }
+        Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine }
     }
 }
 
@@ -273,6 +393,14 @@ impl WorldGen {
     ///
     /// [`raw_shape`]: Self::raw_shape
     pub fn shape(&self, x: f32, z: f32) -> Shape {
+        let mut shape = self.shape_with_water(x, z);
+        // No entrance or ravine near water.
+        shape.entrance *= shape.dry;
+        shape.ravine.y *= shape.dry;
+        shape
+    }
+
+    fn shape_with_water(&self, x: f32, z: f32) -> Shape {
         let p = Vec2::new(x, z);
         let mut shape = self.raw_shape(x, z);
         shape.water = SEA_LEVEL;
@@ -288,7 +416,9 @@ impl WorldGen {
             shape.height = shape.height.max(dam).min(cap);
             let bed = smoothstep(LAKE_RIM + 0.3, LAKE_RIM, d);
             shape.rock *= 1.0 - bed;
-            shape.cave *= smoothstep(LAKE_RIM + 0.2, LAKE_RIM + 0.8, d);
+            let keep = smoothstep(LAKE_RIM + 0.2, LAKE_RIM + 0.8, d);
+            shape.cave *= keep;
+            shape.dry *= keep;
             if d < LAKE_RIM {
                 shape.water = l;
             }
@@ -302,7 +432,9 @@ impl WorldGen {
         shape.height += (carve.dam - shape.height).max(0.0) * banks;
         shape.height = shape.height.min(carve.cap);
         shape.rock *= smoothstep(0.0, 4.0, carve.edge);
-        shape.cave *= smoothstep(6.0, 20.0, carve.edge);
+        let keep = smoothstep(6.0, 20.0, carve.edge);
+        shape.cave *= keep;
+        shape.dry *= keep;
         if let Some((lake, d)) = lake {
             // The rim, as the lake's dam made it (and steeply less inside
             // the shore, so the bowl is untouched): back, except where a
@@ -337,18 +469,38 @@ impl WorldGen {
 
     /// [`water_level`](Self::water_level) for the columns from `min` to
     /// `max` (exclusive), as a [`WaterLevels`].
+    ///
+    /// Only where the generator put water: a column whose generated ground
+    /// is [`DRY_MARGIN`] or more above its level is [`NO_WATER`], so a hole dug there below
+    /// the sea or a lake stays dry until water flows into it.
     pub fn water_levels(&self, min: IVec2, max: IVec2) -> WaterLevels {
         let size = (max - min).max(IVec2::ZERO);
-        let mut levels = Vec::with_capacity((size.x * size.y) as usize);
-        let mut flowing = Vec::with_capacity(levels.capacity());
-        for z in 0..size.y {
-            for x in 0..size.x {
-                let c = (min + IVec2::new(x, z)).as_vec2();
-                let level = self.water_level(c.x, c.y);
-                levels.push(level);
-                flowing.push(level != SEA_LEVEL);
+        let n = (size.x * size.y) as usize;
+        let mut levels = vec![0.0; n];
+        let mut flowing = vec![false; n];
+        // Rows split over threads: the height costs a shape per column.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+        let rows = (size.y as usize).div_ceil(threads).max(1);
+        let width = size.x.max(1) as usize;
+        std::thread::scope(|scope| {
+            for (k, (levels, flowing)) in levels.chunks_mut(width * rows).zip(flowing.chunks_mut(width * rows)).enumerate() {
+                scope.spawn(move || {
+                    for (j, (level, flows)) in levels.iter_mut().zip(flowing.iter_mut()).enumerate() {
+                        let c = (min + IVec2::new((j % width) as i32, (k * rows + j / width) as i32)).as_vec2();
+                        let l = self.water_level(c.x, c.y);
+                        // At the cell's centre, where the sim reads its
+                        // floor, and a cell clear: a shore column the
+                        // flood just reaches keeps the lake's level.
+                        if self.shape(c.x + 0.5, c.y + 0.5).height >= l + DRY_MARGIN {
+                            *level = NO_WATER;
+                        } else {
+                            *level = l;
+                            *flows = l != SEA_LEVEL;
+                        }
+                    }
+                });
             }
-        }
+        });
         WaterLevels { origin: min, size, levels, flowing, fallback: SEA_LEVEL }
     }
 
@@ -523,9 +675,44 @@ impl WorldGen {
         let local = around * smoothstep(0.05, 0.3, fbm2(x / 110.0 + 13.0, z / 110.0 - 7.0, 3, s + 31));
         let local = local * 34.0 * (0.3 + 0.8 * ridged2(x / 38.0, z / 38.0, 3, s + 37));
         let local = self.terrace(local, 5.0, q) * off_lake;
-        let mountain = massif.max(local);
+        // Great peaks: knife-edged crests of a sharper ridged noise, raised
+        // where a range runs high and the massif noise agrees, far from the
+        // start only. Added after the terraces: peaks aren't mesas.
+        let far = smoothstep(1200.0, 2400.0, from_window);
+        let peak_mask = smoothstep(0.3, 0.8, range) * smoothstep(-0.25, 0.25, massif_noise) * land * far * off_lake;
+        let peaks = if peak_mask > 0.0 {
+            // Broad bodies (a slow noise) with ridged crests on them: a
+            // sharp ridged noise alone made a forest of needles.
+            let body = smoothstep(-0.15, 0.55, fbm2(q.x / 700.0, q.y / 700.0, 3, s + 153));
+            let crest = ridged2(q.x / 380.0, q.y / 380.0, 4, s + 151);
+            peak_mask * PEAK_HEIGHT * body * (0.55 + 0.45 * crest.powf(1.5))
+        } else {
+            0.0
+        };
+        let mountain = massif.max(local) + peaks;
+        // Meadows: high grassy plateaus between the ranges, on a gentle
+        // swell of their own; the land ramps up to them over a few hundred
+        // units.
+        // (Near the start, `far` is 0: skip the noises.)
+        let meadow = if far > 0.0 { smoothstep(0.25, 0.5, fbm2(q.x / 3500.0, q.y / 3500.0, 2, s + 167)) * (1.0 - range) * land * far * off_lake } else { 0.0 };
+        let base = if meadow > 0.0 {
+            let plateau = MEADOW.0 + (MEADOW.1 - MEADOW.0) * (0.5 + 0.5 * fbm2(q.x / 900.0, q.y / 900.0, 2, s + 169)) + hills;
+            lerp(base, base.max(plateau), meadow)
+        } else {
+            base
+        };
 
-        let height = lerp(base + mountain, SEA_LEVEL - 6.0, lakeness);
+        // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
+        let raised = base + mountain;
+        let raised = if raised > 600.0 { 600.0 + 90.0 * ((raised - 600.0) / 90.0).tanh() } else { raised };
+        let height = lerp(raised, SEA_LEVEL - 6.0, lakeness);
+        // Kinds of mountain, by slow regions.
+        let (frozen, stony) = if far > 0.0 {
+            let frozen = far * smoothstep(0.15, 0.4, fbm2(q.x / 5000.0, q.y / 5000.0, 2, s + 171));
+            (frozen, far * (1.0 - frozen) * smoothstep(0.2, 0.45, fbm2(q.x / 4500.0, q.y / 4500.0, 2, s + 173)))
+        } else {
+            (0.0, 0.0)
+        };
 
         // Rock: terraces, and peaks above a ragged rock line.
         let rock_line = 70.0 + 25.0 * perlin2(q.x / 160.0, q.y / 160.0, s + 59);
@@ -539,7 +726,22 @@ impl WorldGen {
             * smoothstep(SEA_LEVEL + 4.0, SEA_LEVEL + 10.0, height)
             * (1.0 - lakeness);
 
-        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), water: SEA_LEVEL, continent }
+        // Deep caves, entrances and ravines: away from the start only, and
+        // for ravines on land.
+        let deep = smoothstep(300.0, 450.0, from_window);
+        let entrance = deep
+            * smoothstep(0.42, 0.58, fbm2(q.x / 260.0, q.y / 260.0, 2, s + 141))
+            * smoothstep(SEA_LEVEL + 10.0, SEA_LEVEL + 16.0, height);
+        let ravine = {
+            let line = perlin2(q.x / 800.0, q.y / 800.0, s + 131).abs() * 800.0 / 1.6;
+            let mask = deep * land * smoothstep(0.15, 0.4, fbm2(q.x / 3000.0, q.y / 3000.0, 2, s + 137));
+            let half = mask * (4.0 + 6.0 * (0.5 + 0.5 * perlin2(q.x / 300.0, q.y / 300.0, s + 139)));
+            let depth = 30.0 + 50.0 * (0.5 + 0.5 * perlin2(q.x / 500.0, q.y / 500.0, s + 143));
+            Vec3::new(line, half, depth)
+        };
+        let dry = 1.0 - lakeness;
+
+        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), water: SEA_LEVEL, continent, deep, dry, entrance, ravine, frozen, stony }
     }
 
     /// Terraces `raw` into flat ledges `step` apart with steep risers. The
@@ -567,7 +769,7 @@ impl WorldGen {
             })
             .collect();
         let h = |i: usize, k: usize| shapes[i + wx * k].height;
-        let (mut min, mut max, mut any_caves) = (f32::MAX, f32::MIN, false);
+        let (mut min, mut max, mut any_caves, mut any_deep, mut ravine) = (f32::MAX, f32::MIN, false, false, 0.0f32);
         let mut columns = Vec::with_capacity(n[0] * n[1]);
         for k in 1..=n[1] {
             for i in 1..=n[0] {
@@ -575,8 +777,19 @@ impl WorldGen {
                 let gx = (h(i + 1, k) - h(i - 1, k)) / (2 * step) as f32;
                 let gz = (h(i, k + 1) - h(i, k - 1)) / (2 * step) as f32;
                 let slope = (gx * gx + gz * gz).sqrt();
-                let top = if shape.rock > 0.5 || slope > 1.25 {
+                // Facing the sun: the downhill direction is −∇h.
+                let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
+                let snow_line = SNOW_LINE + SNOW_WAVER * shape.patch + 45.0 * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2);
+                // High above the line snow lies on any ground: the shader
+                // bares steep faces by the mesh's own normal (smooth, unlike
+                // this per-sample slope, which speckles rugged peaks).
+                let holds = SNOW_SLOPE + 0.45 * shape.frozen + 4.0 * smoothstep(snow_line, snow_line + 120.0, shape.height);
+                let top = if shape.height > snow_line && slope < holds {
+                    Material::Snow
+                } else if shape.rock > 0.5 || slope > 1.25 {
                     Material::Stone
+                } else if shape.height < shape.water - GRAVEL_DEPTH + 1.5 * shape.patch {
+                    Material::Gravel
                 } else if shape.height < shape.water + 1.2 + 0.8 * shape.patch {
                     Material::Sand
                 } else if slope > 0.95 + 0.25 * shape.patch {
@@ -588,18 +801,33 @@ impl WorldGen {
                 min = min.min(shape.height);
                 max = max.max(shape.height);
                 any_caves |= shape.cave > 0.0;
-                columns.push(Column { shape, scale: 1.0 / (1.0 + slope * slope).sqrt(), top });
+                any_deep |= shape.deep > 0.0;
+                ravine = ravine.max(if shape.ravine.y > 0.0 { shape.ravine.z } else { 0.0 });
+                let low = (0..9).filter(|&j| j != 4).map(|j| h(i + j % 3 - 1, k + j / 3 - 1)).fold(f32::MAX, f32::min);
+                columns.push(Column { shape, scale: 1.0 / (1.0 + slope * slope).sqrt(), top, low });
             }
         }
-        Columns { origin, step, n, columns, min, max, any_caves: any_caves && step <= CAVE_MAX_STEP }
+        Columns {
+            origin,
+            step,
+            n,
+            columns,
+            min,
+            max,
+            any_caves: any_caves && step <= CAVE_MAX_STEP,
+            any_deep: any_deep && step <= DEEP_MAX_STEP,
+            ravine,
+        }
     }
 
-    /// The sample at world `p` of a column: density and material.
-    fn sample(&self, column: &Column, p: IVec3, step: i32) -> Sample {
+    /// A sample's signed distance at world `p` of a column (positive in
+    /// rock), with the distance before caves and whether a formation
+    /// (`add_formations`) made it rock.
+    /// `forms`: the formations of the column's cell ([`Self::column_formations`]).
+    fn distance_at(&self, column: &Column, p: IVec3, step: i32, forms: &[Formation]) -> (f32, f32, bool) {
         let s = self.seed;
         let shape = &column.shape;
-        let y = p.y as f32;
-        let depth = shape.height - y;
+        let depth = shape.height - p.y as f32;
         let margin = 2.0 * step as f32;
         let mut distance = depth * column.scale;
         let rock_amplitude = ROCK_AMPLITUDE * shape.rock * (4.0 / step as f32).min(1.0);
@@ -607,6 +835,46 @@ impl WorldGen {
             let q = p.as_vec3() * ROCK_NOISE;
             distance += rock_amplitude * perlin3(q.x, q.y, q.z, s + 71);
         }
+        let base = distance;
+        distance = self.carve(column, p, step, depth, distance, margin);
+        let carved = distance;
+        if distance < base {
+            let v = p.as_vec3();
+            for f in forms {
+                distance = distance.max(f.inside(v));
+            }
+        }
+        (distance, base, distance > carved)
+    }
+
+    /// The sample at world `p` of a column, from its [`distance_at`]
+    /// (`Self::distance_at`) and those of the samples a step `above` and
+    /// `below` it (asked only by a cave wall).
+    fn sample(&self, column: &Column, p: IVec3, step: i32, (distance, base, formed): (f32, f32, bool), above: impl FnOnce() -> f32, below: impl FnOnce() -> f32) -> Sample {
+        let shape = &column.shape;
+        let depth = shape.height - p.y as f32;
+        // Layers by depth below the surface, less the step: a coarse chunk's
+        // solid sample next to the surface can be a whole step down, and must
+        // still show the top layer, or the layers band along the contours.
+        let layer = depth - (step - 1) as f32;
+        let material = match column.top {
+            Material::Grass if layer > 5.0 => Material::Stone,
+            Material::Grass if layer > 1.5 => Material::Dirt,
+            Material::Dirt if layer > 4.0 => Material::Stone,
+            Material::Sand | Material::Gravel if layer > 3.0 => Material::Stone,
+            Material::Snow if layer > 1.5 => Material::Stone,
+            m => m,
+        };
+        let material = if formed { material } else { self.underground(p, step, depth, base, distance, material, above, below) };
+        Sample::new(density_from_distance(distance / step as f32), material)
+    }
+
+    /// Caves of every kind carved into `distance` at `p` (`depth` below the
+    /// column's surface).
+    fn carve(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32) -> f32 {
+        let s = self.seed;
+        let shape = &column.shape;
+        let y = p.y as f32;
         if shape.cave > 0.0 && step <= CAVE_MAX_STEP && depth > CAVE_DEPTH.0 && depth < CAVE_DEPTH.1 && y > CAVE_FLOOR && distance > -margin {
             // Narrowing to nothing at the band's ends and toward the floor.
             let band = smoothstep(CAVE_DEPTH.0, CAVE_DEPTH.0 + 5.0, depth)
@@ -621,18 +889,203 @@ impl WorldGen {
                 distance = distance.min((a.max(b) - radius) * CAVE_DISTANCE);
             }
         }
-        // Layers by depth below the surface, less the step: a coarse chunk's
-        // solid sample next to the surface can be a whole step down, and must
-        // still show the top layer, or the layers band along the contours.
-        let depth = depth - (step - 1) as f32;
-        let material = match column.top {
-            Material::Grass if depth > 5.0 => Material::Stone,
-            Material::Grass if depth > 1.5 => Material::Dirt,
-            Material::Dirt if depth > 4.0 => Material::Stone,
-            Material::Sand if depth > 3.0 => Material::Stone,
-            m => m,
-        };
-        Sample::new(density_from_distance(distance / step as f32), material)
+        if shape.deep > 0.0 && distance > -margin {
+            distance = self.carve_deep(column, p, step, depth, distance, margin);
+        }
+        distance
+    }
+
+    /// Caverns carved into `distance` at `v`, `depth` under the surface,
+    /// where deep caves are `allow`ed: squashed blobs, more of them deeper,
+    /// with pillars standing in them.
+    fn cavern(&self, v: Vec3, depth: f32, allow: f32, margin: f32, mut distance: f32) -> f32 {
+        let s = self.seed;
+        let fade = allow * smoothstep(CAVERN_COVER, CAVERN_COVER + 18.0, depth);
+        let threshold = 0.6 - 0.1 * smoothstep(30.0, 140.0, depth) + (1.0 - fade) * 0.8;
+        let q = v / Vec3::new(CAVERN_SCALE.0, CAVERN_SCALE.1, CAVERN_SCALE.0);
+        let c = perlin3(q.x, q.y, q.z, s + 101);
+        // The second octave adds at most about 0.3.
+        if c + 0.3 > threshold - margin / CAVERN_DISTANCE {
+            let c = c + 0.35 * perlin3(q.x * 2.3 + 7.1, q.y * 2.3, q.z * 2.3 - 3.7, s + 103);
+            let cavern = (threshold - c) * CAVERN_DISTANCE;
+            if cavern < distance {
+                let pillar = perlin3(v.x / PILLAR_SCALE.0, v.y / PILLAR_SCALE.1, v.z / PILLAR_SCALE.0, s + 107);
+                distance = distance.min(cavern.max((pillar - 0.45) * PILLAR_DISTANCE));
+            }
+        }
+        distance
+    }
+
+    /// The stalactites and stalagmites of a [`FORM_CELL`] cell: at most one
+    /// per cavern the cell's centre column passes through (found by
+    /// scanning the cavern field up it), hanging from its ceiling, rising
+    /// from its floor, or both meeting as a column. A function of the cell
+    /// alone, cached per thread. They only ever add rock, so where the scan
+    /// differs from the full carve (tunnels, the sea band) one is at worst
+    /// buried.
+    pub fn formations(&self, cell: IVec2) -> std::sync::Arc<[Formation]> {
+        if let Some(f) = FORMS.with(|f| f.borrow().get(&(self.seed, cell)).cloned()) {
+            return f;
+        }
+        let f: std::sync::Arc<[Formation]> = self.place_formations(cell).into();
+        FORMS.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 1 << 16 {
+                m.clear();
+            }
+            m.insert((self.seed, cell), f.clone());
+        });
+        f
+    }
+
+    fn place_formations(&self, cell: IVec2) -> Vec<Formation> {
+        let roll = |k: u32| hash((cell.x as u32).wrapping_mul(0x8da6_b343) ^ (cell.y as u32).wrapping_mul(0xd816_3841) ^ self.seed.wrapping_mul(0xcb1a_b31f) ^ k.wrapping_mul(0x1656_67b1));
+        let unit = |k: u32| (roll(k) >> 8) as f32 / (1u32 << 24) as f32;
+        if roll(0) % 100 >= FORM_CHANCE {
+            return Vec::new();
+        }
+        // Well inside the cell, so a cone never reaches the next one.
+        let centre = (cell.as_vec2() + Vec2::new(0.3 + 0.4 * unit(1), 0.3 + 0.4 * unit(2))) * FORM_CELL;
+        let shape = self.shape(centre.x, centre.y);
+        if shape.deep <= 0.0 {
+            return Vec::new();
+        }
+        let column = Column { shape, scale: 1.0, top: Material::Stone, low: shape.height };
+        let top = (shape.height - CAVERN_COVER).floor() as i32;
+        let mut out = Vec::new();
+        let mut run: Option<i32> = None;
+        for y in DEEP_FLOOR.ceil() as i32..=top + 1 {
+            let open = y <= top && {
+                let allow = Self::deep_allowed(&column, y as f32);
+                allow > 0.0 && self.cavern(Vec3::new(centre.x, y as f32, centre.y), shape.height - y as f32, allow, 0.0, f32::INFINITY) < -0.5
+            };
+            match (open, run) {
+                (true, None) => run = Some(y),
+                (false, Some(lo)) => {
+                    run = None;
+                    let (lo, hi) = (lo as f32, y as f32);
+                    let height = hi - lo;
+                    if height < 6.0 || out.len() >= 2 {
+                        continue;
+                    }
+                    let k = 10 * out.len() as u32;
+                    let kind = roll(3 + k) % 10;
+                    let len = height * (0.2 + 0.25 * unit(4 + k));
+                    let radius = (0.7 + 0.14 * len).min(2.4);
+                    if kind < 4 || kind == 9 && height < 16.0 {
+                        out.push(Formation { centre, base: lo - 1.5, tip: lo + if kind == 9 { height * 0.6 } else { len }, radius });
+                    }
+                    if (4..8).contains(&kind) || kind == 9 && height < 16.0 {
+                        out.push(Formation { centre, base: hi + 1.5, tip: hi - if kind == 9 { height * 0.6 } else { len }, radius: radius * 0.85 });
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The formations a column at world `xz` may meet: its cell's, where
+    /// deep caves are carved at this step.
+    fn column_formations(&self, column: &Column, xz: IVec2, step: i32) -> std::sync::Arc<[Formation]> {
+        if step > DEEP_MAX_STEP || column.shape.deep <= 0.0 {
+            return std::sync::Arc::new([]);
+        }
+        self.formations((xz.as_vec2() / FORM_CELL).floor().as_ivec2())
+    }
+
+    /// The material of a solid sample below the surface layers: deep stone
+    /// low down; on a cave's floor (open `above`) gravel, or moss where it
+    /// grows, on its walls too but not its ceilings (open `below`).
+    /// `base`: the distance before caves; `distance`: after.
+    #[allow(clippy::too_many_arguments)]
+    fn underground(&self, p: IVec3, step: i32, depth: f32, base: f32, distance: f32, material: Material, above: impl FnOnce() -> f32, below: impl FnOnce() -> f32) -> Material {
+        let y = p.y as f32;
+        let mut material = material;
+        if material == Material::Stone && y < DEEP_STONE_Y + DEEP_STONE_BLEND {
+            // Dithered per sample: the vertex weights blend the band.
+            let t = smoothstep(DEEP_STONE_Y + DEEP_STONE_BLEND, DEEP_STONE_Y - DEEP_STONE_BLEND, y);
+            let h = (hash(p.x as u32 ^ (p.y as u32).wrapping_mul(0x9e37_79b9) ^ (p.z as u32).wrapping_mul(0x85eb_ca6b) ^ self.seed) >> 8) as f32 / (1u32 << 24) as f32;
+            if h < t {
+                material = Material::DeepStone;
+            }
+        }
+        // Only a solid sample by a cave wall, well under the surface layers.
+        let carved = distance < base - 1e-3;
+        if !carved || distance <= 0.0 || distance > 2.0 * step as f32 || depth < 4.0 + step as f32 {
+            return material;
+        }
+        let q = p.as_vec3() / MOSS_SCALE;
+        let mossy = perlin3(q.x, q.y * 1.5, q.z, self.seed + 141) > MOSS;
+        if above() <= 0.0 {
+            return if mossy { Material::Moss } else { Material::Gravel };
+        }
+        if mossy && below() > 0.0 {
+            return Material::Moss;
+        }
+        material
+    }
+
+    /// How much deep caves and ravines may carve at height `y` of a column,
+    /// 0 to 1: never near water at its height (`docs/caves-and-mountains.md`).
+    fn deep_allowed(column: &Column, y: f32) -> f32 {
+        let shape = &column.shape;
+        // Near a lake or river, only 30 under the ground: below any bed.
+        let water = shape.dry.max(smoothstep(shape.height - 30.0, shape.height - 40.0, y));
+        // The sea's band, where any column round is low enough to be sea.
+        let band = smoothstep(SEA_LEVEL - SEA_BAND.0 - 10.0, SEA_LEVEL - SEA_BAND.0, y) * smoothstep(SEA_LEVEL + SEA_BAND.1 + 4.0, SEA_LEVEL + SEA_BAND.1, y);
+        let sea = 1.0 - band * smoothstep(SEA_LEVEL + 8.0, SEA_LEVEL + 4.0, column.low);
+        shape.deep * water * sea * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
+    }
+
+    /// Carves the deep caves and ravines into `distance` at `p` (`depth`
+    /// below the column's surface).
+    fn carve_deep(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32) -> f32 {
+        let s = self.seed;
+        let shape = &column.shape;
+        let y = p.y as f32;
+        let allow = Self::deep_allowed(column, y);
+        if allow <= 0.0 {
+            return distance;
+        }
+        let v = p.as_vec3();
+        // Ravines: a slot along a line, narrowing to a V at its depth.
+        let [off, half, deep] = shape.ravine.to_array();
+        if half > 0.0 && depth < deep {
+            let t = (depth / deep).max(0.0);
+            let w = half * allow * (1.0 - t * t);
+            distance = distance.min(off - w);
+        }
+        if step <= DEEP_MAX_STEP && depth > CAVERN_COVER {
+            distance = self.cavern(v, depth, allow, margin, distance);
+        }
+        if step > DEEP_MAX_STEP {
+            return distance;
+        }
+        // Tunnels and crawlways stay under the ground, but at entrances.
+        let open = smoothstep(3.0, 8.0, depth).max(shape.entrance) * allow;
+        if open <= 0.0 {
+            return distance;
+        }
+        // How wide the tunnels run here: asked only once a tunnel's cheap
+        // reject (at its widest) passes, as most rock samples never do.
+        let mut wide = None;
+        for (scale, (narrow, widen), seeds) in [(TUNNEL_SCALE, (0.05, 0.07), (109, 113)), (CRAWL_SCALE, (0.08, 0.04), (127, 131))] {
+            let units = scale / 1.6;
+            let q = v / scale;
+            let a = perlin3(q.x, q.y * 1.4, q.z, s + seeds.0).abs();
+            // `wide` is "about" 0..1: the bound leaves it room.
+            if a >= (narrow + 1.5 * widen) * open + margin / units {
+                continue;
+            }
+            let wide = *wide.get_or_insert_with(|| 0.5 + 0.5 * perlin3(v.x / 120.0, v.y / 120.0, v.z / 120.0, s + 117));
+            let radius = (narrow + widen * wide) * open;
+            if a < radius + margin / units {
+                let b = perlin3(q.x + 17.3, q.y * 1.4, q.z + 29.1, s + seeds.1).abs();
+                distance = distance.min((a.max(b) - radius) * units);
+            }
+        }
+        distance
     }
 
     /// Whether a block of `ny` samples from `y0` at `step` over these columns
@@ -647,14 +1100,22 @@ impl WorldGen {
         let [nx, nz] = columns.n;
         let step = columns.step;
         let mut out = vec![Sample::AIR; nx * ny * nz];
+        let mut distances = Vec::with_capacity(ny);
         for k in 0..nz {
             for i in 0..nx {
                 let column = &columns.columns[i + nx * k];
                 let x = columns.origin.x + i as i32 * step;
                 let z = columns.origin.y + k as i32 * step;
+                let at = |j: i32| IVec3::new(x, y0 + j * step, z);
+                let forms = self.column_formations(column, IVec2::new(x, z), step);
+                distances.clear();
+                distances.extend((0..ny as i32).map(|j| self.distance_at(column, at(j), step, &forms)));
                 for j in 0..ny {
-                    let p = IVec3::new(x, y0 + j as i32 * step, z);
-                    out[i + nx * (j + ny * k)] = self.sample(column, p, step);
+                    // Past the block's ends, the neighbour is worked out
+                    // alone: the same value a block holding it gets.
+                    let above = || distances.get(j + 1).map_or_else(|| self.distance_at(column, at(j as i32 + 1), step, &forms).0, |d| d.0);
+                    let below = || if j > 0 { distances[j - 1].0 } else { self.distance_at(column, at(-1), step, &forms).0 };
+                    out[i + nx * (j + ny * k)] = self.sample(column, at(j as i32), step, distances[j], above, below);
                 }
             }
         }
@@ -714,6 +1175,42 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing the generator makes reaches below `GROUND_FLOOR`: sampled
+    /// over 80 km (oceans, ranges) and around the start (lakes, rivers), every surface
+    /// is above it, and a block under it is solid rock.
+    #[test]
+    fn no_surface_lies_below_the_ground_floor() {
+        let g = WorldGen::default();
+        let mut lowest = f32::MAX;
+        let mut rng = 0x1234_5678u32;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            (rng as f32 / u32::MAX as f32) * 80_000.0 - 40_000.0
+        };
+        // Far and wide, the shape before lakes and rivers (which carve only
+        // down to their water, above the sea; tracing rivers everywhere
+        // would take minutes); near the start, all of it.
+        for _ in 0..40_000 {
+            let (x, z) = (next(), next());
+            lowest = lowest.min(g.raw_shape(x, z).height);
+        }
+        for z in (-300..300).step_by(7) {
+            for x in (-300..300).step_by(7) {
+                lowest = lowest.min(g.shape(x as f32, z as f32).height);
+            }
+        }
+        assert!(lowest > GROUND_FLOOR + 1.0, "ground at {lowest}");
+        const { assert!(CAVE_FLOOR > GROUND_FLOOR && DEEP_FLOOR > GROUND_FLOOR) };
+        // Around the start (lake, river, caves): a block just under the floor
+        // is all solid.
+        let columns = g.columns(IVec2::new(-60, -60), 1, [64, 64]);
+        assert!(columns.bounds().min > GROUND_FLOOR + 1.0);
+        let block = g.fill(&columns, GROUND_FLOOR as i32 - 63, 64);
+        assert!(block.iter().all(|s| s.is_solid()));
+    }
 
     #[test]
     fn a_block_matches_the_window_where_they_overlap() {
@@ -843,6 +1340,162 @@ mod tests {
     /// Every lake in the 24 × 24 cells around the start: a bowl under
     /// its level, closed by a rim at least a sample above it, the ground
     /// continuous across the cut, and the water level the bowl's.
+    /// A land column well away from the start, water and ravines, high
+    /// enough for deep caves under it.
+    fn far_land(gen: &WorldGen, from: Vec2) -> Vec2 {
+        (0..400)
+            .map(|i| from + Vec2::new((i % 20) as f32, (i / 20) as f32) * 97.0)
+            .find(|p| {
+                let s = gen.shape(p.x, p.y);
+                s.deep == 1.0 && s.dry == 1.0 && s.height > SEA_LEVEL + 30.0 && s.height < 200.0 && s.ravine.y == 0.0
+            })
+            .expect("no far land")
+    }
+
+    #[test]
+    fn deep_caves_hollow_the_underground() {
+        let gen = WorldGen::default();
+        let mut open = 0usize;
+        let mut total = 0usize;
+        let mut caverns = 0usize;
+        for from in [Vec2::new(1500.0, 1200.0), Vec2::new(-2600.0, 400.0), Vec2::new(800.0, -3100.0)] {
+            let p = far_land(&gen, from);
+            let n = 64;
+            let columns = gen.columns(p.as_ivec2() - n as i32 / 2, 1, [n, n]);
+            let (y0, ny) = (DEEP_FLOOR as i32, (columns.min - DEEP_FLOOR) as usize);
+            let block = gen.fill(&columns, y0, ny);
+            for k in 0..n {
+                for i in 0..n {
+                    let c = &columns.columns[i + n * k];
+                    let mut run = 0;
+                    for j in 0..ny {
+                        let y = (y0 + j as i32) as f32;
+                        if y > c.shape.height - 15.0 {
+                            break;
+                        }
+                        total += 1;
+                        if !block[i + n * (j + ny * k)].is_solid() {
+                            open += 1;
+                            run += 1;
+                            // Twenty open in a column: a cavern.
+                            if run == 20 {
+                                caverns += 1;
+                            }
+                        } else {
+                            run = 0;
+                        }
+                    }
+                }
+            }
+        }
+        let share = open as f64 / total as f64;
+        println!("underground open: {:.1}% of {total}; {caverns} columns through caverns", 100.0 * share);
+        assert!((0.03..0.3).contains(&share), "{:.1}% open", 100.0 * share);
+        assert!(caverns > 50);
+    }
+
+    /// No open sample below the ground beside water, from 6 under its bed
+    /// to its level: a cave or ravine there would drain it.
+    fn assert_dry_beside_water(gen: &WorldGen, origin: IVec2, n: usize) -> usize {
+        let columns = gen.columns(origin, 1, [n, n]);
+        let wet: Vec<bool> = columns.columns.iter().map(|c| c.shape.water > c.shape.height).collect();
+        let lo = columns.columns.iter().filter(|c| c.shape.water > c.shape.height).map(|c| c.shape.height).fold(f32::MAX, f32::min);
+        let hi = columns.columns.iter().filter(|c| c.shape.water > c.shape.height).map(|c| c.shape.water).fold(f32::MIN, f32::max);
+        if lo > hi {
+            return 0;
+        }
+        let y0 = (lo - 8.0).floor() as i32;
+        let ny = (hi + 2.0 - y0 as f32).ceil() as usize;
+        let block = gen.fill(&columns, y0, ny);
+        let mut checked = 0;
+        for k in 2..n - 2 {
+            for i in 2..n - 2 {
+                if !wet[i + n * k] {
+                    continue;
+                }
+                let (bed, water) = (columns.columns[i + n * k].shape.height, columns.columns[i + n * k].shape.water);
+                for dk in -2i32..=2 {
+                    for di in -2i32..=2 {
+                        let (a, b) = ((i as i32 + di) as usize, (k as i32 + dk) as usize);
+                        let c = &columns.columns[a + n * b];
+                        for j in 0..ny {
+                            let y = (y0 + j as i32) as f32;
+                            if y < bed - 6.0 || y > water + 1.0 || y > c.shape.height - 4.0 {
+                                continue;
+                            }
+                            checked += 1;
+                            assert!(block[a + n * (j + ny * b)].is_solid(), "open at {} y {y} beside water at {water}", origin + IVec2::new(a as i32, b as i32));
+                        }
+                    }
+                }
+            }
+        }
+        checked
+    }
+
+    #[test]
+    fn caves_keep_away_from_water() {
+        let gen = WorldGen::default();
+        // Highland lakes (and their rivers) far from the start.
+        let mut checked = 0;
+        let mut lakes = 0;
+        'lakes: for cz in -8..8 {
+            for cx in -8..8 {
+                let Some(lake) = gen.lake_at(IVec2::new(cx, cz)) else { continue };
+                if gen.shape(lake.centre.x, lake.centre.y).deep < 1.0 {
+                    continue;
+                }
+                let n = (lake.reach() * 2.0).min(200.0) as usize;
+                checked += assert_dry_beside_water(&gen, lake.centre.as_ivec2() - n as i32 / 2, n);
+                lakes += 1;
+                if lakes == 3 {
+                    break 'lakes;
+                }
+            }
+        }
+        // A coast: walk out from the start until the sea.
+        let coast = (0..4000)
+            .map(|i| Vec2::new(122.0, 122.0) + Vec2::new(1.0, 0.6) * (i as f32 * 8.0))
+            .find(|p| {
+                let s = gen.shape(p.x, p.y);
+                s.deep == 1.0 && s.height < SEA_LEVEL - 2.0
+            })
+            .expect("no sea");
+        checked += assert_dry_beside_water(&gen, coast.as_ivec2() - 60, 120);
+        println!("{lakes} lakes and a coast at {coast}: {checked} samples beside water");
+        assert!(lakes >= 2 && checked > 10_000);
+    }
+
+    #[test]
+    fn caves_open_at_entrances_and_ravines() {
+        let gen = WorldGen::default();
+        let (mut entrances, mut ravines) = (0, 0);
+        for z in (-3000..3000).step_by(23) {
+            for x in (-3000..3000).step_by(23) {
+                let s = gen.shape(x as f32, z as f32);
+                if s.deep < 1.0 {
+                    continue;
+                }
+                let ravine = s.ravine.y > 3.0 && s.ravine.x < 1.0;
+                if s.entrance < 0.9 && !ravine {
+                    continue;
+                }
+                // Open just under the surface, with ground round it.
+                let columns = gen.columns(IVec2::new(x, z), 1, [1, 1]);
+                let y = (s.height - 6.0).floor() as i32;
+                if !gen.fill(&columns, y, 1)[0].is_solid() {
+                    if ravine {
+                        ravines += 1;
+                    } else {
+                        entrances += 1;
+                    }
+                }
+            }
+        }
+        println!("{entrances} entrance and {ravines} ravine columns open 6 under the ground");
+        assert!(entrances > 5 && ravines > 5);
+    }
+
     #[test]
     fn lakes_hold_their_water() {
         let gen = WorldGen::default();
@@ -953,5 +1606,118 @@ mod tests {
             }
         }
         assert!(ended * 2 >= rivers.len(), "only {ended} of {} rivers reach the sea or a lake", rivers.len());
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    /// A deep block under far land: 64 × 64 columns from `DEEP_FLOOR` up.
+    fn deep_block(gen: &WorldGen, at: IVec2) -> (Vec<Sample>, i32, usize) {
+        let columns = gen.columns(at, 1, [64, 64]);
+        let (y0, ny) = (DEEP_FLOOR as i32, 100usize);
+        (gen.fill(&columns, y0, ny), y0, ny)
+    }
+
+    #[test]
+    fn caves_have_gravel_floors_moss_and_deep_stone() {
+        let gen = WorldGen::default();
+        let (block, y0, ny) = deep_block(&gen, IVec2::new(840, 900));
+        let at = |i: usize, j: usize, k: usize| block[i + 64 * (j + ny * k)];
+        let mut count = [0usize; 9];
+        for k in 0..64 {
+            for j in 0..ny {
+                for i in 0..64 {
+                    let s = at(i, j, k);
+                    if !s.is_solid() {
+                        continue;
+                    }
+                    let m = s.material();
+                    count[m as usize] += 1;
+                    let y = y0 + j as i32;
+                    if m == Material::DeepStone {
+                        assert!((y as f32) < DEEP_STONE_Y + DEEP_STONE_BLEND, "deep stone at {y}");
+                    }
+                    // Gravel lies on floors: open above it.
+                    if m == Material::Gravel && j + 1 < ny {
+                        assert!(!at(i, j + 1, k).is_solid(), "gravel under rock at {i} {y} {k}");
+                    }
+                }
+            }
+        }
+        assert!(count[Material::DeepStone as usize] > count[Material::Stone as usize], "{count:?}");
+        assert!(count[Material::Gravel as usize] > 100, "{count:?}");
+        assert!(count[Material::Moss as usize] > 0, "{count:?}");
+    }
+
+    #[test]
+    fn formations_stand_in_caverns() {
+        let gen = WorldGen::default();
+        let mut seen = 0;
+        for cz in (100..160).step_by(3) {
+            for cx in (90..150).step_by(3) {
+                let cell = IVec2::new(cx, cz);
+                for f in gen.formations(cell).iter() {
+                    seen += 1;
+                    // Inside its cell, upright, from the rock into the open.
+                    assert_eq!((f.centre / FORM_CELL).floor().as_ivec2(), cell);
+                    assert!(f.radius > 0.5 && f.radius <= 2.4);
+                    assert!((f.tip - f.base).abs() > 1.5);
+                    // Solid along it, in the generated world: at the sample
+                    // nearest its axis, a third of the way out from the
+                    // base, where it is wide enough to hold that sample.
+                    let xz = f.centre.round();
+                    let y = (f.base + (f.tip - f.base) / 3.0).round();
+                    let along = (y - f.tip) / (f.base - f.tip);
+                    if f.radius * along * 0.85 < xz.distance(f.centre) + 0.1 {
+                        continue;
+                    }
+                    let mid = IVec3::new(xz.x as i32, y as i32, xz.y as i32);
+                    let columns = gen.columns(mid.xz(), 1, [1, 1]);
+                    let s = gen.fill(&columns, mid.y, 1)[0];
+                    assert!(s.is_solid(), "{f:?}: open at {mid}");
+                }
+                // Cached: the same answer again.
+                assert_eq!(gen.formations(cell), gen.place_formations(cell).into());
+            }
+        }
+        assert!(seen > 10, "only {seen} formations");
+    }
+}
+
+#[cfg(test)]
+mod mountain_tests {
+    use super::*;
+    use crate::voxel_terrain::world::lod::WORLD_TOP;
+
+    #[test]
+    fn great_peaks_rise_high_but_under_the_world_top() {
+        let gen = WorldGen::default();
+        let (mut top, mut over_450, mut meadows, mut n) = (f32::MIN, 0, 0, 0);
+        let mut highest = Vec2::ZERO;
+        for k in -100..100 {
+            for i in -100..100 {
+                let p = Vec2::new(i as f32 * 200.0 + 37.0, k as f32 * 200.0 - 11.0);
+                let s = gen.raw_shape(p.x, p.y);
+                n += 1;
+                if s.height > top {
+                    (top, highest) = (s.height, p);
+                }
+                over_450 += (s.height > 450.0) as u32;
+                meadows += (s.height > MEADOW.0 && s.height < MEADOW.1 + 40.0 && s.rock < 0.5) as u32;
+            }
+        }
+        // The crest near the highest sample, finely.
+        for k in -60..=60 {
+            for i in -60..=60 {
+                top = top.max(gen.raw_shape(highest.x + i as f32 * 4.0, highest.y + k as f32 * 4.0).height);
+            }
+        }
+        eprintln!("top {top} near {highest}, over 450: {over_450}, meadow-high soil {meadows} of {n}");
+        assert!(top < WORLD_TOP as f32 - 20.0, "peak at {top}");
+        assert!(top > 520.0, "highest peak only {top}");
+        assert!(over_450 > 20, "{over_450} columns over 450");
+        assert!(meadows > 200, "{meadows} high grassy columns");
     }
 }

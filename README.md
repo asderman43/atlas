@@ -101,7 +101,9 @@ its own.
 ### What you'll see
 
 A valley of grass hills around a sand-rimmed lake, ringed by craggy,
-terraced stone peaks. A spring high on one of them feeds a waterfall that
+terraced stone peaks, with forests that grow as real ones do: dense where it
+is moist, thinning up toward the tree line and off steep or rocky ground,
+with edges, clearings and lone trees in the meadows. A spring high on one of them feeds a waterfall that
 fills the pools below. Beyond the valley the world goes on: rolling hills,
 mesas, massifs a few hundred units tall growing hazier with distance, and a
 sea along the coasts. Editing and the water sim work in a window of
@@ -115,17 +117,20 @@ streamed around the camera.
 
 | Key | Action (at the mouse cursor) |
 |---|---|
-| **E** | dig a sphere (hold to repeat), in the window or beyond it |
+| **WASD** | walk the character (relative to the camera); **Shift** runs |
+| **Space** | jump; in water, swim up |
+| **Tab** | the character or the free camera |
+| **E** | dig a sphere (hold to repeat), in the window or beyond it; on a tree, fell it (for good) |
 | **R** | build stone |
 | **F** | pour water (beyond the window it runs on in the far sim) |
 | **G** | toggle the spring |
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
-| **M** | remesh edits on the GPU or the CPU |
 | **V** | run the water tick on the GPU or the CPU (CPU by default) |
+| **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
 | **F9** | load the current slot |
-| mouse | orbit / pan / zoom (PanOrbitCamera) |
+| mouse | orbit / zoom around the character (PanOrbitCamera); pans too in the free camera |
 
 Environment variables, for scripted captures:
 
@@ -167,7 +172,8 @@ src/
   main.rs                       app: DefaultPlugins + VoxelWorldPlugin + camera + FPS
   voxel_terrain/
     demo.rs                     the demo: setup, edits, water ticks, the window following the camera, HUD
-    stream.rs                   TerrainLod: streams LOD chunks around the camera, remeshes edits
+    stream.rs                   TerrainLod: streams LOD chunks around the camera, remeshes edits, holds colliders
+    player.rs                   the playable character: capsule, walking, jumping, swimming, camera follow
     isosurface/                 the mesher (pure, no ECS)
       mod.rs                    Sample constants (S_MAX, ISO, CROSSING, RAMP), Surface, queue/plugin
       buffer.rs                 Sample (u16: density | material << 8), VoxelBuffer
@@ -183,8 +189,13 @@ src/
       edits.rs                  EditStore: every edited sample in the world, in 16³ bricks
       generator.rs              WorldGen: pure world-position generator, any LOD step
       lod.rs                    LOD nodes, selection, swap rule, node buffers, bounds cache
+      occlusion.rs              culling from chunk data: face connectivity, cave walk, occluder horizon
       noise.rs                  gradient noise 2D/3D, fbm, ridged multifractal
-      save.rs                   SaveGame: edits, water, window and camera; versioned binary, atomic writes
+      collide.rs                TriCollider: a level-0 mesh's triangles, gridded; capsule push-out
+      save.rs                   SaveGame: water, window, camera, felled trees; versioned binary, atomic writes
+      foliage.rs                where trees grow: a pure function of position (forest field, jittered cells)
+      regions.rs                chunk saves: whole chunks, zlib, Minecraft-style region files
+      light.rs                  sky light per node buffer (Minecraft-like spread), baked per vertex
     water/
       sim.rs                    WaterSim: columns of rooms, pipes, waterfalls (+ tests.rs)
       gpu.rs, sim.wgsl          the same tick as a compute shader (V toggles it)
@@ -194,16 +205,24 @@ src/
       volume.rs                 the field as a 3D texture, brick boxes, partial uploads
     render/
       terrain_material.rs       ExtendedMaterial<StandardMaterial, TerrainExtension>
-      textures.rs               procedural 32×32 pixel-art texture array (4 materials × 4 variants), height in alpha
+      textures.rs               procedural 32×32 pixel-art texture array (8 materials × 4 variants), height in alpha
       sky.rs, sea.rs            the sky dome; the sea sheet beyond the window
+      trees.rs                  a node's trees as one packed mesh, by level; the tree material
+      cave.rs                   underground: the lantern and the cave fog, by how enclosed the eye is
 assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
 assets/shaders/water.wgsl       sphere-traced water: brick march, toon bands, slope ramp, foam, falls
 assets/shaders/sea.wgsl, sky.wgsl   the far sea in the water's look; the sky
-examples/isosurface_bench.rs    mesher, generator, LOD and water timings
+assets/shaders/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
+examples/isosurface_bench.rs    mesher, generator, LOD, culling and water timings (`-- culling`: culling alone)
+examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
 docs/dual-contouring-and-water.md   design notes: mesher, water, textures
 docs/world-and-lod.md           design notes: generator, LOD, streaming, sea, the moving window
+docs/character.md               design notes: the playable character
+docs/culling.md                 design notes: culling from chunk data
+docs/foliage.md                 design notes: trees and forests
+docs/source-water.md            design notes: source and flowing water
 ```
 
 ---
@@ -294,6 +313,14 @@ window is filled by the same function, and
   - warped rolling hills, calmer in the valley;
   - ridged massifs that grow from about 40 units near the window to about
     370 far off;
+  - far from the start (1.2 km and more), **great peaks** along the ranges:
+    broad bodies with ridged crests up to about 650. Summits ease off
+    above 600, under `WORLD_TOP` 720. Also high **meadows**: grassy plateaus
+    at 150–250 between ranges, above the tree line. Mountain kinds move
+    the snow line: frozen regions lower it and hold snow on steeper
+    ground, stony peaks have none, and sunny slopes raise it. High up the
+    shader bares only the steepest faces (by the mesh normal) and turns
+    bare rock pale and cold;
   - mesas: terraces of a regional step height (4.5–8). Their ledge edges are
     pushed around by noise, so they aren't contour rings, and the mesa mask
     switches over a narrow band (half-terraced hills grow risers that are
@@ -372,12 +399,15 @@ window is filled by the same function, and
   - The mesh is built in node cells and placed with a translation and a
     scale of `2^L`.
 - **Selection** (`select`):
-  - 3840-unit roots cover a 3400-unit view radius.
+  - 3840-unit roots cover a 3400-unit view radius, in two rows: y index 0
+    (y 2 up) and −1 (below y 2, where dug pits, caves and the sea floor
+    reach; the bottom of the world is `GROUND_FLOOR` = 4, so a node owning
+    nothing above it is skipped unbuilt).
   - A node splits when the camera is within 1.5× its size (about 12–18 px
     per triangle). It merges back only beyond 1.25× that, so hovering
     doesn't thrash.
   - Nodes touching the window always split to level 0, and nothing above
-    y = 480 is selected.
+    y = 720 (`WORLD_TOP`) is selected.
   - About 600 nodes around the camera, chosen in 10 µs.
 - **Building:**
   - **Inside the window:** a node is copied from the dense grid.
@@ -420,7 +450,42 @@ window is filled by the same function, and
     tunnel never shows one.
 - **Edits** are recorded in the `EditStore` (world coordinates), and remesh
   the level-0 nodes whose buffers hold the touched samples, window and
-  beside it alike: the GPU mesher for up to 6, the CPU threads for more.
+  beside it alike, on the compute pool from copies (`TerrainLod::remesh`):
+  the frame only copies the buffers out (0.16 ms for 4 chunks), and the
+  new meshes replace the old together, a frame or two later, once all of
+  the batch is built. One batch is in flight at a time; while digging, the
+  next takes everything dug meanwhile.
+
+### Culling (`world/occlusion.rs`, `stream.rs`)
+
+Drawn nodes the camera can't see are hidden, from the chunks' own data
+(`docs/culling.md`):
+
+- **Per node, at build time** (in its pool task): which faces see each
+  other through its open space (a flood fill over 2³-cell blocks, 15 bits),
+  and per sixteenth of its footprint how high its columns are solid from
+  its floor (occluder boxes). Uniform nodes are all-open or all-solid.
+- **Cave walk:** from the camera's node through linked faces only, never
+  back against a direction already taken; nodes it doesn't reach are
+  hidden. It works at node size (60 cells at level 0), so it hides caves
+  deeper than the surface's nodes, or the surface from deep caves.
+- **Horizon:** occluder boxes (each extended down through the solid nodes
+  under it, to the bottom of the world where they are) raise a 360-sector
+  elevation horizon round the camera, nearest first; a drawn node whose
+  mesh's top is under it in every sector it spans is hidden. Lines of sight
+  that could pass under a box (it has a cave under it) are kept apart by
+  8 floor buckets. Conservative: a node is hidden only if every line of
+  sight to it crosses solid ground, with a margin for the eye moving 0.25
+  units before the next pass.
+- **Applying it:** the pass runs on the async pool from copies (2–4 ms)
+  whenever the camera has moved 0.25 units or nodes changed, and moves
+  hidden nodes to render layer 1, which the sun's shadows see and the
+  camera doesn't, so a ridge out of sight still shadows the valley in
+  sight.
+- **What it hides:** near the ground 16–31% of the view's 2.9 M triangles
+  (in a valley; by the start lake 27%), from a sealed cave 95%, from high up
+  nothing. Screenshots with it on and off are identical, still or moving
+  (`examples/image_diff.rs`).
 
 ### The moving window (`demo.rs`, `world/edits.rs`, `water/parked.rs`)
 
@@ -428,8 +493,12 @@ window is filled by the same function, and
   the window's centre on either axis, the window moves by whole chunks to
   centre on it (`Window::follow`). That is at least two chunks per move.
   Up and down it moves between **bands** as tall as itself (120 units:
-  world y 0, 120, 240, 360), once the focus is 16 units past its band, so
-  the highest peaks can be edited too. Bands never overlap, so water parked
+  world y −120, 0, 120, 240, 360), once the focus is 16 units past its band, so
+  the highest peaks and the deepest caverns can be edited too (the lowest
+  band holds `DEEP_FLOOR`). Only rooms that reach the window's top flood
+  to their level, so a sealed cave in a band under the sea stays dry, and
+  the sea sheet has a hole over the window only when the window spans the
+  sea level. Bands never overlap, so water parked
   in one is never half covered by another.
 - **What it is.** The window is a cache: the generator plus the edit store.
   The store keeps every edited sample in 16³ bricks of optional samples.
@@ -440,7 +509,11 @@ window is filled by the same function, and
   (`WaterLevels`: the sea's, a highland lake's inside its rim, or a
   river's in its channel, sloping along it; built with the window in the
   background and kept in `WaterSim::levels`): the sea and the generator's
-  lakes and rivers. A lake's or river's column counts as flooded within a
+  lakes and rivers. Only where the generator put water: a column whose
+  generated ground is a cell (`DRY_MARGIN`) or more above its level is
+  `NO_WATER`, so a hole dug below the sea on dry land stays dry until water
+  runs into it (the far sim's ground likewise: `Ground::Open` with no
+  flood, not a sink). A lake's or river's column counts as flooded within a
   cell, as a river flows and never quite matches its flood, so travelling
   along rivers doesn't fill the store. Floors less than `MIN_HEAD` under the level
   stay dry, and the tick evaporates only amounts below that
@@ -501,22 +574,31 @@ window is filled by the same function, and
   The water boxes, the water uniform's origin and the sea's hole all move
   to the new origin.
 
-### Saves (`world/save.rs`)
+### Saves (`world/regions.rs`, `world/save.rs`)
 
-The generator is deterministic, so a save holds only what differs from it:
-- every edited sample in the world (the edit store);
+The terrain is saved as whole chunks, as Minecraft does: every chunk the
+window has held, and every chunk with an edit, all 60³ of its samples.
+Each is stored as two planes (densities, then materials), zlib-compressed:
+about 14 KB a chunk. Chunks sit in region files of 32×32 chunk columns
+(`saves/world.regions/r.<x>.<z>.bvr`). A save writes only the chunks
+changed since that slot last held them (the start valley's 33: 462 KB in
+12 ms). Loading compares each chunk with the generator and keeps where they
+differ, so the explored world stays as it was saved even if the generator
+changes.
+
+The save file beside it holds the rest:
 - the water of every parked column (the window's parked with the rest);
 - loose water and outflow outside the window;
 - the far sim's columns (water and momentum) and its absorbed count;
 - where the window is, the spring's state, and the camera.
 
 Rooms are rebuilt from the terrain, and the water goes back into the room
-with the same floor. The format (version 8: the generator's regions; 7 added
-water keyed by band, loose water and outflow, then the far sim's columns
-and absorbed count) is a small little-endian binary with a magic number.
+with the same floor. The format (version 10: the chunks moved to region
+files; version 9 saves, with their edited samples in the file, still load)
+is a small little-endian binary with a magic number.
 Loading refuses a save from another seed or window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
-file renamed over the old one.
+file renamed over the old one, region files too.
 
 There are four slots (`saves/world.bvs`, `world-2.bvs`, ...). F6 picks one,
 F5 saves to it, exit saves to it, and start-up loads slot 1 if it exists.
@@ -527,6 +609,73 @@ the edits and the water outside the window are replaced at once, the
 window is rebuilt at the save's origin in the background as a move is
 (without parking the old window's water, which belongs to the world being
 left), and every terrain node rebuilds over the loaded edits.
+
+### Trees (`world/foliage.rs`, `render/trees.rs`, `trees.wgsl`)
+
+Where trees grow is a pure function of position, like the generator, so
+every LOD node, rebuild and reload agrees, and nothing is stored but the
+trees felled.
+
+- **Candidates:** one per 6-unit cell, jittered. A forest field keeps
+  them:
+  - a slow moisture field (900 units), wetter within a few units above
+    water;
+  - thinning from height 95 to none at 160 (the tree line; land's median
+    is 27, its 95th percentile 128);
+  - none on slopes over about 37°, or on rock;
+  - clearings from a second field (150 units);
+  - a short ramp at the edge, so forests have edges. Meadows keep 1.2%
+    lone trees.
+- **Kinds:**
+  - conifers up high and on slopes;
+  - birches near water;
+  - bushes at forest edges;
+  - rare snags toward the tree line;
+  - broadleaf otherwise.
+  
+  Size, turn, lean and tint come from the cell's hash.
+- **Ground:** the node's own buffer (generator + edits): the top
+  surface between the four sample columns round the root, which must be
+  grass and within a step and a half of the generator's surface. So a
+  tree stands on what is drawn; dig under it and it goes; nothing grows on
+  cave floors or on what you built.
+- **LOD:** each node's trees are one mesh, a child of its entity, so the
+  swap and culling (its box grows to hold them) treat them as the node.
+  - Full shapes (icosahedron blobs, 7-sided cones, 6-sided trunks) to
+    level 1;
+  - octahedra and 5-sided cones to level 3;
+  - one shape per tree beyond.
+  
+  Past level 2 a node keeps every `2^(L−2)`th cell each way (at most 1600
+  candidates), the same trees as nearer, drawn up to 3× wider so forests
+  keep their mass. Trees cast shadows to level 1.
+- **Memory:** vertices are shared and packed: position `Float32x3` plus
+  sRGB colour `Unorm8x4`, 16 bytes. Flat faces get their normal from the
+  position's derivatives, as the terrain's do. That is about 17 bytes a
+  triangle: 1.4 M triangles of trees in a wide view take about 23 MB.
+- **Felling:** E on a trunk or canopy (upright cylinders, nearer than the
+  ground) records its cell in `TerrainLod::felled` and remeshes its node.
+  The coarse nodes over it rebuild. Felled cells are saved (save v11).
+- **Collision:** the character bumps into trunks: each level-0 collider
+  gets a 6-sided prism per trunk.
+- **Grass and flowers:** tufts of three blades on a jittered 1.25-unit
+  grid, on grass ground above the water, sparser on slopes and in patches;
+  3.5% are flowers (white, yellow, red, blue). Only for the window and the
+  ring round it (the nodes with colliders), in the same mesh as the trees,
+  faded out from 50 to 75 units by a dither. Blades lean toward the
+  ground's up for lighting, so a lawn shades like the ground.
+- **Wind:** each vertex's sway is in its colour's alpha (tips and
+  canopies most, roots not at all). The shader's own vertex stage runs in
+  every pass, depth prepass and shadows included, so they sway together.
+  Screenshot runs hold the wind still, so two runs compare pixel for
+  pixel.
+- **Cost:** per level-0 node, 0.1 ms placing about 47 trees, 0.2 ms
+  placing about 1100 tufts, 0.25 ms meshing; per coarse node about 1.5 ms
+  (`isosurface_bench -- foliage`).
+- **View:** `trees.wgsl` dithers canopies away within 1.5–4 units of the
+  camera and round the line of sight to the character, in the main pass
+  and the depth prepass alike. The sun's shadow pass, an orthographic
+  view, keeps every leaf.
 
 ### The cursor (`demo.rs`)
 
@@ -593,6 +742,17 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
    - Only changed columns step. Sources cap at their own cell. Edges drain
      what is above `edge_level` (sea level in the demo): water leaves the
      window, and the sea inside meets the sea outside.
+   - **Source water** (`WaterParams::source_water`, on in the demo), after
+     Minecraft: a room is a *source* (generated lakes, rivers and sea as
+     flooded, the spring, inflows) or *flowing*. Each tick a fed set is
+     built: poured rooms, rooms topped up by sources, and moving source
+     rooms, closed along that tick's moves. Unfed flowing water thinner
+     than `SETTLE_DEPTH` (half a cell) loses `DRAIN` a tick (counted in
+     `vanished`), so a stream dries back from its cut. Flowing water still
+     for `SETTLE_TICKS` (3 s) at least `SETTLE_DEPTH` deep becomes a source,
+     so a filled pond stays; so does water between two source neighbours at
+     its level (the infinite-source rule). The GPU tick doesn't do this yet,
+     so V refuses while it is on.
 2. **Voxelise (`cells.rs`).** Changed columns are rewritten per cell: open,
    level, waterfall rate.
 3. **Field (`render.rs`).** Per cell, the signed vertical distance `s` to the
@@ -665,8 +825,11 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
 
 ### Textures (`render/`)
 
-Sixteen procedural 32×32 layers, mipmapped: four materials (grass, dirt,
-sand, stone) × four variants. The variants share a palette and character
+Thirty-two procedural 32×32 layers, mipmapped: eight materials (grass,
+dirt, sand, stone, deep stone, snow, gravel, moss) × four variants. Deep
+stone is stone's slabs, larger, in a dark blue-grey; snow soft drifts with
+a glint; gravel pebbles around jittered points with dark gaps; moss a pile
+of greens over dark soil. The variants share a palette and character
 but use other seeds. One grass variant has flowers, dirt has damp patches,
 and stone is slabs of many sizes: cells around jittered points, of which
 only some borders crack (each by its own hash), so cells merge into slabs
@@ -726,6 +889,24 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
 - adds a **hemisphere fill** (sky blue from above, warm ground bounce from
   below) after Bevy's PBR lighting, so shadowed sides aren't flat grey.
 
+### Caves after dark (`world/light.rs`, `render/cave.rs`)
+
+- **Sky light**, after Minecraft's. Each node's buffer gets a breadth-first
+  pass: open samples under open sky are 15, and light drops one per sample
+  through open space. A node with ground above it starts dark.
+  - Each vertex takes the mix of its cell's open corners, packed into the
+    normal's w.
+  - `terrain.wgsl` scales the ambient light and the hemisphere fill by
+    `0.8^(15·(1−l))`. A tunnel is dark a few units in, and a cave mouth
+    glows.
+- **Water** in a room under rock (not its column's top room) is drawn
+  dark: a lit channel in the field texture.
+- **Lantern and fog.** How enclosed the eye is (the share of a 5×5 grid
+  round it that is under rock) blends the fog to near black at 6–90 units,
+  in the terrain, water and sea alike. The same measure at the character's
+  head lights a warm lantern. Both ease over about a second, so a small
+  overhang barely counts.
+
 ### Sky (`render/sky.rs`, `sky.wgsl`)
 
 A dome that follows the camera: a horizon-to-zenith gradient whose horizon
@@ -741,9 +922,12 @@ plane reaches near the horizon and breaks the clouds into shards.
 - `quads`: one thread per owned edge writes its triangles.
 
 Readback is two-stage: first the counters, then only the used ranges. A chunk
-that overflows the fixed buffers is meshed on the CPU instead. Edits (up to 6
-chunks) remesh on the GPU; the whole world goes to the CPU's threads, which
-are faster for a big batch.
+that overflows the fixed buffers is meshed on the CPU instead. The demo no
+longer uses it: it waited on the GPU twice per chunk on the main thread
+(`Maintain::Wait`, behind the frame being rendered), 7 ms for a 4-chunk
+edit headless and a visible hitch in the app, every frame of digging.
+Edits remesh on the CPU's compute pool instead, without blocking. It is
+kept, tested for parity, for the bench.
 
 ---
 
@@ -758,14 +942,15 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | world chunk (mountains / hills) | 5.0 / 2.5 ms | 2.5 / 1.1 ms |
 | 64³ pure noise (worst case) | 165 ms | overflows → CPU |
 | window, 32 chunks | 21 ms (all cores) | 30 ms (sequential) |
-| window generation, 244×124×244 | 15 ms (all cores; 81 ms on one) | |
+| window generation, 244×124×244 | 21 ms (all cores; was 15 before caves and 8 materials) | |
 | river index around the start (first `shape` calls) | ~200 ms once | |
-| window move: build in the background (terrain, rooms, water, field, bricks) | 130–150 ms | |
+| window move: build in the background (terrain, rooms, water, field, bricks) | 135–170 ms | |
 | window move: the swap, on the main thread | 2–4 ms (worst seen 9 ms) | |
-| LOD node, generate + mesh with skirts (level 0 / 2 / 4) | 7 + 10 / 3.5 + 3 / 3.5 + 3 ms | |
+| LOD node, generate + mesh with skirts (level 0 hills, 68 k triangles / deep caves / level 2 / 4) | 25 + 21 / 36 + 19 / 6.7 + 3.2 / 6.8 + 3.1 ms | |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) | |
-| LOD selection, ~600 nodes | 10 µs | |
-| whole view at startup (~600 nodes, 3.2 M triangles) | 0.44 s (all cores) | |
+| LOD selection, ~1400 nodes | 23 µs | |
+| culling pass, ~1300 nodes (cave walk + horizon, on the pool) | 0.7 + 1.2–2.2 ms | |
+| whole view from the valley floor (~1400 nodes, 13 M triangles, 8 M of them caves below y 2) | 1.9 s (all cores) | |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst | |
 | water rooms for 243×243 columns | 24 ms | |
 | water tick with spring and lake | 0.1 ms mean, 0.9 ms worst | 1.3 ms (every room, with readback) |
@@ -785,6 +970,13 @@ throttled to 1 fps; that is not the renderer. `BEVY_VERSE_NOVSYNC=1`
 measures past it. With the streamed world the frame rate is unchanged:
 window-only and full LOD measured the same (59 vs 60 fps on a display
 held to 60).
+
+Culling saves little frame time on this GPU, where terrain triangles
+aren't the bottleneck: by the start lake, hiding 27% of the triangles takes
+the frame from 12.6 to 12.1 ms (`BEVY_VERSE_NOVSYNC`), in the valley at
+(−400, 500) 5.2 to 5.0 ms. Bevy's experimental GPU occlusion culling
+(`BEVY_VERSE_GPU_CULL=1`) draws the same picture but made both frames
+slower (12.8, 5.7 ms), so it stays off.
 
 ---
 
@@ -823,7 +1015,10 @@ cargo test
   - edges draining;
   - rooms matching the mesher's crossing;
   - raised ground lifting the water;
-  - a pit dug beside a lake filling from it.
+  - a pit dug beside a lake filling from it;
+  - source water: a thin spread going when the pour stops, a filled pond
+    settling and staying, a stream drying up when its source stops, still
+    water between two sources becoming one.
 - **Far sim:** water on a slope reaches the sea and is counted; a lake
   rises, spreads and keeps what its rim holds; a still lake is never
   stored and a disturbed one goes back to the flood rule; water reaching
@@ -862,7 +1057,11 @@ cargo test
   stay inside a wall thinner than they are long.
 - **Sea:** the sheet faces up and leaves the window open; a lake's sheet
   covers every point under its level inside its rim and nothing outside.
-- **Saves:** edits, water (parked, loose, outflow and the far sim's) and the window
+- **Trees:** they stand on grass in their own node, on the generator's
+  ground and above the water; placement repeats exactly, and coarse nodes
+  keep the lattice subset; felled trees stay gone; forests thin toward the
+  tree line and on steep ground.
+- **Saves:** edits, water (parked, loose, outflow and the far sim's), felled trees and the window
   round-trip exactly; truncated, foreign, oversized and other-seed saves
   are refused; writes are atomic.
 - **Moving window:** it follows the focus by whole chunks (also far into
@@ -917,6 +1116,10 @@ Done:
   waterfalls), sphere-traced in brick boxes and toon-shaded; shores and
   waterfalls meet the terrain exactly.
 - Continuous editing (dig, build, pour) with remeshing and water updates.
+- A playable character (walk, run, jump, swim) colliding with the terrain
+  meshes, edits included; the camera and the window follow it.
+- Edits remesh off the main thread: digging never waits for a mesh.
+- Dug holes stay dry: only water the generator placed floods.
 - Configurable snapping, and meshing on the GPU with CPU fallback.
 
 Not done:
@@ -946,6 +1149,11 @@ Not done:
 
 ## Notes & gotchas
 
+- **Replacing a mesh needs a new `Aabb`.** Bevy computes an entity's
+  bounds only when it has none, so swapping `Mesh3d` on an entity keeps
+  the old box, and frustum culling drops a mesh that grew past it when the
+  old box leaves the view (whole chunks or water vanishing at some angles).
+  Use `stream::replace_mesh`, which inserts the new mesh's box with it.
 - **The sign convention is load-bearing.** Density `<= ISO` is empty. Faces
   are wound to face the empty side. Get it backwards and the mesh is
   inside-out, which under back-face culling looks like nothing rendering.

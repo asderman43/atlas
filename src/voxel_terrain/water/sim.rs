@@ -40,7 +40,10 @@
 //! their own height, never above. Edges drain, thin stuck films evaporate,
 //! and a column sleeps once its pipes are still.
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use crate::voxel_terrain::{
     isosurface::{dual::crossing_t, ISO},
@@ -69,6 +72,18 @@ pub const FALL_MIN: u32 = FULL / 2;
 /// Below this many units a room is drawn dry.
 pub const MIN_VISIBLE: u32 = 16;
 
+/// Source water (`docs/source-water.md`, with [`WaterParams::source_water`]):
+/// a room moving less than this (outflow, units per tick, and change) is
+/// still.
+pub const MOVING: f32 = 4.0;
+/// Ticks a room must stay still to settle into a source.
+pub const SETTLE_TICKS: u16 = 60;
+/// Water a room must hold to settle (thin films never do: a spread stream
+/// goes when its spring does).
+pub const SETTLE_DEPTH: u32 = FULL / 2;
+/// Units an unfed room thinner than [`SETTLE_DEPTH`] loses per tick.
+pub const DRAIN: u32 = FULL / 8;
+
 /// Simulation settings.
 #[derive(Clone, Debug)]
 pub struct WaterParams {
@@ -86,11 +101,19 @@ pub struct WaterParams {
     /// Keep it under [`MIN_HEAD`]: flooding leaves at least that, and must
     /// leave water the tick keeps.
     pub evaporate_at: u32,
+    /// Minecraft-like water (`docs/source-water.md`): rooms are sources
+    /// (generated, parked or settled water: stays) or flowing (poured, a
+    /// spring's or a river's, and what they spread into: lasts only while
+    /// fed). Unfed flowing water thinner than [`SETTLE_DEPTH`] drains
+    /// [`DRAIN`] a tick (counted in [`WaterSim::vanished`]); still water at
+    /// least that deep settles after [`SETTLE_TICKS`], as does still flowing water between
+    /// two sources at its level. Off: water is conserved (the tests' sim).
+    pub source_water: bool,
 }
 
 impl Default for WaterParams {
     fn default() -> Self {
-        WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: MIN_HEAD - 1 }
+        WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: MIN_HEAD - 1, source_water: false }
     }
 }
 
@@ -127,11 +150,15 @@ pub struct Room {
     pub(super) flux: [f32; 4],
     /// This tick's net change.
     pub(super) delta: i64,
+    /// Source water: stays ([`WaterParams::source_water`]).
+    pub source: bool,
+    /// Ticks this flowing room has been still.
+    pub(super) still: u16,
 }
 
 impl Room {
     fn new(lo: u32, hi: u32) -> Self {
-        Room { lo, hi, water: 0, flux: [0.0; 4], delta: 0 }
+        Room { lo, hi, water: 0, flux: [0.0; 4], delta: 0, source: false, still: 0 }
     }
 
     pub fn capacity(&self) -> u32 {
@@ -209,6 +236,11 @@ pub struct WaterSim {
     /// built with it in the background: what parking and flooding compare
     /// against (`ParkedWater`), so the swap needn't ask the generator.
     pub levels: WaterLevels,
+    /// Rooms poured into ([`Self::add`]) since the last tick: fed.
+    pub(super) poured: Vec<(usize, usize)>,
+    /// Flowing water drained away for want of a source, in all
+    /// ([`WaterParams::source_water`]).
+    pub vanished: u64,
 }
 
 impl WaterSim {
@@ -228,6 +260,8 @@ impl WaterSim {
             drained: HashMap::default(),
             edge_levels: Vec::new(),
             levels: WaterLevels::flat(f32::MIN),
+            poured: Vec::new(),
+            vanished: 0,
         }
     }
 
@@ -326,6 +360,8 @@ impl WaterSim {
                 continue;
             };
             room.water += water;
+            // Water put back (parked, flooded, saved) was at rest: source.
+            room.source = true;
             room.flux = flux;
             self.wake(i as usize);
         }
@@ -343,13 +379,21 @@ impl WaterSim {
             .collect()
     }
 
+    /// Whether a column's room reaches the window's top: open upward, so
+    /// water levels outside apply to it. Only such rooms flood: in a window
+    /// under the sea or a lake (deep down), a column's top room can be a
+    /// sealed cave.
+    fn open_above(&self, room: &Room) -> bool {
+        room.hi >= self.dims.y * FULL
+    }
+
     /// What [`flood_below`](Self::flood_below) to `level` would make of
     /// column `i` if it were dry, as [`column_water`](Self::column_water)
     /// has it.
     pub fn flood_state(&self, i: usize, level: f32) -> Vec<(u32, u32, [f32; 4])> {
         let top = (level * FULL as f32) as u32;
         match self.columns[i].rooms.last() {
-            Some(room) if room.lo + MIN_HEAD <= top => vec![(room.lo, (top - room.lo).min(room.capacity()), [0.0; 4])],
+            Some(room) if room.lo + MIN_HEAD <= top && self.open_above(room) => vec![(room.lo, (top - room.lo).min(room.capacity()), [0.0; 4])],
             _ => Vec::new(),
         }
     }
@@ -421,6 +465,7 @@ impl WaterSim {
         if added > 0 && h > surface + FALL_MIN {
             feed_fall(col, h.min(hi), surface, added);
         }
+        self.poured.push((i, r));
         self.wake(i);
         added
     }
@@ -433,13 +478,15 @@ impl WaterSim {
         for z in min.z..=max.z {
             for x in min.x..=max.x {
                 let i = self.column_index(x, z);
+                let open = self.columns[i].rooms.last().is_some_and(|r| self.open_above(r));
                 let col = &mut self.columns[i];
-                let Some(room) = col.rooms.last_mut() else { continue };
+                let Some(room) = col.rooms.last_mut().filter(|_| open) else { continue };
                 // Floors less than `MIN_HEAD` under the level stay dry: no
                 // film the tick would evaporate, and nothing a flooded
                 // neighbour would push into (see `WaterParams::evaporate_at`).
                 if room.lo + MIN_HEAD <= top {
                     room.water = room.water.max((top - room.lo).min(room.capacity()));
+                    room.source = true;
                     self.wake(i);
                 }
             }
@@ -470,6 +517,7 @@ impl WaterSim {
                     }
                     let t = col.rooms.iter().position(|r| r.hi > o.lo).unwrap_or(col.rooms.len() - 1);
                     col.rooms[t].water += o.water;
+                    col.rooms[t].source |= o.source;
                 }
                 // What doesn't fit moves up the column; the top room, open to
                 // the sky, takes the rest.
@@ -480,6 +528,7 @@ impl WaterSim {
                     if excess > 0 {
                         col.rooms[r].water = cap;
                         col.rooms[r + 1].water += excess;
+                        col.rooms[r + 1].source |= col.rooms[r].source;
                     }
                 }
                 col.falls.clear();
@@ -539,12 +588,16 @@ impl WaterSim {
     /// Advances one tick. Returns the columns whose water or waterfalls
     /// changed.
     pub fn step(&mut self) -> Vec<u32> {
+        // Fed this tick: poured into, topped up by a source, and (below)
+        // everything those flow into.
+        let mut fed: HashSet<(usize, usize)> = std::mem::take(&mut self.poured).into_iter().collect();
         // Sources: their water lands with this tick's flows.
         for s in self.sources.iter().chain(&self.inflows).copied().collect::<Vec<_>>() {
             let i = self.column_index(s.cell.x, s.cell.z);
             let h = (s.cell.y + 1) * FULL;
             let col = &mut self.columns[i];
             let Some(r) = col.room_at_or_below(h - 1) else { continue };
+            fed.insert((i, r));
             let room = &mut col.rooms[r];
             let limit = h.min(room.hi);
             let added = s.rate.min(limit.saturating_sub(room.surface()));
@@ -620,6 +673,26 @@ impl WaterSim {
             }
         }
 
+        // Fed: from source rooms and the above, along this tick's flows.
+        let sources = self.params.source_water;
+        if sources {
+            let mut out: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::default();
+            for m in &moves {
+                out.entry(m.from).or_default().push(m.to);
+                if self.columns[m.from.0].rooms[m.from.1].source {
+                    fed.insert(m.from);
+                }
+            }
+            let mut stack: Vec<(usize, usize)> = fed.iter().copied().collect();
+            while let Some(k) = stack.pop() {
+                for &t in out.get(&k).into_iter().flatten() {
+                    if fed.insert(t) {
+                        stack.push(t);
+                    }
+                }
+            }
+        }
+
         // Apply.
         let mut moved: Vec<(usize, usize)> = moves.iter().map(|m| m.from).collect();
         moved.sort_unstable();
@@ -644,6 +717,24 @@ impl WaterSim {
             let drain = self.params.drain_edges && edge;
             let edge_level = self.edge_level(i);
             let evaporate_at = self.params.evaporate_at;
+            // Source rooms beside each of this column's rooms, at their
+            // level (Minecraft's two-source rule), read before it changes.
+            let beside: Vec<u32> = if sources {
+                (0..self.columns[i].rooms.len())
+                    .map(|r| {
+                        let room = &self.columns[i].rooms[r];
+                        let s = room.surface();
+                        SIDES
+                            .iter()
+                            .filter_map(|&d| self.neighbour(i, d))
+                            .filter(|&n| self.columns[n].rooms.iter().any(|o| o.source && o.water > 0 && o.lo < room.hi && room.lo < o.hi && o.surface().abs_diff(s) <= MIN_HEAD))
+                            .count() as u32
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut vanished = 0u64;
             let col = &mut self.columns[i];
             let mut any = false;
             let mut busy = false;
@@ -652,6 +743,27 @@ impl WaterSim {
                 let delta = std::mem::take(&mut room.delta);
                 let mut w = (room.water as i64 + delta).max(0) as u32;
                 let stuck = delta == 0 && moved.binary_search(&(i, r)).is_err();
+                if sources && !room.source && w > 0 {
+                    let outflow: f32 = room.flux.iter().sum();
+                    let moving = outflow >= MOVING || delta.unsigned_abs() as f32 >= MOVING;
+                    // Unfed and thin (a film, a stream): it goes. Deep
+                    // water waits to come to rest, and settles.
+                    if !fed.contains(&(i, r)) && w < SETTLE_DEPTH {
+                        let gone = w.min(DRAIN);
+                        w -= gone;
+                        vanished += gone as u64;
+                    }
+                    if moving {
+                        room.still = 0;
+                    } else {
+                        room.still = room.still.saturating_add(1);
+                    }
+                    if (room.still >= SETTLE_TICKS && w >= SETTLE_DEPTH) || beside[r] >= 2 {
+                        room.source = true;
+                    }
+                    // Flowing water is watched until it settles or goes.
+                    busy |= !room.source;
+                }
                 if drain {
                     let kept = w.min(edge_level.saturating_sub(room.lo));
                     drains.push((i, (w - kept) as u64, false));
@@ -667,6 +779,8 @@ impl WaterSim {
                 room.water = w;
                 if w == 0 {
                     room.flux = [0.0; 4];
+                    room.source = false;
+                    room.still = 0;
                 }
                 if w != before {
                     any = true;
@@ -692,6 +806,7 @@ impl WaterSim {
             if any || busy {
                 self.wake(i);
             }
+            self.vanished += vanished;
         }
 
         for (i, units, floor) in drains {

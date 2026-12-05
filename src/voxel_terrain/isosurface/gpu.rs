@@ -25,9 +25,9 @@ use wgpu::util::DeviceExt;
 
 use super::{
     dual,
-    material::Material,
+    material::{Material, CHANNELS},
     tables::{EDGE_FROM_CORNER, EDGE_VERTEX_INDICES, PATCHES},
-    MeshOptions, Surface, VoxelBuffer,
+    MeshOptions, Surface, VoxelBuffer, Weights,
 };
 
 /// Capacities, in vertices and indices.
@@ -35,8 +35,8 @@ const PATCH_CAP: u32 = 1 << 18;
 const FLAT_CAP: u32 = 3 << 17;
 const INDEX_CAP: u32 = 3 << 19;
 
-/// Bytes per output vertex: position, normal, weights as `vec4<f32>`s.
-const VERT_BYTES: u64 = 48;
+/// Bytes per output vertex: position, normal, two weights as `vec4<f32>`s.
+const VERT_BYTES: u64 = 64;
 
 /// Index bit marking a flat (per-triangle) vertex.
 const FLAT: u32 = 0x8000_0000;
@@ -52,12 +52,12 @@ struct Params {
     _pad: [u32; 3],
     owned_lo: [u32; 4],
     owned_hi: [u32; 4],
-    bias: [f32; 8],
+    bias: [f32; 12],
 }
 
 impl Params {
     fn bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(96);
+        let mut out = Vec::with_capacity(112);
         for w in [self.size, self.snap, self.patch_cap, self.flat_cap, self.index_cap]
             .into_iter()
             .chain(self._pad)
@@ -171,7 +171,7 @@ impl GpuMesher {
         };
         use wgpu::BufferUsages as U;
         let cells = (size as u64 - 1).pow(3);
-        let params = buffer("params", 96, U::UNIFORM | U::COPY_DST);
+        let params = buffer("params", 112, U::UNIFORM | U::COPY_DST);
         let samples = buffer("samples", (size as u64).pow(3).div_ceil(2) * 4, U::STORAGE | U::COPY_DST);
         let tables = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tables"),
@@ -250,8 +250,8 @@ impl GpuMesher {
         let owned = options.owned.clone().unwrap_or([0..n, 0..n, 0..n]);
         let lo = owned.clone().map(|r| r.start as u32);
         let hi = owned.map(|r| r.end as u32);
-        let mut bias = [0.0f32; 8];
-        for (id, b) in bias.iter_mut().enumerate().take(5) {
+        let mut bias = [0.0f32; 12];
+        for (id, b) in bias.iter_mut().enumerate().take(CHANNELS + 1) {
             *b = Material::from_id(id as u8).sharpness_bias();
         }
         let params = Params {
@@ -332,17 +332,18 @@ impl GpuMesher {
     }
 }
 
-fn read_vert(bytes: &[u8], i: usize) -> (Vec3, Vec3, [f32; 4]) {
-    let f = |k: usize| f32::from_le_bytes(bytes[i * 48 + k * 4..i * 48 + k * 4 + 4].try_into().unwrap());
-    (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)), [f(8), f(9), f(10), f(11)])
+fn read_vert(bytes: &[u8], i: usize) -> (Vec3, Vec3, Weights) {
+    let n = VERT_BYTES as usize;
+    let f = |k: usize| f32::from_le_bytes(bytes[i * n + k * 4..i * n + k * 4 + 4].try_into().unwrap());
+    (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)), std::array::from_fn(|c| f(8 + c)))
 }
 
 /// Builds the surface: every flat vertex, then the patch vertices the
 /// triangles use, in order of first use.
 fn compact(patches: &[u8], flats: &[u8], indices: &[u8]) -> Surface {
-    let flat_count = flats.len() / 48;
+    let flat_count = flats.len() / VERT_BYTES as usize;
     let mut surface = Surface::default();
-    let push = |s: &mut Surface, (p, n, w): (Vec3, Vec3, [f32; 4])| {
+    let push = |s: &mut Surface, (p, n, w): (Vec3, Vec3, Weights)| {
         s.positions.push(p);
         s.normals.push(n);
         s.weights.push(w);
@@ -350,7 +351,7 @@ fn compact(patches: &[u8], flats: &[u8], indices: &[u8]) -> Surface {
     for i in 0..flat_count {
         push(&mut surface, read_vert(flats, i));
     }
-    let mut remap = vec![u32::MAX; patches.len() / 48];
+    let mut remap = vec![u32::MAX; patches.len() / VERT_BYTES as usize];
     surface.indices.reserve(indices.len() / 4);
     for chunk in indices.as_chunks::<4>().0 {
         let index = u32::from_le_bytes(*chunk);
@@ -420,6 +421,17 @@ mod tests {
                 // difference may still flip the odd near-tie.
                 let differ = unmatched(&triangle_set(&cpu), &triangle_set(&on_gpu));
                 assert!(differ * 200 <= cpu.triangle_count().max(1), "{name} {options:?}: {differ} of {} triangles differ", cpu.triangle_count());
+                // Every material channel carries the same weight overall.
+                let totals = |s: &Surface| s.weights.iter().fold([0.0f32; CHANNELS], |mut t, w| {
+                    for (t, w) in t.iter_mut().zip(w) {
+                        *t += w;
+                    }
+                    t
+                });
+                let (a, b) = (totals(&cpu), totals(&on_gpu));
+                for c in 0..CHANNELS {
+                    assert!((a[c] - b[c]).abs() <= 0.01 * a[c].max(1.0), "{name} {options:?}: channel {c} {} vs {}", a[c], b[c]);
+                }
             }
             // Unsnapped, smooth positions agree to float precision; sharp
             // ones can move further where the QEF is near its truncation

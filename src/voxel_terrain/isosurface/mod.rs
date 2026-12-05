@@ -42,7 +42,10 @@ mod tests;
 
 pub use buffer::{Sample, VoxelBuffer};
 pub use dual::MeshOptions;
-pub use material::Material;
+pub use material::{Material, CHANNELS};
+
+/// Per-material blend weights, one per [`Material::channel`].
+pub type Weights = [f32; CHANNELS];
 
 /// The largest density: fully solid.
 pub const S_MAX: u8 = 255;
@@ -136,12 +139,12 @@ impl IsosurfaceResults {
 ///
 /// `normals` and `weights` run parallel to `positions`. `weights` are the
 /// per-material blend weights, one channel per [`Material::channel`], summing
-/// to 1; they go into the mesh's colour attribute.
+/// to 1 (`terrain_mesh` packs them into two attributes).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surface {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
-    pub weights: Vec<[f32; 4]>,
+    pub weights: Vec<Weights>,
     pub indices: Vec<u32>,
 }
 
@@ -168,13 +171,14 @@ impl Surface {
     }
 
     pub fn into_mesh(self) -> Mesh {
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        )
+        self.into_mesh_for(RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+    }
+
+    fn into_mesh_for(self, usage: RenderAssetUsages) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, usage)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.weights)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.weights.iter().map(|w| [w[0], w[1], w[2], w[3]]).collect::<Vec<_>>())
         .with_inserted_indices(Indices::U32(self.indices))
     }
 }

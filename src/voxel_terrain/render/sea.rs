@@ -334,18 +334,22 @@ pub fn surfaces_mesh(surfaces: &[(IVec2, f32)]) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// Spawns the sea around a window `window` wide in x and z.
+/// Spawns the sea around a window `window` wide in x and z, with a hole
+/// over it if it `holds_sea` (its height spans the sea level).
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_sea(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<SeaMaterial>,
     window: Vec2,
     origin: Vec3,
+    holds_sea: bool,
     sun: Vec3,
     fog: (Color, f32, f32),
 ) {
     let holed = meshes.add(sea_mesh(window));
-    commands.insert_resource(SeaMeshes { holed: holed.clone(), whole: meshes.add(sea_mesh(Vec2::ZERO)) });
+    let whole = meshes.add(sea_mesh(Vec2::ZERO));
+    commands.insert_resource(SeaMeshes { holed: holed.clone(), whole: whole.clone() });
     let f = fog.0.to_linear();
     let uniform = SeaUniform {
         sun: sun.normalize().extend(0.0),
@@ -360,7 +364,7 @@ pub fn spawn_sea(
     commands.spawn((
         Name::new("Sea"),
         Sea,
-        Mesh3d(holed.clone()),
+        Mesh3d(if holds_sea { holed } else { whole }),
         MeshMaterial3d(material),
         Transform::from_translation(Vec3::new(origin.x, 0.0, origin.z)),
         NoFrustumCulling,

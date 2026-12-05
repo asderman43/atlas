@@ -1,5 +1,6 @@
 pub mod isosurface;
 pub mod demo;
+pub mod player;
 pub mod render;
 pub mod stream;
 pub mod water;

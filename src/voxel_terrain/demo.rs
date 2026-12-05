@@ -6,7 +6,6 @@
 //!   brush works continuously, a little every frame.
 //! - **G**: toggle the mountain spring
 //! - **T**: cycle the vertex snap (4, 8, 2 slots per cell, off)
-//! - **M**: switch terrain remeshing between the GPU and CPU meshers
 //! - **V**: run the water tick on the GPU or the CPU (CPU by default: faster
 //!   at this size, see `water/gpu.rs`)
 //! - Orbit, pan and zoom with the mouse (PanOrbitCamera).
@@ -35,14 +34,15 @@ use bevy::{
     prelude::*,
     render::{
         renderer::{RenderDevice, RenderQueue},
-        view::{Msaa, NoFrustumCulling},
+        experimental::occlusion_culling::OcclusionCulling,
+        view::{Msaa, NoFrustumCulling, RenderLayers},
     },
 };
-use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, ComputeTaskPool, Task};
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
-    isosurface::{density_from_distance, dual, gpu::GpuMesher, Material, Sample, S_MAX},
+    isosurface::{density_from_distance, dual, Material, Sample, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sea::{far_mesh, lake_mesh, river_mesh, spawn_sea, surfaces_mesh, SeaMaterial, SeaMaterials},
@@ -58,14 +58,16 @@ use super::{
         parked::{window_covers, window_levels, world_ground, ParkedWater},
         sim::{Source, WaterSim, FULL},
     },
-    stream::{remesh_now, stream_terrain, TerrainLod},
+    player::{PlayMode, PlayerPlugin},
+    stream::{cull_terrain, replace_mesh, stream_terrain, TerrainLod, CULLED_LAYER},
     render::sea::{Sea, SeaMeshes},
     world::{
         edits::EditStore,
-        generator::{WorldGen, LAKE_CELL, SEA_LEVEL},
+        generator::{WorldGen, GROUND_FLOOR, LAKE_CELL, SEA_LEVEL},
         lod::{NodeKey, Window as LodWindow},
+        regions::{chunk_samples, encode, owned_of, ChunkSaves, Regions},
         save::{Loaded, SaveGame},
-        terrain::{Terrain, CHUNK, STRIDE},
+        terrain::{Terrain, STRIDE},
     },
 };
 
@@ -95,7 +97,13 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<WaterMaterial>::default(),
             MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<SeaMaterial>::default(),
+            MaterialPlugin::<crate::voxel_terrain::render::trees::TreeMaterial>::default(),
             WaterVolumePlugin,
+            // Scripted runs (a fixed view, a fly-through) keep the free camera.
+            // BEVY_VERSE_PLAY plays the character in them too.
+            PlayerPlugin {
+                play: std::env::var("BEVY_VERSE_PLAY").is_ok() || (view_override().is_none() && std::env::var("BEVY_VERSE_FLY").is_err()),
+            },
         ))
         .insert_resource(Time::<Fixed>::from_hz(WATER_HZ))
         .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
@@ -111,13 +119,20 @@ impl Plugin for VoxelWorldPlugin {
         .init_resource::<FarPatch>()
         .init_resource::<SaveSlot>()
         .init_resource::<LakeSheets>()
-        .add_systems(Last, save_on_exit)
-        .add_systems(Startup, (setup, init_gpu_mesher))
+        .add_systems(Last, save_on_exit.run_if(world_ready))
+        .insert_resource(crate::voxel_terrain::render::cave::DayFog(FOG))
+        .init_resource::<crate::voxel_terrain::render::cave::Underground>()
+        .add_systems(Startup, (setup, init_gpu_water, crate::voxel_terrain::render::cave::spawn_lantern))
+        .add_systems(Update, crate::voxel_terrain::render::cave::cave_light.after(hud).run_if(world_ready))
+        .add_systems(Update, finish_loading.before(follow_camera_with_window))
+        // Streams from the start-up build on (`TerrainLod::start_all`).
+        .add_systems(Update, stream_terrain.after(step_far_water).before(cull_terrain).run_if(resource_exists::<TerrainLod>))
         .add_systems(First, clear_uploads)
         .add_systems(
             PostUpdate,
-            (keep_camera_off_waterline.after(PanOrbitCameraSystemSet), follow_camera)
+            (keep_camera_off_waterline.after(PanOrbitCameraSystemSet), follow_camera, crate::voxel_terrain::render::trees::follow_focus)
                 .chain()
+                .run_if(world_ready)
                 .before(TransformSystem::TransformPropagate),
         )
         .add_systems(
@@ -127,31 +142,33 @@ impl Plugin for VoxelWorldPlugin {
                 edit,
                 toggle_spring,
                 cycle_snap,
-                toggle_mesher,
                 toggle_water_gpu,
+                toggle_culling,
                 save_on_key,
                 load_on_key,
                 remesh_dirty_chunks,
                 step_far_water,
-                stream_terrain,
+                cull_terrain,
+                track_visited,
                 show_lake_sheets,
                 update_water,
                 hud,
             )
-                .chain(),
+                .chain()
+                .run_if(world_ready),
         )
-        .add_systems(FixedUpdate, step_water);
+        .add_systems(FixedUpdate, step_water.run_if(world_ready));
         if let Some(v) = fly_velocity() {
             app.insert_resource(Fly { velocity: v, worst: 0.0, frames: 0, slow: 0 })
-                .add_systems(Update, fly.before(follow_camera_with_window));
+                .add_systems(Update, fly.before(follow_camera_with_window).run_if(world_ready));
         }
         if let Some(script) = scripted_keys() {
             app.insert_resource(script)
-                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem));
+                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(world_ready));
         }
         if let Ok(path) = std::env::var("BEVY_VERSE_SCREENSHOT") {
             app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None })
-                .add_systems(Update, screenshot_and_exit);
+                .add_systems(Update, screenshot_and_exit.run_if(world_ready));
         }
     }
 }
@@ -170,19 +187,31 @@ struct ScreenshotAfter {
 /// flicker and stepping; with `BEVY_VERSE_MOVE=dx,dy,dz,fx,fy,fz` the
 /// camera and its focus move that much per frame meanwhile (with
 /// `BEVY_VERSE_VIEW`, which keeps the mouse out of it).
+#[allow(clippy::too_many_arguments)]
 fn screenshot_and_exit(
     mut commands: Commands,
     mut shot: ResMut<ScreenshotAfter>,
     time: Res<Time>,
+    ready: Res<WorldReady>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
     mut exit: EventWriter<AppExit>,
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    lod: Res<TerrainLod>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let count: u32 = std::env::var("BEVY_VERSE_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
     shot.frames += 1;
     match shot.taken {
-        None if time.elapsed_secs() > shot_delay() && shot.frames > 30 => {
+        None if time.elapsed_secs() - ready.at > shot_delay() && shot.frames > 30 => {
             shot.taken = Some(shot.frames);
+            // The frame time when the shot is taken (smoothed), for
+            // comparing settings in a scripted run.
+            use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+            if let Some(ms) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()) {
+                info!("frame time at the shot: {ms:.2} ms (average of the last {} frames)", diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).map_or(0, |d| d.history_len()));
+                let (trees, triangles) = lod.tree_counts();
+                info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
+            }
         }
         _ => {}
     }
@@ -267,15 +296,21 @@ fn view_override() -> Option<(Vec3, Vec3)> {
     (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
 }
 
-/// Scripted key presses, from `BEVY_VERSE_PRESS`: `key@seconds`,
-/// separated by `,` (keys F5, F6, F9, G, T, M, V): for testing saves and
-/// loads without a keyboard.
+/// Scripted key presses, from `BEVY_VERSE_PRESS`: `key@seconds` (pressed
+/// for one frame) or `key@from-to` (held), separated by `,` (keys F5, F6,
+/// F9, G, T, V, Tab, W, A, S, D, Space, Shift): for testing saves, loads
+/// and the character without a keyboard.
 #[derive(Resource)]
-struct ScriptedKeys(Vec<(KeyCode, f32)>);
+struct ScriptedKeys {
+    /// Key, start, end (`None`: one frame).
+    script: Vec<(KeyCode, f32, Option<f32>)>,
+    /// Pressed for one frame last frame: released now.
+    tapped: Vec<KeyCode>,
+}
 
 fn scripted_keys() -> Option<ScriptedKeys> {
     let v = std::env::var("BEVY_VERSE_PRESS").ok()?;
-    let keys = v
+    let script = v
         .split(',')
         .filter_map(|k| {
             let (name, at) = k.split_once('@')?;
@@ -285,27 +320,63 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "F9" => KeyCode::F9,
                 "G" => KeyCode::KeyG,
                 "T" => KeyCode::KeyT,
-                "M" => KeyCode::KeyM,
                 "V" => KeyCode::KeyV,
+                "C" => KeyCode::KeyC,
+                "E" => KeyCode::KeyE,
+                "R" => KeyCode::KeyR,
+                "F" => KeyCode::KeyF,
+                "Tab" => KeyCode::Tab,
+                "W" => KeyCode::KeyW,
+                "A" => KeyCode::KeyA,
+                "S" => KeyCode::KeyS,
+                "D" => KeyCode::KeyD,
+                "Space" => KeyCode::Space,
+                "Shift" => KeyCode::ShiftLeft,
                 _ => return None,
             };
-            Some((code, at.trim().parse().ok()?))
+            let (from, to) = match at.split_once('-') {
+                Some((a, b)) => (a.trim().parse().ok()?, Some(b.trim().parse().ok()?)),
+                None => (at.trim().parse().ok()?, None),
+            };
+            Some((code, from, to))
         })
         .collect();
-    Some(ScriptedKeys(keys))
+    Some(ScriptedKeys { script, tapped: Vec::new() })
 }
 
-/// Presses each scripted key for one frame once its time comes.
-fn press_scripted_keys(time: Res<Time>, mut script: ResMut<ScriptedKeys>, mut keys: ResMut<ButtonInput<KeyCode>>) {
-    let now = time.elapsed_secs();
-    keys.release_all();
-    script.0.retain(|&(code, at)| {
-        if at <= now {
-            keys.press(code);
-            info!("scripted key {code:?}");
-            return false;
+/// Presses each scripted key once its time comes: for a frame, or held
+/// until its end.
+fn press_scripted_keys(time: Res<Time>, ready: Res<WorldReady>, mut script: ResMut<ScriptedKeys>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    // Seconds since the world is in place.
+    let now = time.elapsed_secs() - ready.at;
+    let script = &mut *script;
+    for code in script.tapped.drain(..) {
+        keys.release(code);
+    }
+    let tapped = &mut script.tapped;
+    script.script.retain(|&(code, from, to)| {
+        if from > now {
+            return true;
         }
-        true
+        match to {
+            None => {
+                keys.press(code);
+                tapped.push(code);
+                info!("scripted key {code:?}");
+                false
+            }
+            Some(to) if now < to => {
+                if !keys.pressed(code) {
+                    keys.press(code);
+                    info!("scripted key {code:?} held");
+                }
+                true
+            }
+            Some(_) => {
+                keys.release(code);
+                false
+            }
+        }
     });
 }
 
@@ -372,24 +443,12 @@ impl Default for TerrainSettings {
     }
 }
 
-/// The GPU mesher, if the device has one, and whether edits use it.
-#[derive(Resource)]
-struct GpuMeshing {
-    mesher: GpuMesher,
-    enabled: bool,
-}
-
 /// The water tick on the GPU, if the device has one, and whether it runs.
 #[derive(Resource)]
 struct GpuWater {
     sim: GpuWaterSim,
     enabled: bool,
 }
-
-/// Up to this many dirty chunks remesh on the GPU, one after another; more
-/// (a snap change remeshes the world) go to the CPU's threads, which are
-/// faster for a big batch than the GPU's per-chunk round trip.
-const GPU_BATCH: usize = 6;
 
 /// The snap settings T cycles through.
 const SNAP_CYCLE: [u32; 4] = [4, 8, 2, 0];
@@ -448,7 +507,10 @@ pub fn build_window(gen: &WorldGen, edits: &EditStore, parked: &mut ParkedWater,
         let level = levels.at(o.xz() + IVec2::new(x as i32, z as i32)) - o.y as f32;
         (level.max(0.0) * FULL as f32) as u32
     });
-    sim.params.drain_floor = o.y > 0;
+    // Caves can open under any window above the world's bottom.
+    sim.params.drain_floor = o.y as f32 > GROUND_FLOOR;
+    // Minecraft-like: settled water stays, flowing water only while fed.
+    sim.params.source_water = true;
     // The rivers' heads and where they enter: topped up every tick.
     let dims = sim.dims().as_ivec3();
     sim.inflows = gen
@@ -467,23 +529,95 @@ pub fn build_window(gen: &WorldGen, edits: &EditStore, parked: &mut ParkedWater,
 #[derive(Component)]
 struct Hud;
 
-#[allow(clippy::too_many_arguments)]
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
-    mut water_materials: ResMut<Assets<WaterMaterial>>,
-    mut sky_materials: ResMut<Assets<SkyMaterial>>,
-    mut sea_materials: ResMut<Assets<SeaMaterial>>,
-    handles: Query<&Mesh3d>,
-) {
+/// The world being built at startup, on the async pool, so the window
+/// opens and draws at once (a progress line) instead of a black screen
+/// while it generates.
+#[derive(Resource)]
+struct Loading {
+    task: Task<Box<World0>>,
+    progress: Arc<StartProgress>,
+}
+
+/// How far the startup build is ([`Loading`]).
+#[derive(Default)]
+struct StartProgress {
+    /// The stage it is in: an index into [`STAGES`].
+    stage: std::sync::atomic::AtomicUsize,
+}
+
+const STAGES: [&str; 3] = ["reading the save", "generating the window and its water", "making the terrain's textures"];
+
+/// The world is in place but its terrain is still being built round the
+/// camera ([`TerrainLod::start_all`]): the progress line stays up, and the
+/// game waits.
+#[derive(Resource)]
+struct Starting;
+
+/// The world the startup task built, for [`finish_loading`] to put in
+/// place: everything [`setup`] used to build on the main thread.
+struct World0 {
+    generator: WorldGen,
+    origin: IVec3,
+    terrain: Terrain,
+    grid: WaterSim,
+    cells: WaterCells,
+    field: WaterField,
+    images: [Image; 2],
+    bricks: WaterBricks,
+    textures: Image,
+    lod: TerrainLod,
+    chunk_saves: ChunkSaves,
+    spring: Spring,
+    edits: EditStore,
+    parked: ParkedWater,
+    eye: Vec3,
+    focus: Vec3,
+}
+
+/// Set once the world is in place: when (in seconds of [`Time`]), for the
+/// scripted runs' timings.
+#[derive(Resource, Clone, Copy)]
+pub struct WorldReady {
+    pub at: f32,
+}
+
+/// Whether the startup world is in place: every system that touches the
+/// world waits for it.
+pub fn world_ready(ready: Option<Res<WorldReady>>) -> bool {
+    ready.is_some()
+}
+
+#[derive(Component)]
+struct LoadingScreen;
+
+/// Starts the world's build on the async pool, and shows a progress line
+/// meanwhile.
+fn setup(mut commands: Commands) {
+    let progress = Arc::new(StartProgress::default());
+    let task = {
+        let progress = progress.clone();
+        AsyncComputeTaskPool::get().spawn(async move { Box::new(build_world(&progress)) })
+    };
+    commands.insert_resource(Loading { task, progress });
+    commands.spawn((LoadingScreen, Camera2d));
+    commands.spawn((
+        LoadingScreen,
+        Text::new("Generating the world"),
+        TextFont { font_size: 22.0, ..default() },
+        Node { position_type: PositionType::Absolute, bottom: Val::Px(40.0), left: Val::Px(40.0), ..default() },
+    ));
+}
+
+/// The startup build, off the main thread: the save, the window and its
+/// water, and every terrain node around the camera.
+fn build_world(progress: &StartProgress) -> World0 {
+    use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();
     // The last save, if there is one to load.
     let save = saves_enabled().then(|| save_path(1)).filter(|p| p.exists()).and_then(|path| {
-        match SaveGame::read(&path).and_then(|s| s.load(&generator, WORLD_CHUNKS).map(|l| (s, l))) {
+        match SaveGame::read(&path).and_then(|s| s.load(&generator, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l))) {
             Ok((save, loaded)) => {
-                info!("loaded {}: {} edited samples, {} water columns", path.display(), save.edits.len(), save.water.len());
+                info!("loaded {}: {} chunks, {} edited samples over the generator, {} water columns", path.display(), loaded.chunks.len(), loaded.edits.samples().count(), save.water.len());
                 Some((save, loaded))
             }
             Err(e) => {
@@ -495,10 +629,17 @@ fn setup(
             }
         }
     });
-    let (origin, spring_on, camera, Loaded { mut edits, mut parked }) = match save {
+    let (origin, spring_on, camera, Loaded { mut edits, mut parked, chunks, felled }) = match save {
         Some((save, loaded)) => (save.origin, save.spring_on, Some(save.camera), loaded),
-        None => (IVec3::ZERO, true, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default() }),
+        None => (IVec3::ZERO, true, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default(), chunks: Default::default(), felled: Default::default() }),
     };
+    // Slot 1 holds these chunks as they are (if it was loaded).
+    let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
+    if !chunks.is_empty() {
+        chunk_saves.synced[0] = Some(chunks.clone());
+    }
+    chunk_saves.visited = chunks;
+    progress.stage.store(1, Relaxed);
     // Scripted digs, anywhere in the world: each in a window around it,
     // recorded as edits.
     for (centre, radius) in dig_override() {
@@ -536,8 +677,83 @@ fn setup(
     // Water: the field, its texture, and the brick boxes around its surface.
     let cells = WaterCells::from_sim(&grid);
     let field = WaterField::build(&cells);
-    let image = images.add(field_image(&field));
-    let previous = images.add(field_image(&field));
+    let images = [field_image(&field), field_image(&field)];
+    let bricks = WaterBricks::build(&field);
+
+    let [nx, _, nz] = terrain.dims();
+    let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
+    let (eye, focus) = view_override().or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
+
+    // Terrain: built round the camera once this is in place. The material
+    // is set then.
+    progress.stage.store(2, Relaxed);
+    let textures = terrain_textures();
+    let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
+    lod.felled = felled;
+    World0 { generator, origin, terrain, grid, cells, field, images, bricks, textures, lod, chunk_saves, spring, edits, parked, eye, focus }
+}
+
+/// Shows the startup build's progress; when it lands, puts the world in
+/// place: water boxes, light, sky, sea, terrain, camera, HUD.
+#[allow(clippy::too_many_arguments)]
+fn finish_loading(
+    mut commands: Commands,
+    loading: Option<ResMut<Loading>>,
+    time: Res<Time>,
+    mut screen: Query<(Entity, Option<&mut Text>), With<LoadingScreen>>,
+    starting: Option<Res<Starting>>,
+    lod: Option<Res<TerrainLod>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
+    mut water_materials: ResMut<Assets<WaterMaterial>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
+    mut sea_materials: ResMut<Assets<SeaMaterial>>,
+    mut tree_materials: ResMut<Assets<crate::voxel_terrain::render::trees::TreeMaterial>>,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dots = ".".repeat(1 + (time.elapsed_secs() * 2.0) as usize % 3);
+    let mut show = |line: String| {
+        for (_, text) in &mut screen {
+            if let Some(mut text) = text {
+                text.0 = line.clone();
+            }
+        }
+    };
+    // In place, the terrain still building round the camera.
+    if starting.is_some() {
+        let Some(lod) = lod else { return };
+        let (done, total) = lod.start_progress();
+        if done < total {
+            show(format!("Generating the world: building the terrain round the camera ({done} of {total} pieces){dots}"));
+            return;
+        }
+        info!("terrain: {done} pieces, in {:.1}s", time.elapsed_secs());
+        commands.remove_resource::<Starting>();
+        for (e, _) in &screen {
+            commands.entity(e).despawn();
+        }
+        commands.insert_resource(WorldReady { at: time.elapsed_secs() });
+        return;
+    }
+    let Some(mut loading) = loading else { return };
+    if !loading.task.is_finished() {
+        show(format!("Generating the world: {}{dots}", STAGES[loading.progress.stage.load(Relaxed)]));
+        return;
+    }
+    let world = *block_on(&mut loading.task);
+    commands.remove_resource::<Loading>();
+    // The 3D camera takes over; the progress line stays on it.
+    for (e, text) in &screen {
+        if text.is_none() {
+            commands.entity(e).despawn();
+        }
+    }
+    let World0 { generator, origin, terrain, grid, cells, field, images: [current, previous], bricks, textures, mut lod, chunk_saves, spring, edits, parked, eye, focus } = world;
+    commands.insert_resource(chunk_saves);
+
+    let image = images.add(current);
+    let previous = images.add(previous);
     let mut material = water_material(SUN, FOG, image.clone(), previous.clone(), field.dims());
     material.uniform.origin = terrain.origin().as_vec3().extend(0.0);
     let mut water = WaterRegions {
@@ -547,7 +763,7 @@ fn setup(
         blend_start: 0.0,
         origin: terrain.origin().as_vec3(),
     };
-    let bricks = WaterBricks::build(&field);
+    commands.insert_resource(crate::voxel_terrain::render::cave::WaterFogMaterials(vec![water.material.clone(), water.overlay.clone()]));
     let rd = region_dims(field.dims());
     for z in 0..rd.z {
         for y in 0..rd.y {
@@ -561,10 +777,10 @@ fn setup(
     commands.insert_resource(bricks);
 
     // Light, camera, HUD.
-    let [nx, _, nz] = terrain.dims();
-    let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
     commands.spawn((
         DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: true, ..default() },
+        // Culled terrain still casts shadows: the sun sees its layer.
+        RenderLayers::from_layers(&[0, CULLED_LAYER]),
         // Sharp near the camera, out to a few hundred units; farther terrain
         // casts none (`stream.rs`), and fog takes over.
         CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 40.0, maximum_distance: 700.0, ..default() }.build(),
@@ -573,16 +789,14 @@ fn setup(
     // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
     commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
     spawn_sky(&mut commands, &mut meshes, &mut sky_materials, SUN, FOG.0, Color::srgb(0.24, 0.47, 0.86));
-    spawn_sea(&mut commands, &mut meshes, &mut sea_materials, generator.window, terrain.origin().as_vec3(), SUN, FOG);
-    let (eye, focus) = view_override().or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
+    let top = origin.y as f32 + (WORLD_CHUNKS.y * STRIDE as u32) as f32;
+    let holds_sea = (origin.y as f32) < SEA_LEVEL && SEA_LEVEL < top;
+    spawn_sea(&mut commands, &mut meshes, &mut sea_materials, generator.window, origin.as_vec3(), holds_sea, SUN, FOG);
 
-    // Terrain: everything around the camera, at once, so the first frame
-    // shows the whole world; `stream_terrain` keeps it up after that.
-    let material = terrain_materials.add(terrain_material(images.add(terrain_textures())));
-    let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, material);
-    lod.build_now(&mut commands, &mut meshes, &handles, &terrain, &edits, eye, dual::SNAP);
-    let (chunks, _) = lod.counts();
-    info!("terrain: {chunks} chunks");
+    lod.material = terrain_materials.add(terrain_material(images.add(textures)));
+    lod.tree_material = tree_materials.add(crate::voxel_terrain::render::trees::tree_material());
+    lod.start_all(&terrain, &edits, eye, dual::SNAP);
+    commands.insert_resource(Starting);
     // The under-water overlay (`underwater_overlay`): the same material type
     // and field, drawn after the brick boxes, carried with the camera.
     let overlay = (
@@ -593,7 +807,7 @@ fn setup(
         NoFrustumCulling,
         NotShadowCaster,
     );
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
         Msaa::Off,
@@ -602,7 +816,7 @@ fn setup(
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),
         // A scripted view (BEVY_VERSE_VIEW) ignores the mouse, so the shot is
         // the one asked for.
-        PanOrbitCamera { focus, enabled: view_override().is_none(), ..default() },
+        PanOrbitCamera { focus, enabled: view_override().is_none() || std::env::var("BEVY_VERSE_PLAY").is_ok(), ..default() },
         DistanceFog {
             color: FOG.0,
             falloff: FogFalloff::Linear { start: FOG.1, end: FOG.2 },
@@ -610,6 +824,11 @@ fn setup(
         },
         children![overlay],
     ));
+    // Bevy's own GPU occlusion culling (experimental), to compare against
+    // ours: `docs/culling.md` option A.
+    if std::env::var("BEVY_VERSE_GPU_CULL").is_ok() {
+        camera.insert(OcclusionCulling);
+    }
     commands.spawn((
         Hud,
         Text::new(""),
@@ -631,7 +850,9 @@ fn setup(
 /// The cursor's ray, in world space: origin and direction.
 fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform)>) -> Option<(Vec3, Vec3)> {
     let window = windows.single().ok()?;
-    let cursor = window.cursor_position()?;
+    // Scripted runs aim at the middle of the screen.
+    let centre = || std::env::var_os("BEVY_VERSE_PRESS").map(|_| Vec2::new(window.width(), window.height()) / 2.0);
+    let cursor = window.cursor_position().or_else(centre)?;
     let (camera, transform) = cameras.single().ok()?;
     let ray = camera.viewport_to_world(transform, cursor).ok()?;
     Some((ray.origin, *ray.direction))
@@ -800,9 +1021,25 @@ fn edit(
     if moving.0.as_ref().is_some_and(|job| job.load) {
         return;
     }
-    let Some((hit, dir)) = cursor_hit(&windows, &cameras, &terrain, &lod.gen, &edits, &mut patch) else { return };
-    let dt = time.delta_secs().min(0.05);
+    let found = cursor_hit(&windows, &cameras, &terrain, &lod.gen, &edits, &mut patch);
     let dig = action == KeyCode::KeyE;
+    // E on a tree fells it, if it is nearer than the ground.
+    if dig {
+        if let Some((origin, ray)) = cursor_ray(&windows, &cameras) {
+            let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| match hit {
+                CursorHit::Window(h) => (*h + terrain.origin().as_vec3()).distance(origin),
+                CursorHit::Far(h) => patch.0.as_ref().map_or(CURSOR_REACH, |p| (*h + p.origin().as_vec3()).distance(origin)),
+            });
+            if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
+                if lod.fell(&tree) {
+                    dirty.0.insert(key);
+                }
+                return;
+            }
+        }
+    }
+    let Some((hit, dir)) = found else { return };
+    let dt = time.delta_secs().min(0.05);
     let (radius, strength) = (if dig { 3.0 } else { 2.2 }, BRUSH_RATE * dt);
 
     // The touched box, in world samples.
@@ -904,30 +1141,34 @@ fn cycle_snap(
     }
 }
 
-/// Builds the GPU mesher on the render device.
-fn init_gpu_mesher(mut commands: Commands, device: Option<Res<RenderDevice>>, queue: Option<Res<RenderQueue>>) {
+/// Builds the GPU water tick on the render device.
+fn init_gpu_water(mut commands: Commands, device: Option<Res<RenderDevice>>, queue: Option<Res<RenderQueue>>) {
     let (Some(device), Some(queue)) = (device, queue) else { return };
-    let mesher = GpuMesher::new(device.wgpu_device().clone(), (**queue.0).clone(), CHUNK);
-    commands.insert_resource(GpuMeshing { mesher, enabled: true });
     let sim = GpuWaterSim::new(device.wgpu_device().clone(), (**queue.0).clone());
     commands.insert_resource(GpuWater { sim, enabled: false });
 }
 
 /// V: water tick on the GPU or the CPU.
-fn toggle_water_gpu(keys: Res<ButtonInput<KeyCode>>, gpu: Option<ResMut<GpuWater>>) {
+fn toggle_water_gpu(keys: Res<ButtonInput<KeyCode>>, gpu: Option<ResMut<GpuWater>>, grid: Res<WaterSim>) {
     if let Some(mut gpu) = gpu {
         if keys.just_pressed(KeyCode::KeyV) {
+            // The GPU tick has no source rules (`docs/source-water.md`).
+            if grid.params.source_water && !gpu.enabled {
+                warn!("the GPU water tick has no source water: staying on the CPU");
+                return;
+            }
             gpu.enabled = !gpu.enabled;
         }
     }
 }
 
-/// M: GPU or CPU remeshing.
-fn toggle_mesher(keys: Res<ButtonInput<KeyCode>>, gpu: Option<ResMut<GpuMeshing>>) {
-    if let Some(mut gpu) = gpu {
-        if keys.just_pressed(KeyCode::KeyM) {
-            gpu.enabled = !gpu.enabled;
-        }
+/// C: culling hidden terrain on or off (`docs/culling.md`), to compare.
+fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut lod: ResMut<TerrainLod>) {
+    if keys.just_pressed(KeyCode::KeyC) {
+        let on = !lod.culling;
+        lod.set_culling(on);
+        let c = lod.cull_stats;
+        info!("culling {}: last pass hid {} nodes ({} k of {} k triangles) in {} µs", if lod.culling { "on" } else { "off" }, c.hidden, c.hidden_triangles / 1000, c.triangles / 1000, c.micros);
     }
 }
 
@@ -977,7 +1218,8 @@ struct SaveStatus {
 struct SaveSources<'w, 's> {
     lod: Res<'w, TerrainLod>,
     terrain: Res<'w, Terrain>,
-    edits: Res<'w, EditStore>,
+    edits: ResMut<'w, EditStore>,
+    chunk_saves: ResMut<'w, ChunkSaves>,
     grid: ResMut<'w, WaterSim>,
     parked: ResMut<'w, ParkedWater>,
     grounds: ResMut<'w, FarGrounds>,
@@ -1008,10 +1250,57 @@ fn save_world(w: &mut SaveSources, slot: u8) -> String {
         &w.parked,
         w.spring.on,
         camera,
+        &w.lod.felled,
     );
+    // The chunks: those changed since this slot last had them, or all of
+    // them (every one the window has held, every one edited) for a slot
+    // this session hasn't saved or loaded.
+    let started = std::time::Instant::now();
+    let changed = w.edits.take_changed();
+    w.chunk_saves.edited(changed);
+    let index = slot as usize - 1;
+    let (list, wipe) = w.chunk_saves.to_write(index, w.edits.chunks());
+    let (window, terrain, gen, edits) = (w.lod.window, &*w.terrain, &w.lod.gen, &*w.edits);
+    let blobs: Vec<(IVec3, Vec<u8>)> = ComputeTaskPool::get().scope(|scope| {
+        for &c in &list {
+            scope.spawn(async move {
+                let key = NodeKey { level: 0, index: c };
+                let samples = if window.owns(key) { owned_of(terrain, window.local(key)) } else { chunk_samples(gen, edits, c) };
+                (c, encode(&samples))
+            });
+        }
+    });
+    let bytes: usize = blobs.iter().map(|(_, b)| b.len()).sum();
+    if let Err(e) = Regions::beside(&path).write(blobs, wipe) {
+        return format!("save failed: {e}");
+    }
+    let synced = w.chunk_saves.synced[index].get_or_insert_with(Default::default);
+    if wipe {
+        synced.clear();
+    }
+    synced.extend(list.iter().copied());
     match save.write(&path) {
-        Ok(()) => format!("saved {} ({} edits, {} water columns)", path.display(), save.edits.len(), save.water.len()),
+        Ok(()) => format!(
+            "saved {} ({} chunks written, {} KB, in {:.0?}; {} water columns)",
+            path.display(),
+            list.len(),
+            bytes / 1024,
+            started.elapsed(),
+            save.water.len()
+        ),
         Err(e) => format!("save failed: {e}"),
+    }
+}
+
+/// Every chunk the window holds is one the save keeps (`regions.rs`).
+fn track_visited(lod: Res<TerrainLod>, mut saves: ResMut<ChunkSaves>) {
+    let w = lod.window;
+    for z in 0..w.chunks.z as i32 {
+        for y in 0..w.chunks.y as i32 {
+            for x in 0..w.chunks.x as i32 {
+                saves.visited.insert(w.origin + IVec3::new(x, y, z));
+            }
+        }
     }
 }
 
@@ -1048,6 +1337,7 @@ fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSources, slot:
 #[derive(bevy::ecs::system::SystemParam)]
 struct LoadTargets<'w, 's> {
     edits: ResMut<'w, EditStore>,
+    chunk_saves: ResMut<'w, ChunkSaves>,
     parked: ResMut<'w, ParkedWater>,
     spring: ResMut<'w, Spring>,
     patch: ResMut<'w, FarPatch>,
@@ -1066,7 +1356,7 @@ fn load_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     slot: Res<SaveSlot>,
-    lod: Res<TerrainLod>,
+    mut lod: ResMut<TerrainLod>,
     mut status: ResMut<SaveStatus>,
     mut to: LoadTargets,
 ) {
@@ -1075,8 +1365,8 @@ fn load_on_key(
     }
     status.shown_until = time.elapsed_secs() + 4.0;
     let path = save_path(slot.0);
-    let loaded = SaveGame::read(&path).and_then(|s| s.load(&lod.gen, WORLD_CHUNKS).map(|l| (s, l)));
-    let (save, Loaded { edits, parked }) = match loaded {
+    let loaded = SaveGame::read(&path).and_then(|s| s.load(&lod.gen, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l)));
+    let (save, Loaded { edits, parked, chunks, felled }) = match loaded {
         Ok(l) => l,
         Err(e) => {
             status.message = format!("not loaded: {e}");
@@ -1086,6 +1376,15 @@ fn load_on_key(
     };
     *to.edits = edits;
     *to.parked = parked;
+    // Every node rebuilds once the window is in (`rebuild_all`).
+    lod.felled = felled;
+    // The world in memory is this slot's now: the others no longer hold it.
+    let n = chunks.len();
+    for s in to.chunk_saves.synced.iter_mut() {
+        *s = None;
+    }
+    to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
+    to.chunk_saves.visited = chunks;
     // A far tick in flight belongs to the world being left.
     to.far_job.task = None;
     to.far_job.edited.clear();
@@ -1110,7 +1409,7 @@ fn load_on_key(
             orbit.initialized = false;
         }
     }
-    status.message = format!("loaded {} ({} edits, {} water columns)", path.display(), save.edits.len(), save.water.len());
+    status.message = format!("loaded {} ({n} chunks, {} water columns)", path.display(), save.water.len());
     info!("{}", status.message);
 }
 
@@ -1524,7 +1823,8 @@ fn follow_camera_with_window(
     }
 
     // The hole only where the window holds the sea.
-    let hole = if origin.y < SEA_LEVEL { &sea_meshes.holed } else { &sea_meshes.whole };
+    let top = origin.y + (job.window.chunks.y * STRIDE as u32) as f32;
+    let hole = if origin.y < SEA_LEVEL && SEA_LEVEL < top { &sea_meshes.holed } else { &sea_meshes.whole };
     for (mut t, mut mesh) in &mut sea {
         t.translation = Vec3::new(origin.x, 0.0, origin.z);
         mesh.0 = hole.clone();
@@ -1558,6 +1858,9 @@ fn toggle_spring(keys: Res<ButtonInput<KeyCode>>, mut spring: ResMut<Spring>, te
     }
 }
 
+/// Puts finished edit remeshes in place, then starts the dirty chunks'
+/// once none are in flight: while digging, each remesh takes everything
+/// dug since the last one started, and the frame never waits for a mesh.
 #[allow(clippy::too_many_arguments)]
 fn remesh_dirty_chunks(
     mut commands: Commands,
@@ -1566,16 +1869,14 @@ fn remesh_dirty_chunks(
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
     settings: Res<TerrainSettings>,
-    gpu: Option<Res<GpuMeshing>>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
 ) {
-    if dirty.0.is_empty() {
+    lod.finish_remeshes(&mut commands, &mut meshes, &handles);
+    if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
-    let keys: Vec<NodeKey> = dirty.0.drain().collect();
-    let gpu = gpu.as_deref().filter(|g| g.enabled && keys.len() <= GPU_BATCH).map(|g| &g.mesher);
-    remesh_now(&mut lod, &mut commands, &mut meshes, &handles, &terrain, &edits, keys, settings.snap, gpu);
+    lod.remesh(&terrain, &edits, dirty.0.drain(), settings.snap);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1819,9 +2120,7 @@ fn place_water_region(
         meshes.remove(handle.id());
     }
     match (mesh, water.entities.get(&r).copied()) {
-        (Some(mesh), Some(e)) => {
-            commands.entity(e).insert(Mesh3d(meshes.add(mesh)));
-        }
+        (Some(mesh), Some(e)) => replace_mesh(commands, meshes, e, mesh),
         (Some(mesh), None) => {
             // Boxes are in field cells, placed at the window's origin.
             let e = commands
@@ -1977,8 +2276,8 @@ fn hud(
     time: Res<Time>,
     status: Res<SaveStatus>,
     settings: Res<TerrainSettings>,
-    gpu: Option<Res<GpuMeshing>>,
     gpu_water: Option<Res<GpuWater>>,
+    play: Res<PlayMode>,
     spring: Res<Spring>,
     slot: Res<SaveSlot>,
     mut text: Query<&mut Text, With<Hud>>,
@@ -1993,24 +2292,28 @@ fn hud(
         0 => "off".to_string(),
         n => format!("1/{n}"),
     };
-    let mesher = match gpu {
-        Some(g) if g.enabled => "GPU",
-        Some(_) => "CPU",
-        None => "CPU only",
-    };
     let water_on = match gpu_water {
         Some(g) if g.enabled => "GPU",
+        _ if grid.params.source_water => "CPU, source water",
         _ => "CPU",
     };
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     **text = format!(
-        "E dig   R build   F pour   G spring ({spring})   T snap ({snap})   M mesher ({mesher})   V water ({water_on})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+        if play.on { "free camera" } else { "character" },
+        if lod.culling { "on" } else { "off" },
         slot.0,
         grid.total() as f64 / FULL as f64,
         grid.active_count(),
         lod.counts().0,
         lod.counts().1,
+        lod.cull_stats.hidden,
+        lod.cull_stats.by_caves,
+        lod.cull_stats.by_horizon,
+        lod.cull_stats.hidden_triangles / 1000,
+        lod.cull_stats.triangles / 1000,
+        lod.cull_stats.micros,
         lod.window.origin.xz(),
         parked.cells(),
         far_shown.1.max(0) as f64 / FULL as f64,
@@ -2074,7 +2377,7 @@ mod tests {
             }
         }
         let mut grid = WaterSim::for_terrain(&terrain);
-        grid.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        grid.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         grid.flood_below(9.0, UVec3::new(20, 0, 20), UVec3::new(39, 20, 39));
         grid.settle(500);
         let before = grid.total();
@@ -2085,7 +2388,7 @@ mod tests {
         let chunks = terrain.chunks_containing(min, max);
         assert!(!chunks.is_empty());
         for c in &chunks {
-            assert!(!dual::mesh(&terrain.chunk_buffer(*c), &MeshOptions::chunk(CHUNK, dual::SNAP)).is_empty());
+            assert!(!dual::mesh(&terrain.chunk_buffer(*c), &MeshOptions::chunk(crate::voxel_terrain::world::terrain::CHUNK, dual::SNAP)).is_empty());
         }
         let cmin = (min - IVec3::ONE).max(IVec3::ZERO).as_uvec3();
         grid.update_terrain(&terrain, cmin, max.as_uvec3());

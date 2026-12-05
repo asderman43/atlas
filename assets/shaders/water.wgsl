@@ -17,7 +17,8 @@
 // the same material) fogs whatever a pixel sees through water.
 //
 // The field is a 3D texture, one texel per cell, sampled trilinearly:
-// R is the density (s > 0 is water, in cells), G is 1 on falling water.
+// R is the density (s > 0 is water, in cells), G is 1 on falling water, B
+// 1 under the sky (0 in a cave).
 // Normals are its gradient, which is continuous inside a cell but kinks at
 // cell faces: smooth water with a slight facet, in the terrain's style.
 //
@@ -109,14 +110,15 @@ fn vertex(v: VertexIn) -> VertexOut {
     return out;
 }
 
-// The field at world position `p`: s (cells, > 0 in water) and falling.
-fn field(p: vec3<f32>) -> vec2<f32> {
+// The field at world position `p`: s (cells, > 0 in water), falling, and
+// under the sky (0 in a cave).
+fn field(p: vec3<f32>) -> vec3<f32> {
     let uv = (p - water.origin.xyz) / water.dims.xyz;
     let a = textureSampleLevel(previous_texture, field_sampler, uv, 0.0);
     let b = textureSampleLevel(field_texture, field_sampler, uv, 0.0);
     let f = clamp((globals.time - water.blend.x) * water.blend.y, 0.0, 1.0);
     let t = mix(a, b, f);
-    return vec2((t.r * 255.0 - 127.5) / 127.5, t.g);
+    return vec3((t.r * 255.0 - 127.5) / 127.5, t.g, t.b);
 }
 
 fn hash(p: vec2<f32>) -> f32 {
@@ -480,6 +482,8 @@ fn fragment(in: VertexOut) -> FragmentOut {
         alpha = mix(alpha, mix(0.82, 0.95, streak), falling);
     }
 
+    // In a cave (no sky over it), as dark as the rock round it.
+    colour *= mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z));
     // Distance fog, as the terrain gets it.
     var out = finish(colour, alpha, cam + dir * t_drawn, t_drawn);
     // Still water refracts: the ground under it is drawn from the opaque

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     edits::Overlay,
-    generator::{Bounds, WorldGen},
+    generator::{Bounds, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
     terrain::{CHUNK, STRIDE},
 };
 use crate::voxel_terrain::isosurface::{
@@ -38,9 +38,9 @@ pub const MERGE: f32 = 1.25;
 /// Nodes farther than this from the camera aren't drawn: past the fog.
 pub const VIEW: f32 = 3400.0;
 
-/// No terrain reaches this high (the tallest peaks are about 420), so no
+/// No terrain reaches this high (the great peaks top out near 650), so no
 /// node above it is selected.
-pub const WORLD_TOP: i32 = 480;
+pub const WORLD_TOP: i32 = 720;
 
 /// A chunk at some level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -177,7 +177,8 @@ impl Window {
     /// Sideways: while the focus is within [`FOLLOW`] of its centre (per
     /// axis) it stays; past that it moves by whole chunks to centre on it.
     /// Up and down it moves between bands as tall as itself (origin y a
-    /// multiple of its height in chunks, never below 0), once the focus is
+    /// multiple of its height in chunks, never below the band holding
+    /// [`DEEP_FLOOR`], where the deepest caves end), once the focus is
     /// [`BAND_MARGIN`] past its band: bands never overlap, so the water
     /// parked for one ([`ParkedWater`](crate::voxel_terrain::water::parked::ParkedWater))
     /// is never half covered by another.
@@ -190,8 +191,9 @@ impl Window {
         }
         let band = (self.chunks.y * STRIDE as u32) as f32;
         let (lo, hi) = (self.min().y as f32, self.max().y as f32);
-        if focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > 0) {
-            let k = ((focus.y - APRON as f32) / band).floor().max(0.0) as i32;
+        let lowest = ((DEEP_FLOOR - APRON as f32) / band).floor() as i32;
+        if focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > lowest * self.chunks.y as i32) {
+            let k = (((focus.y - APRON as f32) / band).floor() as i32).max(lowest);
             origin.y = k * self.chunks.y as i32;
         }
         (origin != self.origin).then_some(Window { origin, ..self })
@@ -255,8 +257,14 @@ pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Sele
             }
         }
     }
+    // Two rows of roots: y index 0 owns samples from 2 up, -1 the 3840
+    // below. With row 0 alone nothing under y = 2 was ever drawn beyond the
+    // window (the seabed, anything dug or carved deeper). Solid rock below
+    // the surface costs nothing: the bounds cache knows it is uniform.
     for r in roots {
-        visit(NodeKey { level: top, index: IVec3::new(r.x, 0, r.y) }, camera, window, previous, &mut out);
+        for y in [-1, 0] {
+            visit(NodeKey { level: top, index: IVec3::new(r.x, y, r.y) }, camera, window, previous, &mut out);
+        }
     }
     out
 }
@@ -275,6 +283,15 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>
     } else {
         out.leaves.push(key);
     }
+}
+
+/// Whether a node's owned cells all lie under every generated surface
+/// ([`GROUND_FLOOR`]): every sample there is solid (the distance to the
+/// surface above is positive at any step), so it has no triangles and is
+/// known without generating anything (edits aside). The whole row of roots
+/// under the surface row is.
+pub fn below_ground(key: NodeKey) -> bool {
+    key.max().y as f32 <= GROUND_FLOOR
 }
 
 /// Column bounds by footprint (level, x and z index): see [`Bounds`].
@@ -298,10 +315,24 @@ impl BoundsCache {
         }
     }
 
+    /// The lowest generated surface over a node's footprint, if known.
+    pub fn lowest_ground(&self, key: NodeKey) -> Option<f32> {
+        self.get(key).map(|b| b.min)
+    }
+
+    /// Whether a node is known to be all rock (`Some(true)`) or all air
+    /// (`Some(false)`), from its footprint's bounds; edits aside.
+    pub fn known_uniform(&self, key: NodeKey) -> Option<bool> {
+        if below_ground(key) {
+            return Some(true);
+        }
+        self.get(key)?.uniform(key.sample_origin().y, CHUNK)
+    }
+
     /// Whether a node beyond the window is known, from its footprint's
     /// bounds, to have no surface.
     pub fn known_empty(&self, key: NodeKey) -> bool {
-        self.get(key).is_some_and(|b| b.uniform(key.sample_origin().y, CHUNK).is_some())
+        below_ground(key) || self.get(key).is_some_and(|b| b.uniform(key.sample_origin().y, CHUNK).is_some())
     }
 }
 
@@ -447,7 +478,9 @@ mod tests {
         for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
             let s = select(camera, WINDOW, &HashSet::default());
             check(&s, camera);
-            assert!(s.leaves.len() < 1000, "{} leaves", s.leaves.len());
+            // Two rows of roots: about half the leaves are solid rock below
+            // the surface, known uniform and never built.
+            assert!(s.leaves.len() < 1600, "{} leaves", s.leaves.len());
         }
         // Near the camera, level 0.
         let camera = Vec3::new(-700.0, 40.0, 900.0);
@@ -735,8 +768,13 @@ mod tests {
         // Back down only past the margin below it.
         assert_eq!(up.follow(at(122.0 - BAND_MARGIN)), None);
         assert_eq!(up.follow(at(100.0)).unwrap().origin.y, 0);
-        // Straight to a high peak; never below band 0.
+        // Straight to a high peak; down into the deep caves, but never
+        // below the band that holds their floor.
         assert_eq!(w.follow(at(390.0)).unwrap().origin.y, 6);
-        assert_eq!(w.follow(at(-50.0)), None);
+        assert_eq!(w.follow(at(-2.0 + BAND_MARGIN)), None);
+        let down = w.follow(at(-50.0)).unwrap();
+        assert_eq!(down.origin.y, -2);
+        assert!(down.min().y as f32 <= DEEP_FLOOR);
+        assert_eq!(down.follow(at(-400.0)), None);
     }
 }

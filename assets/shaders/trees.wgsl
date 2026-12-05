@@ -1,0 +1,190 @@
+// Trees and grass (`render/trees.rs`): Bevy's PBR over packed vertex
+// colours, with flat faces lit from the position's derivatives (as the
+// terrain's are).
+//
+// - Wind: the colour's alpha is how much a vertex sways (trees under a
+//   half, grass over); every pass sways alike, or the depth prepass and
+//   the shadows would disagree with what is drawn.
+// - Grass fades out with distance, by a dither.
+// - Canopies are dithered away close to the camera and round the line of
+//   sight to what it orbits (the character), in the depth prepass too, or
+//   its depth would still hide what is behind. The sun's shadow pass (an
+//   orthographic view) keeps every leaf, so shadows don't flicker.
+
+#import bevy_pbr::{
+    mesh_functions,
+    mesh_view_bindings::view,
+    view_transformations::position_world_to_clip,
+}
+
+#ifdef PREPASS_PIPELINE
+#ifdef PREPASS_FRAGMENT
+#import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
+#else
+#import bevy_pbr::prepass_io::VertexOutput
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+#import bevy_pbr::prepass_bindings
+#endif
+#import bevy_render::globals::Globals
+// The prepass view layout has the globals at binding 1.
+@group(0) @binding(1) var<uniform> globals: Globals;
+#else
+#import bevy_pbr::{
+    forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::globals,
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+}
+#endif
+
+// xyz: the point the camera looks at (the character); w: 1 to fade.
+@group(2) @binding(100) var<uniform> focus: vec4<f32>;
+// x: the wind's strength.
+@group(2) @binding(101) var<uniform> wind: vec4<f32>;
+
+// Grass is drawn to here, faded out over the last stretch.
+const GRASS_FAR: vec2<f32> = vec2(75.0, 50.0);
+
+// The packed vertex (`trees.rs`, `foliage_mesh`).
+struct TreeVertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    // rgb: sRGB colour; a: sway (trees 0–0.5, grass 0.5–1).
+    @location(1) color: vec4<f32>,
+};
+
+// The wind's push at world `p` for a vertex swaying `w` (0 to 1).
+fn sway(p: vec3<f32>, w: f32, grass: bool) -> vec3<f32> {
+    let t = globals.time;
+    // Gusts roll across the land; each spot sways at its own phase.
+    let phase = dot(p.xz, vec2(0.071, 0.053));
+    let gust = 0.6 + 0.4 * sin(t * 0.35 + dot(p.xz, vec2(0.011, 0.007)));
+    let s = 0.65 * sin(t * 1.6 + phase) + 0.35 * sin(t * 2.7 + phase * 1.7);
+    let amount = select(0.35, 0.18, grass) * gust * w * wind.x;
+    return vec3(0.8, 0.0, 0.6) * s * amount;
+}
+
+@vertex
+fn vertex(v: TreeVertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
+    let grass = v.color.a > 0.5;
+    let w = select(v.color.a * 2.0, v.color.a * 2.0 - 1.0, grass);
+    world = vec4(world.xyz + sway(world.xyz, w, grass), 1.0);
+    out.world_position = world;
+    out.position = position_world_to_clip(world.xyz);
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    out.previous_world_position = world;
+#endif
+    // uv.x: 1 for grass.
+    out.uv = vec2(select(0.0, 1.0, grass), 0.0);
+#ifndef PREPASS_PIPELINE
+    out.world_normal = vec3(0.0, 1.0, 0.0);
+    out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+    return out;
+}
+
+// A 4×4 ordered dither, 0 to 1.
+fn bayer(p: vec2<f32>) -> f32 {
+    let i = vec2<u32>(p) % vec2(4u);
+    let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (m[i.y * 4u + i.x] + 0.5) / 16.0;
+}
+
+// How much to keep at `p`, 0 to 1.
+fn keep(p: vec3<f32>, grass: bool) -> f32 {
+    // Shadow views are orthographic: everything stays.
+    if view.clip_from_view[3][3] == 1.0 {
+        return 1.0;
+    }
+    let eye = view.world_position;
+    let far = distance(p, eye);
+    if grass {
+        return smoothstep(GRASS_FAR.x, GRASS_FAR.y, far);
+    }
+    if focus.w == 0.0 {
+        return 1.0;
+    }
+    var k = smoothstep(1.5, 4.0, far);
+    // Round the line of sight to the focus, short of it.
+    let d = focus.xyz - eye;
+    let len = length(d);
+    if len > 0.1 {
+        let t = dot(p - eye, d) / (len * len);
+        if t > 0.0 && t < 1.0 - 1.0 / len {
+            let r = distance(p, eye + d * t);
+            k = min(k, smoothstep(1.4, 2.8, r));
+        }
+    }
+    return k;
+}
+
+fn discarded(in: VertexOutput) -> bool {
+    return keep(in.world_position.xyz, in.uv.x > 0.5) <= bayer(in.position.xy);
+}
+
+#ifdef PREPASS_PIPELINE
+#ifdef PREPASS_FRAGMENT
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if discarded(in) {
+        discard;
+    }
+    var out: FragmentOutput;
+#ifdef NORMAL_PREPASS
+    out.normal = vec4(0.5, 1.0, 0.5, 1.0);
+#endif
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.frag_depth = in.unclipped_depth;
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+    let clip_position = clip_position_t.xy / clip_position_t.w;
+    let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.previous_world_position;
+    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+    out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
+#endif
+    return out;
+}
+#else
+// Depth only: no outputs, just the discard.
+@fragment
+fn fragment(in: VertexOutput) {
+    if discarded(in) {
+        discard;
+    }
+}
+#endif
+#else
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    if discarded(in) {
+        discard;
+    }
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // Flat faces: the normal from the position's derivatives, facing the
+    // camera (blades are seen from both sides). Grass leans to the ground's
+    // up, so a lawn shades like the ground under it.
+    let world = in.world_position.xyz;
+    var face = normalize(cross(dpdx(world), dpdy(world)));
+    face = select(face, -face, dot(face, view.world_position - world) < 0.0);
+    let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5);
+    pbr_input.world_normal = n;
+    pbr_input.N = n;
+    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}
+#endif

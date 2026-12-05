@@ -39,6 +39,19 @@ pub use uniform::WaterUniform;
 pub const STILL: Mat = Mat::Grass;
 /// Material byte of falling water.
 pub const FALLING: Mat = Mat::Dirt;
+/// The same two under a ceiling (in a cave): drawn dark.
+pub const STILL_DARK: Mat = Mat::Sand;
+pub const FALLING_DARK: Mat = Mat::Stone;
+
+/// Whether a field sample's material is falling water.
+pub fn is_falling(m: Mat) -> bool {
+    m == FALLING || m == FALLING_DARK
+}
+
+/// Whether a field sample's material is under the sky (lit).
+pub fn is_lit(m: Mat) -> bool {
+    m == STILL || m == FALLING
+}
 
 // The ShaderType derive emits a size-check function nothing calls; keep the
 // allow scoped to it.
@@ -348,7 +361,28 @@ pub fn field_value(cells: &WaterCells, c: IVec3) -> f32 {
 pub fn sample(cells: &WaterCells, c: UVec3) -> Sample {
     let s = field_value(cells, c.as_ivec3());
     let d = ((s * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-    Sample::new(d, if near_stream(cells, c.as_ivec3()) { FALLING } else { STILL })
+    let falling = near_stream(cells, c.as_ivec3());
+    let m = match (falling, near_sky(cells, c.as_ivec3())) {
+        (true, true) => FALLING,
+        (false, true) => STILL,
+        (true, false) => FALLING_DARK,
+        (false, false) => STILL_DARK,
+    };
+    Sample::new(d, m)
+}
+
+/// Whether cell `c` or an open neighbour beside it is open to the sky
+/// ([`WaterCells::is_sky`]): water at a cave mouth stays lit. Rock takes
+/// the light of the open cells round it (above and below too), since the
+/// shore overlap carries the surface into it. Beyond the window's sides and
+/// top is sky (unknown, and lit is the safe guess); below its floor, rock.
+fn near_sky(cells: &WaterCells, c: IVec3) -> bool {
+    let at = |p: IVec3| match inside(cells, p) {
+        Some(u) => cells.is_open(u) && cells.is_sky(u),
+        None => p.y >= 0,
+    };
+    let solid = inside(cells, c).is_some_and(|u| !cells.is_open(u));
+    at(c) || AROUND.iter().any(|&d| at(c + d)) || (solid && (at(c + IVec3::Y) || at(c - IVec3::Y)))
 }
 
 /// Whether cell `c` is a stream or touches one (sideways, corners
@@ -600,7 +634,7 @@ mod tests {
     /// y = 0, in a 3×h×3 world.
     fn column(depth: f32, h: u32) -> WaterCells {
         let mut sim = WaterSim::new(UVec3::new(3, h, 3));
-        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         for z in 0..3 {
             for x in 0..3 {
                 sim.set_rooms(x, z, &[(FULL, h * FULL)]);
@@ -624,6 +658,34 @@ mod tests {
             let got = surface_in_column(&cells, 1, 1).expect("no surface");
             assert!((got - want).abs() < 0.02, "{depth} deep: surface at {got}, want {want}");
         }
+    }
+
+    #[test]
+    fn water_under_a_ceiling_is_dark_and_under_the_sky_lit() {
+        // A cave (y 1..3) under rock (3..5), open sky above; water in the
+        // cave and, in the second world, in the open.
+        let h = 8;
+        let world = |cave: bool| {
+            let mut sim = WaterSim::new(UVec3::new(5, h, 5));
+            sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
+            for z in 0..5 {
+                for x in 0..5 {
+                    sim.set_rooms(x, z, &[(FULL, 3 * FULL), (5 * FULL, h * FULL)]);
+                }
+            }
+            let y = if cave { 1 } else { 5 };
+            sim.add(UVec3::new(2, y, 2), FULL);
+            WaterCells::from_sim(&sim)
+        };
+        let cave = world(true);
+        assert!(!is_lit(sample(&cave, UVec3::new(2, 1, 2)).material()), "cave water lit");
+        assert!(!is_lit(sample(&cave, UVec3::new(1, 1, 2)).material()), "cave shore lit");
+        // The rock under the cave and between it and the sky: dark below,
+        // lit only where it borders the open room.
+        assert!(!is_lit(sample(&cave, UVec3::new(2, 0, 2)).material()), "cave floor lit");
+        assert!(is_lit(sample(&cave, UVec3::new(2, 4, 2)).material()), "rock under the sky dark");
+        let open = world(false);
+        assert!(is_lit(sample(&open, UVec3::new(2, 5, 2)).material()), "open water dark");
     }
 
     #[test]
@@ -654,10 +716,10 @@ mod tests {
         for y in 1..8u32 {
             let s = field_value(&cells, IVec3::new(1, y as i32, 1));
             assert!(s > 0.0, "gap in the stream at {y}: {s}");
-            assert_eq!(sample(&cells, UVec3::new(1, y, 1)).material(), FALLING);
+            assert!(is_falling(sample(&cells, UVec3::new(1, y, 1)).material()));
         }
         // The pool where it lands is splash, shaded as falling.
-        assert_eq!(sample(&cells, c).material(), FALLING);
+        assert!(is_falling(sample(&cells, c).material()));
         assert!(field_value(&cells, IVec3::new(0, 4, 1)) <= 0.0, "the stream is too wide");
     }
 
@@ -787,7 +849,7 @@ mod tests {
     #[test]
     fn building_matches_sampling_every_cell() {
         let mut sim = WaterSim::new(UVec3::new(14, 10, 14));
-        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         for z in 0..14 {
             for x in 0..14 {
                 // A floor at y = 1, a wall at x = 9.
@@ -816,7 +878,7 @@ mod tests {
     #[test]
     fn incremental_updates_match_a_rebuild() {
         let mut sim = WaterSim::new(UVec3::new(20, 12, 20));
-        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        sim.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         for z in 0..20 {
             for x in 0..20 {
                 sim.set_rooms(x, z, &[(FULL, 12 * FULL)]);

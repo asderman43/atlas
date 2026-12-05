@@ -1,15 +1,91 @@
 //! The terrain material: Bevy's PBR with a triplanar, per-material texture
 //! blend in place of the base colour.
 //!
-//! The mesher writes each vertex's material weights into the colour
-//! attribute; `terrain.wgsl` samples the texture array once per projection
-//! per material with weight, and blends.
+//! The mesher writes each vertex's eight material weights; `terrain.wgsl`
+//! samples the texture array once per projection per material with weight,
+//! and blends.
+//!
+//! Meshes go to the GPU packed ([`terrain_mesh`]): 24 bytes a vertex
+//! (position, normal in 4 bytes, weights in 2 × 4) instead of 56, flat-shaded
+//! corners welded (the shader takes their face normal from the position's
+//! derivatives), and 16-bit indices where they fit.
 
 use bevy::{
-    pbr::{ExtendedMaterial, MaterialExtension},
+    asset::RenderAssetUsages,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
+    platform::collections::HashMap,
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderRef},
+    render::{
+        mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology},
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderDefVal, ShaderRef, SpecializedMeshPipelineError, VertexFormat},
+    },
 };
+
+use crate::voxel_terrain::isosurface::Surface;
+
+/// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light
+/// (`world/light.rs`) as 1–127, negative for a flat vertex (its triangles
+/// take their face normal). Interpolated, `xyz + flat · face` is the old
+/// per-copy normal exactly.
+pub const ATTRIBUTE_TERRAIN_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("TerrainNormal", 988_540_001, VertexFormat::Snorm8x4);
+/// Material weights, channels 0–3 (grass, dirt, sand, stone).
+pub const ATTRIBUTE_TERRAIN_WEIGHTS: MeshVertexAttribute = MeshVertexAttribute::new("TerrainWeights", 988_540_002, VertexFormat::Unorm8x4);
+/// Material weights, channels 4–7 (deep stone, snow, gravel, moss).
+pub const ATTRIBUTE_TERRAIN_WEIGHTS2: MeshVertexAttribute = MeshVertexAttribute::new("TerrainWeights2", 988_540_003, VertexFormat::Unorm8x4);
+
+/// Packs a mesher surface for the GPU only ([`RenderAssetUsages::RENDER_WORLD`]:
+/// nothing reads it back; give the entity its `Aabb`). A vertex whose
+/// normal is the face normal of every triangle using it is a flat-shaded
+/// corner: copies of it at one position with the same weights become one.
+pub fn terrain_mesh(surface: Surface, light: impl Fn(Vec3) -> f32) -> Mesh {
+    let Surface { positions, normals, weights, indices } = surface;
+    let face = |t: &[u32]| {
+        let [a, b, c] = [0, 1, 2].map(|i| positions[t[i] as usize]);
+        (b - a).cross(c - a).normalize_or_zero()
+    };
+    let mut flat = vec![true; positions.len()];
+    for t in indices.as_chunks::<3>().0 {
+        let f = face(t);
+        for &v in t {
+            flat[v as usize] &= normals[v as usize].dot(f) > 0.9999;
+        }
+    }
+    let snorm = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+    let unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut remap = vec![u32::MAX; positions.len()];
+    let mut welded: HashMap<([u32; 3], [u8; 8]), u32> = HashMap::default();
+    let (mut pos, mut nor, mut wei, mut wei2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for v in 0..positions.len() {
+        let w = weights[v].map(unorm);
+        if flat[v] {
+            let key = (positions[v].to_array().map(f32::to_bits), w);
+            if let Some(&i) = welded.get(&key) {
+                remap[v] = i;
+                continue;
+            }
+            welded.insert(key, pos.len() as u32);
+        }
+        remap[v] = pos.len() as u32;
+        pos.push(positions[v].to_array());
+        // w: the sky light as 1–127, negative when flat.
+        let l = 1 + (light(positions[v]).clamp(0.0, 1.0) * 126.0).round() as i8;
+        let n = if flat[v] { [0, 0, 0, -l] } else { [snorm(normals[v].x), snorm(normals[v].y), snorm(normals[v].z), l] };
+        nor.push(n);
+        wei.push([w[0], w[1], w[2], w[3]]);
+        wei2.push([w[4], w[5], w[6], w[7]]);
+    }
+    let indices = if pos.len() <= u16::MAX as usize + 1 {
+        Indices::U16(indices.iter().map(|&i| remap[i as usize] as u16).collect())
+    } else {
+        Indices::U32(indices.iter().map(|&i| remap[i as usize]).collect())
+    };
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_NORMAL, bevy::render::mesh::VertexAttributeValues::Snorm8x4(nor))
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS, bevy::render::mesh::VertexAttributeValues::Unorm8x4(wei))
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS2, bevy::render::mesh::VertexAttributeValues::Unorm8x4(wei2))
+        .with_inserted_indices(indices)
+}
 
 /// The extension half of [`TerrainMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -24,8 +100,46 @@ pub struct TerrainExtension {
 }
 
 impl MaterialExtension for TerrainExtension {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/terrain.wgsl".into()
+    }
+
     fn fragment_shader() -> ShaderRef {
         "shaders/terrain.wgsl".into()
+    }
+
+    /// The main pass reads the packed attributes ([`terrain_mesh`]); the
+    /// prepasses (depth, shadows) read only the position, as Bevy's own
+    /// shader does.
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let prepass = descriptor.vertex.shader_defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
+        if prepass {
+            return Ok(());
+        }
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            ATTRIBUTE_TERRAIN_NORMAL.at_shader_location(1),
+            ATTRIBUTE_TERRAIN_WEIGHTS.at_shader_location(2),
+            ATTRIBUTE_TERRAIN_WEIGHTS2.at_shader_location(3),
+        ])?];
+        // The vertex output's uv carries the flat weight and the sky light,
+        // its colour material weights 0–3, its tangent 4–7 (Bevy reads the
+        // tangent only for normal maps, which this material has none of).
+        let mut defs = vec![&mut descriptor.vertex.shader_defs];
+        if let Some(f) = descriptor.fragment.as_mut() {
+            defs.push(&mut f.shader_defs);
+        }
+        for d in defs {
+            d.push("VERTEX_UVS_A".into());
+            d.push("VERTEX_COLORS".into());
+            d.push("VERTEX_TANGENTS".into());
+        }
+        Ok(())
     }
 }
 

@@ -25,7 +25,7 @@ pub const SIZE: u32 = 32;
 
 /// Materials, in [`Material::channel`](crate::voxel_terrain::isosurface::Material::channel)
 /// order.
-pub const MATERIALS: u32 = 4;
+pub const MATERIALS: u32 = 8;
 
 /// Variants per material: the same palette and character, drawn with other
 /// seeds (and, for grass, with or without flowers). `terrain.wgsl` picks one
@@ -42,7 +42,15 @@ fn palette(material: u32) -> &'static [[u8; 3]] {
         0 => &[[62, 122, 48], [78, 142, 56], [96, 160, 62], [52, 104, 44], [118, 176, 72], [236, 214, 92], [238, 236, 226]],
         1 => &[[112, 78, 50], [128, 92, 58], [96, 66, 44], [142, 108, 70], [84, 58, 40], [70, 52, 38]],
         2 => &[[214, 196, 140], [226, 210, 156], [200, 180, 126], [236, 222, 172], [188, 166, 116]],
-        _ => &[[118, 118, 124], [132, 132, 138], [100, 100, 108], [148, 146, 150], [84, 84, 92], [126, 122, 116]],
+        3 => &[[118, 118, 124], [132, 132, 138], [100, 100, 108], [148, 146, 150], [84, 84, 92], [126, 122, 116]],
+        // Deep stone: the same slabs, darker and bluer.
+        4 => &[[70, 72, 84], [80, 82, 96], [58, 60, 72], [92, 94, 108], [44, 46, 56], [74, 72, 80]],
+        // Snow: white with blue shade and a glint.
+        5 => &[[236, 240, 246], [246, 248, 252], [224, 230, 242], [214, 222, 238], [255, 255, 255]],
+        // Gravel: mixed greys and browns, dark gaps.
+        6 => &[[126, 120, 112], [146, 140, 130], [104, 98, 92], [160, 150, 134], [84, 78, 72], [116, 108, 96], [62, 58, 54]],
+        // Moss: deep greens, a yellow-green highlight, dark soil.
+        _ => &[[54, 92, 46], [66, 108, 50], [44, 78, 40], [96, 130, 58], [36, 58, 34], [58, 70, 44]],
     }
 }
 
@@ -153,13 +161,59 @@ fn texel(material: u32, variant: u32, x: u32, y: u32) -> (usize, f32) {
                 (0, h)
             }
         }
-        // Stone: rock between a few cracks. Cells around jittered points,
+        // Snow: soft drifts, low relief, a glint here and there. Stands
+        // over what it meets only a little: it lies on, not in.
+        5 => {
+            let drift = tile_noise(x, y, 4, seed + 5);
+            let h = 0.45 + 0.25 * drift;
+            if rnd < 2 {
+                (4, h + 0.1)
+            } else if drift < 0.22 {
+                (3, h)
+            } else if n < 0.38 {
+                (2, h)
+            } else if n > 0.62 {
+                (1, h)
+            } else {
+                (0, h)
+            }
+        }
+        // Gravel: pebbles of a few tones around jittered points, dark
+        // between them; pebbles high, gaps low.
+        6 => {
+            let (a, _, edge) = tile_cells(x, y, 6, seed);
+            let tone = [0, 1, 2, 3, 5, 0, 1, 3][(hash(a ^ seed) % 8) as usize];
+            if edge < 0.45 {
+                (6, 0.1)
+            } else if edge < 0.95 {
+                (4, 0.45)
+            } else {
+                (tone, 0.6 + 0.25 * n)
+            }
+        }
+        // Moss: a soft pile of greens with highlights, low soil between.
+        7 => {
+            let pile = tile_noise(x, y, 6, seed + 9);
+            if rnd < 6 {
+                (3, 0.9)
+            } else if pile < 0.3 {
+                (if rnd < 50 { 4 } else { 5 }, 0.2)
+            } else if n > 0.6 {
+                (1, 0.7)
+            } else if n < 0.38 {
+                (2, 0.55)
+            } else {
+                (0, 0.6)
+            }
+        }
+        // Stone (and deep stone, in its own palette): rock between a few
+        // cracks. Cells around jittered points,
         // but only some of their borders crack (each border by its own
         // hash), so cells merge into slabs of many sizes and shapes: a
         // uniform grid of cracked cells reads as cobbles, not rock. Shade
         // follows broad noise across the merged slabs, bevelled at a crack.
         _ => {
-            let (a, b, edge) = tile_cells(x, y, 4 + variant % 2, seed);
+            let (a, b, edge) = tile_cells(x, y, if material == 4 { 3 } else { 4 + variant % 2 }, seed);
             let border = hash(a.min(b).wrapping_mul(2_246_822_519) ^ a.max(b).wrapping_mul(3_266_489_917) ^ seed);
             let cracked = border % 100 < 45;
             let edge = if cracked { edge } else { f32::MAX };

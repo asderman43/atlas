@@ -355,7 +355,7 @@ mod tests {
 
     fn tank(dims: UVec3) -> WaterSim {
         let mut g = WaterSim::new(dims);
-        g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0 };
+        g.params = WaterParams { drain_edges: false, edge_level: 0, drain_floor: false, evaporate_at: 0, source_water: false };
         for z in 0..dims.z {
             for x in 0..dims.x {
                 let wall = x == 0 || z == 0 || x + 1 == dims.x || z + 1 == dims.z;

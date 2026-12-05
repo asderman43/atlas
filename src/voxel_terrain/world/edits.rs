@@ -29,6 +29,9 @@ fn split(p: IVec3) -> (IVec3, usize) {
 #[derive(Resource, Clone, Default, Debug)]
 pub struct EditStore {
     bricks: HashMap<IVec3, Brick>,
+    /// Chunks edited since [`Self::take_changed`] last asked (for the
+    /// chunk saves: `regions.rs`).
+    changed: bevy::platform::collections::HashSet<IVec3>,
 }
 
 impl EditStore {
@@ -41,6 +44,28 @@ impl EditStore {
         let (b, i) = split(p);
         let brick = self.bricks.entry(b).or_insert_with(|| Arc::new(vec![None; VOLUME]));
         Arc::make_mut(brick)[i] = Some(s);
+        self.changed.insert(super::regions::chunk_of(p));
+    }
+
+    /// The chunks edited since the last call.
+    pub fn take_changed(&mut self) -> bevy::platform::collections::HashSet<IVec3> {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Every chunk holding an edit.
+    pub fn chunks(&self) -> bevy::platform::collections::HashSet<IVec3> {
+        let mut out = bevy::platform::collections::HashSet::default();
+        for b in self.bricks.keys() {
+            let (lo, hi) = (super::regions::chunk_of(*b * BRICK), super::regions::chunk_of(*b * BRICK + BRICK - 1));
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        out.insert(IVec3::new(x, y, z));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Records the window's samples over `min..=max` (window-local) as edits.
