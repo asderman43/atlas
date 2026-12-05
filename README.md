@@ -944,6 +944,11 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
   in the terrain, water and sea alike. The same measure at the character's
   head lights a warm lantern. Both ease over about a second, so a small
   overhang barely counts.
+- **Torches** (`render/torches.rs`): Q leaves one at the cursor (or takes
+  back the one there): a stick, a glowing flame and the lantern's light,
+  flickering. Only the 24 nearest the camera within 160 units are lit,
+  since clustered lighting copes with dozens of point lights, not
+  hundreds. Digging takes the torches in the brush; saves keep them.
 
 ### Sky (`render/sky.rs`, `sky.wgsl`)
 
@@ -1169,7 +1174,7 @@ Done:
   rise and drain, slopes run to the sea) and is drawn; it comes back into
   the window exactly: none is lost.
 - The editable, simulated window follows the camera through the world,
-  sideways and between height bands, built in the background (2–4 ms
+  sideways and between height bands, built in the background (4–7 ms
   swaps). Coarse LOD shows edits too. Edits and water persist wherever
   they were made.
 - A position-pure world generator (regions: oceans, plains, mountain
@@ -1181,6 +1186,7 @@ Done:
   waterfalls), sphere-traced in brick boxes and toon-shaded; shores and
   waterfalls meet the terrain exactly.
 - Continuous editing (dig, build, pour) with remeshing and water updates.
+- Dark caves with a lantern, and torches you place (saved).
 - A playable character (walk, run, jump, swim) colliding with the terrain
   meshes, edits included; the camera and the window follow it.
 - Edits remesh off the main thread: digging never waits for a mesh.
