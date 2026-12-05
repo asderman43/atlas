@@ -988,7 +988,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | window generation, 244×124×244 | 21 ms (all cores; was 15 before caves and 8 materials) | |
 | river index around the start (first `shape` calls) | ~200 ms once | |
 | window move: build in the background (terrain, rooms, water, field, bricks) | 135–170 ms | |
-| window move: the swap, on the main thread | 4–7 ms (water parking and catch-up 3–5 of it; it waits for a far-water tick in flight, which once blocked it 100 ms) | |
+| window move: the swap, on the main thread | 2–3 ms (water parking and catch-up under 1 of it, by rows over the compute threads; it waits for a far-water tick in flight, which once blocked it 100 ms) | |
 | window move: the new sim's first tick | off the frame (`WaterSim::sleep_still`, in the build); was 5–11 ms over all 59 k woken columns | |
 | LOD node, generate + mesh with skirts (level 0 hills, 68 k triangles / deep caves / level 2 / 4) | 25 + 21 / 36 + 19 / 6.7 + 3.2 / 6.8 + 3.1 ms | |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) | |
@@ -1174,7 +1174,7 @@ Done:
   rise and drain, slopes run to the sea) and is drawn; it comes back into
   the window exactly: none is lost.
 - The editable, simulated window follows the camera through the world,
-  sideways and between height bands, built in the background (4–7 ms
+  sideways and between height bands, built in the background (2–3 ms
   swaps). Coarse LOD shows edits too. Edits and water persist wherever
   they were made.
 - A position-pure world generator (regions: oceans, plains, mountain

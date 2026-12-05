@@ -30,6 +30,7 @@
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    tasks::{ComputeTaskPool, ParallelSlice, TaskPool},
 };
 
 use super::{
@@ -73,27 +74,33 @@ impl ParkedWater {
     /// such column would make memory follow travel along rivers.
     pub fn park(&mut self, sim: &WaterSim, origin: IVec3, levels: &WaterLevels) {
         let d = sim.dims();
-        for z in 0..d.z {
-            for x in 0..d.x {
-                let (c, i) = (key(origin, x, z), sim.column_index(x, z));
-                let flood = sim.flood_room(i, level(levels, origin, x, z));
-                // Most columns are as flooding leaves them: no allocation.
-                let flooded = sim.column_water_is(i, flood.as_slice()) || {
+        // A walk over every column (a window move waits on it): by rows
+        // over the compute threads, collecting the columns that differ.
+        let rows: Vec<u32> = (0..d.z).collect();
+        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+        let differ = rows.par_chunk_map(pool, 16, |_, rows| {
+            let mut out = Vec::new();
+            for &z in rows {
+                for x in 0..d.x {
+                    let (c, i) = (key(origin, x, z), sim.column_index(x, z));
+                    let flood = sim.flood_room(i, level(levels, origin, x, z));
+                    // Most columns are as flooding leaves them: no allocation.
+                    if sim.column_water_is(i, flood.as_slice()) {
+                        continue;
+                    }
                     let rooms = sim.column_water(i);
                     let near = |a: &[ParkedRoom], b: &[ParkedRoom]| {
                         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= FULL)
                     };
-                    let flooded = levels.flowing(c.xz()) && near(&rooms, flood.as_slice());
-                    if !flooded {
-                        self.columns.insert(c, rooms);
+                    if !(levels.flowing(c.xz()) && near(&rooms, flood.as_slice())) {
+                        out.push((c, rooms));
                     }
-                    flooded
-                };
-                if flooded && !self.columns.is_empty() {
-                    self.columns.remove(&c);
                 }
             }
-        }
+            out
+        });
+        self.columns.retain(|&k, _| !in_window(k, origin, d));
+        self.columns.extend(differ.into_iter().flatten());
     }
 
     /// Fills `sim` (fresh, dry, cell 0 at world sample `origin`) from the
@@ -141,24 +148,37 @@ impl ParkedWater {
     /// indices.
     pub fn catch_up(&mut self, sim: &mut WaterSim, origin: IVec3, levels: &WaterLevels) -> Vec<u32> {
         let d = sim.dims();
-        let mut changed = Vec::new();
-        for z in 0..d.z {
-            for x in 0..d.x {
-                let i = sim.column_index(x, z);
-                let stored = if self.columns.is_empty() { None } else { self.columns.remove(&key(origin, x, z)) };
-                let flood;
-                let rooms = match &stored {
-                    Some(rooms) => rooms.as_slice(),
-                    None => {
-                        flood = sim.flood_room(i, level(levels, origin, x, z));
-                        flood.as_slice()
+        // Compared by rows over the compute threads (a window move waits
+        // on it); the few that differ are set after.
+        let rows: Vec<u32> = (0..d.z).collect();
+        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+        let (store, view) = (&self.columns, &*sim);
+        let differ = rows.par_chunk_map(pool, 16, |_, rows| {
+            let mut out = Vec::new();
+            for &z in rows {
+                for x in 0..d.x {
+                    let i = view.column_index(x, z);
+                    let stored = if store.is_empty() { None } else { store.get(&key(origin, x, z)) };
+                    let flood;
+                    let rooms = match stored {
+                        Some(rooms) => rooms.as_slice(),
+                        None => {
+                            flood = view.flood_room(i, level(levels, origin, x, z));
+                            flood.as_slice()
+                        }
+                    };
+                    if !view.column_water_is(i, rooms) {
+                        out.push((i, rooms.to_vec()));
                     }
-                };
-                if !sim.column_water_is(i, rooms) {
-                    sim.set_column_water(i, rooms);
-                    changed.push(i as u32);
                 }
             }
+            out
+        });
+        self.columns.retain(|&k, _| !in_window(k, origin, d));
+        let mut changed = Vec::new();
+        for (i, rooms) in differ.into_iter().flatten() {
+            sim.set_column_water(i, &rooms);
+            changed.push(i as u32);
         }
         changed
     }
@@ -213,22 +233,26 @@ impl ParkedWater {
     /// at rest stay exact.
     pub fn park_moving(&mut self, sim: &WaterSim, origin: IVec3, levels: &WaterLevels, ground: &impl Fn(IVec2) -> Ground) {
         let d = sim.dims();
-        for z in 0..d.z {
-            for x in 0..d.x {
-                let c = key(origin, x, z);
-                let Some(rooms) = self.columns.get(&c) else { continue };
-                if !rooms.iter().any(|(_, _, f)| f.iter().any(|f| *f > MOVING)) {
-                    continue;
-                }
-                let flood: u64 = sim.flood_state(sim.column_index(x, z), level(levels, origin, x, z)).iter().map(|r| r.1 as u64).sum();
-                let water: u64 = self.columns.remove(&c).unwrap().iter().map(|r| r.1 as u64).sum();
-                let k = far::coarse(c.xz());
-                if water >= flood {
-                    self.far.add(k, water - flood, ground);
-                } else {
-                    self.far.absorbed -= (flood - water) as i64;
-                    self.far.wake(k);
-                }
+        // The stored columns, not every column: few are. In the order a
+        // walk over the window would meet them, so the far sim's adds
+        // don't depend on the map's.
+        let mut moving: Vec<IVec3> = self
+            .columns
+            .iter()
+            .filter(|&(&c, rooms)| in_window(c, origin, d) && rooms.iter().any(|(_, _, f)| f.iter().any(|f| *f > MOVING)))
+            .map(|(&c, _)| c)
+            .collect();
+        moving.sort_unstable_by_key(|c| (c.z, c.x));
+        for c in moving {
+            let (x, z) = ((c.x - origin.x) as u32, (c.z - origin.z) as u32);
+            let flood: u64 = sim.flood_state(sim.column_index(x, z), level(levels, origin, x, z)).iter().map(|r| r.1 as u64).sum();
+            let water: u64 = self.columns.remove(&c).unwrap().iter().map(|r| r.1 as u64).sum();
+            let k = far::coarse(c.xz());
+            if water >= flood {
+                self.far.add(k, water - flood, ground);
+            } else {
+                self.far.absorbed -= (flood - water) as i64;
+                self.far.wake(k);
             }
         }
     }
@@ -481,6 +505,13 @@ pub fn window_levels(gen: &WorldGen, sim: &WaterSim, origin: IVec3) -> WaterLeve
 /// Column `(x, z)`'s water level, in the window's own heights.
 fn level(levels: &WaterLevels, origin: IVec3, x: u32, z: u32) -> f32 {
     levels.at(origin.xz() + IVec2::new(x as i32, z as i32)) - origin.y as f32
+}
+
+/// Whether stored column `k` is one of the window's (cell 0 at world
+/// `origin`, `d` cells).
+fn in_window(k: IVec3, origin: IVec3, d: UVec3) -> bool {
+    let l = k - origin;
+    l.y == 0 && l.x >= 0 && l.z >= 0 && l.x < d.x as i32 && l.z < d.z as i32
 }
 
 /// The key of a window's column `(x, z)`: window cell 0 at world `origin`.
