@@ -405,14 +405,52 @@ impl Reached {
 /// each axis). Leaves without data (still building) are one space open
 /// everywhere.
 pub fn cave_walk(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, start: Option<Space>) -> Option<Reached> {
+    walk_from(eye, tree, data, start, true)
+}
+
+/// [`cave_walk`] with leaves still building taken as rock: what the eye
+/// reaches through built nodes alone, which [`cave_frontier`] grows from.
+/// (Open, a node building would carry the walk through rock into the caves
+/// beyond, and what to build would spread one ring a pass.)
+pub fn built_walk(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, start: Option<Space>) -> Option<Reached> {
+    walk_from(eye, tree, data, start, false)
+}
+
+fn walk_from(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, start: Option<Space>, unknown_open: bool) -> Option<Reached> {
     let first = tree.leaf_at(eye.floor().as_ivec3())?;
     let open = Occlusion::open();
     let spaces = |key: NodeKey| data.get(&key).map_or(open.spaces.clone(), |d| d.occlusion.spaces.clone());
     // The eye's space to begin with (all of its leaf's without one).
     let seeds = spaces(first).iter().enumerate().filter(|(_, s)| start.is_none_or(|e| e == **s)).map(|(j, _)| (first, j as u16)).collect();
     let start: Arc<[Space]> = Arc::from(vec![start.unwrap_or(Space::ALL)]);
-    let (nodes, spaces) = walk(tree, data, vec![(first, start, 0)], seeds, true);
+    let (nodes, spaces) = walk(tree, data, vec![(first, start, 0)], seeds, true, unknown_open);
     Some(Reached { nodes, spaces })
+}
+
+/// The level-0 nodes to build for the caves the walk reached
+/// (`docs/cave-lod.md`): each reached node, and across every face one of
+/// its reached spaces touches, the next two nodes, so a cave's next stretch
+/// is built before the eye can look into it (the walk then goes on from
+/// there). Coarser leaves don't count: deep caves are carved at level 0
+/// only. Nodes without data (still building) are left out by the caller.
+pub fn cave_frontier(reached: &Reached, data: &HashMap<NodeKey, CullData>) -> HashSet<NodeKey> {
+    let mut out = HashSet::default();
+    for &(key, j) in &reached.spaces {
+        if key.level != 0 {
+            continue;
+        }
+        let Some(space) = data.get(&key).and_then(|d| d.occlusion.spaces.get(j as usize)) else { continue };
+        out.insert(key);
+        for f in 0..FACES {
+            if space.touches(f) {
+                let mut d = IVec3::ZERO;
+                d[f / 2] = if f % 2 == 0 { -1 } else { 1 };
+                out.insert(NodeKey { level: 0, index: key.index + d });
+                out.insert(NodeKey { level: 0, index: key.index + 2 * d });
+            }
+        }
+    }
+    out
 }
 
 /// The spaces joined to the sky through open space, any way round: those
@@ -432,23 +470,25 @@ pub fn sky_spaces(tree: &Tree, data: &HashMap<NodeKey, CullData>) -> HashSet<(No
             }
         }
     }
-    walk(tree, data, starts, seeds, false).1
+    walk(tree, data, starts, seeds, false, true).1
 }
 
 /// A breadth-first walk over open spaces from `starts` (leaf, its spaces,
 /// which), `entered` holding the spaces already counted as reached:
 /// across each face a space touches into the spaces beyond that touch it
 /// there, with `directional`, never back against a direction already
-/// taken. The leaves and spaces reached.
+/// taken. Leaves without data are open everywhere if `unknown_open`, else
+/// rock. The leaves and spaces reached.
 fn walk(
     tree: &Tree,
     data: &HashMap<NodeKey, CullData>,
     starts: Vec<(NodeKey, Arc<[Space]>, usize)>,
     mut entered: HashSet<(NodeKey, u16)>,
     directional: bool,
+    unknown_open: bool,
 ) -> (HashSet<NodeKey>, HashSet<(NodeKey, u16)>) {
-    let open = Occlusion::open();
-    let spaces = |key: NodeKey| data.get(&key).map_or(open.spaces.clone(), |d| d.occlusion.spaces.clone());
+    let unknown = if unknown_open { Occlusion::open().spaces } else { NO_SPACES.clone() };
+    let spaces = |key: NodeKey| data.get(&key).map_or(unknown.clone(), |d| d.occlusion.spaces.clone());
     let mut reached = HashSet::default();
     let mut queue: std::collections::VecDeque<_> = starts.into_iter().map(|(k, of, i)| (k, of, i, 0u8)).collect();
     let mut near = Vec::new();
@@ -881,6 +921,46 @@ mod tests {
         up.faces[3] = [FULL_ROW; CELLS];
         let seen = cave_walk(centre(home), &tree, &occ, Some(up)).unwrap().nodes;
         assert!(!seen.contains(&NodeKey { level: 0, index: IVec3::X }));
+    }
+
+    /// `docs/cave-lod.md`: the frontier grows from built nodes only, across
+    /// the faces the reached spaces touch, two nodes out.
+    #[test]
+    fn the_cave_frontier_grows_from_built_tunnels() {
+        let (split, leaves) = flat(IVec3::splat(-3), IVec3::splat(6));
+        let tree = Tree { split: &split, leaves: &leaves };
+        let data = |o: Occlusion| CullData { occlusion: o, bounds: None };
+        let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
+        let home = NodeKey { level: 0, index: IVec3::ZERO };
+        occ.insert(home, data(Occlusion::open()));
+        // A tunnel along +x: nodes 1 and 2 built, 3 still building.
+        let mut space = Space::NONE;
+        space.faces[0][30] = 1 << 27;
+        space.faces[1][30] = 1 << 27;
+        let tunnel = Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16] };
+        for x in 1..=2 {
+            occ.insert(NodeKey { level: 0, index: IVec3::new(x, 0, 0) }, data(tunnel.clone()));
+        }
+        let at = |x: i32, y: i32| NodeKey { level: 0, index: IVec3::new(x, y, 0) };
+        occ.remove(&at(3, 0));
+        // The culling walk goes through the node building, into the rest
+        // of the tunnel; the build walk stops at it.
+        occ.insert(at(4, 0), data(tunnel.clone()));
+        assert!(cave_walk(centre(home), &tree, &occ, None).unwrap().nodes.contains(&at(4, 0)));
+        let built = built_walk(centre(home), &tree, &occ, None).unwrap();
+        assert!(!built.nodes.contains(&at(3, 0)) && !built.nodes.contains(&at(4, 0)));
+        let frontier = cave_frontier(&built, &occ);
+        // Two ahead of the tunnel's last built node, none beside it.
+        assert!(frontier.contains(&at(3, 0)) && frontier.contains(&at(4, 0)));
+        assert!(!frontier.contains(&at(5, 0)));
+        assert!(!frontier.contains(&at(2, 1)) && !frontier.contains(&NodeKey { level: 0, index: IVec3::new(2, 0, 1) }));
+        // The open home node touches every face: its neighbours all round.
+        assert!(frontier.contains(&at(0, -2)) && frontier.contains(&at(-1, 0)));
+        // Once node 3 is built, the walk and the frontier go on.
+        occ.insert(at(3, 0), data(tunnel.clone()));
+        let built = built_walk(centre(home), &tree, &occ, None).unwrap();
+        assert!(built.nodes.contains(&at(4, 0)));
+        assert!(cave_frontier(&built, &occ).contains(&at(5, 0)));
     }
 
     #[test]

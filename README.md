@@ -221,7 +221,9 @@ docs/dual-contouring-and-water.md   design notes: mesher, water, textures
 docs/world-and-lod.md           design notes: generator, LOD, streaming, sea, the moving window
 docs/character.md               design notes: the playable character
 docs/culling.md                 design notes: culling from chunk data
+docs/cave-lod.md                design notes: building only the caves the eye can reach
 docs/foliage.md                 design notes: trees and forests
+docs/far-trees.md               proposal: crossfade between tree levels, impostor cards far out
 docs/source-water.md            design notes: source and flowing water
 ```
 
@@ -486,6 +488,16 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   (in a valley; by the start lake 27%), from a sealed cave 95%, from high up
   nothing. Screenshots with it on and off are identical, still or moving
   (`examples/image_diff.rs`).
+- **Caves on demand** (`docs/cave-lod.md`): the same walk also decides which
+  cave nodes get built at all. It runs again with nodes still building taken
+  as rock, and grows a frontier from what it reaches: each reached node, and
+  the next two nodes out of every face its reached space touches. A level-0
+  node outside the window and its ring, wholly under the surface
+  (`Bounds::buried`), unedited and not near that frontier for 5 s isn't built:
+  it gets a solid stand-in. The surface comes first and the reachable caves
+  after it, so terrain at start is ready in 3.5–3.7 s rather than 7–10.5 s.
+  Caves that no entrance joins to the eye's space are never built.
+  `BEVY_VERSE_ALL_CAVES=1` builds everything, to compare; screenshots match.
 
 ### The moving window (`demo.rs`, `world/edits.rs`, `water/parked.rs`)
 

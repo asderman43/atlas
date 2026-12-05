@@ -101,6 +101,11 @@ impl EditStore {
         Overlay { bricks: self.bricks_in(lo, hi).map(|(b, brick)| (b, brick.clone())).collect() }
     }
 
+    /// Whether any edit lies in the box `lo..hi` (whole bricks).
+    pub fn any_in(&self, lo: IVec3, hi: IVec3) -> bool {
+        self.bricks_in(lo, hi).next().is_some()
+    }
+
     fn bricks_in(&self, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, &Brick)> {
         let blo = lo.div_euclid(IVec3::splat(BRICK));
         let bhi = (hi - 1).div_euclid(IVec3::splat(BRICK));

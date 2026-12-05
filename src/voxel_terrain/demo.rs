@@ -2300,7 +2300,7 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     **text = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
         if play.on { "free camera" } else { "character" },
         if lod.culling { "on" } else { "off" },
         slot.0,
@@ -2308,6 +2308,7 @@ fn hud(
         grid.active_count(),
         lod.counts().0,
         lod.counts().1,
+        lod.cave_counts().0,
         lod.cull_stats.hidden,
         lod.cull_stats.by_caves,
         lod.cull_stats.by_horizon,

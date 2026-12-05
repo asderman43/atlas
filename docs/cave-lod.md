@@ -1,6 +1,7 @@
 # Cave LOD: don't build caves nobody can see (proposal)
 
-Status: **proposal, not built.** It needs agreement before implementation.
+Status: **built (option A, agreed 2026-12-05).** See "As built" at the end: it
+keeps the level-0 tiling and uses solid stand-ins, not coarse nodes.
 
 ## The problem
 
@@ -86,3 +87,55 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   steps) ahead.
 - Culling on/off screenshots stay identical (`image_diff`), in a cave and
   on the surface.
+
+## As built
+
+- **Stand-ins instead of coarse nodes.** `select` is unchanged: a buried node
+  near the camera is still a level-0 leaf. If it is **cold** it isn't built:
+  a solid stand-in goes in its place (`Built::uniform(true)`: no mesh, culling
+  data "all rock"). That keeps the tiling, the skirts and the swap as they
+  were, and uses exact level-0 bounds: coarse bounds sample a subset of
+  columns, so they can't say a fine node is under the ground. Cold
+  (`TerrainLod::is_cold`) means all of these:
+  - level 0;
+  - outside the window and its collider ring;
+  - `BoundsCache::buried`: the buffer's top is under the lowest surface of
+    its footprint by more than the rock noise and two steps
+    (`Bounds::buried`). Shallow caves and ravines don't widen the margin:
+    they open from a node holding the surface, so the walk finds them like a
+    deep cave;
+  - no edits in reach (`EditStore::any_in`);
+  - not **hot**.
+- **Hot.** Each culling pass also runs `built_walk`: the cave walk with nodes
+  still building taken as rock. (Open, as culling needs them, they carried
+  the walk through rock into the caves beyond, and the hot set spread one
+  ring a pass until nearly every cave node was built.) `cave_frontier` takes
+  each reached space of a built level-0 node and adds the node, plus the
+  next two nodes across every face the space touches. Those stay hot
+  `HOT_SECS` (5 s) after the walk last came near them. The walk now runs
+  with culling off too; only hiding is skipped.
+- **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
+  cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
+  warmed are marked stale and rebuilt in place.
+- `BEVY_VERSE_ALL_CAVES=1` builds every node, as before, for comparison. The
+  HUD shows "caves unbuilt".
+
+### Results (2026-12-05, release, 2560×1440)
+
+| View | Terrain built at start (on / all) | Triangles once settled (on / all) |
+|---|---|---|
+| Valley floor (-400, 47, 500) | 3.7 s / 10.5 s | 11.3 M / 14.9 M (88 caves unbuilt) |
+| Far meadow (1500, 40, 1200) | 3.5 s / 10.0 s | 11.6 M / 11.6 M (24 unbuilt) |
+| Deep cave (866, -54, 952) | 3.7 s / 7.2 s | — |
+
+- The start is the gain everywhere: the surface comes first, and the caves
+  the walk can reach come after it in the background.
+- Where entrances join the caves to the sky (the far meadow), the walk
+  reaches most of them. That is conservative, so they get built: culling
+  draws them there too (with every cave built it hid only 0.7 M triangles).
+- Screenshots on and off are the same. In the deep cave, still and over
+  20 frames moving through it, the geometry matches; the only difference was
+  the eased cave fog, at a different frame rate. Frame times flying through
+  the cave: 16.8 / 16.5 ms average, worst 42 / 40 ms.
+- Tests: `occlusion::tests::the_cave_frontier_grows_from_built_tunnels`
+  and `generator::material_tests::a_buried_block_is_rock_but_for_caves`.

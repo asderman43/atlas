@@ -285,6 +285,11 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>
     }
 }
 
+/// How long a level-0 node stays wanted built after the cave walk last came
+/// near it: turning round, or a walk briefly cut by a build, doesn't drop
+/// it (`docs/cave-lod.md`).
+pub const HOT_SECS: f32 = 5.0;
+
 /// Whether a node's owned cells all lie under every generated surface
 /// ([`GROUND_FLOOR`]): every sample there is solid (the distance to the
 /// surface above is positive at any step), so it has no triangles and is
@@ -327,6 +332,13 @@ impl BoundsCache {
             return Some(true);
         }
         self.get(key)?.uniform(key.sample_origin().y, CHUNK)
+    }
+
+    /// Whether a level-0 node is known, from its footprint's bounds, to lie
+    /// under all but the deep caves ([`Bounds::buried`]): only a cave walk
+    /// can reach into it.
+    pub fn buried(&self, key: NodeKey) -> bool {
+        key.level == 0 && self.get(key).is_some_and(|b| b.buried((key.sample_origin().y + CHUNK as i32 - 1) as f32))
     }
 
     /// Whether a node beyond the window is known, from its footprint's

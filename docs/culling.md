@@ -197,3 +197,5 @@ anyway.
   9.7 ms. Hidden parts of spaces no open path joins to the sky
   (`sky_spaces`) cast no shadow either. Bevy's GPU culling (option A) still
   changes nothing here.
+
+See also `docs/cave-lod.md`: the cave walk also decides which cave nodes are built at all (`built_walk`, `cave_frontier`).

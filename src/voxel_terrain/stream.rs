@@ -27,8 +27,8 @@ use super::{
         edits::{EditStore, Overlay},
         foliage::{grass, place, Felled, Tree as Plant},
         light::{light_at, sky_light},
-        lod::{node_buffer, select, swap, BoundsCache, NodeKey, Resident, Window},
-        occlusion::{cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE},
+        lod::{node_buffer, select, swap, BoundsCache, NodeKey, Resident, Window, HOT_SECS},
+        occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE},
         terrain::{Terrain, CHUNK, STRIDE},
     },
 };
@@ -148,6 +148,16 @@ pub struct TerrainLod {
     cull_dirty: bool,
     cull_task: Option<CullTask>,
     pub cull_stats: CullStats,
+    /// Caves built only where the cave walk can reach (`docs/cave-lod.md`);
+    /// off (`BEVY_VERSE_ALL_CAVES`), every node is built.
+    pub caves_on_demand: bool,
+    /// Level-0 nodes the cave walk came near, until when they stay built.
+    hot: HashMap<NodeKey, std::time::Instant>,
+    /// Wanted level-0 nodes under all but deep caves that the walk hasn't
+    /// come near: drawn as solid stand-ins, nothing built.
+    cold: HashSet<NodeKey>,
+    /// Resident nodes that are such stand-ins.
+    stand_ins: HashSet<NodeKey>,
 }
 
 /// What the last culling pass did.
@@ -187,6 +197,10 @@ impl TerrainLod {
             cull_dirty: true,
             cull_task: None,
             cull_stats: CullStats::default(),
+            caves_on_demand: std::env::var_os("BEVY_VERSE_ALL_CAVES").is_none(),
+            hot: HashMap::default(),
+            cold: HashSet::default(),
+            stand_ins: HashSet::default(),
         }
     }
 
@@ -390,6 +404,7 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
         let Built { parts, collider, cull, buried, trees_mesh, trees } = built;
+        self.stand_ins.remove(&key);
         if trees.is_empty() {
             self.trees.remove(&key);
         } else {
@@ -483,6 +498,30 @@ impl TerrainLod {
     }
 
     /// Wanted nodes built, out of all wanted.
+    /// Whether a wanted node can go unbuilt, a solid stand-in: level 0,
+    /// outside the window and its collider ring, under all but deep caves,
+    /// unedited, and not near where the cave walk reached.
+    fn is_cold(&self, key: NodeKey, edits: &EditStore) -> bool {
+        let lo = key.sample_origin();
+        self.caves_on_demand
+            && key.level == 0
+            && !collides(self.window, key)
+            && !self.hot.contains_key(&key)
+            && self.bounds.buried(key)
+            && !edits.any_in(lo, lo + CHUNK as i32)
+    }
+
+    /// Puts a solid stand-in in place of a cold node.
+    fn install_stand_in(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey) {
+        self.install(commands, meshes, handles, key, Built::uniform(true));
+        self.stand_ins.insert(key);
+    }
+
+    /// Stand-ins resident, and nodes kept built for the cave walk.
+    pub fn cave_counts(&self) -> (usize, usize) {
+        (self.stand_ins.len(), self.hot.len())
+    }
+
     pub fn start_progress(&self) -> (usize, usize) {
         (self.wanted.iter().filter(|k| self.resident.contains_key(*k)).count(), self.wanted.len())
     }
@@ -628,8 +667,21 @@ pub fn stream_terrain(
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
-    let wanted = &lod.wanted;
-    lod.pending.retain(|k, _| wanted.contains(k));
+    // Caves out of the walk's reach: stand-ins, nothing built.
+    let now = std::time::Instant::now();
+    lod.hot.retain(|_, until| *until > now);
+    let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits)).copied().collect();
+    lod.cold = cold;
+    let (wanted, cold) = (&lod.wanted, &lod.cold);
+    lod.pending.retain(|k, _| wanted.contains(k) && !cold.contains(k));
+    // Cold nodes (new, or built and gone cold) become stand-ins; stand-ins
+    // grown hot get built.
+    let to_stand_in: Vec<NodeKey> = lod.cold.iter().filter(|k| !lod.stand_ins.contains(*k)).copied().collect();
+    for key in to_stand_in {
+        lod.install_stand_in(&mut commands, &mut meshes, &handles, key);
+    }
+    let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !lod.cold.contains(*k)).copied().collect();
+    lod.stale.extend(warmed);
 
     let done: Vec<NodeKey> = lod.pending.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
     for key in done {
@@ -682,6 +734,7 @@ pub fn stream_terrain(
         lod.colliders.remove(&key);
         lod.trees.remove(&key);
         lod.stale.remove(&key);
+        lod.stand_ins.remove(&key);
         lod.cull.remove(&key);
         lod.cull_dirty = true;
     }
@@ -764,6 +817,8 @@ struct CullResult {
     /// What the cave walk reached (`None`: the eye is in no node, so
     /// everything).
     reached: Option<Reached>,
+    /// The level-0 nodes to keep built for the caves ([`cave_frontier`]).
+    frontier: Option<HashSet<NodeKey>>,
     /// The spaces joined to the sky ([`sky_spaces`]): a hidden part of any
     /// other space casts no shadow worth drawing either.
     sky: HashSet<(NodeKey, u16)>,
@@ -794,10 +849,7 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
     }
     lod.cull_eye = Some(eye);
     lod.cull_dirty = false;
-    if !lod.culling {
-        apply_culling(&mut commands, lod, CullResult { reached: None, sky: HashSet::default(), behind: HashSet::default(), micros: 0 });
-        return;
-    }
+    // The walk runs with culling off too: it also says which caves to build.
     let (split, leaves, data) = (lod.split.clone(), lod.wanted.clone(), lod.cull.clone());
     // The eye's node's buffer, when the window holds it (it nearly always
     // does): the walk starts from the open space the eye is in.
@@ -811,13 +863,22 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
         let tree = Tree { split: &split, leaves: &leaves };
         let space = start.and_then(|(buffer, cell)| eye_space(&buffer, cell));
         let reached = cave_walk(eye, &tree, &data, space);
+        let built = built_walk(eye, &tree, &data, space);
+        let frontier = built.map(|b| cave_frontier(&b, &data));
         let sky = sky_spaces(&tree, &data);
         let behind = horizon_hidden(eye, &tree, &data);
-        CullResult { reached, sky, behind, micros: started.elapsed().as_micros() }
+        CullResult { reached, frontier, sky, behind, micros: started.elapsed().as_micros() }
     })));
 }
 
 fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResult) {
+    // The caves the walk reached, and round them, stay or get built.
+    if let Some(frontier) = &result.frontier {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs_f32(HOT_SECS);
+        for &key in frontier {
+            lod.hot.insert(key, until);
+        }
+    }
     let (mut hidden, mut dark, mut by_caves, mut by_horizon) = (HashSet::default(), HashSet::default(), 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
     for (&key, r) in &lod.resident {
