@@ -1031,7 +1031,12 @@ to run on this laptop GPU, so these are the best of three:
 Lighting costs nothing measurable (the terrain unlit was 5.9 ms too), and
 neither does the anti-tiling's noise warp (0.2 ms). The frame is GPU-bound
 at 10–14 ms with no single waste in it: what is left to cut would change
-the look (shadow distance, texture detail, LOD distances).
+the look (shadow distance, texture detail, LOD distances). Two cheaper
+far texturings were tried and dropped: past 280 units, sampling only the
+dominant projection saved nothing measurable (5.8 against 5.9 ms; far
+pixels mostly use one already), and also skipping the anti-tiling there
+saved about 0.3 ms, within the noise, for visible repetition on distant
+slopes.
 
 ---
 
