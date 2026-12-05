@@ -16,6 +16,17 @@ use bevy_verse::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePl
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[cfg(feature = "profile")]
+mod profile;
+
+/// Logging; with `--features profile`, also the slow-update layer.
+fn log_plugin() -> bevy::log::LogPlugin {
+    #[cfg(feature = "profile")]
+    return bevy::log::LogPlugin { custom_layer: profile::layer, ..default() };
+    #[cfg(not(feature = "profile"))]
+    bevy::log::LogPlugin::default()
+}
+
 fn main() {
     // BEVY_VERSE_NOVSYNC: present without waiting for the display, so the
     // FPS counter measures the frame's cost even when the compositor holds
@@ -23,10 +34,12 @@ fn main() {
     let present_mode = if std::env::var("BEVY_VERSE_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     let mut app = App::new();
     app.add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window { present_mode, ..default() }),
-                ..default()
-            }),
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window { present_mode, ..default() }),
+                    ..default()
+                })
+                .set(log_plugin()),
             IsosurfacePlugin,
             VoxelWorldPlugin,
             FpsOverlayPlugin {

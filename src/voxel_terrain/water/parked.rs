@@ -76,15 +76,21 @@ impl ParkedWater {
         for z in 0..d.z {
             for x in 0..d.x {
                 let (c, i) = (key(origin, x, z), sim.column_index(x, z));
-                let rooms = sim.column_water(i);
-                let flood = sim.flood_state(i, level(levels, origin, x, z));
-                let near = |a: &[ParkedRoom], b: &[ParkedRoom]| {
-                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= FULL)
+                let flood = sim.flood_room(i, level(levels, origin, x, z));
+                // Most columns are as flooding leaves them: no allocation.
+                let flooded = sim.column_water_is(i, flood.as_slice()) || {
+                    let rooms = sim.column_water(i);
+                    let near = |a: &[ParkedRoom], b: &[ParkedRoom]| {
+                        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= FULL)
+                    };
+                    let flooded = levels.flowing(c.xz()) && near(&rooms, flood.as_slice());
+                    if !flooded {
+                        self.columns.insert(c, rooms);
+                    }
+                    flooded
                 };
-                if rooms == flood || (levels.flowing(c.xz()) && near(&rooms, &flood)) {
+                if flooded && !self.columns.is_empty() {
                     self.columns.remove(&c);
-                } else {
-                    self.columns.insert(c, rooms);
                 }
             }
         }
@@ -139,12 +145,17 @@ impl ParkedWater {
         for z in 0..d.z {
             for x in 0..d.x {
                 let i = sim.column_index(x, z);
-                let rooms = match self.columns.remove(&key(origin, x, z)) {
-                    Some(rooms) => rooms,
-                    None => sim.flood_state(i, level(levels, origin, x, z)),
+                let stored = if self.columns.is_empty() { None } else { self.columns.remove(&key(origin, x, z)) };
+                let flood;
+                let rooms = match &stored {
+                    Some(rooms) => rooms.as_slice(),
+                    None => {
+                        flood = sim.flood_room(i, level(levels, origin, x, z));
+                        flood.as_slice()
+                    }
                 };
-                if sim.column_water(i) != rooms {
-                    sim.set_column_water(i, &rooms);
+                if !sim.column_water_is(i, rooms) {
+                    sim.set_column_water(i, rooms);
                     changed.push(i as u32);
                 }
             }

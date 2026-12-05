@@ -9,6 +9,7 @@ Bevy 0.16 voxel-terrain prototype: dual marching cubes terrain with per-material
 ```bash
 cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build, F pour, Q torch, G spring, T snap, V GPU/CPU water, C culling)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
+cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test --lib voxel_terrain::water            # one module's tests

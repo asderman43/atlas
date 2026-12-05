@@ -391,11 +391,30 @@ impl WaterSim {
     /// column `i` if it were dry, as [`column_water`](Self::column_water)
     /// has it.
     pub fn flood_state(&self, i: usize, level: f32) -> Vec<(u32, u32, [f32; 4])> {
+        self.flood_room(i, level).into_iter().collect()
+    }
+
+    /// [`flood_state`](Self::flood_state) without allocating: at most one
+    /// room holds water.
+    pub fn flood_room(&self, i: usize, level: f32) -> Option<(u32, u32, [f32; 4])> {
         let top = (level * FULL as f32) as u32;
         match self.columns[i].rooms.last() {
-            Some(room) if room.lo + MIN_HEAD <= top && self.open_above(room) => vec![(room.lo, (top - room.lo).min(room.capacity()), [0.0; 4])],
-            _ => Vec::new(),
+            Some(room) if room.lo + MIN_HEAD <= top && self.open_above(room) => Some((room.lo, (top - room.lo).min(room.capacity()), [0.0; 4])),
+            _ => None,
         }
+    }
+
+    /// Whether column `i`'s water is `rooms`, as
+    /// [`column_water`](Self::column_water) would list it, without
+    /// allocating.
+    pub fn column_water_is(&self, i: usize, rooms: &[(u32, u32, [f32; 4])]) -> bool {
+        let mut want = rooms.iter();
+        for r in self.columns[i].rooms.iter().filter(|r| r.water > 0 || r.flux.iter().any(|f| *f != 0.0)) {
+            if want.next() != Some(&(r.lo, r.water, r.flux)) {
+                return false;
+            }
+        }
+        want.next().is_none()
     }
 
     /// Replaces column `i`'s water with `rooms` (placed as

@@ -1810,13 +1810,20 @@ fn follow_camera_with_window(
         pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: false });
         return;
     };
+    // A far tick in flight lands first (its water goes into the old window
+    // before it parks), but the swap waits for it rather than block on it:
+    // a tick can take 100 ms. No new tick starts once the build is done.
+    if !job.load && far_job.task.as_ref().is_some_and(|t| !t.is_finished()) {
+        pending.0 = Some(job);
+        return;
+    }
     let Some(mut build) = block_on(poll_once(&mut job.task)) else {
         pending.0 = Some(job);
         return;
     };
     let t = std::time::Instant::now();
 
-    // The far tick in flight lands first: the swap needs the real far
+    // The far tick that landed goes in first: the swap needs the real far
     // water, and what it sent into the old window goes in before it parks.
     if job.load {
         far_job.task = None;
@@ -1826,6 +1833,7 @@ fn follow_camera_with_window(
         let changed = parked.release(&mut live.grid, o);
         live.changes.columns.extend(changed);
     }
+    let t_far = t.elapsed();
 
     // The water: the old window's parks; the new one takes the edits made
     // since it was generated, then catches up.
@@ -1836,6 +1844,7 @@ fn follow_camera_with_window(
         let parked = &mut *parked;
         with_ground(&mut grounds, &lod.gen, &edits, |g| parked.park_moving(&live.grid, o, &live.grid.levels, &g));
     }
+    let t_park = t.elapsed();
     let mut changed = Vec::new();
     if !job.edited.is_empty() {
         edits.apply(&mut build.terrain);
@@ -1857,9 +1866,11 @@ fn follow_camera_with_window(
     let o = build.terrain.origin();
     let levels = build.grid.levels.clone();
     changed.extend(parked.catch_up(&mut build.grid, o, &levels));
+    let t_catch = t.elapsed();
     // Far water the new window covers, and water waiting to enter it.
     with_ground(&mut grounds, &lod.gen, &edits, |g| parked.take_far(o, build.grid.dims(), &g));
     changed.extend(parked.release(&mut build.grid, build.terrain.origin()));
+    let t_take = t.elapsed();
     build.grid.succeed(&live.grid);
     build.grid.sources = spring.sources(build.terrain.origin(), build.grid.dims());
 
@@ -1914,9 +1925,12 @@ fn follow_camera_with_window(
     // The columns that moved on since the copy, through the usual update.
     *live.changes = WaterChanges { columns: changed, since_update: BLEND_SECS };
     info!(
-        "window moved to chunk {} (swap {:?}, water {:?}, {} columns caught up); {} columns parked, {:.0} cells of water",
+        "window moved to chunk {} (swap {:?}: far {t_far:?}, park {:?}, catch-up {:?}, far in {:?}, water {:?}; {} columns caught up); {} columns parked, {:.0} cells of water",
         job.window.origin,
         t.elapsed(),
+        t_park - t_far,
+        t_catch - t_park,
+        t_take - t_catch,
         t_water,
         live.changes.columns.len(),
         parked.column_count(),
@@ -2099,7 +2113,9 @@ fn step_far_water(
         return;
     }
     *clock = (*clock - 1.0 / FAR_RATE).min(1.0 / FAR_RATE);
-    if moving.0.as_ref().is_some_and(|job| job.load) || parked.far.awake() == 0 {
+    // Not while a load is pending, nor while a finished window build waits
+    // for the swap (which waits for the tick in flight).
+    if moving.0.as_ref().is_some_and(|job| job.load || job.task.is_finished()) || parked.far.awake() == 0 {
         return;
     }
     let size = IVec2::new(d.x as i32, d.z as i32);
@@ -2353,8 +2369,15 @@ fn hud(
     play: Res<PlayMode>,
     spring: Res<Spring>,
     slot: Res<SaveSlot>,
+    mut next: Local<f32>,
     mut text: Query<&mut Text, With<Hud>>,
 ) {
+    // Four times a second: the counts walk every water column (and a new
+    // string relays the text), about a millisecond a frame otherwise.
+    if time.elapsed_secs() < *next {
+        return;
+    }
+    *next = time.elapsed_secs() + 0.25;
     let Ok(mut text) = text.single_mut() else { return };
     let spring = match (spring.on, grid.sources.is_empty()) {
         (false, _) => "off",
@@ -2372,7 +2395,7 @@ fn hud(
     };
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
-    **text = format!(
+    let mut shown = format!(
         "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
         if play.on { "free camera" } else { "character" },
         if lod.culling { "on" } else { "off" },
@@ -2395,7 +2418,10 @@ fn hud(
         far_shown.2,
     );
     if time.elapsed_secs() < status.shown_until {
-        text.push_str(&format!("\n{}", status.message));
+        shown.push_str(&format!("\n{}", status.message));
+    }
+    if text.0 != shown {
+        text.0 = shown;
     }
 }
 
