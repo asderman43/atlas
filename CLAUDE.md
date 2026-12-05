@@ -29,6 +29,7 @@ BEVY_VERSE_PLAY=1 ...                            # play the character in a scrip
 BEVY_VERSE_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
 BEVY_VERSE_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/cave-lod.md), to compare
 BEVY_VERSE_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
+BEVY_VERSE_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 BEVY_VERSE_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 ```
 

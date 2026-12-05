@@ -1014,6 +1014,25 @@ the frame from 12.6 to 12.1 ms (`BEVY_VERSE_NOVSYNC`), in the valley at
 (`BEVY_VERSE_GPU_CULL=1`) draws the same picture but made both frames
 slower (12.8, 5.7 ms), so it stays off.
 
+Where a wide view's frame goes (2026-12-05, 2560×1440, from 140 up over
+forest toward the coast, about 6 M triangles drawn; `BEVY_VERSE_GPU_TIMES=1`
+logs GPU time per pass at the shot). Times vary by up to a third from run
+to run on this laptop GPU, so these are the best of three:
+
+| Pass | GPU |
+|---|---|
+| main opaque pass | 5.9 ms |
+| of which the terrain's fragment shader | ~3.2 ms (2.7 with a constant colour) |
+| of which its texture sampling (triplanar, anti-tiled, height-blended) | ~1.4 ms |
+| of which trees | ~0.3 ms |
+| sun shadows (cascades 2 and 3 most) | 2.1 ms |
+| depth prepass | 0.9 ms |
+
+Lighting costs nothing measurable (the terrain unlit was 5.9 ms too), and
+neither does the anti-tiling's noise warp (0.2 ms). The frame is GPU-bound
+at 10–14 ms with no single waste in it: what is left to cut would change
+the look (shadow distance, texture detail, LOD distances).
+
 ---
 
 ## Tests

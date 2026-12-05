@@ -213,6 +213,12 @@ fn screenshot_and_exit(
             use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
             if let Some(ms) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()) {
                 info!("frame time at the shot: {ms:.2} ms (average of the last {} frames)", diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).map_or(0, |d| d.history_len()));
+                // With BEVY_VERSE_GPU_TIMES, each render pass's times.
+                let mut passes: Vec<(String, f64)> = diagnostics.iter().filter(|d| d.path().as_str().starts_with("render/")).filter_map(|d| Some((d.path().as_str().to_string(), d.average()?))).collect();
+                passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+                for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
+                    info!("  {path}: {v:.3} ms");
+                }
                 let (trees, triangles) = lod.tree_counts();
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
             }

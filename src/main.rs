@@ -21,8 +21,8 @@ fn main() {
     // FPS counter measures the frame's cost even when the compositor holds
     // frames back (a blanked or hidden screen).
     let present_mode = if std::env::var("BEVY_VERSE_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
-    App::new()
-        .add_plugins((
+    let mut app = App::new();
+    app.add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window { present_mode, ..default() }),
                 ..default()
@@ -38,6 +38,11 @@ fn main() {
                 },
             },
             PanOrbitCameraPlugin,
-        ))
-        .run();
+        ));
+    // BEVY_VERSE_GPU_TIMES: time each render pass on the GPU (screenshot
+    // runs log the times at the shot). After the render plugin.
+    if std::env::var("BEVY_VERSE_GPU_TIMES").is_ok() {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    app.run();
 }
