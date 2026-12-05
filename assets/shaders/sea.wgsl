@@ -1,13 +1,12 @@
 // The sea beyond the window: a flat sheet at sea level, in the near water's
-// look (`water.wgsl`): its colours and three-band toon light, wave lines on
-// the pixel lattice, a sparse glint, the sky mirrored in two Fresnel steps,
+// look (`water.wgsl`): its colours and three-band toon light on low-poly
+// facets, a glint on facets, the sky mirrored in two Fresnel steps,
 // a foam band where the sea floor comes up to the surface, and fog. Depth
 // under the sheet comes from the depth prepass, so the shallows near a coast
 // are clear and the open sea deep blue.
 //
 // A river's sheet carries its flow in its UVs (world units a second): its
-// ripples and wave lines move downstream, two phases of a flow map blended
-// so the pattern never stretches far where the river bends.
+// facets' bobbing runs downstream.
 
 #import bevy_pbr::{
     forward_io::VertexOutput,
@@ -48,21 +47,63 @@ fn noise(p: vec2<f32>) -> f32 {
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
-// The ripple normal's offsets (xy) and the wave lines (z) at `p`.
-fn waves(p: vec3<f32>, time: f32, fine: f32) -> vec3<f32> {
-    let q = floor(p * PIXELS) / PIXELS;
-    let r = vec2(
-        noise(p.xz * 1.3 + vec2(time * 0.6, 0.0)) - 0.5,
-        noise(p.xz * 1.3 + vec2(0.0, time * 0.5) + 31.0) - 0.5,
-    );
-    let w1 = noise(q.xz * 0.32 + vec2(time * 0.12, time * 0.07));
-    let w2 = noise(q.xz * 0.45 - vec2(time * 0.09, -time * 0.11) + 17.0);
-    let line = step(0.93, 1.0 - abs(w1 - w2) * 4.0) * step(0.45, noise(q.xz * 0.15 + 5.0)) * fine;
-    return vec3(r, line);
+
+// Low-poly water: the surface shaded as a triangle lattice, FACET units
+// across, whose corners bob. Each triangle takes one flat normal, so the
+// light and the mirrored sky break into facets. Identical in `water.wgsl`
+// and `sea.wgsl`: the two meet at the window's edge.
+const FACET: f32 = 3.5;
+// How far a corner rides up and down.
+const FACET_AMP: f32 = 0.45;
+
+// A lattice corner's height (`c` its lattice index, `w` its world xz): two
+// slow swells crossing, so facets line up in rows of waves, and a little of
+// its own; on flowing water (`flow`, units a second) the swell runs
+// downstream.
+fn corner_height(c: vec2<f32>, w: vec2<f32>, time: f32, flow: vec2<f32>) -> f32 {
+    let speed = length(flow);
+    let down = select(vec2(0.8, 0.6), flow / max(speed, 1e-4), speed > 0.01);
+    let swell = sin(dot(w, down) * 0.45 - time * (1.1 + speed * 0.45));
+    let cross = sin(dot(w, vec2(-0.5, 0.87)) * 0.7 - time * 0.8);
+    let own = sin(time * (0.9 + 0.5 * hash(c + vec2(57.0, 11.0))) + hash(c) * 6.2831);
+    return FACET_AMP * (0.55 * swell + 0.3 * cross + 0.35 * own);
 }
 
-// Seconds over which a flow phase moves before it fades out and restarts.
-const FLOW_PERIOD: f32 = 3.0;
+// The facet normal at world `xz` (simplex lattice: skew, pick the cell's
+// triangle, unskew its corners).
+fn facet_normal(xz: vec2<f32>, time: f32, flow: vec2<f32>) -> vec3<f32> {
+    let F2 = 0.36602540378;
+    let G2 = 0.21132486540;
+    let p = xz / FACET;
+    let i = floor(p + (p.x + p.y) * F2);
+    let x0 = p - (i - (i.x + i.y) * G2);
+    let o = select(vec2(0.0, 1.0), vec2(1.0, 0.0), x0.x > x0.y);
+    let ca = i;
+    let cb = i + o;
+    let cc = i + vec2(1.0);
+    let wa = (ca - (ca.x + ca.y) * G2) * FACET;
+    let wb = (cb - (cb.x + cb.y) * G2) * FACET;
+    let wc = (cc - (cc.x + cc.y) * G2) * FACET;
+    let a = vec3(wa.x, corner_height(ca, wa, time, flow), wa.y);
+    let b = vec3(wb.x, corner_height(cb, wb, time, flow), wb.y);
+    let c = vec3(wc.x, corner_height(cc, wc, time, flow), wc.y);
+    let n = normalize(cross(b - a, c - a));
+    return select(n, -n, n.y < 0.0);
+}
+
+// 1 where facets span plenty of pixels (`t` away, seen along `dir`),
+// fading to 0 (flat water) before they shrink to a few and shimmer.
+fn facet_fade(t: f32, dir: vec3<f32>) -> f32 {
+    let on_surface = pixel_size(t) / max(abs(dir.y), 0.05);
+    return 1.0 - smoothstep(FACET / 24.0, FACET / 8.0, on_surface);
+}
+
+// How a facet's tilt shades it, on top of the toon bands: lit faces a
+// little brighter, faces turned away a little darker.
+fn facet_shade(n: vec3<f32>, sun: vec3<f32>) -> f32 {
+    return clamp(1.0 + 2.0 * (dot(n, sun) - sun.y), 0.75, 1.25);
+}
+
 
 fn pixel_size(t: f32) -> f32 {
     return 2.0 * t / (view.clip_from_view[1][1] * view.viewport.w);
@@ -100,52 +141,33 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 #endif
 
-    // Patterns fade out before their texels shrink to a pixel.
-    let on_surface = pixel_size(t) / max(abs(dir.y), 0.05);
-    let fine = 1.0 - smoothstep(0.6 / PIXELS, 1.2 / PIXELS, on_surface);
     let q = floor(p * PIXELS) / PIXELS;
 
     var flow = vec2(0.0);
 #ifdef VERTEX_UVS_A
     flow = in.uv;
 #endif
-    var wave: vec3<f32>;
-    if (any(flow != vec2(0.0))) {
-        // Two phases half a period apart, each weighted to zero as it
-        // jumps back.
-        let ph = fract(time / FLOW_PERIOD + vec2(0.0, 0.5));
-        let a = waves(p - vec3(flow.x, 0.0, flow.y) * ph.x * FLOW_PERIOD, time, fine);
-        let b = waves(p - vec3(flow.x, 0.0, flow.y) * ph.y * FLOW_PERIOD + 23.0, time, fine);
-        let k = abs(1.0 - 2.0 * ph.x);
-        wave = mix(a, b, k);
-        wave.z = max(a.z * (1.0 - k), b.z * k) * 1.4;
-    } else {
-        wave = waves(p, time, fine);
-    }
-    let r = wave.xy;
-    let n = normalize(vec3(0.0, 1.0, 0.0) + vec3(r.x, 0.0, r.y) * 0.35 * fine);
+    // Facets, as on the near water; on a river their bobbing runs
+    // downstream.
+    let facets = facet_fade(t, dir);
+    let n = normalize(mix(vec3(0.0, 1.0, 0.0), facet_normal(p.xz, time, flow), facets));
 
-    let lambert = max(dot(n, sun), 0.0);
+    let lambert = max(sun.y, 0.0);
     let band = 0.62 + 0.2 * smoothstep(0.2, 0.26, lambert) + 0.18 * smoothstep(0.62, 0.68, lambert);
     let shallow = vec3(0.20, 0.62, 0.70);
     let deep = vec3(0.05, 0.27, 0.48);
     // The near water's ramp exactly (`water.wgsl`): the two must meet
     // without a seam at the window's edge.
     let depthy = smoothstep(0.3, 4.0, depth);
-    var colour = mix(shallow, deep, depthy) * band;
+    var colour = mix(shallow, deep, depthy) * band * mix(1.0, facet_shade(n, sun), facets);
     var alpha = mix(0.55, 0.85, depthy) * mix(0.3, 1.0, smoothstep(0.05, 0.35, depth));
 
-    let line = min(wave.z, 1.0);
-    colour = mix(colour, vec3(0.62, 0.88, 0.95), line * 0.7);
-    alpha = max(alpha, line * 0.8);
-
-    let crest = step(0.7, noise(q.xz * 2.3 + vec2(time * 0.8, -time * 0.5)));
-    let glint = step(0.993, max(dot(reflect(dir, n), sun), 0.0)) * crest * fine;
-    colour += vec3(0.8) * glint;
+    let glint = step(0.985, max(dot(reflect(dir, n), sun), 0.0)) * facets;
+    colour += vec3(0.6) * glint;
 
     let fresnel = pow(1.0 - max(-dir.y, 0.0), 5.0);
     let mirror = 0.1 + 0.25 * smoothstep(0.18, 0.22, fresnel) + 0.25 * smoothstep(0.5, 0.54, fresnel);
-    colour = mix(colour, sky(reflect(dir, normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.25)))), mirror);
+    colour = mix(colour, sky(reflect(dir, normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.6)))), mirror);
     alpha = max(alpha, mirror);
 
     let edge = 0.3 + 0.1 * noise(q.xz * 1.7 + time * 0.6);

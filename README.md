@@ -737,7 +737,8 @@ without a seam at the window's edge. It has:
 - its colours and toon bands;
 - depth from the prepass, so shallows show the sand;
 - shore foam;
-- wave lines and glints that fade before they shrink below a pixel;
+- the same low-poly facets (below) and facet glints, fading to flat
+  before the facets shrink to a few pixels;
 - the sky mirrored in two Fresnel steps;
 - fog.
 
@@ -754,15 +755,15 @@ layers translucent sheets over itself (a strip along it did, and folded).
 Each corner takes the generator's river level there (`river_carve`: the
 lowest channel it is in, and lower where another stretch's cut takes the
 bank away, so no sheet floats over cut ground); cells spanning more than a
-unit of level (waterfalls, steps) are left to the terrain. Its ripples and wave lines moving downstream (the flow is
-in its UVs, faster where it falls; two phases of a flow map, blended).
+unit of level (waterfalls, steps) are left to the terrain. Its facets' swell runs downstream (the flow is
+in its UVs, faster where it falls).
 Lakes and rivers are found and meshed on the async pool
 when the camera enters another lake cell. Water parked outside the window (a pond
 the player left, the spring's runoff) is drawn as a quad per column at its
 surface (`ParkedWater::surfaces`, `surfaces_mesh`), rebuilt within a second
 of a change. Far-sim water is a sheet of 4-unit quads (`far_mesh`), corners
 averaged over their four columns so a slope of running water is a slope,
-its flow in the UVs so the ripples run with it; rebuilt every second.
+its flow in the UVs so the facets' swell runs with it; rebuilt every second.
 
 ### Water (`water/`)
 
@@ -843,7 +844,16 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
    the surface and its 8-bit level steps show as blocks.
 6. **Shade (`water.wgsl`).**
    - normal from the field's gradient (smooth in a cell, kinked at its
-     faces), ripples, three toon bands;
+     faces), three toon bands from it;
+   - low-poly facets on still water (`facet_normal`, identical in
+     `sea.wgsl`): a triangle lattice 3.5 units across whose corners ride
+     two crossing swells and a bob of their own; each triangle takes one
+     flat normal, which shades it a little lighter or darker
+     (`facet_shade`), tilts the mirrored sky and the refraction, and makes
+     whole facets glint. They fade to flat water before they shrink to a
+     few pixels. (They replaced per-pixel ripples and wave lines.)
+   - the hit refined by three halvings and a secant step (eight halvings
+     before the facets; the exact point no longer shows);
    - waves, flow dashes or white water by slope;
    - streaks on falling water: noise stretched along y, posterised,
      projected triplanar-style across x and z;
@@ -855,7 +865,7 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
      gradient; from a mostly smooth normal, so the bank wavers instead of
      breaking into blotches;
    - refraction on still water: the ground under it drawn from the opaque
-     scene, shifted by the ripples, more in deeper water, but only onto
+     scene, shifted per facet, more in deeper water, but only onto
      ground that is itself under water (else the bank leaks in). Falling
      water blends, so a pool seen through a fall still shows;
    - from below: Snell's window (sky inside about 49° from the normal,

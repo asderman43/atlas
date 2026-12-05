@@ -332,18 +332,25 @@ fn fragment(in: VertexOut) -> FragmentOut {
     if (!hit) {
         discard;
     }
-    // Refine between the last two samples.
+    // Refine between the last two samples: a few halvings, then where the
+    // field crosses zero on the line between the bracket's ends (the field
+    // is near linear over so short a span). Each sample is a texture fetch.
     var a = t_prev;
     var b = t;
-    for (var i = 0; i < 8; i++) {
+    var sa = side * field(cam + dir * a).x;
+    var sb = s;
+    for (var i = 0; i < 3; i++) {
         let m = 0.5 * (a + b);
-        if (side * field(cam + dir * m).x > 0.0) {
+        let sm = side * field(cam + dir * m).x;
+        if (sm > 0.0) {
             b = m;
+            sb = sm;
         } else {
             a = m;
+            sa = sm;
         }
     }
-    let t_hit = 0.5 * (a + b);
+    let t_hit = mix(a, b, clamp(-sa / max(sb - sa, 1e-6), 0.0, 1.0));
     let p = cam + dir * t_hit;
     // Behind the terrain: only falling water, drawn on the terrain (SKIN).
     let behind = t_hit > t_scene;
@@ -395,31 +402,23 @@ fn fragment(in: VertexOut) -> FragmentOut {
     // camera moves, so the thin patterns fade out by then.
     let fine = pattern_fade(t_drawn, dir, smooth_n);
 
-    // Ripples tilt the normal a little, so the bands shimmer.
-    let r = vec2(
-        noise(p.xz * 1.3 + vec2(time * 0.6, 0.0)) - 0.5,
-        noise(p.xz * 1.3 + vec2(0.0, time * 0.5) + 31.0) - 0.5,
-    );
-    n = normalize(n + vec3(r.x, 0.0, r.y) * 0.35 * top);
+    // Facets tilt the normal of still water: low-poly waves.
+    let facets = facet_fade(t_drawn, dir) * top;
+    n = normalize(mix(n, facet_normal(p.xz, time, vec2(0.0)), facets));
 
-    // Toon light: three bands with soft edges.
-    let lambert = max(dot(n, sun), 0.0);
+    // Toon light: three bands with soft edges, from the water's own
+    // normal; the facets shade on top of them (`facet_shade`), or each
+    // facet would flip between bands.
+    let lambert = max(dot(smooth_n, sun), 0.0);
     let band = 0.62 + 0.2 * smoothstep(0.2, 0.26, lambert) + 0.18 * smoothstep(0.62, 0.68, lambert);
 
     let shallow = vec3(0.20, 0.62, 0.70);
     let deep = vec3(0.05, 0.27, 0.48);
     let depthy = smoothstep(0.3, 4.0, depth);
-    var colour = mix(shallow, deep, depthy) * band;
+    var colour = mix(shallow, deep, depthy) * band * mix(1.0, facet_shade(n, sun), facets);
     // A thin film over the ground is nearly clear.
     var alpha = mix(0.55, 0.85, depthy) * mix(0.3, 1.0, smoothstep(0.05, 0.35, depth));
 
-    // Wave lines on open water: where two scrolling noises meet, posterised
-    // to one highlight colour.
-    let w1 = noise(q.xz * 0.32 + vec2(time * 0.12, time * 0.07));
-    let w2 = noise(q.xz * 0.45 - vec2(time * 0.09, -time * 0.11) + 17.0);
-    let line = step(0.93, 1.0 - abs(w1 - w2) * 4.0) * step(0.45, noise(q.xz * 0.15 + 5.0)) * fine;
-    colour = mix(colour, vec3(0.62, 0.88, 0.95), line * 0.7 * top);
-    alpha = max(alpha, line * 0.8 * top);
 
     // Flow lines scrolling downhill on sloped water.
     if (flowing > 0.01) {
@@ -435,18 +434,18 @@ fn fragment(in: VertexOut) -> FragmentOut {
     colour = mix(colour, vec3(0.86, 0.94, 0.98) * band, rapids * 0.8);
     alpha = max(alpha, 0.85 * rapids);
 
-    // Sun glint, hard-edged and sparse: only on ripple crests, so it
-    // twinkles instead of whiting out the sun's whole reflection.
-    let crest = step(0.7, noise(q.xz * 2.3 + vec2(time * 0.8, -time * 0.5)));
-    let glint = step(0.993, max(dot(reflect(dir, n), sun), 0.0)) * crest * fine;
-    colour += vec3(0.8) * glint * top;
+    // Sun glint, hard-edged: a whole facet turned just so flashes, so it
+    // twinkles as the corners bob instead of whiting out the sun's whole
+    // reflection.
+    let glint = step(0.985, max(dot(reflect(dir, n), sun), 0.0)) * facets;
+    colour += vec3(0.6) * glint;
 
     // The sky, reflected: more at grazing angles (Fresnel), in two hard
     // steps for the toon look; the reflected direction picks the sky's
     // gradient, so the horizon haze shows near the far shore.
     // Mostly the smooth normal: full ripples scatter the mirrored bank into
     // blotches; a quarter of them just waver it.
-    let refl = reflect(dir, normalize(smooth_n + (n - smooth_n) * 0.25));
+    let refl = reflect(dir, normalize(smooth_n + (n - smooth_n) * 0.6));
     let fresnel = pow(1.0 - max(dot(-dir, smooth_n), 0.0), 5.0);
     let mirror = 0.1 + 0.25 * smoothstep(0.18, 0.22, fresnel) + 0.25 * smoothstep(0.5, 0.54, fresnel);
     if (mirror * top > 0.01) {
@@ -503,6 +502,62 @@ fn fragment(in: VertexOut) -> FragmentOut {
         out.colour = vec4(mix(scene_colour(px), out.colour.rgb, alpha), 1.0);
     }
     return out;
+}
+
+// Low-poly water: the surface shaded as a triangle lattice, FACET units
+// across, whose corners bob. Each triangle takes one flat normal, so the
+// light and the mirrored sky break into facets. Identical in `water.wgsl`
+// and `sea.wgsl`: the two meet at the window's edge.
+const FACET: f32 = 3.5;
+// How far a corner rides up and down.
+const FACET_AMP: f32 = 0.45;
+
+// A lattice corner's height (`c` its lattice index, `w` its world xz): two
+// slow swells crossing, so facets line up in rows of waves, and a little of
+// its own; on flowing water (`flow`, units a second) the swell runs
+// downstream.
+fn corner_height(c: vec2<f32>, w: vec2<f32>, time: f32, flow: vec2<f32>) -> f32 {
+    let speed = length(flow);
+    let down = select(vec2(0.8, 0.6), flow / max(speed, 1e-4), speed > 0.01);
+    let swell = sin(dot(w, down) * 0.45 - time * (1.1 + speed * 0.45));
+    let cross = sin(dot(w, vec2(-0.5, 0.87)) * 0.7 - time * 0.8);
+    let own = sin(time * (0.9 + 0.5 * hash(c + vec2(57.0, 11.0))) + hash(c) * 6.2831);
+    return FACET_AMP * (0.55 * swell + 0.3 * cross + 0.35 * own);
+}
+
+// The facet normal at world `xz` (simplex lattice: skew, pick the cell's
+// triangle, unskew its corners).
+fn facet_normal(xz: vec2<f32>, time: f32, flow: vec2<f32>) -> vec3<f32> {
+    let F2 = 0.36602540378;
+    let G2 = 0.21132486540;
+    let p = xz / FACET;
+    let i = floor(p + (p.x + p.y) * F2);
+    let x0 = p - (i - (i.x + i.y) * G2);
+    let o = select(vec2(0.0, 1.0), vec2(1.0, 0.0), x0.x > x0.y);
+    let ca = i;
+    let cb = i + o;
+    let cc = i + vec2(1.0);
+    let wa = (ca - (ca.x + ca.y) * G2) * FACET;
+    let wb = (cb - (cb.x + cb.y) * G2) * FACET;
+    let wc = (cc - (cc.x + cc.y) * G2) * FACET;
+    let a = vec3(wa.x, corner_height(ca, wa, time, flow), wa.y);
+    let b = vec3(wb.x, corner_height(cb, wb, time, flow), wb.y);
+    let c = vec3(wc.x, corner_height(cc, wc, time, flow), wc.y);
+    let n = normalize(cross(b - a, c - a));
+    return select(n, -n, n.y < 0.0);
+}
+
+// 1 where facets span plenty of pixels (`t` away, seen along `dir`),
+// fading to 0 (flat water) before they shrink to a few and shimmer.
+fn facet_fade(t: f32, dir: vec3<f32>) -> f32 {
+    let on_surface = pixel_size(t) / max(abs(dir.y), 0.05);
+    return 1.0 - smoothstep(FACET / 24.0, FACET / 8.0, on_surface);
+}
+
+// How a facet's tilt shades it, on top of the toon bands: lit faces a
+// little brighter, faces turned away a little darker.
+fn facet_shade(n: vec3<f32>, sun: vec3<f32>) -> f32 {
+    return clamp(1.0 + 2.0 * (dot(n, sun) - sun.y), 0.75, 1.25);
 }
 
 // World size of a screen pixel at distance `t` along the view.
