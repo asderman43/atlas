@@ -16,6 +16,7 @@
 //! outflow:u32  (x:i32 z:i32 units:u64)*
 //! far:u32      (x:i32 z:i32 water:u64 flux:4×f32)*  absorbed:i64
 //! felled:u32   (x:i32 z:i32)*      felled trees' cells (from version 11)
+//! torches:u32  (x:f32 y:f32 z:f32)*  torches' feet (from version 12)
 //! ```
 //!
 //! Far columns are coarse ([`STEP`](crate::voxel_terrain::water::far::STEP) samples a side); their floors come
@@ -48,11 +49,13 @@ use crate::voxel_terrain::{
 const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 /// The last version with the edits in the save file itself (still read).
 const EDITS_IN_FILE: u32 = 9;
 /// The last version without felled trees (still read).
 const NO_FELLED: u32 = 10;
+/// The last version without torches (still read).
+const NO_TORCHES: u32 = 11;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -80,6 +83,8 @@ pub struct SaveGame {
     pub absorbed: i64,
     /// Felled trees' cells ([`Felled`]), sorted.
     pub felled: Vec<IVec2>,
+    /// Torches' feet, in world units.
+    pub torches: Vec<Vec3>,
 }
 
 /// What a save puts back.
@@ -89,6 +94,7 @@ pub struct Loaded {
     /// The chunks saved beside it: the window had held them.
     pub chunks: HashSet<IVec3>,
     pub felled: Felled,
+    pub torches: Vec<Vec3>,
 }
 
 impl SaveGame {
@@ -106,6 +112,7 @@ impl SaveGame {
         spring_on: bool,
         camera: (Vec3, Vec3),
         felled: &Felled,
+        torches: &[Vec3],
     ) -> Self {
         let mut water = parked.clone();
         water.park(sim, window_origin, &sim.levels);
@@ -121,7 +128,8 @@ impl SaveGame {
         water.sort_unstable_by_key(|(c, _)| (c.y, c.z, c.x));
         let mut felled: Vec<IVec2> = felled.0.iter().copied().collect();
         felled.sort_unstable_by_key(|c| (c.y, c.x));
-        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled }
+        let torches = torches.to_vec();
+        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches }
     }
 
     /// The terrain (the chunks in `regions`, laid over the generator where
@@ -163,7 +171,7 @@ impl SaveGame {
         for &c in &self.felled {
             felled.insert(c);
         }
-        Ok(Loaded { edits, parked, chunks: saved, felled })
+        Ok(Loaded { edits, parked, chunks: saved, felled, torches: self.torches.clone() })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -224,6 +232,12 @@ impl SaveGame {
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
+        out.extend_from_slice(&(self.torches.len() as u32).to_le_bytes());
+        for t in &self.torches {
+            for v in t.to_array() {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -278,10 +292,16 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let torches = if version > NO_TORCHES {
+            let n = r.count(12)?;
+            (0..n).map(|_| Ok(Vec3::new(r.f32()?, r.f32()?, r.f32()?))).collect::<Result<_, String>>()?
+        } else {
+            Vec::new()
+        };
         if r.at != bytes.len() {
             return Err("trailing bytes after the save".into());
         }
-        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled })
+        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches })
     }
 
     /// Writes atomically: a temporary file, then a rename.
@@ -399,7 +419,7 @@ mod tests {
 
     fn capture(w: &World) -> SaveGame {
         let camera = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera, &w.felled)
+        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera, &w.felled, &[Vec3::new(1.5, 20.0, -3.0)])
     }
 
     /// The window's chunks saved whole, as the demo does, in a fresh
@@ -423,7 +443,8 @@ mod tests {
         assert_eq!(loaded, save);
 
         let regions = save_chunks(&w, "restore");
-        let Loaded { edits, mut parked, chunks, felled } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
+        let Loaded { edits, mut parked, chunks, felled, torches } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
+        assert_eq!(torches, vec![Vec3::new(1.5, 20.0, -3.0)], "torches come back");
         assert_eq!(felled, w.felled, "felled trees stay felled");
         std::fs::remove_dir_all(&regions.dir).unwrap();
         assert_eq!(chunks.len(), 32);

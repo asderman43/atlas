@@ -48,6 +48,7 @@ use super::{
         sea::{far_mesh, lake_mesh, river_mesh, spawn_sea, surfaces_mesh, SeaMaterial, SeaMaterials},
         sky::{follow_camera, spawn_sky, SkyMaterial},
         textures::terrain_textures,
+        torches::{Torches, TAKE_REACH},
     },
     water::{
         render::{underwater_overlay, water_material, WaterField, WaterMaterial, BLEND_SECS},
@@ -100,6 +101,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::trees::TreeMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::impostors::CardMaterial>::default(),
             WaterVolumePlugin,
+            crate::voxel_terrain::render::torches::TorchPlugin,
             // Scripted runs (a fixed view, a fly-through) keep the free camera.
             // BEVY_VERSE_PLAY plays the character in them too.
             PlayerPlugin {
@@ -141,6 +143,7 @@ impl Plugin for VoxelWorldPlugin {
             (
                 follow_camera_with_window,
                 edit,
+                place_torch,
                 toggle_spring,
                 cycle_snap,
                 toggle_water_gpu,
@@ -340,6 +343,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
                 "F" => KeyCode::KeyF,
+                "Q" => KeyCode::KeyQ,
                 "Tab" => KeyCode::Tab,
                 "W" => KeyCode::KeyW,
                 "A" => KeyCode::KeyA,
@@ -585,6 +589,7 @@ struct World0 {
     spring: Spring,
     edits: EditStore,
     parked: ParkedWater,
+    torches: Vec<Vec3>,
     eye: Vec3,
     focus: Vec3,
 }
@@ -644,9 +649,9 @@ fn build_world(progress: &StartProgress) -> World0 {
             }
         }
     });
-    let (origin, spring_on, camera, Loaded { mut edits, mut parked, chunks, felled }) = match save {
+    let (origin, spring_on, camera, Loaded { mut edits, mut parked, chunks, felled, torches }) = match save {
         Some((save, loaded)) => (save.origin, save.spring_on, Some(save.camera), loaded),
-        None => (IVec3::ZERO, true, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default(), chunks: Default::default(), felled: Default::default() }),
+        None => (IVec3::ZERO, true, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
     };
     // Slot 1 holds these chunks as they are (if it was loaded).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
@@ -705,7 +710,7 @@ fn build_world(progress: &StartProgress) -> World0 {
     let textures = terrain_textures();
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    World0 { generator, origin, terrain, grid, cells, field, images, bricks, textures, lod, chunk_saves, spring, edits, parked, eye, focus }
+    World0 { generator, origin, terrain, grid, cells, field, images, bricks, textures, lod, chunk_saves, spring, edits, parked, torches, eye, focus }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
@@ -765,8 +770,9 @@ fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { generator, origin, terrain, grid, cells, field, images: [current, previous], bricks, textures, mut lod, chunk_saves, spring, edits, parked, eye, focus } = world;
+    let World0 { generator, origin, terrain, grid, cells, field, images: [current, previous], bricks, textures, mut lod, chunk_saves, spring, edits, parked, torches, eye, focus } = world;
     commands.insert_resource(chunk_saves);
+    commands.insert_resource(Torches(torches));
 
     let image = images.add(current);
     let previous = images.add(previous);
@@ -1025,6 +1031,35 @@ pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, streng
 /// beside the window are; water poured there waits as loose water for the
 /// window to come).
 #[allow(clippy::too_many_arguments)]
+/// Q: a torch where the cursor points, or the one there taken back.
+fn place_torch(
+    keys: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window>,
+    cameras: Query<(&Camera, &GlobalTransform)>,
+    terrain: Res<Terrain>,
+    lod: Res<TerrainLod>,
+    edits: Res<EditStore>,
+    mut patch: ResMut<FarPatch>,
+    mut torches: ResMut<Torches>,
+) {
+    if !keys.just_pressed(KeyCode::KeyQ) {
+        return;
+    }
+    let Some((hit, dir)) = cursor_hit(&windows, &cameras, &terrain, &lod.gen, &edits, &mut patch) else { return };
+    let at = match hit {
+        CursorHit::Window(h) => h + terrain.origin().as_vec3(),
+        CursorHit::Far(h) => match patch.0.as_ref() {
+            Some(p) => h + p.origin().as_vec3(),
+            None => return,
+        },
+    };
+    if !torches.take_near(at, TAKE_REACH) {
+        // Its foot a little out of the ground, toward the camera.
+        torches.0.push(at - dir * 0.25);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn edit(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -1041,6 +1076,7 @@ fn edit(
     mut parked: ResMut<ParkedWater>,
     mut grounds: ResMut<FarGrounds>,
     mut far_job: ResMut<FarJob>,
+    mut torches: ResMut<Torches>,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyF].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1117,6 +1153,10 @@ fn edit(
     };
     dirty.0.extend(NodeKey::level_zero_reading(min, max));
     lod.edited(min, max);
+    // Torches go with the ground dug from under them (respawned only if one did).
+    if dig && torches.bypass_change_detection().take_in(min.as_vec3() - 0.5, max.as_vec3() + 0.5) {
+        torches.set_changed();
+    }
     // The far sim's ground there changed too.
     grounds.invalidate(min, max);
     if far_job.running() {
@@ -1253,6 +1293,7 @@ struct SaveSources<'w, 's> {
     far_job: ResMut<'w, FarJob>,
     changes: ResMut<'w, WaterChanges>,
     spring: Res<'w, Spring>,
+    torches: Res<'w, Torches>,
     camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), With<Camera3d>>,
 }
 
@@ -1278,6 +1319,7 @@ fn save_world(w: &mut SaveSources, slot: u8) -> String {
         w.spring.on,
         camera,
         &w.lod.felled,
+        &w.torches.0,
     );
     // The chunks: those changed since this slot last had them, or all of
     // them (every one the window has held, every one edited) for a slot
@@ -1371,6 +1413,7 @@ struct LoadTargets<'w, 's> {
     grounds: ResMut<'w, FarGrounds>,
     far_job: ResMut<'w, FarJob>,
     pending: ResMut<'w, WindowMove>,
+    torches: ResMut<'w, Torches>,
     camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), With<Camera3d>>,
 }
 
@@ -1393,7 +1436,7 @@ fn load_on_key(
     status.shown_until = time.elapsed_secs() + 4.0;
     let path = save_path(slot.0);
     let loaded = SaveGame::read(&path).and_then(|s| s.load(&lod.gen, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l)));
-    let (save, Loaded { edits, parked, chunks, felled }) = match loaded {
+    let (save, Loaded { edits, parked, chunks, felled, torches }) = match loaded {
         Ok(l) => l,
         Err(e) => {
             status.message = format!("not loaded: {e}");
@@ -1405,6 +1448,7 @@ fn load_on_key(
     *to.parked = parked;
     // Every node rebuilds once the window is in (`rebuild_all`).
     lod.felled = felled;
+    *to.torches = Torches(torches);
     // The world in memory is this slot's now: the others no longer hold it.
     let n = chunks.len();
     for s in to.chunk_saves.synced.iter_mut() {
@@ -2329,7 +2373,7 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     **text = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
         if play.on { "free camera" } else { "character" },
         if lod.culling { "on" } else { "off" },
         slot.0,

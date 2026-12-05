@@ -119,7 +119,13 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     room test. A tunnel gets the full light; a small arch or overhang
     barely any.
   - It eases in and out over about a second.
-  - Placeable torches are not built.
+  - **Torches** (`render/torches.rs`): Q at the cursor leaves one (a
+    stick and a glowing flame, its foot a quarter unit out of the ground
+    toward the camera) or takes back the one within 1.5 units. Each has
+    the lantern's colour, 22 units of reach and a slight flicker of its
+    own. Only the 24 nearest the camera within 160 units are lit; the rest
+    show their flame. Digging takes the torches in the brush box. Saved in
+    the save file (v12).
 - **Cave fog:** with the same enclosure at the eye, the camera's distance
   fog blends toward near black and 6–90 units (distances in log space),
   and so do the water and sea materials' fog, which must match it.

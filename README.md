@@ -123,6 +123,7 @@ streamed around the camera.
 | **E** | dig a sphere (hold to repeat), in the window or beyond it; on a tree, fell it (for good) |
 | **R** | build stone |
 | **F** | pour water (beyond the window it runs on in the far sim) |
+| **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
 | **G** | toggle the spring |
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
 | **V** | run the water tick on the GPU or the CPU (CPU by default) |
@@ -614,11 +615,12 @@ The save file beside it holds the rest:
 - the water of every parked column (the window's parked with the rest);
 - loose water and outflow outside the window;
 - the far sim's columns (water and momentum) and its absorbed count;
+- placed torches;
 - where the window is, the spring's state, and the camera.
 
 Rooms are rebuilt from the terrain, and the water goes back into the room
-with the same floor. The format (version 10: the chunks moved to region
-files; version 9 saves, with their edited samples in the file, still load)
+with the same floor. The format (version 12, with torches; versions 9–11 still load: 9 kept
+its edited samples in the file, 10 had no felled trees, 11 no torches)
 is a small little-endian binary with a magic number.
 Loading refuses a save from another seed or window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
@@ -691,7 +693,7 @@ trees felled.
   triangle: 1.4 M triangles of trees in a wide view take about 23 MB.
 - **Felling:** E on a trunk or canopy (upright cylinders, nearer than the
   ground) records its cell in `TerrainLod::felled` and remeshes its node.
-  The coarse nodes over it rebuild. Felled cells are saved (save v11).
+  The coarse nodes over it rebuild. Felled cells are saved (since save v11).
 - **Collision:** the character bumps into trunks: each level-0 collider
   gets a 6-sided prism per trunk.
 - **Grass and flowers:** tufts of three blades on a jittered 1.25-unit
@@ -1124,7 +1126,7 @@ cargo test
   ground and above the water; placement repeats exactly, and coarse nodes
   keep the lattice subset; felled trees stay gone; forests thin toward the
   tree line and on steep ground.
-- **Saves:** edits, water (parked, loose, outflow and the far sim's), felled trees and the window
+- **Saves:** edits, water (parked, loose, outflow and the far sim's), felled trees, torches and the window
   round-trip exactly; truncated, foreign, oversized and other-seed saves
   are refused; writes are atomic.
 - **Moving window:** it follows the focus by whole chunks (also far into

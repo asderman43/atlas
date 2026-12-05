@@ -7,3 +7,4 @@ pub mod sky;
 pub mod trees;
 pub mod impostors;
 pub mod cave;
+pub mod torches;
