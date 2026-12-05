@@ -83,25 +83,64 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
         if near == 0 {
             continue;
         }
-        let mut curtain = |offset: &dyn Fn(Vec3) -> Vec3| {
+        let (na, nb) = (smooth[&key(pa)], smooth[&key(pb)]);
+        // Each new quad: the two vertices it hangs from `a` and `b` to.
+        let mut quads: Vec<[Vec3; 2]> = Vec::new();
+        let hung = |offset: &dyn Fn(Vec3) -> Vec3| [pa + trim(buffer, pa, offset(na)), pb + trim(buffer, pb, offset(nb))];
+        quads.push(hung(&|n| -n * SKIRT_CELLS));
+        for axis in 0..3 {
+            if near & (0b11 << (axis * 2)) != 0 {
+                quads.push(hung(&|n| hang(n, axis)));
+            }
+            // A high face: the mesh stops half a cell short of it.
+            if near & (0b10 << (axis * 2)) != 0 {
+                let plane = (size - APRON) as f32;
+                if let (Some(fa), Some(fb)) = (flange(pa, na, axis, plane), flange(pb, nb, axis, plane)) {
+                    quads.push([fa, fb]);
+                }
+            }
+        }
+        for [qa, qb] in quads {
             let base = surface.positions.len() as u32;
-            for v in [a, b] {
-                let (p, n, w) = (surface.positions[v as usize], surface.normals[v as usize], surface.weights[v as usize]);
-                surface.positions.push(p + trim(buffer, p, offset(smooth[&key(p)])));
+            for (v, q) in [(a, qa), (b, qb)] {
+                let (n, w) = (surface.normals[v as usize], surface.weights[v as usize]);
+                surface.positions.push(q);
                 surface.normals.push(n);
                 surface.weights.push(w);
             }
             let (da, db) = (base, base + 1);
             surface.indices.extend_from_slice(&[b, a, da, b, da, db, a, b, da, da, b, db]);
-        };
-        curtain(&|n| -n * SKIRT_CELLS);
-        for axis in 0..3 {
-            if near & (0b11 << (axis * 2)) != 0 {
-                curtain(&|n| hang(n, axis));
-            }
         }
     }
 }
+
+/// Where a flange's vertex goes from edge vertex `p` (normal `n`) by a high
+/// face across `axis` at `plane`: on along the surface to just past the
+/// plane, dipping a little under it. `None` where the surface runs nearly
+/// along the face (its curtain closes that) or already reaches it.
+///
+/// Each mesh's vertices sit inside its cells, so it ends half a cell short
+/// of its high faces and starts half a cell past its low ones. Same-step
+/// neighbours meet exactly; but a coarser chunk below a finer one ends
+/// further short than the finer one starts, and leaves a gap of half a fine
+/// cell. Curtains close it only underneath: from above, a line shows
+/// whatever is between the surface and the curtain (the sea sheet, on a
+/// shore). The flange closes it at the surface, under the finer neighbour.
+fn flange(p: Vec3, n: Vec3, axis: usize, plane: f32) -> Option<Vec3> {
+    // The axis's direction along the surface.
+    let mut d = -n * n[axis];
+    d[axis] += 1.0;
+    if d[axis] < 0.3 {
+        return None;
+    }
+    let t = (plane + FLANGE_PAST - p[axis]) / d[axis];
+    (t > 0.0).then(|| p + d * t - n * (FLANGE_DIP * t))
+}
+
+/// How far a flange reaches past its face, in cells.
+const FLANGE_PAST: f32 = 0.05;
+/// How far a flange dips under the surface's plane per cell it reaches.
+const FLANGE_DIP: f32 = 0.25;
 
 /// `offset`, a curtain's from its edge vertex `p`, cut short where the
 /// buffer's nearest sample along it is air (after the first cell, which is
@@ -174,11 +213,15 @@ mod tests {
         // give or take, each with a two-sided quad (4 triangles).
         let added = skirted.triangle_count() - plain.triangle_count();
         assert!(added.is_multiple_of(4) && added >= 4 * 4 * 14, "{added}");
-        // Every new vertex is below the surface it hangs from.
+        // Every new vertex is below the surface it hangs from: curtains
+        // well below; flanges, which carry the surface on past its high
+        // faces, within the snap lattice of it (the vertices they go on from
+        // are snapped to it too).
         for i in plain.vertex_count()..skirted.vertex_count() {
             let p = skirted.positions[i];
             let h = 7.0 + 0.3 * p.x + 0.2 * p.z;
-            assert!(p.y < h, "skirt vertex {p} above the surface");
+            let flange = p.x > 18.0 || p.z > 18.0;
+            assert!(p.y < h + if flange { 0.2 } else { 0.0 }, "skirt vertex {p} above the surface");
         }
         // No skirt on the top and bottom faces: the surface never meets them.
         let mut sides = plain.clone();
@@ -233,5 +276,51 @@ mod tests {
         let mut skirted = plain.clone();
         add_skirts(&mut skirted, &buffer, ALL_FACES);
         assert_eq!(plain, skirted);
+    }
+
+    /// Flat ground meshed at step 2 below (in x) the same ground at step 1,
+    /// as two LOD nodes meet: looking straight down across the seam, the
+    /// surface is there, not a gap with the curtains far below it.
+    #[test]
+    fn a_coarse_chunk_meets_a_finer_one_at_the_surface() {
+        let (size, h) = (20, 9.3);
+        // World x of buffer index 0: the coarse chunk's high face (index
+        // `size - APRON`, x = 36) is the fine chunk's low face (index `APRON`).
+        let (coarse_o, fine_o) = (0.0, 34.0);
+        let mesh = |step: f32| {
+            let buffer = VoxelBuffer::from_fn(size, |_, y, _| Sample::new(density_from_distance((h - y as f32 * step) / step), Material::Sand));
+            let mut s = dual::mesh(&buffer, &MeshOptions::chunk(size, dual::SNAP));
+            add_skirts(&mut s, &buffer, ALL_FACES);
+            s
+        };
+        let mut tris = Vec::new();
+        for (s, step, o) in [(mesh(2.0), 2.0, coarse_o), (mesh(1.0), 1.0, fine_o)] {
+            for t in s.indices.as_chunks::<3>().0 {
+                tris.push(t.map(|i| s.positions[i as usize] * step + Vec3::new(o, 0.0, 0.0)));
+            }
+        }
+        // The highest surface straight down from above (x, z).
+        let top = |x: f32, z: f32| {
+            let mut best: Option<f32> = None;
+            for [a, b, c] in &tris {
+                let d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+                if d.abs() < 1e-9 {
+                    continue;
+                }
+                let u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / d;
+                let v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / d;
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                    let y = a.y + u * (b.y - a.y) + v * (c.y - a.y);
+                    best = Some(best.map_or(y, |m: f32| m.max(y)));
+                }
+            }
+            best
+        };
+        let mut x = 33.0;
+        while x < 38.0 {
+            let y = top(x, 10.0);
+            assert!(y.is_some_and(|y| (y - h).abs() < 0.3), "at x {x} the surface is at {y:?}, not {h}");
+            x += 0.05;
+        }
     }
 }

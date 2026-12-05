@@ -448,6 +448,16 @@ window is filled by the same function, and
     hung from those splay apart and open wedges between them.
   - A curtain stops half a cell before the node's samples along it turn to
     air, so it never pokes out of a thin wall's far side.
+  - **Flanges** on high faces. Each mesh's vertices sit inside its cells, so
+    it ends half a cell short of its high faces and starts half a cell past
+    its low ones. Equal levels meet exactly. A coarser node below a finer
+    one, though, ends further short than the finer one starts, leaving a gap
+    half a fine cell wide. Curtains close it only underneath. On a shore, the
+    sea sheet runs between the surface and the curtain, so the gap showed
+    as a thin blue line along the node's edges. Each open edge by a high
+    face therefore also gets a flange: the surface carried on along its
+    slope to just past the face, dipping a quarter of its reach under it, so
+    it lies under the finer neighbour. It costs about 3% more triangles.
   - Across a level change that closes the crack; between equal levels it
     hides in the rock.
   - Window chunks get skirts only on the window's border faces, so a dug
@@ -1080,7 +1090,9 @@ cargo test
   faces asked for; a closed surface gets none; on a mountainside where a
   level-1 node meets level-0 ones (below a high window), rays from the
   camera at the terrain by the nodes' faces all hit a triangle; curtains
-  stay inside a wall thinner than they are long.
+  stay inside a wall thinner than they are long; flat ground at step 2
+  below the same ground at step 1 shows its surface straight down across the
+  seam, not a gap.
 - **Sea:** the sheet faces up and leaves the window open; a lake's sheet
   covers every point under its level inside its rim and nothing outside.
 - **Trees:** they stand on grass in their own node, on the generator's

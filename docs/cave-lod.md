@@ -114,6 +114,13 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   next two nodes across every face the space touches. Those stay hot
   `HOT_SECS` (5 s) after the walk last came near them. The walk now runs
   with culling off too; only hiding is skipped.
+- **The last frontier stays hot.** The walk reruns only when the eye moves or
+  nodes change. At first a still camera's frontier expired after 5 s: its
+  nodes went cold, the stand-ins changed nodes, the walk ran and warmed
+  them, and they were rebuilt. That repeated every 5 s, rebuilding 28 nodes
+  in a seaside view, which then ran at 80 fps instead of 129. Now the last
+  walk's frontier is refreshed every frame (`TerrainLod::frontier`), so only
+  nodes that dropped out of it expire.
 - **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
   cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
   warmed are marked stale and rebuilt in place.

@@ -168,7 +168,7 @@ impl Plugin for VoxelWorldPlugin {
                 .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(world_ready));
         }
         if let Ok(path) = std::env::var("BEVY_VERSE_SCREENSHOT") {
-            app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None })
+            app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None, saved: Default::default() })
                 .add_systems(Update, screenshot_and_exit.run_if(world_ready));
         }
     }
@@ -179,6 +179,9 @@ struct ScreenshotAfter {
     path: String,
     frames: u32,
     taken: Option<u32>,
+    /// Screenshots written so far: the app exits once all are (a fixed
+    /// count of frames could end it before a capture had come back).
+    saved: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// Lets the world settle for a few seconds, saves one screenshot, exits.
@@ -227,7 +230,12 @@ fn screenshot_and_exit(
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("png");
             p.with_file_name(format!("{stem}_{k:03}.{ext}")).to_string_lossy().into_owned()
         };
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        let saved = shot.saved.clone();
+        let mut save = save_to_disk(path);
+        commands.spawn(Screenshot::primary_window()).observe(move |captured: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>| {
+            save(captured);
+            saved.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
         if let (Some((_, focus)), Some(step)) = (view_override(), move_per_frame()) {
             if let Ok(mut t) = camera.single_mut() {
                 t.translation += step.0;
@@ -235,7 +243,7 @@ fn screenshot_and_exit(
                 t.look_at(f, Vec3::Y);
             }
         }
-    } else if k > count + 20 {
+    } else if shot.saved.load(std::sync::atomic::Ordering::SeqCst) >= count || k > count + 2000 {
         exit.write(AppExit::Success);
     }
 }

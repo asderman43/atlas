@@ -147,6 +147,9 @@ pub struct TerrainLod {
     bounds: BoundsCache,
     /// Built with old settings (the snap): rebuilt, then replaced in place.
     stale: HashSet<NodeKey>,
+    /// Chunks the window left: built without skirts on their inner faces, so
+    /// they crack once a neighbour turns coarse. Rebuilt before anything else.
+    urgent: HashSet<NodeKey>,
     /// Edit remeshes in flight, oldest first.
     remeshes: VecDeque<EditBatch>,
     /// Per built node, what the culling reads, and its mesh's parts.
@@ -168,6 +171,10 @@ pub struct TerrainLod {
     pub caves_on_demand: bool,
     /// Level-0 nodes the cave walk came near, until when they stay built.
     hot: HashMap<NodeKey, std::time::Instant>,
+    /// The last walk's frontier: kept hot while it stands, since the walk
+    /// runs only when the eye moves or nodes change (expiring meanwhile, a
+    /// still camera's caves went cold, were rebuilt and went cold again).
+    frontier: HashSet<NodeKey>,
     /// Wanted level-0 nodes under all but deep caves that the walk hasn't
     /// come near: drawn as solid stand-ins, nothing built.
     cold: HashSet<NodeKey>,
@@ -209,6 +216,7 @@ impl TerrainLod {
             colliders: HashMap::default(),
             bounds: BoundsCache::default(),
             stale: HashSet::default(),
+            urgent: HashSet::default(),
             remeshes: VecDeque::new(),
             cull: HashMap::default(),
             parts: HashMap::default(),
@@ -221,6 +229,7 @@ impl TerrainLod {
             cull_stats: CullStats::default(),
             caves_on_demand: std::env::var_os("BEVY_VERSE_ALL_CAVES").is_none(),
             hot: HashMap::default(),
+            frontier: HashSet::default(),
             cold: HashSet::default(),
             stand_ins: HashSet::default(),
             fading: Vec::new(),
@@ -266,6 +275,13 @@ impl TerrainLod {
         self.window = window;
         let keys: Vec<NodeKey> = self.resident.keys().filter(|k| old.owns(**k) || new.owns(**k)).copied().collect();
         self.stale.extend(keys);
+        self.urgent.extend(self.stale.iter().filter(|k| old.owns(**k) && !new.owns(**k)));
+        // Builds started for the old window have its skirts and buffers:
+        // installed, they would clear the stale mark. Built again instead.
+        let moved: Vec<NodeKey> = self.pending.keys().filter(|k| old.owns(**k) || new.owns(**k) || collides(new, **k) != collides(old, **k)).copied().collect();
+        for key in moved {
+            self.pending.remove(&key);
+        }
         // Colliders only round the window: the ones it left go, the ones it
         // came to are built.
         self.colliders.retain(|k, _| collides(new, *k));
@@ -445,6 +461,7 @@ impl TerrainLod {
             }
         }
         self.stale.remove(&key);
+        self.urgent.remove(&key);
         let shown = self.resident.get(&key).is_some_and(|r| r.shown);
         let old = self.resident.get(&key).and_then(|r| r.entity);
         // The old parts go; the new ones are spawned fresh (so each gets its
@@ -719,6 +736,9 @@ pub fn stream_terrain(
     lod.wanted = selection.leaves.into_iter().collect();
     // Caves out of the walk's reach: stand-ins, nothing built.
     let now = std::time::Instant::now();
+    let until = now + std::time::Duration::from_secs_f32(HOT_SECS);
+    let TerrainLod { hot, frontier, .. } = &mut *lod;
+    hot.extend(frontier.iter().map(|&k| (k, until)));
     lod.hot.retain(|_, until| *until > now);
     let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits)).copied().collect();
     lod.cold = cold;
@@ -757,7 +777,9 @@ pub fn stream_terrain(
         // Nearest first; the rock row below the surface last, by when its
         // footprints' bounds are cached (it is mostly known solid).
         todo.sort_by(|a, b| {
-            (a.index.y < 0).cmp(&(b.index.y < 0)).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
+            let urgent = |k: &NodeKey| !lod.urgent.contains(k);
+            urgent(a).cmp(&urgent(b))
+                .then((a.index.y < 0).cmp(&(b.index.y < 0))).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
         });
         let pool = AsyncComputeTaskPool::get();
         for key in todo.into_iter().take(IN_FLIGHT - lod.pending.len()) {
@@ -792,6 +814,7 @@ pub fn stream_terrain(
         lod.colliders.remove(&key);
         lod.trees.remove(&key);
         lod.stale.remove(&key);
+        lod.urgent.remove(&key);
         lod.stand_ins.remove(&key);
         lod.cull.remove(&key);
         lod.cull_dirty = true;
@@ -937,11 +960,12 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
 
 fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResult) {
     // The caves the walk reached, and round them, stay or get built.
-    if let Some(frontier) = &result.frontier {
+    if let Some(frontier) = result.frontier.clone() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs_f32(HOT_SECS);
-        for &key in frontier {
+        for &key in &frontier {
             lod.hot.insert(key, until);
         }
+        lod.frontier = frontier;
     }
     let (mut hidden, mut dark, mut by_caves, mut by_horizon) = (HashSet::default(), HashSet::default(), 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
