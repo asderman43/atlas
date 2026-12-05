@@ -338,3 +338,34 @@ fn only_rooms_open_upward_flood() {
     assert_eq!(g.column(0, 0).rooms[0].water, 0);
     assert_eq!(g.column(1, 0).rooms[0].water, 7 * FULL);
 }
+
+#[test]
+fn sleeping_the_still_columns_changes_no_tick() {
+    // A new sim wakes every column (as a moved window's does). Letting the
+    // still ones sleep first, the ticks after come out exactly as without.
+    for source_water in [false, true] {
+        let mut g = tank(UVec3::new(30, 6, 12));
+        g.params.source_water = source_water;
+        for z in 1..11 {
+            for x in 1..29 {
+                g.add(UVec3::new(x, 1, z), FULL);
+            }
+        }
+        for x in 1..4 {
+            g.add(UVec3::new(x, 1, 5), 3 * FULL);
+        }
+        let awake = g.active_count();
+        let (mut full, mut slept) = (g.clone(), g.clone());
+        slept.sleep_still();
+        // (With source water this unfed water all drains: nothing sleeps.)
+        assert!(source_water || slept.active_count() < awake / 2, "{} of {awake} still awake", slept.active_count());
+        let d = g.dims();
+        for t in 0..40 {
+            full.step();
+            slept.step();
+            for i in 0..(d.x * d.z) as usize {
+                assert_eq!(full.column_water(i), slept.column_water(i), "column {i} after tick {t} (source water {source_water})");
+            }
+        }
+    }
+}

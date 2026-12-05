@@ -1694,7 +1694,9 @@ struct WindowBuild {
 /// Builds the window at `origin` from copies: the edits, and the parked
 /// water it needs (with the old window's, as it was).
 fn build_moved(gen: &WorldGen, edits: &EditStore, mut parked: ParkedWater, origin: IVec3) -> WindowBuild {
-    let (terrain, grid) = build_window(gen, edits, &mut parked, origin);
+    let (terrain, mut grid) = build_window(gen, edits, &mut parked, origin);
+    // A new sim wakes every column: its first live tick cost 5–11 ms.
+    grid.sleep_still();
     let cells = WaterCells::from_sim(&grid);
     let field = WaterField::build(&cells);
     let bricks = WaterBricks::build(&field);

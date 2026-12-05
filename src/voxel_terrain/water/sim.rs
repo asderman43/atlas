@@ -429,6 +429,25 @@ impl WaterSim {
         self.active.len()
     }
 
+    /// Lets every column sleep but those a tick would change: what one tick
+    /// of a copy moved, and what it left awake. A new sim wakes every
+    /// column, and its first tick over all of them finds most still; this
+    /// takes that tick's cost off the frame (on a copy, in the background)
+    /// without moving any water. The next tick then steps only these, and
+    /// comes out as a full tick would: a column that didn't move in the
+    /// copy's tick doesn't move in its own (changes made meanwhile wake
+    /// what they touch).
+    pub fn sleep_still(&mut self) {
+        let mut copy = self.clone();
+        let changed = copy.step();
+        for i in std::mem::take(&mut self.active) {
+            self.is_active[i as usize] = false;
+        }
+        for i in changed.into_iter().chain(copy.active.iter().copied()) {
+            self.wake(i as usize);
+        }
+    }
+
     fn wake(&mut self, i: usize) {
         if !self.is_active[i] {
             self.is_active[i] = true;
