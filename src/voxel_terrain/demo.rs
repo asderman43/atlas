@@ -139,6 +139,8 @@ impl Plugin for VoxelWorldPlugin {
         .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.after(crate::voxel_terrain::render::weather::run_weather).run_if(world_ready))
         .add_systems(Update, crate::voxel_terrain::render::weather::run_weather.run_if(world_ready))
         .add_systems(Startup, crate::voxel_terrain::render::weather::spawn_precip)
+        .add_systems(Startup, crate::voxel_terrain::animals::setup_herd)
+        .add_systems(Update, (crate::voxel_terrain::animals::spawn_animals, crate::voxel_terrain::animals::move_animals).chain().run_if(world_ready))
         .add_systems(Update, finish_loading.before(follow_camera_with_window))
         // Streams from the start-up build on (`TerrainLod::start_all`).
         .add_systems(Update, stream_terrain.after(step_far_water).before(cull_terrain).run_if(resource_exists::<TerrainLod>))
