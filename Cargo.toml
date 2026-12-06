@@ -12,6 +12,12 @@ flate2 = "1"
 # The GPU mesher drives wgpu directly; the version bevy uses.
 wgpu = { version = "24", default-features = false, features = ["wgsl"] }
 
+# Moves the window to a workspace on X11 (`src/workspace.rs`); winit's own
+# version, already in the tree.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false }
+raw-window-handle = "0.6"
+
 [features]
 dev = ["bevy/dynamic_linking"]
 # Logs the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25) ms.

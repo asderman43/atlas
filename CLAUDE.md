@@ -33,6 +33,7 @@ BEVY_VERSE_NO_CARDS=1 ...                        # far trees as meshes, not impo
 BEVY_VERSE_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 BEVY_VERSE_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 BEVY_VERSE_FULL_WATER=1 ...                      # trace the water at full resolution (default half; H toggles)
+BEVY_VERSE_WORKSPACE=2 / off ...                 # the window moves to GNOME workspace 1 by default (X11/Xwayland only: `src/workspace.rs`, EWMH _NET_WM_DESKTOP); the user works on another one
 BEVY_VERSE_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ```
 
