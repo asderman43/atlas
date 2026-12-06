@@ -34,10 +34,11 @@ pub enum Kind {
     Sheep,
     Cow,
     Pig,
+    Chicken,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Sheep, Kind::Cow, Kind::Pig];
+    const ALL: [Kind; 4] = [Kind::Sheep, Kind::Cow, Kind::Pig, Kind::Chicken];
 
     /// Body length, width, height; leg length; head size.
     fn size(self) -> (Vec3, f32, f32) {
@@ -45,6 +46,7 @@ impl Kind {
             Kind::Sheep => (Vec3::new(1.0, 0.62, 0.62), 0.45, 0.42),
             Kind::Cow => (Vec3::new(1.35, 0.7, 0.72), 0.62, 0.48),
             Kind::Pig => (Vec3::new(0.9, 0.56, 0.5), 0.3, 0.44),
+            Kind::Chicken => (Vec3::new(0.42, 0.3, 0.3), 0.2, 0.2),
         }
     }
 
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Sheep => [Vec3::new(0.85, 0.84, 0.8), Vec3::new(0.18, 0.15, 0.13), Vec3::new(0.2, 0.17, 0.15)],
             Kind::Cow => [Vec3::new(0.25, 0.14, 0.08), Vec3::new(0.82, 0.8, 0.76), Vec3::new(0.2, 0.12, 0.07)],
             Kind::Pig => [Vec3::new(0.86, 0.5, 0.5), Vec3::new(0.9, 0.55, 0.55), Vec3::new(0.78, 0.44, 0.44)],
+            Kind::Chicken => [Vec3::new(0.9, 0.88, 0.84), Vec3::new(0.92, 0.9, 0.86), Vec3::new(0.85, 0.5, 0.1)],
         }
     }
 
@@ -62,7 +65,21 @@ impl Kind {
             Kind::Sheep => 1.1,
             Kind::Cow => 0.9,
             Kind::Pig => 1.2,
+            Kind::Chicken => 1.4,
         }
+    }
+
+    /// Where its legs hang from (x forward, z left), relative to the
+    /// body's middle: four, or a chicken's two.
+    fn hips(self) -> Vec<(bool, bool, Vec2)> {
+        let half = self.size().0 * 0.5;
+        if self == Kind::Chicken {
+            return vec![(true, true, Vec2::new(0.0, -0.08)), (false, false, Vec2::new(0.0, 0.08))];
+        }
+        [(true, true), (true, false), (false, true), (false, false)]
+            .into_iter()
+            .map(|(front, left)| (front, left, Vec2::new(if front { half.x - 0.15 } else { -half.x + 0.15 }, if left { -half.y + 0.12 } else { half.y - 0.12 })))
+            .collect()
     }
 }
 
@@ -148,9 +165,17 @@ fn body_mesh(kind: Kind) -> Mesh {
     // The head, forward and a little up; a snout for the pig, a face for
     // the sheep.
     let hx = half.x - 0.05;
-    let hy = leg + body.z * 0.55;
+    // A chicken's head sits up on its neck, over the front of the body.
+    let (hx, hy) = if kind == Kind::Chicken { (half.x - 0.14, leg + body.z * 0.8) } else { (hx, leg + body.z * 0.55) };
     parts.push((Vec3::new(hx, hy, -head * 0.5), Vec3::new(hx + head, hy + head, head * 0.5), ch));
     match kind {
+        Kind::Chicken => {
+            // Beak, comb, wattle; a tail up at the back.
+            parts.push((Vec3::new(hx + head, hy + 0.07, -0.035), Vec3::new(hx + head + 0.07, hy + 0.12, 0.035), Vec3::new(0.9, 0.55, 0.1)));
+            parts.push((Vec3::new(hx + 0.04, hy + head, -0.02), Vec3::new(hx + head - 0.02, hy + head + 0.06, 0.02), Vec3::new(0.8, 0.08, 0.06)));
+            parts.push((Vec3::new(hx + head - 0.02, hy + 0.0, -0.02), Vec3::new(hx + head + 0.02, hy + 0.07, 0.02), Vec3::new(0.8, 0.08, 0.06)));
+            parts.push((Vec3::new(-half.x - 0.06, leg + body.z * 0.5, -0.1), Vec3::new(-half.x + 0.08, leg + body.z + 0.12, 0.1), cb));
+        }
         Kind::Pig => parts.push((Vec3::new(hx + head, hy + 0.08, -0.12), Vec3::new(hx + head + 0.08, hy + 0.24, 0.12), Vec3::new(0.95, 0.62, 0.62))),
         Kind::Cow => {
             // Horns, and white patches on the flanks.
@@ -168,7 +193,7 @@ fn body_mesh(kind: Kind) -> Mesh {
 fn leg_mesh(kind: Kind) -> Mesh {
     let (_, leg, _) = kind.size();
     let [_, _, cl] = kind.colours();
-    let w = 0.09;
+    let w = if kind == Kind::Chicken { 0.025 } else { 0.09 };
     boxes(&[(Vec3::new(-w, -leg, -w), Vec3::new(w, 0.0, w), cl)])
 }
 
@@ -249,12 +274,19 @@ pub fn spawn_animals(
     }
     // Plains and savanna favour cattle and sheep; woods, pigs.
     let k = herd.random();
-    let kind = if k < 0.4 + 0.2 * biome.plains { Kind::Sheep } else if k < 0.72 + 0.2 * biome.savanna { Kind::Cow } else { Kind::Pig };
+    let kind = if k < 0.12 + 0.08 * biome.plains {
+        Kind::Chicken
+    } else if k < 0.45 + 0.2 * biome.plains {
+        Kind::Sheep
+    } else if k < 0.74 + 0.2 * biome.savanna {
+        Kind::Cow
+    } else {
+        Kind::Pig
+    };
     let i = Kind::ALL.iter().position(|&x| x == kind).unwrap();
     let heading = herd.random() * TAU;
     let (_, leg, _) = kind.size();
     let (body, legs, material) = (herd.bodies[i].clone(), herd.legs[i].clone(), herd.material.clone());
-    let half = kind.size().0 * 0.5;
     commands
         .spawn((
             Animal { kind, feet, heading, turn_to: heading, walking: false, timer: 1.0 + 3.0 * herd.random(), phase: 0.0, fall: 0.0 },
@@ -263,8 +295,8 @@ pub fn spawn_animals(
             Transform::from_translation(feet).with_rotation(Quat::from_rotation_y(heading)),
         ))
         .with_children(|c| {
-            for (front, left) in [(true, true), (true, false), (false, true), (false, false)] {
-                let at = Vec3::new(if front { half.x - 0.15 } else { -half.x + 0.15 }, leg, if left { -half.y + 0.12 } else { half.y - 0.12 });
+            for (front, left, hip) in kind.hips() {
+                let at = Vec3::new(hip.x, leg, hip.y);
                 c.spawn((Leg { front, left }, Mesh3d(legs.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(at)));
             }
         });

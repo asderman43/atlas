@@ -378,8 +378,15 @@ fn shot_voice(shot: Shot, rng: &mut Rng) -> Voice {
                     v.gap = 0.08;
                     v
                 }
+                Kind::Chicken => {
+                    // Clucks: short, high, a few in a row.
+                    let mut v = Voice::hit(0.06, 820.0 * k, 600.0 * k, 1.0, 0.3, 0.15, 0.12);
+                    v.repeats = rng.range(2.0, 5.0) as u32;
+                    v.gap = 0.11;
+                    v
+                }
             };
-            v.bump = kind != Kind::Pig;
+            v.bump = !matches!(kind, Kind::Pig | Kind::Chicken);
             v.harm = 1.0;
             v.gain *= loud.clamp(0.0, 1.0);
             v
@@ -754,7 +761,7 @@ mod tests {
         }
         let sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 10] };
         let mut synth = Synth::new(shared);
-        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Stroke, Shot::Splash, Shot::Dig, Shot::Build, Shot::Pour, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0), Shot::Thunder(0.2, 1.0)] {
+        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Stroke, Shot::Splash, Shot::Dig, Shot::Build, Shot::Pour, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0), Shot::Call(Kind::Chicken, 1.0), Shot::Thunder(0.2, 1.0)] {
             sfx.play(shot);
             let (peak, _) = run(&mut synth, 4.5);
             assert!(peak > 0.01 && peak <= 1.0, "{shot:?}: peak {peak}");
