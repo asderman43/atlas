@@ -359,6 +359,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     goal = mix(goal, vec3(0.62, 0.78, 0.28) * lum * 1.9, plains * 0.75);
     goal = mix(goal, vec3(0.22, 0.62, 0.30) * lum * 1.8, lush * 0.7);
     goal = mix(goal, vec3(0.45, 0.66, 0.52) * lum * 1.9, tundra * 0.6);
+    // Under autumn woods (`Climate::biome` `autumn`): olive, toward gold.
+    let autumn = smoothstep(0.47, 0.41, hm.x) * (1.0 - tundra) * smoothstep(0.4, 0.5, hm.y);
+    goal = mix(goal, vec3(0.62, 0.62, 0.22) * lum * 2.0, autumn * 0.55);
     colour = mix(colour, goal, grassy);
     // Badlands: hot, dry rock in terracotta bands by height, waving a
     // little across the land, the stone's own texture kept as shading.

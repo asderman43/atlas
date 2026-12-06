@@ -71,6 +71,8 @@ pub struct Tree {
     pub tint: f32,
     /// How dry its leaves are, 0 (green) to 1 (straw): savanna and plains.
     pub dry: f32,
+    /// How far its leaves have turned, 0 to 1 (cool, moist land).
+    pub autumn: f32,
 }
 
 impl Tree {
@@ -297,6 +299,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
                 lean,
                 tint: unit(hash(h ^ 0x0f0f)) * 2.0 - 1.0,
                 dry: (b.savanna + 0.5 * b.plains).min(1.0),
+                autumn: b.autumn,
             });
         }
     }

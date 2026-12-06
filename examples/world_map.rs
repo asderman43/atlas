@@ -37,12 +37,12 @@ fn main() {
         share(&|b| b.plains)
     );
     // The nearest land column of each biome to the start, to go and look.
-    let names = ["desert", "savanna", "tundra", "lush", "plains"];
+    let names = ["desert", "savanna", "tundra", "lush", "plains", "autumn"];
     for (j, name) in names.iter().enumerate() {
         let near = (0..size * size)
             .filter(|&i| {
                 let (s, b) = (&shapes[i], &shapes[i].biome);
-                s.height >= s.water + 2.0 && s.rock < 0.5 && [b.desert, b.savanna, b.tundra, b.lush, b.plains][j] > 0.9
+                s.height >= s.water + 2.0 && s.rock < 0.5 && [b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn][j] > 0.9
             })
             .map(|i| origin + IVec2::new((i % size) as i32, (i / size) as i32) * step)
             .min_by_key(|p| (p.as_vec2() - centre).length() as i32);

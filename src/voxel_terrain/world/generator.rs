@@ -185,6 +185,9 @@ pub struct Biome {
     pub lush: f32,
     /// Dry and temperate: open grass, few trees, many flowers.
     pub plains: f32,
+    /// Cool and moist: broadleaf canopies orange, red and gold (a tint over
+    /// the temperate mix, not a share of it).
+    pub autumn: f32,
 }
 
 impl Climate {
@@ -199,7 +202,9 @@ impl Climate {
         let temperate = 1.0 - (desert + savanna + tundra).min(1.0);
         let lush = smoothstep(0.6, 0.7, self.moist) * temperate;
         let plains = smoothstep(0.42, 0.33, self.moist) * temperate;
-        Biome { desert, savanna, tundra, lush, plains }
+        // Cool and moist: forests in autumn colours.
+        let autumn = smoothstep(0.47, 0.41, self.heat) * (1.0 - tundra) * smoothstep(0.4, 0.5, self.moist);
+        Biome { desert, savanna, tundra, lush, plains, autumn }
     }
 }
 

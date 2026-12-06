@@ -57,6 +57,29 @@ struct CardVertex {
     @location(2) corner: u32,
 };
 
+fn srgb(c: vec3<f32>) -> vec3<f32> {
+    return pow(c, vec3(2.2));
+}
+
+fn unit_lum(c: vec3<f32>) -> vec3<f32> {
+    return c / dot(c, vec3(0.3, 0.59, 0.11));
+}
+
+// `trees.rs` `leaves`: tinted, dried toward straw, turned to autumn's
+// orange, red or gold, keeping the brightness.
+fn leaves(c0: vec3<f32>, tint: f32, dry: f32, autumn: f32) -> vec3<f32> {
+    var c = c0 * vec3(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
+    let l = dot(c, vec3(0.3, 0.59, 0.11));
+    c = mix(c, unit_lum(srgb(vec3(0.55, 0.52, 0.18))) * l * 1.6, 0.45 * dry);
+    var hue = srgb(vec3(0.88, 0.68, 0.12));
+    if (tint < -0.33) {
+        hue = srgb(vec3(0.72, 0.16, 0.08));
+    } else if (tint < 0.33) {
+        hue = srgb(vec3(0.85, 0.42, 0.08));
+    }
+    return mix(c, unit_lum(hue) * l * 1.3, autumn);
+}
+
 // The crossfade from a node's tag, as `trees.wgsl` `fade`.
 fn fade(tag: u32) -> f32 {
     if tag == 0u {
@@ -116,7 +139,15 @@ fn vertex(v: CardVertex) -> VertexOutput {
     let kind = v.corner >> 2u;
     out.uv = vec2((cx + 1.0) * 0.5, 1.0 - cy);
     out.uv_b = vec2(fade(mesh_functions::get_tag(v.instance_index)), fract(f));
-    out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), v.card.w, 0.0);
+    // Leaves (`impostors.rs` `pack_leaves`): tint in z, dryness and autumn
+    // in w (a hundredth apart; conifers and cacti keep their green).
+    let code = u32(v.card.w + 0.5);
+    let tint = f32(code % 101u) / 50.0 - 1.0;
+    var autumn = code / 10201u;
+    if (kind == 1u || kind == 3u || kind == 5u) {
+        autumn = 0u;
+    }
+    out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), tint, f32((code / 101u) % 101u + 101u * autumn));
 #ifndef PREPASS_PIPELINE
     out.world_normal = t;
 #endif
@@ -192,10 +223,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let n = normalize(right * nc.x + vec3(0.0, nc.y, 0.0) + t * nc.z);
     pbr_input.world_normal = n;
     pbr_input.N = n;
-    // Some trees yellower, some bluer (`trees.rs` `colours`).
-    let tint = in.color.z;
-    let shade = vec3(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
-    pbr_input.material.base_color = vec4(c.rgb * shade, 1.0);
+    // The canopy (green texels; bark is brown or white) tinted, dried and
+    // turned as `trees.rs` `colours` does.
+    let code = u32(in.color.w + 0.5);
+    var colour = c.rgb;
+    if (c.g > c.r * 1.05 && c.g > c.b) {
+        colour = leaves(c.rgb, in.color.z, f32(code % 101u) / 100.0, f32(code / 101u) / 100.0);
+    }
+    pbr_input.material.base_color = vec4(colour, 1.0);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

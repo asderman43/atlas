@@ -190,9 +190,34 @@ impl Builder {
     }
 }
 
+/// Linear luminance weights.
+const LUM: Vec3 = Vec3::new(0.3, 0.59, 0.11);
+
+/// `c` at luminance 1.
+fn unit_lum(c: Vec3) -> Vec3 {
+    c / c.dot(LUM)
+}
+
+/// A canopy colour `c` (linear) tinted (-1..1: yellower to bluer), dried
+/// toward straw and turned to autumn's orange, red or gold (picked by the
+/// tint), keeping its brightness so the faces' shading stays. `cards.wgsl`
+/// `leaves` is the same, for the impostors.
+pub fn leaves(c: Vec3, tint: f32, dry: f32, autumn: f32) -> Vec3 {
+    let c = c * Vec3::new(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
+    let l = c.dot(LUM);
+    let c = c.lerp(unit_lum(srgb(0.55, 0.52, 0.18)) * l * 1.6, 0.45 * dry);
+    let hue = if tint < -0.33 {
+        srgb(0.72, 0.16, 0.08)
+    } else if tint < 0.33 {
+        srgb(0.85, 0.42, 0.08)
+    } else {
+        srgb(0.88, 0.68, 0.12)
+    };
+    c.lerp(unit_lum(hue) * l * 1.3, autumn)
+}
+
 /// The tree's colours: canopy, trunk.
 fn colours(tree: &Tree) -> (Vec3, Vec3) {
-    let t = tree.tint;
     let (canopy, trunk) = match tree.kind {
         Kind::Broadleaf => (srgb(0.27, 0.52, 0.13), srgb(0.40, 0.27, 0.15)),
         Kind::Conifer => (srgb(0.12, 0.34, 0.20), srgb(0.36, 0.24, 0.14)),
@@ -202,9 +227,9 @@ fn colours(tree: &Tree) -> (Vec3, Vec3) {
         Kind::Cactus => (srgb(0.24, 0.48, 0.20), srgb(0.24, 0.48, 0.20)),
         Kind::Acacia => (srgb(0.40, 0.50, 0.14), srgb(0.42, 0.30, 0.20)),
     };
-    // Some trees yellower, some bluer; dry country's toward straw.
-    let canopy = canopy * Vec3::new(1.0 + 0.18 * t, 1.0 + 0.06 * t, 1.0 - 0.15 * t);
-    (canopy.lerp(srgb(0.55, 0.52, 0.18), 0.45 * tree.dry), trunk)
+    // Conifers and cacti keep their green.
+    let autumn = if matches!(tree.kind, Kind::Broadleaf | Kind::Birch | Kind::Bush | Kind::Acacia) { tree.autumn } else { 0.0 };
+    (leaves(canopy, tree.tint, tree.dry, autumn), trunk)
 }
 
 /// Adds one tree, in world units relative to `origin`.

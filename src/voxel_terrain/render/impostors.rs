@@ -72,7 +72,7 @@ struct Texel {
 /// 1, upright, unturned, untinted, with its root at the origin: triangles,
 /// each with its corners' linear colours.
 fn shape(kind: Kind) -> Vec<([Vec3; 3], [Vec3; 3])> {
-    let tree = Tree { cell: IVec2::ZERO, root: Vec3::ZERO, kind, scale: 1.0, yaw: 0.0, lean: Vec2::ZERO, tint: 0.0, dry: 0.0 };
+    let tree = Tree { cell: IVec2::ZERO, root: Vec3::ZERO, kind, scale: 1.0, yaw: 0.0, lean: Vec2::ZERO, tint: 0.0, dry: 0.0, autumn: 0.0 };
     let mut b = Builder::default();
     add_tree(&mut b, &tree, Vec3::ZERO, Detail::Mid, 1.0);
     let linear = |c: [u8; 4]| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32).map(|v| (v / 255.0).powf(2.2));
@@ -289,11 +289,18 @@ pub fn atlas_images(atlas: &Atlas) -> (Image, Image) {
     (make(&atlas.albedo, TextureFormat::Rgba8UnormSrgb), make(&atlas.normal, TextureFormat::Rgba8Unorm))
 }
 
-/// Per card vertex: half width, height (world units), the tree's yaw, its
-/// tint.
+/// Per card vertex: half width, height (world units), the tree's yaw, and
+/// its leaves ([`pack_leaves`]: tint, dryness, autumn).
 pub const ATTRIBUTE_CARD: MeshVertexAttribute = MeshVertexAttribute::new("Card", 988_540_201, VertexFormat::Float32x4);
 /// Per card vertex: its corner (bits 0–1: x, y) and kind (from bit 2).
 pub const ATTRIBUTE_CARD_CORNER: MeshVertexAttribute = MeshVertexAttribute::new("CardCorner", 988_540_202, VertexFormat::Uint32);
+
+/// A tree's tint (-1..1), dryness and autumn (0..1) in one float, a
+/// hundredth apart: `cards.wgsl` unpacks it.
+pub fn pack_leaves(tint: f32, dry: f32, autumn: f32) -> f32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round();
+    q((tint + 1.0) * 0.5) + 101.0 * q(dry) + 10201.0 * q(autumn)
+}
 
 /// The cards for a node's trees, in its local units (positions are the
 /// roots: `cards.wgsl` spreads the corners), its box, and its triangle
@@ -313,7 +320,7 @@ pub fn cards_mesh(trees: &[Tree], origin: Vec3, step: i32, wide: f32, extents: &
         let first = positions.len() as u32;
         for c in 0..4u32 {
             positions.push(root.to_array());
-            cards.push([w, h, tree.yaw, tree.tint]);
+            cards.push([w, h, tree.yaw, pack_leaves(tree.tint, tree.dry, tree.autumn)]);
             corners.push(c | (k as u32) << 2);
         }
         indices.extend([first, first + 1, first + 3, first, first + 3, first + 2]);
@@ -445,7 +452,7 @@ mod tests {
     fn a_card_is_two_triangles_inside_its_box() {
         let atlas_ext = [Vec2::new(4.0, 9.0); KINDS.len()];
         let trees: Vec<Tree> = (0..3)
-            .map(|i| Tree { cell: IVec2::ZERO, root: Vec3::new(100.0 + 7.0 * i as f32, 20.0, 50.0), kind: KINDS[i], scale: 1.0 + 0.1 * i as f32, yaw: i as f32, lean: Vec2::ZERO, tint: 0.0, dry: 0.0 })
+            .map(|i| Tree { cell: IVec2::ZERO, root: Vec3::new(100.0 + 7.0 * i as f32, 20.0, 50.0), kind: KINDS[i], scale: 1.0 + 0.1 * i as f32, yaw: i as f32, lean: Vec2::ZERO, tint: 0.0, dry: 0.0, autumn: 0.0 })
             .collect();
         let (mesh, aabb, triangles) = cards_mesh(&trees, Vec3::new(64.0, 0.0, 0.0), 16, 2.0, &atlas_ext).unwrap();
         assert_eq!(triangles, 6);

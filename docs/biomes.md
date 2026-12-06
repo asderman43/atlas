@@ -50,3 +50,19 @@ waving with two noises across the land. Each band's colour (five
 terracottas) is a hash of its index, with the stone's own brightness kept
 as shading. It is only a shader effect: the samples are still stone.
 `world_map` prints the nearest badlands.
+
+## Autumn woods
+
+Added 2026-12-06. `Biome::autumn` = cool (heat 0.47 → 0.41) × not tundra ×
+moist (0.4 → 0.5): a tint over the temperate mix, not a share of it. Trees
+carry it (`Tree::autumn`); broadleaf, birch, bush and acacia canopies turn
+orange, red or gold (picked by the tree's tint) through `trees.rs` `leaves`,
+which keeps each colour's luminance so faces stay shaded; conifers, snags
+and cacti stay as they are. The far impostor cards do the same in
+`cards.wgsl` `leaves` on their green texels, from the tint, dryness and
+autumn packed into the card attribute's fourth float (`pack_leaves`, a
+hundredth apart). Before this the cards ignored `dry` (far savanna trees
+were green, near ones straw); they carry it now. The grass under autumn
+woods goes olive (`terrain.wgsl`, same formula from the climate map).
+The start keeps its neutral climate, so no autumn there; the nearest is at
+about (1114, 674) (`world_map` prints it).
