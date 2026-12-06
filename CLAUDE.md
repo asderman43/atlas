@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: dual marching cubes terrain with per-material
 ## Commands
 
 ```bash
-cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), F pour, Q torch, G spring, T snap, V GPU/CPU water, H half/full-res water, C culling, N fast time, F1 debug view)
+cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), F pour, Q torch, G spring, T snap, V GPU/CPU water, H half/full-res water, C culling, N fast time, M sound, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests
@@ -24,7 +24,7 @@ BEVY_VERSE_FLY=60,25[,vy] ...                    # camera and focus glide (units
 BEVY_VERSE_FRAMES=30 BEVY_VERSE_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 BEVY_VERSE_SAVE=/tmp/w.bvs / BEVY_VERSE_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set
-BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 G T V H C E R F Q N Tab W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/F/Q aim at the screen centre
+BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 G T V H C E R F Q N M Tab W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/F/Q aim at the screen centre
 BEVY_VERSE_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 BEVY_VERSE_PLAY=1 ...                            # play the character in a scripted run (VIEW/FLY otherwise start in the free camera); VIEW's eye must be above its focus
 BEVY_VERSE_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
@@ -38,6 +38,7 @@ BEVY_VERSE_ANIMALS=1 ...                         # animals in a screenshot run (
 BEVY_VERSE_WEATHER=rain ...                      # hold the weather (rain, clear or a strength 0..1); screenshot runs hold it clear
 BEVY_VERSE_TIME=0.75 ...                         # time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight); screenshot runs hold it still (default 0.12)
 BEVY_VERSE_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
+BEVY_VERSE_SOUND=1 / 0 ...                       # procedural sound on in a scripted run (muted there by default) / off anywhere; M toggles
 ```
 
 ## Architecture
@@ -89,6 +90,7 @@ BEVY_VERSE_DEBUG=1 ...                           # start with the F1 debug page 
 - **`demo.rs`** wires everything up: generation, the first LOD build, edits (remeshed by `TerrainLod::remesh`: sources copied, meshes built on the compute pool, a batch installed together by `finish_remeshes` once all are done, one batch in flight; never block the frame on a mesh), the 20 Hz water tick and the throttled water update (field, texture writes, brick boxes).
 - **Character.** `player.rs` (`docs/character.md`): a kinematic capsule (radius 0.4, 1.8 tall) colliding with the level-0 meshes, not the samples: `world/collide.rs` `TriCollider` (the mesh's triangles before skirts, world space, 4-unit grid) is built with each level-0 mesh in its task and swapped in by `TerrainLod::install` (`colliders_near`, `level_zero_built`). Substeps of half a radius, `resolve_capsule` push-out (a sphere behind a face goes out along its normal), slopes under 50° are ground (push-outs turned vertical so it doesn't slide). Swims where `WaterField::value_at` is wet at the chest. It sets the orbit camera's `target_focus` only (setting `focus` too skips PanOrbit's update), so the window follows it; a `target_focus` moved from outside (load, Tab back) teleports it onto the ground. Waits while the node under it isn't built.
 - **Animals** (`docs/animals.md`, `animals.rs`): sheep, cows, pigs spawned on grass in the window round the focus (18, despawned past 115), walking on the window's samples (`Terrain::raycast`, no steeper than 40°, not into water), shy of the character; not saved.
+- **Sound** (`docs/sound.md`, `sound.rs`): all synthesised. One endless `Synth` source mixes ambience layers (rain, wind, birds, crickets, cave drips) at levels set through atomics by `set_ambience`, and one-shots queued by `Sfx::play`/`held` (steps by material, strokes, splash, dig, build, pour, torch, felling). Never block the audio thread (`try_lock`).
 - **Loading.** `demo.rs` `setup` only starts `build_world` (save, window, water, textures) on the async pool and shows a progress line; `finish_loading` puts it in place, then `TerrainLod::start_all` streams the terrain in. `WorldReady` (with `world_ready`) gates every system touching the world (`stream_terrain` runs from `TerrainLod` existing); scripted timings (screenshot delay, `PRESS`) count from it.
 - **Textures.** `render/textures.rs` puts a height map in each layer's alpha; `terrain.wgsl` height-blends materials, anti-tiles (ragged patches, each with its own variant of 4, orientation of 8 and whole-texel offset; layer = material × 4 + variant) and turns grass to dirt on slopes.
 - **Day and night** (`docs/day-night.md`): `render/daylight.rs` `DayCycle` (20-minute day, N fast, saved v13, held still in screenshot runs) sets the `Sun` light (the moon at night), ambient, the terrain's hemisphere fill (binding 105), `DayFog`, the sky (`sun.w` night: stars, moon; `zenith.w` dusk) and the water's plain colour (`sun.w`); the lantern lights at night. Weather (`docs/weather.md`, `render/weather.rs` + `precip.wgsl`): spells of rain (snow in tundra and high up, none in deserts or underground) as camera-wrapped quads; `light_at(t, rain)` dims, greys and closes the fog; the sky's `horizon.w` is overcast.

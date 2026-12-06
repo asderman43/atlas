@@ -3,6 +3,7 @@ pub mod isosurface;
 pub mod demo;
 pub mod player;
 pub mod render;
+pub mod sound;
 pub mod stream;
 pub mod water;
 pub mod world;

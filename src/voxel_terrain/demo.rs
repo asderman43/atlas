@@ -24,6 +24,7 @@
 //! and the new window is generated with both laid back over it.
 
 use crate::voxel_terrain::render::{MainCamera, WaterCamera};
+use crate::voxel_terrain::sound::{Sfx, Shot};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -104,6 +105,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             WaterVolumePlugin,
             crate::voxel_terrain::render::torches::TorchPlugin,
+            crate::voxel_terrain::sound::SoundPlugin,
             // Scripted runs (a fixed view, a fly-through) keep the free camera.
             // BEVY_VERSE_PLAY plays the character in them too.
             PlayerPlugin {
@@ -385,6 +387,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "F" => KeyCode::KeyF,
                 "Q" => KeyCode::KeyQ,
                 "N" => KeyCode::KeyN,
+                "M" => KeyCode::KeyM,
                 "H" => KeyCode::KeyH,
                 "Tab" => KeyCode::Tab,
                 "W" => KeyCode::KeyW,
@@ -1307,6 +1310,7 @@ fn place_torch(
     mut patch: ResMut<FarPatch>,
     mut torches: ResMut<Torches>,
     field: Res<WaterField>,
+    sfx: Res<Sfx>,
 ) {
     if !keys.just_pressed(KeyCode::KeyQ) {
         return;
@@ -1329,12 +1333,21 @@ fn place_torch(
         // Its foot a little out of the ground, toward the camera.
         torches.0.push(at - dir * 0.25);
     }
+    sfx.play(Shot::Torch);
 }
 
 /// E dig, R build, F pour, where the cursor points: in the window, or
 /// beyond it (a [`FarPatch`]: edits are recorded and remeshed as edits
 /// beside the window are; water poured there waits as loose water for the
 /// window to come).
+type EditExtras<'w, 's> = (
+    ResMut<'w, FarJob>,
+    ResMut<'w, Torches>,
+    Res<'w, BuildMaterial>,
+    Query<'w, 's, &'static crate::voxel_terrain::player::Player>,
+    ResMut<'w, Sfx>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn edit(
     keys: Res<ButtonInput<KeyCode>>,
@@ -1351,7 +1364,7 @@ fn edit(
     mut patch: ResMut<FarPatch>,
     mut parked: ResMut<ParkedWater>,
     mut grounds: ResMut<FarGrounds>,
-    (mut far_job, mut torches, build, players): (ResMut<FarJob>, ResMut<Torches>, Res<BuildMaterial>, Query<&crate::voxel_terrain::player::Player>),
+    (mut far_job, mut torches, build, players, mut sfx): EditExtras,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyF].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1371,6 +1384,7 @@ fn edit(
             if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
                 if lod.fell(&tree) {
                     dirty.0.insert(key);
+                    sfx.play(Shot::Fell);
                 }
                 return;
             }
@@ -1398,6 +1412,14 @@ fn edit(
         }
     }
 
+    sfx.held(
+        match action {
+            KeyCode::KeyE => Shot::Dig,
+            KeyCode::KeyR => Shot::Build,
+            _ => Shot::Pour,
+        },
+        time.elapsed_secs(),
+    );
     // The touched box, in world samples.
     let (min, max) = match hit {
         CursorHit::Window(hit) => {
@@ -2663,6 +2685,7 @@ type HudExtras<'w, 's> = (
     Query<'w, 's, &'static ViewVisibility>,
     Res<'w, BuildMaterial>,
     Res<'w, crate::voxel_terrain::render::daylight::DayCycle>,
+    Res<'w, Sfx>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -2680,7 +2703,7 @@ fn hud(
     slot: Res<SaveSlot>,
     water: Res<WaterRegions>,
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
-    (menus, diagnostics, seen, build, cycle): HudExtras,
+    (menus, diagnostics, seen, build, cycle, sfx): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -2707,13 +2730,14 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     let mut controls = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         build.0,
         if water.half { "half" } else { "full" },
         if lod.culling { "on" } else { "off" },
         ((6.0 + cycle.t * 24.0) as u32) % 24,
         ((cycle.t * 24.0 * 60.0) as u32) % 60,
+        if crate::voxel_terrain::sound::muted(&sfx) { "off" } else { "on" },
         slot.0,
     );
     if time.elapsed_secs() < status.shown_until {
