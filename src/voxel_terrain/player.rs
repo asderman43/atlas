@@ -4,6 +4,7 @@
 //! head, so the window follows it too. Tab switches to the free camera and
 //! back.
 
+use crate::voxel_terrain::render::MainCamera;
 use bevy::prelude::*;
 use bevy_panorbit_camera::PanOrbitCamera;
 
@@ -163,7 +164,7 @@ fn move_player(
     terrain: Res<Terrain>,
     field: Res<WaterField>,
     mut players: Query<(&mut Player, &mut Transform, &mut Visibility)>,
-    mut camera: Query<OrbitCamera, (With<Camera3d>, Without<Player>)>,
+    mut camera: Query<OrbitCamera, (MainCamera, Without<Player>)>,
 ) {
     let Ok((mut player, mut transform, mut visibility)) = players.single_mut() else { return };
     let Ok((camera, mut orbit)) = camera.single_mut() else { return };

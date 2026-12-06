@@ -127,6 +127,7 @@ streamed around the camera.
 | **G** | toggle the spring |
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
 | **V** | run the water tick on the GPU or the CPU (CPU by default) |
+| **H** | trace the water at half resolution or full (half by default; `BEVY_VERSE_FULL_WATER=1` starts at full) |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
@@ -842,6 +843,26 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
    camera's projection) plus 0.03 cells, so the near plane never straddles
    the surface at any pitch (tested). Resting in it, rays from below graze
    the surface and its 8-bit level steps show as blocks.
+   **Half resolution** (the default; **H** toggles): a second camera
+   (`WaterCamera`, a child of the main one, render layer 2 only, no
+   shadows) draws the boxes into an `Rgba16Float` target half the window's
+   size each way, in the `Hit` pass: only the march, writing the hit's
+   distance (as 64 × hi + lo), whether it looked out from under water, and
+   its depth, so the nearest box wins. A screen-covering triangle in the
+   main view (`Composite`) then shades every full-size pixel: of the 2 × 2
+   coarse texels round it, nearest first, it takes the first whose
+   distance puts this pixel's own ray within 0.3 cells of the surface, and
+   moves it onto the surface along this ray (still water's field is the
+   vertical distance to it: two steps). Falling water takes the nearest
+   texel as it is; where none lands (the window's edge, where coarse rays
+   leave the boxes) the nearest texel's distance, or the ray's crossing
+   of the sea's level, is moved onto it the same way. The full-resolution
+   depth prepass then cuts it as before, so shores stay sharp. It stops
+   where the sea sheet's hole does, at the ray's crossing of the sea's
+   plane (the sheet draws after it and would blend a second time). Over
+   open sea filling the screen the transparent pass drops from 9.2 to
+   2.4 ms. New camera queries take `render::MainCamera`, not
+   `With<Camera3d>`, which now matches two.
 6. **Shade (`water.wgsl`).**
    - normal from the field's gradient (smooth in a cell, kinked at its
      faces), three toon bands from it;
@@ -1008,6 +1029,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst | |
 | water rooms for 243×243 columns | 24 ms | |
 | water boxes over open sea filling the window (2560×1440, from 110 up) | | 6.5 ms (8.3 before `field` fetched the previous field only while a blend runs; 1.5 of it rasterising, the reflection march 1.2) |
+| water over open sea, half-resolution trace (default; 2560×1440, from 40 up) | | transparent pass 2.4 ms against 9.2 at full resolution (frames 12–13 ms against 21.5 when not held at 60 Hz) |
 | water tick with spring and lake | 0.1 ms mean, 0.9 ms worst | 1.3 ms (every room, with readback) |
 | water field, whole world (startup) | 21 ms | |
 | water brick flags, whole world (startup) | 4 ms | |

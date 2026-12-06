@@ -44,7 +44,20 @@ struct WaterUniform {
     blend: vec4<f32>,
     // The field's cell 0 in the world: the window's origin.
     origin: vec4<f32>,
+    // x: which pass this instance draws (BOXES, HIT, COMPOSITE; the overlay
+    // is told by its brick).
+    mode: vec4<f32>,
 }
+
+// The brick boxes, traced and shaded at full resolution.
+const BOXES: f32 = 0.0;
+// The boxes traced at reduced resolution by the water camera: only where
+// the ray meets the surface (`hit_out`), no shading, no terrain depth.
+const HIT: f32 = 2.0;
+// A screen-covering triangle in the main view: shades the surface the
+// water camera found (`hit_texture`) at full resolution, against the full
+// resolution terrain depth, so shorelines stay sharp.
+const COMPOSITE: f32 = 3.0;
 
 @group(2) @binding(0) var<uniform> water: WaterUniform;
 @group(2) @binding(1) var field_texture: texture_3d<f32>;
@@ -52,6 +65,10 @@ struct WaterUniform {
 // The field before the last update: blended toward `field_texture` over the
 // update interval, so the water moves continuously, not in steps.
 @group(2) @binding(3) var previous_texture: texture_3d<f32>;
+// The water camera's output (COMPOSITE): per pixel, the distance along the
+// ray to the surface as hi * 64 + lo (f16 holds both exactly enough), 1 if
+// it was seen from under water, and 1 where there is a surface at all.
+@group(2) @binding(4) var hit_texture: texture_2d<f32>;
 
 // Edge of a brick box, in cells (`volume::BRICK`).
 const BRICK: f32 = 8.0;
@@ -281,6 +298,9 @@ fn reflection(p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOut) -> FragmentOut {
     if (in.brick.x < -1e8) {
+        if (water.mode.x == COMPOSITE) {
+            return composite(in.position);
+        }
         return overlay(in.position);
     }
     let cam = view.world_position;
@@ -351,6 +371,131 @@ fn fragment(in: VertexOut) -> FragmentOut {
         }
     }
     let t_hit = mix(a, b, clamp(-sa / max(sb - sa, 1e-6), 0.0, 1.0));
+    if (water.mode.x == HIT) {
+        return hit_out(t_hit, under, cam + dir * t_hit);
+    }
+    return shade(in.position, cam, dir, t_hit, t_scene, under);
+}
+
+// The water camera's pixel: where its ray met the surface (see
+// `hit_texture`), and that point's depth, so the nearest box wins.
+fn hit_out(t: f32, under: bool, p: vec3<f32>) -> FragmentOut {
+    var out: FragmentOut;
+    let hi = floor(t / 64.0);
+    out.colour = vec4(hi, t - hi * 64.0, select(0.0, 1.0, under), 1.0);
+    let clip = view.clip_from_world * vec4(p, 1.0);
+    out.depth = clip.z / clip.w;
+    return out;
+}
+
+// Still water's surface on the ray `dir` from `cam` near `t`: its field is
+// the vertical distance to the surface, so step along the ray by it, twice
+// (the bob makes it only near vertical). Returns the distance and how far
+// off the surface it still is, in cells.
+fn onto_surface(cam: vec3<f32>, dir: vec3<f32>, t: f32) -> vec2<f32> {
+    let dy = select(min(dir.y, -0.05), max(dir.y, 0.05), dir.y > 0.0);
+    var tr = t;
+    var sr = field(cam + dir * t).x;
+    let s0 = sr;
+    for (var j = 0; j < 2; j++) {
+        tr += clamp(sr / dy, -2.0, 2.0);
+        sr = field(cam + dir * tr).x;
+    }
+    if (abs(sr) > abs(s0)) {
+        return vec2(t, abs(s0));
+    }
+    return vec2(tr, abs(sr));
+}
+
+// The main view's pixel `frag` from the water camera's: its surface,
+// unless the terrain at this pixel is in front of it.
+fn composite(frag: vec4<f32>) -> FragmentOut {
+    let dims = vec2<f32>(textureDimensions(hit_texture));
+    let uv = (frag.xy - view.viewport.xy) / view.viewport.zw;
+    let at = uv * dims - 0.5;
+    let base = vec2<i32>(floor(at));
+    let cam = view.world_position;
+    let dir = normalize(near_point(frag) - cam);
+    // The 2 × 2 coarse texels round this pixel, nearest first: the first
+    // whose distance puts this pixel's own ray on the surface (a texel's
+    // ray is not quite this one: at a silhouette or the window's edge its
+    // distance lands this ray in the air), moved onto it on this ray. A
+    // falling sheet's field isn't a vertical distance, so falling water
+    // takes the nearest texel as it is.
+    let f = vec2<i32>(round(fract(at)));
+    let order = array<vec2<i32>, 4>(f, vec2(1 - f.x, f.y), vec2(f.x, 1 - f.y), vec2(1) - f);
+    var t_hit = -1.0;
+    var under = false;
+    var first = -1.0;
+    var first_under = false;
+    for (var k = 0; k < 4; k++) {
+        let c = clamp(base + order[k], vec2(0), vec2<i32>(dims) - 1);
+        let h = textureLoad(hit_texture, c, 0);
+        if (h.w <= 0.0) {
+            continue;
+        }
+        let t = h.x * 64.0 + h.y;
+        if (first < 0.0) {
+            first = t;
+            first_under = h.z > 0.5;
+        }
+        let q = field(cam + dir * t);
+        if (abs(q.x) < 0.3) {
+            t_hit = select(t, onto_surface(cam, dir, t).x, q.y < 0.5);
+            under = h.z > 0.5;
+            break;
+        }
+    }
+    if (t_hit < 0.0) {
+        if (first > 0.0 && field(cam + dir * first).y > 0.5) {
+            t_hit = first;
+            under = first_under;
+        } else {
+            // None lands on it, as along the window's edge, where the
+            // coarse rays leave the boxes: from the nearest texel's distance,
+            // or where the ray meets the sea's level, onto the surface.
+            var t0 = first;
+            under = first_under;
+            if (t0 < 0.0 && abs(dir.y) > 1e-4) {
+                t0 = (water.mode.y - cam.y) / dir.y;
+                under = cam.y < water.mode.y;
+            }
+            if (t0 > 0.0) {
+                let r = onto_surface(cam, dir, t0);
+                if (r.y < 0.3) {
+                    t_hit = r.x;
+                }
+            }
+        }
+    }
+    if (t_hit < 0.0) {
+        discard;
+    }
+    // Where the sea sheet starts (its hole is the window's samples, one
+    // past the field's cells), the sheet draws: it is drawn after this pass
+    // and would blend over the water a second time.
+    // At the sea's level that edge is where the ray meets the sheet's plane
+    // (the facets bob above and below it).
+    let p = cam + dir * t_hit;
+    var edge = p.xz;
+    if (abs(p.y - water.mode.y) < 1.0 && abs(dir.y) > 1e-4) {
+        edge = cam.xz + dir.xz * ((water.mode.y - cam.y) / dir.y);
+    }
+    let lp = edge - water.origin.xz;
+    if (any(lp > water.dims.xz + 1.0) || any(lp < vec2(0.0))) {
+        discard;
+    }
+    let t_scene = scene_distance(frag, dir);
+    if (t_hit > t_scene + select(SKIN, 0.0, under)) {
+        discard;
+    }
+    return shade(frag, cam, dir, t_hit, t_scene, under);
+}
+
+// The surface at `t_hit` along the ray `dir` from `cam`, at pixel `frag`,
+// shaded: `t_scene` is how far the terrain is, `under` whether the pixel
+// looks out from under water.
+fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f32, under: bool) -> FragmentOut {
     let p = cam + dir * t_hit;
     // Behind the terrain: only falling water, drawn on the terrain (SKIN).
     let behind = t_hit > t_scene;
@@ -374,7 +519,7 @@ fn fragment(in: VertexOut) -> FragmentOut {
     let falling = smoothstep(0.3, 0.7, field(p).y);
 
     if (under) {
-        return from_below(in.position, p, n, dir, t_drawn);
+        return from_below(frag, p, n, dir, t_drawn);
     }
 
     let time = globals.time;
@@ -495,9 +640,9 @@ fn fragment(in: VertexOut) -> FragmentOut {
     // before, so a pool seen through a waterfall still shows.
     if (falling < 0.05 && !behind) {
         let shift = (n.xz - smooth_n.xz) * REFRACT * smoothstep(0.0, 2.0, depth_behind);
-        var px = in.position.xy + shift * view.viewport.zw.y;
+        var px = frag.xy + shift * view.viewport.zw.y;
         if (!under_water_at(px)) {
-            px = in.position.xy;
+            px = frag.xy;
         }
         out.colour = vec4(mix(scene_colour(px), out.colour.rgb, alpha), 1.0);
     }

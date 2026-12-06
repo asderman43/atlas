@@ -3,6 +3,7 @@
 //! Its horizon is the distance fog's colour, so far terrain fades into it
 //! without a seam.
 
+use crate::voxel_terrain::render::MainCamera;
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
     prelude::*,
@@ -87,7 +88,7 @@ pub fn spawn_sky(
 }
 
 /// Keeps the dome centred on the camera.
-pub fn follow_camera(camera: Query<&GlobalTransform, With<Camera3d>>, mut sky: Query<&mut Transform, With<Sky>>) {
+pub fn follow_camera(camera: Query<&GlobalTransform, MainCamera>, mut sky: Query<&mut Transform, With<Sky>>) {
     let (Ok(cam), Ok(mut t)) = (camera.single(), sky.single_mut()) else { return };
     t.translation = cam.translation();
 }

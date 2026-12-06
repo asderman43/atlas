@@ -7,6 +7,7 @@
 //! column's top room (open to the sky). Both fade in and out over about a
 //! second, so walking into a cave mouth doesn't switch the light.
 
+use crate::voxel_terrain::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
 use crate::voxel_terrain::{
@@ -120,7 +121,7 @@ pub fn cave_light(
     lod: Option<Res<TerrainLod>>,
     mode: Res<PlayMode>,
     mut under: ResMut<Underground>,
-    mut cameras: Query<(&GlobalTransform, &mut DistanceFog), With<Camera3d>>,
+    mut cameras: Query<(&GlobalTransform, &mut DistanceFog), MainCamera>,
     players: Query<&Player>,
     mut lanterns: Query<(&mut Transform, &mut PointLight), With<Lantern>>,
     regions: Res<WaterFogMaterials>,

@@ -5,6 +5,7 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
+use crate::voxel_terrain::render::MainCamera;
 use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
@@ -707,7 +708,7 @@ pub fn stream_terrain(
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
     settings: Res<crate::voxel_terrain::demo::TerrainSettings>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, MainCamera>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
     time: Res<Time>,
@@ -928,7 +929,7 @@ struct CullResult {
 /// the async pool from copies whenever the camera has moved or the nodes
 /// changed, and is applied when it lands, to the nodes then drawn (one it
 /// never saw stays drawn).
-pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain: Res<Terrain>, camera: Query<&GlobalTransform, With<Camera3d>>) {
+pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain: Res<Terrain>, camera: Query<&GlobalTransform, MainCamera>) {
     let Ok(camera) = camera.single() else { return };
     let eye = camera.translation();
     let lod = &mut *lod;

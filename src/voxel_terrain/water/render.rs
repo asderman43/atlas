@@ -75,6 +75,9 @@ mod uniform {
         pub blend: Vec4,
         /// The field's cell 0 in the world (the window's origin), xyz.
         pub origin: Vec4,
+        /// x = the pass ([`super::WaterPass`]), as `water.wgsl` numbers it;
+        /// y = the sea's level (where its sheet's hole is cut).
+        pub mode: Vec4,
     }
 }
 
@@ -90,8 +93,37 @@ pub struct WaterMaterial {
     /// [`BLEND_SECS`] (sampled with `field`'s sampler).
     #[texture(3, dimension = "3d")]
     pub previous: Handle<Image>,
-    /// The under-water overlay's instance ([`underwater_overlay`]).
-    pub overlay: bool,
+    /// The water camera's output, for [`WaterPass::Composite`].
+    #[texture(4)]
+    pub hit: Option<Handle<Image>>,
+    /// What this instance draws.
+    pub pass: WaterPass,
+}
+
+/// The ways the water is drawn (`water.wgsl`'s `mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaterPass {
+    /// The brick boxes, traced and shaded at full resolution.
+    Boxes = 0,
+    /// The under-water overlay ([`underwater_overlay`]).
+    Overlay = 1,
+    /// The brick boxes in the water camera, at reduced resolution: only
+    /// where each pixel's ray meets the surface.
+    Hit = 2,
+    /// A screen-covering triangle in the main view that shades what the
+    /// water camera found, at full resolution.
+    Composite = 3,
+}
+
+impl WaterMaterial {
+    /// This material for another pass (same field, same uniforms).
+    pub fn for_pass(&self, pass: WaterPass, hit: Option<Handle<Image>>) -> Self {
+        let mut m = self.clone();
+        m.pass = pass;
+        m.uniform.mode.x = pass as u32 as f32;
+        m.hit = hit;
+        m
+    }
 }
 
 impl Material for WaterMaterial {
@@ -109,12 +141,17 @@ impl Material for WaterMaterial {
     /// water itself, and its being there makes Bevy copy the opaque scene
     /// each frame, which the boxes then sample for refraction and
     /// reflections of the terrain.
+    /// The water camera's pass writes hits, nearest first, nothing blended.
     fn alpha_mode(&self) -> AlphaMode {
-        if self.overlay { AlphaMode::Opaque } else { AlphaMode::Blend }
+        match self.pass {
+            WaterPass::Overlay | WaterPass::Hit => AlphaMode::Opaque,
+            WaterPass::Boxes | WaterPass::Composite => AlphaMode::Blend,
+        }
     }
 
+    /// Not the water camera's: it draws nothing else, and has no copy.
     fn reads_view_transmission_texture(&self) -> bool {
-        true
+        self.pass != WaterPass::Hit
     }
 
     fn specialize(
@@ -145,10 +182,12 @@ pub fn water_material(sun: Vec3, fog: (Color, f32, f32), field: Handle<Image>, p
             dims: dims.as_vec3().extend(0.0),
             blend: Vec4::new(0.0, 1.0 / BLEND_SECS, 0.0, 0.0),
             origin: Vec4::ZERO,
+            mode: Vec4::new(0.0, crate::voxel_terrain::world::generator::SEA_LEVEL, 0.0, 0.0),
         },
         field,
         previous,
-        overlay: false,
+        hit: None,
+        pass: WaterPass::Boxes,
     }
 }
 

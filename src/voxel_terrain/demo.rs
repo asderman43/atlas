@@ -23,6 +23,7 @@
 //! leaves is parked ([`ParkedWater`]), the edits stay in the [`EditStore`],
 //! and the new window is generated with both laid back over it.
 
+use crate::voxel_terrain::render::{MainCamera, WaterCamera};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -51,7 +52,7 @@ use super::{
         torches::{Torches, TAKE_REACH},
     },
     water::{
-        render::{underwater_overlay, water_material, WaterField, WaterMaterial, BLEND_SECS},
+        render::{underwater_overlay, water_material, WaterField, WaterMaterial, WaterPass, BLEND_SECS},
         cells::WaterCells,
         volume::{blank_like, clear_uploads, field_image, region_dims, WaterBricks, WaterVolume, WaterVolumePlugin},
         gpu::GpuWaterSim,
@@ -161,7 +162,8 @@ impl Plugin for VoxelWorldPlugin {
                 .chain()
                 .run_if(world_ready),
         )
-        .add_systems(FixedUpdate, step_water.run_if(world_ready));
+        .add_systems(FixedUpdate, step_water.run_if(world_ready))
+        .add_systems(Update, (toggle_half_water, size_water_target).run_if(world_ready));
         if let Some(v) = fly_velocity() {
             app.insert_resource(Fly { velocity: v, worst: 0.0, frames: 0, slow: 0 })
                 .add_systems(Update, fly.before(follow_camera_with_window).run_if(world_ready));
@@ -200,7 +202,7 @@ fn screenshot_and_exit(
     mut shot: ResMut<ScreenshotAfter>,
     time: Res<Time>,
     ready: Res<WorldReady>,
-    mut camera: Query<&mut Transform, With<Camera3d>>,
+    mut camera: Query<&mut Transform, MainCamera>,
     mut exit: EventWriter<AppExit>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     lod: Res<TerrainLod>,
@@ -272,7 +274,7 @@ fn fly_velocity() -> Option<Vec3> {
     (v.len() == 2).then(|| Vec3::new(v[0], 0.0, v[1]))
 }
 
-fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<(&mut Transform, Option<&mut PanOrbitCamera>), With<Camera3d>>) {
+fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<(&mut Transform, Option<&mut PanOrbitCamera>), MainCamera>) {
     let dt = time.delta_secs();
     // The first frames build the world; after that, a frame over 50 ms is
     // a hitch.
@@ -344,6 +346,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "R" => KeyCode::KeyR,
                 "F" => KeyCode::KeyF,
                 "Q" => KeyCode::KeyQ,
+                "H" => KeyCode::KeyH,
                 "Tab" => KeyCode::Tab,
                 "W" => KeyCode::KeyW,
                 "A" => KeyCode::KeyA,
@@ -442,11 +445,96 @@ struct WaterRegions {
     material: Handle<WaterMaterial>,
     /// The under-water overlay's instance (same field, same blend).
     overlay: Handle<WaterMaterial>,
+    /// The boxes' instance for the [`WaterCamera`], and the main view's
+    /// composite of what it found (`water.wgsl` HIT and COMPOSITE).
+    hit: Handle<WaterMaterial>,
+    composite: Handle<WaterMaterial>,
+    /// The water camera's target: hit distances at 1 / [`WATER_SCALE`]
+    /// of the window's resolution.
+    hit_image: Handle<Image>,
+    /// Whether the water is traced at reduced resolution (H): the boxes go
+    /// to the water camera, the main view draws the composite.
+    half: bool,
     /// When the current blend from the previous field started
     /// (`Time::elapsed_secs_wrapped`).
     blend_start: f32,
     /// The field's cell 0 in the world: the window's origin.
     origin: Vec3,
+}
+
+impl WaterRegions {
+    /// Every instance of the water material: they share the field, its
+    /// blend and the fog.
+    fn materials(&self) -> [Handle<WaterMaterial>; 4] {
+        [self.material.clone(), self.overlay.clone(), self.hit.clone(), self.composite.clone()]
+    }
+
+    /// A brick box's material and layer: the water camera's when the water
+    /// is traced at reduced resolution, else the main view's.
+    fn box_render(&self) -> (MeshMaterial3d<WaterMaterial>, RenderLayers) {
+        if self.half {
+            (MeshMaterial3d(self.hit.clone()), RenderLayers::layer(WATER_LAYER))
+        } else {
+            (MeshMaterial3d(self.material.clone()), RenderLayers::layer(0))
+        }
+    }
+}
+
+/// Render layer of the [`WaterCamera`]: the brick boxes, when the water is
+/// traced at reduced resolution.
+const WATER_LAYER: usize = 2;
+/// The water camera traces at 1 / this of the window's resolution, per axis.
+const WATER_SCALE: u32 = 2;
+
+/// The main view's composite of the water camera's hits.
+#[derive(Component)]
+struct WaterComposite;
+
+/// The water camera's target: per pixel, the hit distance (`water.wgsl`
+/// `hit_out`), in f16.
+fn hit_image(size: UVec2) -> Image {
+    use bevy::render::{
+        render_asset::RenderAssetUsages,
+        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+    };
+    let size = Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 };
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0u8; 8], TextureFormat::Rgba16Float, RenderAssetUsages::default());
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    image
+}
+
+/// Keeps the water camera's target at 1 / [`WATER_SCALE`] of the window.
+fn size_water_target(windows: Query<&Window, With<bevy::window::PrimaryWindow>>, water: Res<WaterRegions>, mut images: ResMut<Assets<Image>>) {
+    let Ok(window) = windows.single() else { return };
+    let want = UVec2::new(window.physical_width().div_ceil(WATER_SCALE), window.physical_height().div_ceil(WATER_SCALE)).max(UVec2::ONE);
+    if images.get(&water.hit_image).is_some_and(|i| i.size() != want) {
+        if let Some(image) = images.get_mut(&water.hit_image) {
+            *image = hit_image(want);
+        }
+    }
+}
+
+/// H: the water traced at full or reduced resolution.
+fn toggle_half_water(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+    mut water: ResMut<WaterRegions>,
+    mut composite: Query<&mut Visibility, With<WaterComposite>>,
+    mut cameras: Query<&mut Camera, With<WaterCamera>>,
+) {
+    if !keys.just_pressed(KeyCode::KeyH) {
+        return;
+    }
+    water.half = !water.half;
+    for &e in water.entities.values() {
+        commands.entity(e).insert(water.box_render());
+    }
+    for mut v in &mut composite {
+        *v = if water.half { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    for mut camera in &mut cameras {
+        camera.is_active = water.half;
+    }
 }
 
 /// Runtime terrain options.
@@ -781,14 +869,20 @@ fn finish_loading(
     let previous = images.add(previous);
     let mut material = water_material(SUN, FOG, image.clone(), previous.clone(), field.dims());
     material.uniform.origin = terrain.origin().as_vec3().extend(0.0);
+    let hit_target = images.add(hit_image(UVec2::ONE));
     let mut water = WaterRegions {
         entities: HashMap::new(),
         material: water_materials.add(material.clone()),
-        overlay: water_materials.add(WaterMaterial { overlay: true, ..material }),
+        overlay: water_materials.add(material.for_pass(WaterPass::Overlay, None)),
+        hit: water_materials.add(material.for_pass(WaterPass::Hit, None)),
+        composite: water_materials.add(material.for_pass(WaterPass::Composite, Some(hit_target.clone()))),
+        hit_image: hit_target,
+        // BEVY_VERSE_FULL_WATER: traced at full resolution, to compare.
+        half: std::env::var_os("BEVY_VERSE_FULL_WATER").is_none(),
         blend_start: 0.0,
         origin: terrain.origin().as_vec3(),
     };
-    commands.insert_resource(crate::voxel_terrain::render::cave::WaterFogMaterials(vec![water.material.clone(), water.overlay.clone()]));
+    commands.insert_resource(crate::voxel_terrain::render::cave::WaterFogMaterials(water.materials().to_vec()));
     let rd = region_dims(field.dims());
     for z in 0..rd.z {
         for y in 0..rd.y {
@@ -865,6 +959,41 @@ fn finish_loading(
     if std::env::var("BEVY_VERSE_GPU_CULL").is_ok() {
         camera.insert(OcclusionCulling);
     }
+    let main = camera.id();
+    // The water traced at reduced resolution (`WaterCamera`): a camera
+    // riding with this one that draws the brick boxes alone, and the
+    // composite that shades its hits here.
+    commands.spawn((
+        Name::new("Water camera"),
+        WaterCamera,
+        Camera3d::default(),
+        Camera {
+            order: -1,
+            target: bevy::render::camera::RenderTarget::Image(water.hit_image.clone().into()),
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            hdr: true,
+            is_active: water.half,
+            ..default()
+        },
+        Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
+        Msaa::Off,
+        bevy::core_pipeline::tonemapping::Tonemapping::None,
+        bevy::core_pipeline::tonemapping::DebandDither::Disabled,
+        RenderLayers::layer(WATER_LAYER),
+        Transform::IDENTITY,
+        ChildOf(main),
+    ));
+    commands.spawn((
+        Name::new("Water composite"),
+        WaterComposite,
+        Mesh3d(meshes.add(underwater_overlay())),
+        MeshMaterial3d(water.composite.clone()),
+        Transform::IDENTITY,
+        NoFrustumCulling,
+        NotShadowCaster,
+        if water.half { Visibility::Inherited } else { Visibility::Hidden },
+        ChildOf(main),
+    ));
     commands.spawn((
         Hud,
         Text::new(""),
@@ -1297,7 +1426,7 @@ struct SaveSources<'w, 's> {
     changes: ResMut<'w, WaterChanges>,
     spring: Res<'w, Spring>,
     torches: Res<'w, Torches>,
-    camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), With<Camera3d>>,
+    camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), MainCamera>,
 }
 
 fn save_world(w: &mut SaveSources, slot: u8) -> String {
@@ -1417,7 +1546,7 @@ struct LoadTargets<'w, 's> {
     far_job: ResMut<'w, FarJob>,
     pending: ResMut<'w, WindowMove>,
     torches: ResMut<'w, Torches>,
-    camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), With<Camera3d>>,
+    camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), MainCamera>,
 }
 
 /// F9: loads the slot. The edits and the water outside the window are
@@ -1561,7 +1690,7 @@ fn far_sheets(gen: &WorldGen, eye: Vec2, have: &HashSet<SheetKey>, drained: &Has
 #[allow(clippy::too_many_arguments)]
 fn show_lake_sheets(
     mut commands: Commands,
-    cameras: Query<&Transform, With<Camera3d>>,
+    cameras: Query<&Transform, MainCamera>,
     lod: Res<TerrainLod>,
     mut sheets: ResMut<LakeSheets>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1783,7 +1912,7 @@ struct LiveWindow<'w> {
 fn follow_camera_with_window(
     mut commands: Commands,
     mut pending: ResMut<WindowMove>,
-    camera: Query<(&Transform, Option<&PanOrbitCamera>), With<Camera3d>>,
+    camera: Query<(&Transform, Option<&PanOrbitCamera>), MainCamera>,
     mut lod: ResMut<TerrainLod>,
     edits: Res<EditStore>,
     mut parked: ResMut<ParkedWater>,
@@ -1886,7 +2015,7 @@ fn follow_camera_with_window(
     let t_water = t.elapsed();
     let previous = images.add(blank_like(&build.image));
     let image = images.add(build.image);
-    for handle in [live.water.material.clone(), live.water.overlay.clone()] {
+    for handle in live.water.materials() {
         if let Some(m) = materials.get_mut(&handle) {
             m.field = image.clone();
             m.previous = previous.clone();
@@ -2219,7 +2348,7 @@ fn place_water_region(
                 .spawn((
                     Name::new(format!("Water region {r}")),
                     Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(water.material.clone()),
+                    water.box_render(),
                     Transform::from_translation(water.origin),
                     NotShadowCaster,
                 ))
@@ -2275,7 +2404,7 @@ fn update_water(
     // The shader blends from the field as it was to the new one over the
     // next update interval.
     water.blend_start = time.elapsed_secs_wrapped();
-    for handle in [water.material.clone(), water.overlay.clone()] {
+    for handle in water.materials() {
         if let Some(m) = materials.get_mut(&handle) {
             m.start_blend(water.blend_start);
         }
@@ -2319,7 +2448,7 @@ fn keep_camera_off_waterline(
     terrain: Res<Terrain>,
     field: Res<WaterField>,
     water: Res<WaterRegions>,
-    mut camera: Query<(&mut Transform, &Projection), With<Camera3d>>,
+    mut camera: Query<(&mut Transform, &Projection), MainCamera>,
 ) {
     let Ok((mut transform, projection)) = camera.single_mut() else { return };
     let margin = waterline_margin(projection);
@@ -2372,6 +2501,7 @@ fn hud(
     play: Res<PlayMode>,
     spring: Res<Spring>,
     slot: Res<SaveSlot>,
+    water: Res<WaterRegions>,
     mut next: Local<f32>,
     mut text: Query<&mut Text, With<Hud>>,
 ) {
@@ -2399,8 +2529,9 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     let mut shown = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
         if play.on { "free camera" } else { "character" },
+        if water.half { "half" } else { "full" },
         if lod.culling { "on" } else { "off" },
         slot.0,
         grid.total() as f64 / FULL as f64,
