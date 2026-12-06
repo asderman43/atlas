@@ -63,6 +63,8 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
 @group(2) @binding(104) var climate_sampler: sampler;
 // The hemisphere fill's tint (rgb) and strength (w): dimmed at night.
 @group(2) @binding(105) var<uniform> fill: vec4<f32>;
+// x: how wet the ground is (rain), 0..1.
+@group(2) @binding(106) var<uniform> weather: vec4<f32>;
 
 // Texels per texture repeat.
 const TEXELS: f32 = 32.0;
@@ -410,6 +412,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
+    // Rain wets what is open to the sky: darker and glossier, walls less
+    // than floors, nothing under overhangs or in caves.
+    let open = smoothstep(0.75, 0.95, in.uv.y);
+    let wet = weather.x * open * mix(0.5, 1.0, smoothstep(0.2, 0.8, n.y));
+    colour *= 1.0 - 0.3 * wet;
+    pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.35, wet);
     pbr_input.material.base_color = vec4(colour, 1.0);
     // Sky light dims the ambient and the sky fill, on Minecraft's curve (a
     // fifth less per level): caves go dark, overhangs dim. The sun is left

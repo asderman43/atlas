@@ -39,6 +39,9 @@ pub struct Weather {
     /// Snow rather than rain, at the camera; 0 where it is too dry to fall.
     pub snow: f32,
     pub falls: f32,
+    /// How wet the ground is: soaks up in rain over half a minute, dries
+    /// over two (the terrain darkens and shines with it).
+    pub wet: f32,
     rng: u32,
     looked: f32,
 }
@@ -46,7 +49,7 @@ pub struct Weather {
 impl Weather {
     /// Clear, the first rain some minutes off; or held at `rain`.
     pub fn new(held: Option<f32>) -> Self {
-        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, rng: 0x9e37_79b9, looked: -1.0 };
+        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, wet: held.unwrap_or(0.0), rng: 0x9e37_79b9, looked: -1.0 };
         if held.is_none() {
             w.next = Some(240.0 + 240.0 * w.random());
         }
@@ -165,6 +168,7 @@ pub fn run_weather(
     camera: Query<&GlobalTransform, MainCamera>,
     precip: Query<&MeshMaterial3d<PrecipMaterial>, With<Precip>>,
     mut materials: ResMut<Assets<PrecipMaterial>>,
+    mut terrain: ResMut<Assets<super::terrain_material::TerrainMaterial>>,
 ) {
     let now = time.elapsed_secs();
     if let Some(next) = weather.next {
@@ -189,6 +193,18 @@ pub fn run_weather(
             let snow_line = SNOW_LINE - (SNOW_LINE - SEA_LEVEL) * ((biome.tundra - 0.35) / 0.4).clamp(0.0, 1.0);
             weather.snow = if eye.y > snow_line - 20.0 || biome.tundra > 0.5 { 1.0 } else { 0.0 };
             weather.falls = 1.0 - biome.desert.min(1.0);
+        }
+    }
+    // The ground soaks up rain (not snow) and dries slowly.
+    let soak = weather.shown() * (1.0 - weather.snow);
+    let rate = if soak > weather.wet { 1.0 / 30.0 } else { 1.0 / 120.0 };
+    weather.wet += (soak - weather.wet).clamp(-rate * time.delta_secs(), rate * time.delta_secs());
+    if let Some(lod) = lod.as_ref() {
+        let wet = weather.wet;
+        if terrain.get(&lod.material).is_some_and(|m| (m.extension.weather.x - wet).abs() > 0.01) {
+            if let Some(m) = terrain.get_mut(&lod.material) {
+                m.extension.weather.x = wet;
+            }
         }
     }
     let shown = weather.shown() * (1.0 - under.eye);

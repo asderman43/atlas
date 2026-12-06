@@ -44,3 +44,12 @@ then; `run_weather` does the same now). The shader drifts each fly a metre or
 two round its anchor, blinks it (lit about 40% of a 2–4 s period) and draws a
 small hot core in a wide halo, added onto the scene (`AlphaMode::Add`). They
 light nothing. Outside the window (the camera beyond it) there are none.
+
+## Wet ground
+
+`Weather::wet` soaks toward the rain falling (not snow) in about half a
+minute and dries over two; `run_weather` hands it to the terrain material
+(binding 106, `weather.x`, only when it changed by a hundredth).
+`terrain.wgsl` darkens what is open to the sky (vertex sky light near full:
+nothing under overhangs or in caves) by up to 30% and lowers its roughness
+to 0.35, walls half as much as floors. `BEVY_VERSE_WEATHER=rain` starts wet.

@@ -106,6 +106,9 @@ pub struct TerrainExtension {
     /// (`render/daylight.rs`).
     #[uniform(105)]
     pub fill: Vec4,
+    /// x: how wet the ground is (rain; `render/weather.rs` `Weather::wet`).
+    #[uniform(106)]
+    pub weather: Vec4,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -167,6 +170,7 @@ pub fn terrain_material(textures: Handle<Image>, climate: Handle<Image>) -> Terr
             params: Vec4::new(0.5, 0.0, 0.0, 0.0),
             climate,
             fill: Vec4::ONE,
+            weather: Vec4::ZERO,
         },
     }
 }
