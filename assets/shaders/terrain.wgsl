@@ -63,8 +63,11 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
 @group(2) @binding(104) var climate_sampler: sampler;
 // The hemisphere fill's tint (rgb) and strength (w): dimmed at night.
 @group(2) @binding(105) var<uniform> fill: vec4<f32>;
-// x: how wet the ground is (rain), 0..1.
+// x: how wet the ground is (rain), 0..1; y: snow lying, 0..1; z: the snow
+// line it lies above.
 @group(2) @binding(106) var<uniform> weather: vec4<f32>;
+// Fresh snow lying (`weather.y`).
+const SNOW_COVER: vec3<f32> = vec3(0.86, 0.88, 0.93);
 
 // Texels per texture repeat.
 const TEXELS: f32 = 32.0;
@@ -416,8 +419,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // than floors, nothing under overhangs or in caves.
     let open = smoothstep(0.75, 0.95, in.uv.y);
     let wet = weather.x * open * mix(0.5, 1.0, smoothstep(0.2, 0.8, n.y));
-    colour *= 1.0 - 0.3 * wet;
-    pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.35, wet);
+    // Snow lies on open ground above the snow line while it snows, in
+    // patches that grow with the cover (`docs/weather.md`), and hides the wet.
+    let patchy = noise(world.xz / 2.3) * 0.6 + noise(world.xz / 9.0) * 0.4;
+    let lies = smoothstep(patchy, patchy + 0.2, weather.y * 1.25) * open * smoothstep(0.5, 0.8, n.y) * smoothstep(weather.z - 8.0, weather.z + 8.0, world.y);
+    let soaked = wet * (1.0 - lies);
+    colour *= 1.0 - 0.3 * soaked;
+    colour = mix(colour, SNOW_COVER, lies);
+    pbr_input.material.perceptual_roughness = mix(mix(pbr_input.material.perceptual_roughness, 0.35, soaked), 0.85, lies);
     pbr_input.material.base_color = vec4(colour, 1.0);
     // Sky light dims the ambient and the sky fill, on Minecraft's curve (a
     // fifth less per level): caves go dark, overhangs dim. The sun is left

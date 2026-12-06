@@ -42,6 +42,12 @@ pub struct Weather {
     /// How wet the ground is: soaks up in rain over half a minute, dries
     /// over two (the terrain darkens and shines with it).
     pub wet: f32,
+    /// Snow lying on open ground and on trees: settles while it snows over
+    /// a minute, melts over four, above `line`.
+    pub cover: f32,
+    /// The snow line here (`SNOW_LINE`, lowered toward the sea in tundra),
+    /// less a margin: where the shaders lay the cover.
+    pub line: f32,
     /// Lightning: the flash now (1 at a strike, fading in a fraction of a
     /// second), strikes so far (the sound's thunder counts them), when the
     /// next comes and the flicker after one.
@@ -56,7 +62,7 @@ pub struct Weather {
 impl Weather {
     /// Clear, the first rain some minutes off; or held at `rain`.
     pub fn new(held: Option<f32>) -> Self {
-        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, wet: held.unwrap_or(0.0), flash: 0.0, bolts: 0, bolt_at: 0.0, rebolt: 0.0, rng: 0x9e37_79b9, looked: -1.0 };
+        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, wet: held.unwrap_or(0.0), cover: held.unwrap_or(0.0), line: SNOW_LINE, flash: 0.0, bolts: 0, bolt_at: 0.0, rebolt: 0.0, rng: 0x9e37_79b9, looked: -1.0 };
         if held.is_none() {
             w.next = Some(240.0 + 240.0 * w.random());
         }
@@ -176,6 +182,7 @@ pub fn run_weather(
     precip: Query<&MeshMaterial3d<PrecipMaterial>, With<Precip>>,
     mut materials: ResMut<Assets<PrecipMaterial>>,
     mut terrain: ResMut<Assets<super::terrain_material::TerrainMaterial>>,
+    mut trees: ResMut<Assets<super::trees::TreeMaterial>>,
 ) {
     let now = time.elapsed_secs();
     if let Some(next) = weather.next {
@@ -199,6 +206,7 @@ pub fn run_weather(
             let biome = lod.gen.climate(eye.xz()).biome();
             let snow_line = SNOW_LINE - (SNOW_LINE - SEA_LEVEL) * ((biome.tundra - 0.35) / 0.4).clamp(0.0, 1.0);
             weather.snow = if eye.y > snow_line - 20.0 || biome.tundra > 0.5 { 1.0 } else { 0.0 };
+            weather.line = if biome.tundra > 0.5 { SEA_LEVEL - 20.0 } else { snow_line - 20.0 };
             weather.falls = 1.0 - biome.desert.min(1.0);
         }
     }
@@ -229,11 +237,22 @@ pub fn run_weather(
     let soak = weather.shown() * (1.0 - weather.snow);
     let rate = if soak > weather.wet { 1.0 / 30.0 } else { 1.0 / 120.0 };
     weather.wet += (soak - weather.wet).clamp(-rate * time.delta_secs(), rate * time.delta_secs());
+    // Snow settles while it falls and melts slowly.
+    let fall = weather.shown() * weather.snow * weather.falls;
+    let rate = if fall > weather.cover { 1.0 / 60.0 } else { 1.0 / 240.0 };
+    weather.cover += (fall - weather.cover).clamp(-rate * dt, rate * dt);
     if let Some(lod) = lod.as_ref() {
-        let wet = weather.wet;
-        if terrain.get(&lod.material).is_some_and(|m| (m.extension.weather.x - wet).abs() > 0.01) {
+        let want = Vec4::new(weather.wet, weather.cover, weather.line, 0.0);
+        let near = |v: Vec4| (v.x - want.x).abs() < 0.01 && (v.y - want.y).abs() < 0.01 && (v.z - want.z).abs() < 1.0;
+        if terrain.get(&lod.material).is_some_and(|m| !near(m.extension.weather)) {
             if let Some(m) = terrain.get_mut(&lod.material) {
-                m.extension.weather.x = wet;
+                m.extension.weather = want;
+            }
+        }
+        if trees.get(&lod.tree_material).is_some_and(|m| (m.extension.wind.z - want.y).abs() > 0.01 || (m.extension.wind.w - want.z).abs() > 1.0) {
+            if let Some(m) = trees.get_mut(&lod.tree_material) {
+                m.extension.wind.z = want.y;
+                m.extension.wind.w = want.z;
             }
         }
     }

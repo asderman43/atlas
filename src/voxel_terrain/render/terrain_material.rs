@@ -106,7 +106,8 @@ pub struct TerrainExtension {
     /// (`render/daylight.rs`).
     #[uniform(105)]
     pub fill: Vec4,
-    /// x: how wet the ground is (rain; `render/weather.rs` `Weather::wet`).
+    /// x: how wet the ground is (rain; `render/weather.rs` `Weather::wet`);
+    /// y: snow lying (`Weather::cover`); z: the snow line it lies above.
     #[uniform(106)]
     pub weather: Vec4,
 }

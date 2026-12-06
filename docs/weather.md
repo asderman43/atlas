@@ -54,6 +54,19 @@ minute and dries over two; `run_weather` hands it to the terrain material
 nothing under overhangs or in caves) by up to 30% and lowers its roughness
 to 0.35, walls half as much as floors. `BEVY_VERSE_WEATHER=rain` starts wet.
 
+## Lying snow
+
+`Weather::cover` settles toward the snow falling (shown × snow × falls) over
+about a minute and melts over four; `Weather::line` is the snow line at the
+eye less 20 (sea level less 20 in tundra). `run_weather` hands both to the
+terrain (`weather.y`, `weather.z`) and the trees (`wind.z`, `wind.w`), only
+when they change. Above the line, `terrain.wgsl` lays `SNOW_COVER` on open
+ground facing up (normal y 0.5–0.8), in patches (two noise octaves) that grow
+with the cover, rough and not wet; `trees.wgsl` frosts faces turned up (up
+to 65%), not the glowing mushrooms, and thins the grass out by dither (every
+pass) as the cover deepens. `BEVY_VERSE_WEATHER=1` somewhere cold starts
+snowed over. Far tree cards stay green.
+
 ## Thunderstorms
 
 In heavy rain (shown rain × not snow over 0.7), lightning strikes every
