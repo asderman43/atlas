@@ -17,6 +17,7 @@
 //! far:u32      (x:i32 z:i32 water:u64 flux:4×f32)*  absorbed:i64
 //! felled:u32   (x:i32 z:i32)*      felled trees' cells (from version 11)
 //! torches:u32  (x:f32 y:f32 z:f32)*  torches' feet (from version 12)
+//! time:f32     the time of day, 0..1 (`render/daylight.rs`; from version 13)
 //! ```
 //!
 //! Far columns are coarse ([`STEP`](crate::voxel_terrain::water::far::STEP) samples a side); their floors come
@@ -49,13 +50,15 @@ use crate::voxel_terrain::{
 const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 /// The last version with the edits in the save file itself (still read).
 const EDITS_IN_FILE: u32 = 9;
 /// The last version without felled trees (still read).
 const NO_FELLED: u32 = 10;
 /// The last version without torches (still read).
 const NO_TORCHES: u32 = 11;
+/// The last version without the time of day (still read).
+const NO_TIME: u32 = 12;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -85,6 +88,8 @@ pub struct SaveGame {
     pub felled: Vec<IVec2>,
     /// Torches' feet, in world units.
     pub torches: Vec<Vec3>,
+    /// The time of day; `None` from saves before it was kept.
+    pub time: Option<f32>,
 }
 
 /// What a save puts back.
@@ -113,6 +118,7 @@ impl SaveGame {
         camera: (Vec3, Vec3),
         felled: &Felled,
         torches: &[Vec3],
+        time: f32,
     ) -> Self {
         let mut water = parked.clone();
         water.park(sim, window_origin, &sim.levels);
@@ -129,7 +135,7 @@ impl SaveGame {
         let mut felled: Vec<IVec2> = felled.0.iter().copied().collect();
         felled.sort_unstable_by_key(|c| (c.y, c.x));
         let torches = torches.to_vec();
-        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches }
+        SaveGame { seed: gen.seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches, time: Some(time) }
     }
 
     /// The terrain (the chunks in `regions`, laid over the generator where
@@ -238,6 +244,7 @@ impl SaveGame {
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
+        out.extend_from_slice(&self.time.unwrap_or(crate::voxel_terrain::render::daylight::START).to_le_bytes());
         out
     }
 
@@ -298,10 +305,11 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let time = if version > NO_TIME { Some(r.f32()?.rem_euclid(1.0)) } else { None };
         if r.at != bytes.len() {
             return Err("trailing bytes after the save".into());
         }
-        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches })
+        Ok(SaveGame { seed, chunks, origin, spring_on, camera, edits, water, loose, outflow, far, absorbed, felled, torches, time })
     }
 
     /// Writes atomically: a temporary file, then a rename.
@@ -419,7 +427,7 @@ mod tests {
 
     fn capture(w: &World) -> SaveGame {
         let camera = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera, &w.felled, &[Vec3::new(1.5, 20.0, -3.0)])
+        SaveGame::capture(&w.gen, WINDOW_CHUNKS, IVec3::ZERO, w.terrain.origin(), &w.edits, &w.sim, &w.parked, true, camera, &w.felled, &[Vec3::new(1.5, 20.0, -3.0)], 0.6)
     }
 
     /// The window's chunks saved whole, as the demo does, in a fresh
@@ -441,6 +449,7 @@ mod tests {
         assert!(!save.water.is_empty() && !save.loose.is_empty() && !save.outflow.is_empty() && !save.far.is_empty());
         let loaded = SaveGame::from_bytes(&save.to_bytes()).unwrap();
         assert_eq!(loaded, save);
+        assert_eq!(loaded.time, Some(0.6), "the time of day comes back");
 
         let regions = save_chunks(&w, "restore");
         let Loaded { edits, mut parked, chunks, felled, torches } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();

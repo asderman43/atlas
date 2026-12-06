@@ -509,7 +509,7 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     }
     let t_drawn = select(t_hit, t_scene * (1.0 - 1e-4), behind);
     if (PLAIN_WATER) {
-        return finish(PLAIN_BLUE * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, cam + dir * t_drawn, t_drawn);
+        return finish(PLAIN_BLUE * water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, cam + dir * t_drawn, t_drawn);
     }
 
     // Normal: the field's gradient points into the water.
@@ -727,7 +727,7 @@ fn finish(colour: vec3<f32>, alpha: f32, drawn: vec3<f32>, t: f32) -> FragmentOu
 // darker sheen. Toon-style: a hard edge between the two, no gradient.
 fn from_below(frag: vec4<f32>, p: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, t: f32) -> FragmentOut {
     if (PLAIN_WATER) {
-        return finish(PLAIN_BLUE * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, p, t);
+        return finish(PLAIN_BLUE * water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, p, t);
     }
     let time = globals.time;
     let q = floor(p * PIXELS) / PIXELS;

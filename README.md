@@ -125,6 +125,7 @@ streamed around the camera.
 | **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **F** | pour water (beyond the window it runs on in the far sim) |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
+| **N** | hold: time runs 60× as fast (a day is 20 minutes; the HUD shows the clock) |
 | **G** | toggle the spring |
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
 | **V** | run the water tick on the GPU or the CPU (CPU by default) |

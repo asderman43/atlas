@@ -60,10 +60,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Below the horizon: stay haze, so the terrain's fog meets it.
     colour = select(colour, sky.horizon.rgb, up < 0.0);
 
-    // Sun: a hard disc and a soft halo.
+    // Night (sky.sun.w): stars, and the disc is the moon's.
+    let night = sky.sun.w;
+    if (night > 0.0 && up > 0.0) {
+        // One star per lit cell of a fine grid on the direction, twinkling.
+        let g = dir.xz / (up + 0.35) * 160.0;
+        let cell = floor(g);
+        let h = hash(cell);
+        let spot = length(fract(g) - 0.5 - (vec2(hash(cell + 17.0), hash(cell + 31.0)) - 0.5) * 0.6);
+        let twinkle = 0.7 + 0.3 * sin(globals.time * (1.5 + 3.0 * h) + h * 40.0);
+        let star = step(0.985, h) * smoothstep(0.16, 0.05, spot) * twinkle;
+        colour += vec3(0.9, 0.93, 1.0) * star * night * smoothstep(0.0, 0.15, up);
+    }
+
+    // Sun: a hard disc and a soft halo; the moon: a pale disc, a faint halo.
     let s = max(dot(dir, sun), 0.0);
-    colour += vec3(1.0, 0.92, 0.75) * 0.35 * pow(s, 24.0);
-    colour = mix(colour, vec3(1.0, 0.98, 0.9), step(0.9993, s));
+    let glow = mix(vec3(1.0, 0.92, 0.75) * 0.35, vec3(0.5, 0.6, 0.8) * 0.12, night);
+    colour += glow * pow(s, 24.0);
+    colour = mix(colour, mix(vec3(1.0, 0.98, 0.9), vec3(0.85, 0.88, 0.95), night), step(mix(0.9993, 0.9996, night), s));
 
     // Clouds on a plane above: projected so they shrink toward the horizon.
     if (up > 0.02) {
@@ -74,8 +88,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // two fields for a lit side breaks the bands into shards.)
         let body = smoothstep(0.545, 0.56, c) * cover;
         let core = smoothstep(0.615, 0.63, c);
-        let edge_tone = vec3(0.8, 0.86, 0.95);
-        let core_tone = vec3(1.0, 0.99, 0.96);
+        // Clouds take the sky's light: grey-blue by night.
+        // At dusk (sky.zenith.w) they glow warm.
+        let lit = mix(1.0, 0.03, night);
+        let dusk = sky.zenith.w;
+        let edge_tone = mix(vec3(0.8, 0.86, 0.95), vec3(0.75, 0.5, 0.55), dusk * 0.7) * lit;
+        let core_tone = mix(vec3(1.0, 0.99, 0.96), vec3(1.0, 0.7, 0.5), dusk * 0.7) * lit;
         colour = mix(colour, mix(edge_tone, core_tone, core), body * 0.95);
     }
     return vec4(colour, 1.0);

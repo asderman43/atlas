@@ -109,7 +109,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Plain water, as `water.wgsl`'s `PLAIN_WATER`: one flat blue, fogged.
     if (PLAIN_WATER) {
         let f = clamp((t - sea.fog.x) / (sea.fog.y - sea.fog.x), 0.0, 1.0);
-        return vec4(mix(PLAIN_BLUE, sea.fog_colour.rgb, f), 1.0);
+        return vec4(mix(PLAIN_BLUE * sea.sun.w, sea.fog_colour.rgb, f), 1.0);
     }
 
     // Vertical depth of the sea floor under this point, from the prepass.

@@ -61,6 +61,8 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
 // (world.xz - params.yz) * params.w; outside it, the start's (0.5, 0.5).
 @group(2) @binding(103) var climate: texture_2d<f32>;
 @group(2) @binding(104) var climate_sampler: sampler;
+// The hemisphere fill's tint (rgb) and strength (w): dimmed at night.
+@group(2) @binding(105) var<uniform> fill: vec4<f32>;
 
 // Texels per texture repeat.
 const TEXELS: f32 = 32.0;
@@ -360,7 +362,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = apply_pbr_lighting(pbr_input);
     // Hemisphere fill, so faces away from the sun keep their shape.
     let hemi = mix(GROUND_FILL, SKY_FILL, n.y * 0.5 + 0.5);
-    out.color = vec4(out.color.rgb + colour * hemi * HEMI * view.exposure * sky, out.color.a);
+    out.color = vec4(out.color.rgb + colour * hemi * fill.rgb * (HEMI * fill.w) * view.exposure * sky, out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

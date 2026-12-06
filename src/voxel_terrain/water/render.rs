@@ -176,7 +176,8 @@ pub fn water_material(sun: Vec3, fog: (Color, f32, f32), field: Handle<Image>, p
     let c = fog.0.to_linear();
     WaterMaterial {
         uniform: WaterUniform {
-            sun: sun.normalize().extend(0.0),
+            // w: the daylight the plain colour is lit by (`render/daylight.rs`).
+            sun: sun.normalize().extend(1.0),
             fog_colour: Vec4::new(c.red, c.green, c.blue, 1.0),
             fog: Vec4::new(fog.1, fog.2, 0.0, 0.0),
             dims: dims.as_vec3().extend(0.0),

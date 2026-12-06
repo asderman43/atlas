@@ -25,7 +25,7 @@ use crate::voxel_terrain::{
 pub const CAVE_FOG: (Color, f32, f32) = (Color::srgb(0.012, 0.016, 0.022), 6.0, 90.0);
 
 /// The lantern's light, its reach and colour.
-const LANTERN: (f32, f32, Color) = (1_500_000.0, 32.0, Color::srgb(1.0, 0.78, 0.5));
+pub const LANTERN: (f32, f32, Color) = (1_500_000.0, 32.0, Color::srgb(1.0, 0.78, 0.5));
 
 /// How fast "underground" fades in or out, per second.
 const FADE: f32 = 1.2;
@@ -156,10 +156,12 @@ pub fn cave_light(
     if let Ok((mut at, mut light)) = lanterns.single_mut() {
         // Held up and a little ahead of the face, so it lights the floor.
         at.translation = carrier + Vec3::Y * 0.4;
-        light.intensity = LANTERN.0 * under.lantern;
+        // Lit underground, and at night anywhere.
+        let night = 1.0 - day.1;
+        light.intensity = LANTERN.0 * under.lantern.max(night * 0.7);
     }
     let want = fog_at(day.0, under.eye);
-    if under.fog.is_some_and(|f| f.1 == want.1 && f.2 == want.2) {
+    if under.fog.is_some_and(|f| f == want) {
         return;
     }
     under.fog = Some(want);
@@ -185,9 +187,10 @@ pub fn cave_light(
     }
 }
 
-/// The daylight fog the cave fog blends from.
+/// The daylight fog the cave fog blends from, and how much it is day (1)
+/// or night (0) (`render/daylight.rs`).
 #[derive(Resource)]
-pub struct DayFog(pub (Color, f32, f32));
+pub struct DayFog(pub (Color, f32, f32), pub f32);
 
 /// The water materials whose fog follows the camera's.
 #[derive(Resource, Default)]

@@ -74,7 +74,7 @@ pub fn spawn_sky(
         Vec4::new(l.red, l.green, l.blue, 1.0)
     };
     let material = materials.add(SkyMaterial {
-        uniform: SkyUniform { sun: sun.normalize().extend(0.0), horizon: lin(horizon), zenith: lin(zenith) },
+        uniform: SkyUniform { sun: sun.normalize().extend(0.0), horizon: lin(horizon), zenith: lin(zenith).truncate().extend(0.0) },
     });
     commands.spawn((
         Name::new("Sky"),

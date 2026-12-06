@@ -1,0 +1,33 @@
+# Day and night
+
+Built 2026-12-06 (the user's goal: "more fun, more Minecraft").
+
+`render/daylight.rs`. `DayCycle.t` runs 0..1 over `DAY_SECS` (1200 s, as
+in Minecraft): 0 sunrise, ¼ noon, ½ sunset, ¾ midnight. The HUD shows it as
+a clock (0 = 06:00). **N** held runs it 60× as fast. The world starts at
+`START` (0.12, mid-morning, within 18° of the old fixed sun, with the same
+ambient and fog). Saves keep the time (v13). Screenshot runs hold the time
+still so runs compare; `BEVY_VERSE_TIME=t` picks it (and overrides a save).
+
+`light_at(t)` gives everything at once, and `run_day` hands it out:
+
+- **Sun and moon**: the sun's path leans `TILT` (0.45 rad) off overhead.
+  Below the horizon the one `DirectionalLight` (marked `Sun`) becomes the
+  moon, opposite the sun, bluish, 350 lux at most. Both fade to 0 at the
+  horizon, so the hand-over doesn't show (`the_light_never_jumps`).
+  The sun is warm when low.
+- **Ambient**: 900 → 80. **Hemisphere fill** (`terrain.wgsl`, binding 105):
+  strength 1 → 0.06, tinted blue at night.
+- **Fog** (`DayFog`, which `cave_light` blends to the cave fog, now
+  comparing the colour too): day blue → night `NIGHT_FOG`, warm at dusk.
+- **Sky** (`sky.wgsl`): horizon = fog, the zenith darkens; `sun.w` = night
+  shows twinkling stars and draws the disc as the moon; `zenith.w` = dusk
+  warms the clouds. At night the clouds go dark (3 % lit).
+- **Water**: the plain colour is lit by `sun.w` (water and sea uniforms,
+  0.12 at night), or it would glow.
+- **Lantern**: lit at night anywhere (70 %), as well as underground.
+  Torches matter at night.
+
+The light moves every frame. Materials are touched only when the light
+has visibly changed (`close`), so a 20-minute day costs a few updates a
+second.

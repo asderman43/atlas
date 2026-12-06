@@ -371,7 +371,8 @@ pub fn spawn_sea(
     commands.insert_resource(SeaMeshes { holed: holed.clone(), whole: whole.clone() });
     let f = fog.0.to_linear();
     let uniform = SeaUniform {
-        sun: sun.normalize().extend(0.0),
+        // w: daylight, as the water's.
+        sun: sun.normalize().extend(1.0),
         fog_colour: Vec4::new(f.red, f.green, f.blue, 1.0),
         fog: Vec4::new(fog.1, fog.2, 0.0, 0.0),
         hole_min: Vec4::ZERO,

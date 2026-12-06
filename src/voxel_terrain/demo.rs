@@ -129,10 +129,12 @@ impl Plugin for VoxelWorldPlugin {
         .init_resource::<SaveSlot>()
         .init_resource::<LakeSheets>()
         .add_systems(Last, save_on_exit.run_if(world_ready))
-        .insert_resource(crate::voxel_terrain::render::cave::DayFog(FOG))
+        .insert_resource(crate::voxel_terrain::render::cave::DayFog(FOG, 1.0))
+        .insert_resource(day_cycle())
         .init_resource::<crate::voxel_terrain::render::cave::Underground>()
         .add_systems(Startup, (setup, init_gpu_water, crate::voxel_terrain::render::cave::spawn_lantern))
-        .add_systems(Update, crate::voxel_terrain::render::cave::cave_light.after(hud).run_if(world_ready))
+        .add_systems(Update, crate::voxel_terrain::render::cave::cave_light.after(hud).after(crate::voxel_terrain::render::daylight::run_day).run_if(world_ready))
+        .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.run_if(world_ready))
         .add_systems(Update, finish_loading.before(follow_camera_with_window))
         // Streams from the start-up build on (`TerrainLod::start_all`).
         .add_systems(Update, stream_terrain.after(step_far_water).before(cull_terrain).run_if(resource_exists::<TerrainLod>))
@@ -317,6 +319,15 @@ fn shot_delay() -> f32 {
     std::env::var("BEVY_VERSE_SCREENSHOT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0)
 }
 
+/// The clock: from [`daylight::START`](crate::voxel_terrain::render::daylight::START)
+/// or `BEVY_VERSE_TIME` (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight);
+/// still in screenshot runs, so they compare.
+fn day_cycle() -> crate::voxel_terrain::render::daylight::DayCycle {
+    use crate::voxel_terrain::render::daylight::{DayCycle, START};
+    let t = std::env::var("BEVY_VERSE_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
+    DayCycle::new(t, std::env::var("BEVY_VERSE_SCREENSHOT").is_err())
+}
+
 /// The camera from `BEVY_VERSE_VIEW`, if set: position and focus.
 fn view_override() -> Option<(Vec3, Vec3)> {
     let v: Vec<f32> = std::env::var("BEVY_VERSE_VIEW").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
@@ -354,6 +365,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "R" => KeyCode::KeyR,
                 "F" => KeyCode::KeyF,
                 "Q" => KeyCode::KeyQ,
+                "N" => KeyCode::KeyN,
                 "H" => KeyCode::KeyH,
                 "Tab" => KeyCode::Tab,
                 "W" => KeyCode::KeyW,
@@ -716,6 +728,8 @@ struct Starting;
 /// The world the startup task built, for [`finish_loading`] to put in
 /// place: everything [`setup`] used to build on the main thread.
 struct World0 {
+    /// The saved time of day, if any.
+    time: Option<f32>,
     generator: WorldGen,
     origin: IVec3,
     terrain: Terrain,
@@ -790,9 +804,9 @@ fn build_world(progress: &StartProgress) -> World0 {
             }
         }
     });
-    let (origin, spring_on, camera, Loaded { mut edits, mut parked, chunks, felled, torches }) = match save {
-        Some((save, loaded)) => (save.origin, save.spring_on, Some(save.camera), loaded),
-        None => (IVec3::ZERO, true, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
+    let (origin, spring_on, camera, time, Loaded { mut edits, mut parked, chunks, felled, torches }) = match save {
+        Some((save, loaded)) => (save.origin, save.spring_on, Some(save.camera), save.time, loaded),
+        None => (IVec3::ZERO, true, None, None, Loaded { edits: EditStore::default(), parked: ParkedWater::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
     };
     // Slot 1 holds these chunks as they are (if it was loaded).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
@@ -854,7 +868,7 @@ fn build_world(progress: &StartProgress) -> World0 {
     let textures = terrain_textures();
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    World0 { generator, origin, terrain, grid, cells, field, images, bricks, textures, lod, chunk_saves, spring, edits, parked, torches, eye, focus }
+    World0 { generator, origin, terrain, grid, cells, field, images, bricks, textures, lod, chunk_saves, spring, edits, parked, torches, eye, focus, time }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
@@ -914,7 +928,13 @@ fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { generator, origin, terrain, grid, cells, field, images: [current, previous], bricks, textures, mut lod, chunk_saves, spring, edits, parked, torches, eye, focus } = world;
+    let World0 { generator, origin, terrain, grid, cells, field, images: [current, previous], bricks, textures, mut lod, chunk_saves, spring, edits, parked, torches, eye, focus, time } = world;
+    // The saved time of day, unless BEVY_VERSE_TIME asks for another.
+    if let (Some(t), Err(_)) = (time, std::env::var("BEVY_VERSE_TIME")) {
+        let mut cycle = day_cycle();
+        cycle.t = t;
+        commands.insert_resource(cycle);
+    }
     commands.insert_resource(chunk_saves);
     commands.insert_resource(Torches(torches));
 
@@ -951,6 +971,7 @@ fn finish_loading(
     // Light, camera, HUD.
     commands.spawn((
         DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: true, ..default() },
+        crate::voxel_terrain::render::daylight::Sun,
         // Culled terrain still casts shadows: the sun sees its layer.
         RenderLayers::from_layers(&[0, CULLED_LAYER]),
         // Sharp near the camera, out to a few hundred units; farther terrain
@@ -1540,6 +1561,7 @@ struct SaveSources<'w, 's> {
     changes: ResMut<'w, WaterChanges>,
     spring: Res<'w, Spring>,
     torches: Res<'w, Torches>,
+    cycle: Res<'w, crate::voxel_terrain::render::daylight::DayCycle>,
     camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), MainCamera>,
 }
 
@@ -1566,6 +1588,7 @@ fn save_world(w: &mut SaveSources, slot: u8) -> String {
         camera,
         &w.lod.felled,
         &w.torches.0,
+        w.cycle.t,
     );
     // The chunks: those changed since this slot last had them, or all of
     // them (every one the window has held, every one edited) for a slot
@@ -1660,6 +1683,7 @@ struct LoadTargets<'w, 's> {
     far_job: ResMut<'w, FarJob>,
     pending: ResMut<'w, WindowMove>,
     torches: ResMut<'w, Torches>,
+    cycle: ResMut<'w, crate::voxel_terrain::render::daylight::DayCycle>,
     camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), MainCamera>,
 }
 
@@ -1706,6 +1730,9 @@ fn load_on_key(
     to.far_job.task = None;
     to.far_job.edited.clear();
     to.spring.on = save.spring_on;
+    if let Some(t) = save.time {
+        to.cycle.t = t;
+    }
     to.patch.0 = None;
     // The edits changed: the far ground goes with them.
     to.grounds.0.clear();
@@ -2603,6 +2630,15 @@ mod waterline_tests {
     }
 }
 
+/// The HUD's inputs past Bevy's sixteen.
+type HudExtras<'w, 's> = (
+    Res<'w, Menus>,
+    Res<'w, bevy::diagnostic::DiagnosticsStore>,
+    Query<'w, 's, &'static ViewVisibility>,
+    Res<'w, BuildMaterial>,
+    Res<'w, crate::voxel_terrain::render::daylight::DayCycle>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn hud(
     grid: Res<WaterSim>,
@@ -2618,7 +2654,7 @@ fn hud(
     slot: Res<SaveSlot>,
     water: Res<WaterRegions>,
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
-    (menus, diagnostics, seen, build): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>, Query<&ViewVisibility>, Res<BuildMaterial>),
+    (menus, diagnostics, seen, build, cycle): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -2645,11 +2681,13 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     let mut controls = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         build.0,
         if water.half { "half" } else { "full" },
         if lod.culling { "on" } else { "off" },
+        ((6.0 + cycle.t * 24.0) as u32) % 24,
+        ((cycle.t * 24.0 * 60.0) as u32) % 60,
         slot.0,
     );
     if time.elapsed_secs() < status.shown_until {
