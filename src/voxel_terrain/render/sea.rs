@@ -163,29 +163,28 @@ pub fn lake_mesh(lake: &Lake, seed: u32, dry: impl Fn(Vec2) -> bool) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// A sheet over a river, in world samples: unit grid cells whose centres
-/// lie within 0.9 of its half-width (its channel holds water out to the
-/// half-width, and its banks stand a sample over the level beyond). One
-/// grid, so where the river winds back on itself through a pond the sheet
-/// never overlaps itself (a strip along it folded over, and the
-/// translucent layers showed). Each corner takes the level and flow of the
+/// A sheet over a river, in world samples: the unit grid cells the river
+/// wets, those with a corner whose ground is under the river's level there,
+/// which is the rule the window's water floods by, so the sheet lies where
+/// the traced water would. (Cells within a fixed share of the half-width
+/// of the river's line missed the carved channel where it strays from the
+/// line: the sheet hung over one bank and left the other's wet sand bare.)
+/// One grid, so where the river winds back on itself through a pond the
+/// sheet never overlaps itself. Each corner takes the level and flow of the
 /// lowest channel it is in (else of the nearest stretch), shared by the
-/// cells round it, so the sheet is continuous and lies on the carved
-/// floor where a river passes near itself; cells spanning more than a unit of level (waterfalls, steps) are left out. The UVs carry the flow,
-/// in world units a second, downstream: the shader moves its ripples along
-/// it (a sheet without UVs, a lake's or the sea's, stands still).
+/// cells round it, so the sheet is continuous; a dry corner sits just
+/// under its ground, so the sheet runs on into the bank and the ground cuts
+/// the shore, as at a lake. A cell whose wet corners span more than [`RIVER_STEP`] (a
+/// waterfall, a step into a lower stretch) is a flat step of its own. The
+/// UVs carry the flow, in world units a second, downstream: the shader
+/// moves its ripples along it.
 ///
 /// `water` is the generator's river level at a point
-/// ([`WorldGen::river_carve`](crate::voxel_terrain::world::generator::WorldGen)):
-/// where it has one, a corner takes it, so the sheet lies where the carved
-/// ground holds water (one stretch's banks cut away by another's channel
-/// lower down hold none, and the sheet steps down there).
-pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
+/// ([`WorldGen::river_carve`](crate::voxel_terrain::world::generator::WorldGen)),
+/// `ground` the ground's height there.
+pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>, ground: impl Fn(Vec2) -> f32) -> Mesh {
     use std::collections::HashMap;
     let pts = &river.points;
-    // Nearest stretch, per cell (by centre) and per corner: (distance,
-    // level, flow).
-    let mut cells: HashMap<IVec2, f32> = HashMap::new();
     // Per corner: the lowest level of the channels it is in (the carving
     // cuts to the lowest floor where they overlap), else the nearest
     // stretch's; as (in a channel, distance, level, flow).
@@ -203,59 +202,70 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
         // Faster where it falls; a waterfall's drop doesn't count.
         let fall = (a.level - b.level).clamp(0.0, 2.0 * MAX_FALL) / len.max(1.0);
         let flow = ab / len * (RIVER_FLOW + 6.0 * fall);
-        let reach = a.width.max(b.width) + 1.0;
+        let reach = a.width.max(b.width) + RIVER_REACH + 1.0;
         let lo = (a.p.min(b.p) - reach).floor().as_ivec2();
         let hi = (a.p.max(b.p) + reach).ceil().as_ivec2();
-        let hit = |q: Vec2| {
-            let t = ((q - a.p).dot(ab) / (len * len)).clamp(0.0, 1.0);
-            let w = a.width + (b.width - a.width) * t;
-            ((a.p + ab * t - q).length(), a.level + (b.level - a.level) * t, w)
-        };
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let c = IVec2::new(x, z);
-                let (d, level, w) = hit(c.as_vec2());
-                if d < w + 1.5 {
-                    let v = (d < w, d, level, flow);
+                let q = c.as_vec2();
+                let t = ((q - a.p).dot(ab) / (len * len)).clamp(0.0, 1.0);
+                let w = a.width + (b.width - a.width) * t;
+                let d = (a.p + ab * t - q).length();
+                if d < w + RIVER_REACH + 1.0 {
+                    let v = (d < w, d, a.level + (b.level - a.level) * t, flow);
                     let e = corners.entry(c).or_insert(v);
                     if better(v, *e) {
                         *e = v;
                     }
                 }
-                let (d, _, w) = hit(c.as_vec2() + 0.5);
-                if d < 0.9 * w {
-                    cells.insert(c, 0.0);
-                }
             }
         }
     }
-    let mut cells: Vec<IVec2> = cells.into_keys().collect();
+    // Per corner: (level, wet).
+    let at: HashMap<IVec2, (f32, bool)> = corners
+        .iter()
+        .map(|(&k, &(inside, _, level, _))| {
+            let q = k.as_vec2();
+            let h = ground(q);
+            // Wet where the carving holds water over the ground (where it
+            // gives no level, only inside the river's width: a stretch's
+            // level carried out past its channel stood over lower ground
+            // downstream). A dry corner goes under its ground, so the bank
+            // cuts the shore there whatever level the nearest stretch has.
+            let (level, wet) = match water(q) {
+                Some(l) => (l, h < l),
+                None => (level, inside && h < level),
+            };
+            (k, if wet { (level, true) } else { (level.min(h - 0.3), false) })
+        })
+        .collect();
+    let mut cells: Vec<IVec2> = corners
+        .keys()
+        .copied()
+        .filter(|&c| {
+            let ks = [c, c + IVec2::X, c + IVec2::ONE, c + IVec2::Y];
+            ks.iter().all(|k| at.contains_key(k)) && ks.iter().any(|k| at[k].1)
+        })
+        .collect();
     cells.sort_by_key(|c| (c.y, c.x));
     let mut index: HashMap<IVec2, u32> = HashMap::new();
     let (mut positions, mut flows, mut indices) = (Vec::new(), Vec::new(), Vec::new());
-    let level_at: HashMap<IVec2, f32> = cells
-        .iter()
-        .flat_map(|&c| [c, c + IVec2::X, c + IVec2::ONE, c + IVec2::Y])
-        .map(|k| {
-            let (_, _, level, _) = corners[&k];
-            (k, water(k.as_vec2()).unwrap_or(level))
-        })
-        .collect();
     for c in cells {
         let ks = [c, c + IVec2::X, c + IVec2::ONE, c + IVec2::Y];
-        // A river falls a few tenths a cell: a cell spanning more is a
-        // waterfall or a step down into a lower stretch. A slant there
-        // showed as a sheet standing on edge, and leaving it out showed the
-        // dry bed at every step, so it is a flat step of its own at the
-        // level at its centre.
-        let (lo, hi) = ks.iter().fold((f32::MAX, f32::MIN), |(lo, hi), k| (lo.min(level_at[k]), hi.max(level_at[k])));
-        if hi - lo > 1.0 {
-            let mid = c.as_vec2() + 0.5;
-            let level = water(mid).unwrap_or(ks.iter().map(|k| level_at[k]).sum::<f32>() / 4.0).clamp(lo, hi);
+        let wet: Vec<f32> = ks.iter().filter(|k| at[*k].1).map(|k| at[k].0).collect();
+        let (lo, hi) = wet.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+        // The carving's level steps down a stretch at a time (up to
+        // [`MAX_FALL`]): such a cell slopes, a rapid, since flat steps of
+        // their own opened cracks to their neighbours all down a river. A
+        // cell spanning more is a waterfall or a step into a lower stretch;
+        // a slant there showed as a sheet standing on edge, so it is a flat
+        // step of its own at its wet corners' mean.
+        if hi - lo > RIVER_STEP {
+            let level = wet.iter().sum::<f32>() / wet.len() as f32;
             let quad = ks.map(|k| {
-                let (_, _, _, flow) = corners[&k];
                 positions.push([k.x as f32, level, k.y as f32]);
-                flows.push([flow.x, flow.y]);
+                flows.push(corners[&k].3.to_array());
                 positions.len() as u32 - 1
             });
             indices.extend_from_slice(&[quad[0], quad[2], quad[1], quad[0], quad[3], quad[2]]);
@@ -263,10 +273,8 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
         }
         let quad = ks.map(|k| {
             *index.entry(k).or_insert_with(|| {
-                let (_, _, _, flow) = corners[&k];
-                let level = level_at[&k];
-                positions.push([k.x as f32, level, k.y as f32]);
-                flows.push([flow.x, flow.y]);
+                positions.push([k.x as f32, at[&k].0, k.y as f32]);
+                flows.push(corners[&k].3.to_array());
                 positions.len() as u32 - 1
             })
         });
@@ -280,6 +288,14 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, flows)
         .with_inserted_indices(Indices::U32(indices))
 }
+
+/// A river sheet cell whose wet corners span more than this is a flat
+/// step (a waterfall), not a slope.
+const RIVER_STEP: f32 = 3.0;
+
+/// How far past a river's half-width [`river_mesh`] looks for wet ground:
+/// its carved channel strays from its line by up to this.
+const RIVER_REACH: f32 = 3.0;
 
 /// A sheet over the far sim's moving water ([`FarWater::surfaces`]): a
 /// quad per coarse column at its surface, each corner the mean of the
@@ -515,15 +531,15 @@ mod tests {
     fn a_river_sheet_steps_down_a_fall_instead_of_leaving_it_dry() {
         use crate::voxel_terrain::world::rivers::RiverPoint;
         use bevy::render::mesh::VertexAttributeValues;
-        // East, dropping 3 at x 10 (a waterfall in one cell).
+        // East, dropping 5 at x 10 (a waterfall in one cell).
         let points: Vec<_> = (0..6)
             .map(|k| {
                 let x = k as f32 * 4.0;
-                RiverPoint { p: Vec2::new(x, 0.0), level: if x <= 8.0 { 30.0 } else { 27.0 }, width: 3.0, depth: 1.5 }
+                RiverPoint { p: Vec2::new(x, 0.0), level: if x <= 8.0 { 30.0 } else { 25.0 }, width: 3.0, depth: 1.5 }
             })
             .collect();
         let river = River { points, head: Vec2::ZERO, head_level: 30.0 };
-        let mesh = river_mesh(&river, |p| Some(if p.x <= 10.0 { 30.0 } else { 27.0 }));
+        let mesh = river_mesh(&river, |p| Some(if p.x <= 10.0 { 30.0 } else { 25.0 }), |_| f32::MIN);
         let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
         let Some(Indices::U32(idx)) = mesh.indices() else { panic!() };
         // Every cell along the line is covered, the fall's by a flat step.
@@ -555,7 +571,7 @@ mod tests {
             points.push(RiverPoint { p: Vec2::new(20.0 - k as f32 * 4.0, 6.0), level: 27.0, width: 3.0, depth: 1.5 });
         }
         let river = River { points, head: Vec2::ZERO, head_level: 30.0 };
-        let mesh = river_mesh(&river, |_| None);
+        let mesh = river_mesh(&river, |_| None, |_| f32::MIN);
         let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
         let Some(VertexAttributeValues::Float32x2(flow)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("no flow") };
         let Some(Indices::U32(idx)) = mesh.indices() else { panic!() };

@@ -1655,7 +1655,7 @@ fn toggle_water_gpu(keys: Res<ButtonInput<KeyCode>>, gpu: Option<ResMut<GpuWater
         if keys.just_pressed(KeyCode::KeyV) {
             // The GPU tick has no source rules (`docs/source-water.md`).
             if grid.params.source_water && !gpu.enabled {
-                warn!("the GPU water tick has no source water: staying on the CPU");
+                info!("V: the GPU water tick doesn't do source water (on in this world) yet, so the water stays on the CPU");
                 return;
             }
             gpu.enabled = !gpu.enabled;
@@ -1990,7 +1990,7 @@ fn far_sheets(gen: &WorldGen, eye: Vec2, have: &HashSet<SheetKey>, drained: &Has
     }
     for river in gen.rivers_over(eye - LAKE_VIEW, eye + LAKE_VIEW, 0.0) {
         let key = SheetKey::River(river.head.floor().as_ivec2());
-        let mesh = (!have.contains(&key)).then(|| (river_mesh(&river, |p| gen.river_carve(p, None).and_then(|c| c.water).map(|(_, level)| level)), Vec3::ZERO));
+        let mesh = (!have.contains(&key)).then(|| (river_mesh(&river, |p| gen.river_carve(p, None).and_then(|c| c.water).map(|(_, level)| level), |p| gen.shape(p.x, p.y).height), Vec3::ZERO));
         out.push((key, mesh));
     }
     out
