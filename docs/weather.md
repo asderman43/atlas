@@ -60,7 +60,7 @@ In heavy rain (shown rain × not snow over 0.7), lightning strikes every
 8–33 s (`run_weather`; never while the weather is held, so screenshot runs
 stay still). A strike sets `Weather::flash` to 1, fading at e^(−8t), with a
 0.7 flicker 0.12 s later, and counts `Weather::bolts`. `run_day` adds the
-flash to the ambient (+2500 at full) and brightens the sky's horizon and
+flash to the ambient (+4000 at full, its colour toward white) and brightens the sky's horizon and
 zenith every frame of it, then hands the light over afresh. Caves stay dark:
 the terrain's ambient is scaled by sky light. `sound.rs` `thunder` hears each
 new bolt and rumbles 1–4 s later (deep low-passed noise, crackling at first),

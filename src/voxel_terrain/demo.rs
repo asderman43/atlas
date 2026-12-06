@@ -342,10 +342,18 @@ fn day_cycle() -> crate::voxel_terrain::render::daylight::DayCycle {
 }
 
 /// The weather: `BEVY_VERSE_WEATHER=rain` (or a strength 0..1) holds it,
-/// `clearing` starts with a shower ending;
+/// `clearing` starts with a shower ending, `storm` with a downpour and
+/// lightning;
 /// screenshot runs hold it clear; otherwise spells come and go.
 fn weather() -> crate::voxel_terrain::render::weather::Weather {
     use crate::voxel_terrain::render::weather::Weather;
+    if std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() == Some("storm") {
+        // Pouring, with lightning (the spells go on, so nothing is held).
+        let mut w = Weather::new(None);
+        w.rain = 1.0;
+        w.target = 1.0;
+        return w;
+    }
     if std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() == Some("clearing") {
         // A shower just clearing (rainbow by day), then the spells as usual.
         let mut w = Weather::new(None);

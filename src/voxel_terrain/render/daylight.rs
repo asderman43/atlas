@@ -197,7 +197,9 @@ pub fn run_day(
     let flash = weather.as_ref().map_or(0.0, |w| w.flash);
     if flash > 0.002 || cycle.flashing {
         cycle.flashing = flash > 0.002;
-        ambient.brightness = light.ambient + flash * 2500.0;
+        ambient.brightness = light.ambient + flash * 4000.0;
+        let a = light.ambient_colour.lerp(Vec3::ONE, flash.min(1.0));
+        ambient.color = Color::linear_rgb(a.x, a.y, a.z);
         if let Some(m) = sky.single().ok().and_then(|h| skies.get_mut(&h.0)) {
             m.uniform.horizon = (light.fog + Vec3::splat(0.8 * flash)).extend(light.rain);
             m.uniform.zenith = (light.zenith + Vec3::splat(0.6 * flash)).extend(light.dusk);
