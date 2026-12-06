@@ -49,9 +49,9 @@ impl DayCycle {
         sun_at(self.t)
     }
 
-    /// Everything the scene's light is set from.
+    /// Everything the scene's light is set from (clear sky).
     pub fn light(&self) -> Light {
-        light_at(self.t)
+        light_at(self.t, 0.0)
     }
 }
 
@@ -83,6 +83,10 @@ pub struct Light {
     pub night: f32,
     /// Sunrise and sunset: warm haze and clouds.
     pub dusk: f32,
+    /// Fog start and end.
+    pub fog_range: Vec2,
+    /// Rain (`render/weather.rs`): overcast sky, dim light.
+    pub rain: f32,
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -96,8 +100,10 @@ const DAY_ZENITH: Vec3 = Vec3::new(0.24, 0.47, 0.86);
 const NIGHT_FOG: Vec3 = Vec3::new(0.035, 0.045, 0.09);
 const NIGHT_ZENITH: Vec3 = Vec3::new(0.008, 0.012, 0.035);
 const DUSK_FOG: Vec3 = Vec3::new(0.88, 0.56, 0.42);
+const RAIN_FOG: Vec3 = Vec3::new(0.46, 0.5, 0.55);
 
-pub fn light_at(t: f32) -> Light {
+/// Clear, unless `rain` (0..1) dims and greys it.
+pub fn light_at(t: f32, rain: f32) -> Light {
     let sun = sun_at(t);
     let day = smoothstep(-0.12, 0.18, sun.y);
     let up = sun.y >= 0.0;
@@ -110,20 +116,27 @@ pub fn light_at(t: f32) -> Light {
         (-sun, 350.0 * height, Vec3::new(0.62, 0.72, 1.0))
     };
     // Dusk: the haze turns warm while the sun is near the horizon.
-    let dusk = (1.0 - (sun.y / 0.25).abs()).clamp(0.0, 1.0).powi(2);
+    let dusk = (1.0 - (sun.y / 0.25).abs()).clamp(0.0, 1.0).powi(2) * (1.0 - rain);
     let fog = NIGHT_FOG.lerp(DAY_FOG, day).lerp(DUSK_FOG, dusk * 0.55);
+    // Rain: a grey haze, nearer; the sun through cloud.
+    let grey = RAIN_FOG * (0.08 + 0.92 * day);
+    let fog = fog.lerp(grey, 0.8 * rain);
+    let zenith = NIGHT_ZENITH.lerp(DAY_ZENITH, day).lerp(fog, (1.3 * rain).min(1.0));
+    let fill = Vec3::new(0.45, 0.55, 1.0).lerp(Vec3::ONE, day).extend((0.06 + 0.94 * day) * (1.0 - 0.45 * rain));
     Light {
         dir,
-        illuminance,
+        illuminance: illuminance * (1.0 - 0.8 * rain),
         colour,
         day,
-        ambient: 80.0 + (900.0 - 80.0) * day,
+        ambient: (80.0 + (900.0 - 80.0) * day) * (1.0 - 0.4 * rain),
         ambient_colour: Vec3::new(0.35, 0.45, 0.85).lerp(Vec3::new(0.75, 0.85, 1.0), day),
-        fill: Vec3::new(0.45, 0.55, 1.0).lerp(Vec3::ONE, day).extend(0.06 + 0.94 * day),
+        fill,
         fog,
-        zenith: NIGHT_ZENITH.lerp(DAY_ZENITH, day),
-        night: 1.0 - smoothstep(-0.2, 0.05, sun.y),
+        zenith,
+        night: (1.0 - smoothstep(-0.2, 0.05, sun.y)) * (1.0 - 0.8 * rain),
         dusk,
+        fog_range: Vec2::new(260.0, 3200.0).lerp(Vec2::new(30.0, 900.0), rain),
+        rain,
     }
 }
 
@@ -140,6 +153,7 @@ pub fn run_day(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut cycle: ResMut<DayCycle>,
+    weather: Option<Res<super::weather::Weather>>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut ambient: ResMut<AmbientLight>,
     mut day_fog: ResMut<DayFog>,
@@ -153,7 +167,7 @@ pub fn run_day(
     if cycle.running || keys.pressed(KeyCode::KeyN) {
         cycle.t = (cycle.t + time.delta_secs() * speed / DAY_SECS).rem_euclid(1.0);
     }
-    let light = cycle.light();
+    let light = light_at(cycle.t, weather.map_or(0.0, |w| w.shown()));
     // The light itself moves every frame (cheap); the materials change
     // only when the light has visibly changed.
     if let Ok((mut l, mut at)) = suns.single_mut() {
@@ -162,7 +176,7 @@ pub fn run_day(
         *at = Transform::from_translation(light.dir).looking_at(Vec3::ZERO, Vec3::Y);
     }
     let close = |a: &Light, b: &Light| {
-        a.dir.distance(b.dir) < 0.004 && (a.day - b.day).abs() < 0.004 && (a.night - b.night).abs() < 0.004 && (a.dusk - b.dusk).abs() < 0.004 && a.fog.distance(b.fog) < 0.003
+        a.dir.distance(b.dir) < 0.004 && (a.day - b.day).abs() < 0.004 && (a.night - b.night).abs() < 0.004 && (a.dusk - b.dusk).abs() < 0.004 && (a.rain - b.rain).abs() < 0.004 && a.fog.distance(b.fog) < 0.003
     };
     if cycle.last.as_ref().is_some_and(|l| close(l, &light)) {
         return;
@@ -171,13 +185,14 @@ pub fn run_day(
     let c = |v: Vec3| Color::linear_rgb(v.x, v.y, v.z);
     ambient.brightness = light.ambient;
     ambient.color = c(light.ambient_colour);
-    day_fog.0 .0 = c(light.fog);
+    day_fog.0 = (c(light.fog), light.fog_range.x, light.fog_range.y);
     day_fog.1 = light.day;
     if let Some(m) = sky.single().ok().and_then(|h| skies.get_mut(&h.0)) {
         // By night the disc is the moon's.
         let disc = if light.night > 0.5 { -cycle.sun() } else { cycle.sun() };
         m.uniform.sun = disc.extend(light.night);
-        m.uniform.horizon = light.fog.extend(1.0);
+        // w: overcast.
+        m.uniform.horizon = light.fog.extend(light.rain);
         // w: dusk, warming the clouds.
         m.uniform.zenith = light.zenith.extend(light.dusk);
     }
@@ -217,24 +232,31 @@ mod tests {
 
     #[test]
     fn night_is_dark_and_day_is_as_before() {
-        let noon = light_at(0.25);
-        let night = light_at(0.75);
+        let noon = light_at(0.25, 0.0);
+        let night = light_at(0.75, 0.0);
         assert!(noon.illuminance > 9_000.0 && noon.day > 0.99 && noon.night < 0.01);
         assert!(night.illuminance < 500.0 && night.day < 0.01 && night.night > 0.99);
         assert!(night.dir.y > 0.0, "the moon lights from above");
         assert!(night.fog.length() < 0.15 && night.fill.w < 0.15);
         // The start keeps the fixed light's ambient and fog.
-        let start = light_at(START);
+        let start = light_at(START, 0.0);
         assert!((start.ambient - 900.0).abs() < 5.0, "{}", start.ambient);
         assert!(start.fog.distance(DAY_FOG) < 0.02, "{}", start.fog);
     }
 
     #[test]
+    fn rain_dims_and_closes_in() {
+        let (clear, wet) = (light_at(0.25, 0.0), light_at(0.25, 1.0));
+        assert!(wet.illuminance < clear.illuminance * 0.3 && wet.fog_range.y < 1000.0);
+        assert_eq!(clear.fog_range, Vec2::new(260.0, 3200.0), "clear keeps the old fog");
+    }
+
+    #[test]
     fn the_light_never_jumps() {
         // Across sunset and sunrise, where the sun hands over to the moon.
-        let mut last = light_at(0.0);
+        let mut last = light_at(0.0, 0.0);
         for i in 1..=4000 {
-            let l = light_at(i as f32 / 4000.0);
+            let l = light_at(i as f32 / 4000.0, 0.0);
             // The steepest smooth ramp moves ~110 a step; a hand-over
             // between sun and moon would move thousands.
             assert!((l.illuminance - last.illuminance).abs() < 150.0, "{i}: {} → {}", last.illuminance, l.illuminance);

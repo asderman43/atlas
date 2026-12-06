@@ -95,7 +95,7 @@ const DEEP_STONE_BLEND: f32 = 8.0;
 /// Snow lies above this height, give or take `SNOW_WAVER`, where the
 /// ground is gentler than `SNOW_SLOPE` (a height gradient); higher on
 /// slopes facing the sun, lower in frozen regions, never on stony peaks.
-const SNOW_LINE: f32 = 300.0;
+pub const SNOW_LINE: f32 = 300.0;
 const SNOW_WAVER: f32 = 30.0;
 const SNOW_SLOPE: f32 = 0.75;
 /// The sun's direction over the ground (`demo.rs` `SUN`), for sunny slopes.

@@ -1,0 +1,31 @@
+# Weather
+
+Built 2026-12-06 (the user's goal: "more fun, more Minecraft").
+
+`render/weather.rs` `Weather`: spells of rain come and go on real time.
+Clear spells last 5–12 minutes, rain 2–5 minutes at strength 0.6–1, and
+the first rain comes 4–8 minutes in. A spell eases in and out at 0.08 a
+second. What falls depends on where the camera is:
+- **Snow** in tundra (`tundra > 0.5`), or above the snow line less 20.
+- **Nothing** in deserts (the drops are scaled by `1 − desert`).
+- **Nothing** underground (scaled by `1 − Underground.eye`).
+
+Screenshot runs hold the weather clear. `BEVY_VERSE_WEATHER=rain|clear|0.7`
+holds it at that strength. The weather is not saved.
+
+**Drops** (`precip.wgsl`): one mesh of 7000 quads whose positions are
+seeds in [0, 1)³. The vertex stage makes them fall (rain 17/s with a slant,
+snow 1.7/s swaying), wraps them into a 44-unit box round the camera, and
+turns rain into thin camera-facing streaks and snow into round billboard
+flakes. Of the drops, the share drawn is the strength; the rest are sent to
+w = 0 and clipped. They fade toward the box's edge and within 2–5 units of
+the eye. `MaterialPlugin` has no prepass and no shadows.
+
+**Light** (`daylight::light_at(t, rain)`):
+- the sun at 20 %, the ambient at 60 % and the fill at 55 %;
+- the fog greys (`RAIN_FOG`) and closes in to 30–900;
+- the zenith turns to the fog;
+- stars and dusk are hidden.
+
+The sky's `horizon.w` (overcast) spreads the cloud cover and greys it, and
+dims the sun disc. A clear sky is exactly the light it was before.

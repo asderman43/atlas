@@ -1,0 +1,231 @@
+//! Weather (`docs/weather.md`): spells of rain come and go; snow falls
+//! in tundra and high up; deserts stay dry. The precipitation is one mesh
+//! of quads round the camera, moved in `precip.wgsl`'s vertex stage; rain
+//! also dims the light, greys and closes the fog and covers the sky
+//! (`render/daylight.rs` reads [`Weather::rain`]).
+
+use crate::voxel_terrain::{
+    render::{cave::Underground, MainCamera},
+    stream::TerrainLod,
+    world::generator::{SEA_LEVEL, SNOW_LINE},
+};
+use bevy::{
+    pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
+    prelude::*,
+    render::{
+        mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+        render_asset::RenderAssetUsages,
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError},
+        view::NoFrustumCulling,
+    },
+};
+
+/// Drops (or flakes) in the box at full strength.
+const DROPS: u32 = 7000;
+/// The box round the camera they fall in, in units a side.
+pub const BOX: f32 = 44.0;
+/// How fast a spell sets in or clears, per second.
+const EASE: f32 = 0.08;
+
+/// How wet the sky is now and is heading.
+#[derive(Resource)]
+pub struct Weather {
+    /// 0 clear to 1 pouring, eased toward `target`.
+    pub rain: f32,
+    pub target: f32,
+    /// When the spell changes next (seconds of real time); `None`: held
+    /// (screenshot runs, `BEVY_VERSE_WEATHER`).
+    pub next: Option<f32>,
+    /// Snow rather than rain, at the camera; 0 where it is too dry to fall.
+    pub snow: f32,
+    pub falls: f32,
+    rng: u32,
+    looked: f32,
+}
+
+impl Weather {
+    /// Clear, the first rain some minutes off; or held at `rain`.
+    pub fn new(held: Option<f32>) -> Self {
+        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, rng: 0x9e37_79b9, looked: -1.0 };
+        if held.is_none() {
+            w.next = Some(240.0 + 240.0 * w.random());
+        }
+        w
+    }
+
+    fn random(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        (self.rng >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// The precipitation drawn: rain, eased, where it can fall.
+    pub fn shown(&self) -> f32 {
+        self.rain * self.falls
+    }
+}
+
+// The ShaderType derive emits a size-check function nothing calls.
+#[allow(dead_code)]
+mod uniform {
+    use bevy::{math::Vec4, render::render_resource::ShaderType};
+
+    #[derive(Clone, Copy, Debug, ShaderType)]
+    pub struct PrecipUniform {
+        /// x: share of the drops drawn, y: snow (0..1), z: box size, w: light.
+        pub params: Vec4,
+    }
+}
+pub use uniform::PrecipUniform;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct PrecipMaterial {
+    #[uniform(0)]
+    pub uniform: PrecipUniform,
+}
+
+impl Material for PrecipMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/precip.wgsl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "shaders/precip.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0), Mesh::ATTRIBUTE_UV_0.at_shader_location(1)])?];
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub struct Precip;
+
+/// The drops: per quad a seed in [0, 1)³ (as the position of all four
+/// corners) and the corner in the uv; the shader places them.
+fn drops_mesh() -> Mesh {
+    let mut rng = 0x1234_5678u32;
+    let mut random = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        (rng >> 8) as f32 / (1 << 24) as f32
+    };
+    let mut seeds = Vec::with_capacity(DROPS as usize * 4);
+    let mut corners = Vec::with_capacity(DROPS as usize * 4);
+    let mut indices = Vec::with_capacity(DROPS as usize * 6);
+    for i in 0..DROPS {
+        let seed = [random(), random(), random()];
+        for c in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+            seeds.push(seed);
+            corners.push(c);
+        }
+        let b = i * 4;
+        indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, seeds)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+pub fn spawn_precip(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<PrecipMaterial>>) {
+    commands.spawn((
+        Precip,
+        Mesh3d(meshes.add(drops_mesh())),
+        MeshMaterial3d(materials.add(PrecipMaterial { uniform: PrecipUniform { params: Vec4::new(0.0, 0.0, BOX, 1.0) } })),
+        Transform::default(),
+        NoFrustumCulling,
+        NotShadowCaster,
+        NotShadowReceiver,
+    ));
+}
+
+/// Runs the spells, works out what falls at the camera, and sets the
+/// drops' uniform.
+#[allow(clippy::too_many_arguments)]
+pub fn run_weather(
+    time: Res<Time>,
+    mut weather: ResMut<Weather>,
+    lod: Option<Res<TerrainLod>>,
+    under: Res<Underground>,
+    cycle: Res<super::daylight::DayCycle>,
+    camera: Query<&GlobalTransform, MainCamera>,
+    precip: Query<&MeshMaterial3d<PrecipMaterial>, With<Precip>>,
+    mut materials: ResMut<Assets<PrecipMaterial>>,
+) {
+    let now = time.elapsed_secs();
+    if let Some(next) = weather.next {
+        if now >= next {
+            let raining = weather.target > 0.0;
+            // Clear spells 5–12 minutes, rain 2–5.
+            let (target, length) = if raining { (0.0, 300.0 + 420.0 * weather.random()) } else { (0.6 + 0.4 * weather.random(), 120.0 + 180.0 * weather.random()) };
+            weather.target = target;
+            weather.next = Some(now + length);
+            info!("weather: {}", if raining { "clearing" } else { "rain coming" });
+        }
+    }
+    let step = EASE * time.delta_secs();
+    weather.rain += (weather.target - weather.rain).clamp(-step, step);
+
+    // What falls here, looked up once a second (the climate is slow).
+    let Ok(eye) = camera.single().map(|t| t.translation()) else { return };
+    if now - weather.looked >= 1.0 {
+        weather.looked = now;
+        if let Some(lod) = lod.as_ref() {
+            let biome = lod.gen.climate(eye.xz()).biome();
+            let snow_line = SNOW_LINE - (SNOW_LINE - SEA_LEVEL) * ((biome.tundra - 0.35) / 0.4).clamp(0.0, 1.0);
+            weather.snow = if eye.y > snow_line - 20.0 || biome.tundra > 0.5 { 1.0 } else { 0.0 };
+            weather.falls = 1.0 - biome.desert.min(1.0);
+        }
+    }
+    let shown = weather.shown() * (1.0 - under.eye);
+    if let Some(m) = precip.single().ok().and_then(|h| materials.get_mut(&h.0)) {
+        let light = cycle.light().day * 0.85 + 0.15;
+        let want = Vec4::new(shown, weather.snow, BOX, light);
+        if m.uniform.params.distance(want) > 0.002 {
+            m.uniform.params = want;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spells_alternate_and_stay_in_their_lengths() {
+        let mut w = Weather::new(None);
+        let first = w.next.unwrap();
+        assert!((240.0..=480.0).contains(&first), "{first}");
+        // Held weather never changes.
+        let held = Weather::new(Some(1.0));
+        assert!(held.next.is_none() && held.rain == 1.0);
+        for _ in 0..100 {
+            let r = w.random();
+            assert!((0.0..1.0).contains(&r));
+        }
+    }
+
+    #[test]
+    fn the_drops_fill_their_box() {
+        let mesh = drops_mesh();
+        assert_eq!(mesh.count_vertices(), DROPS as usize * 4);
+        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(seeds)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        assert!(seeds.iter().all(|s| s.iter().all(|v| (0.0..1.0).contains(v))));
+        let mean = seeds.iter().map(|s| s[1]).sum::<f32>() / seeds.len() as f32;
+        assert!((mean - 0.5).abs() < 0.03, "{mean}");
+    }
+}

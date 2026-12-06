@@ -101,6 +101,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<SeaMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::trees::TreeMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::impostors::CardMaterial>::default(),
+            MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             WaterVolumePlugin,
             crate::voxel_terrain::render::torches::TorchPlugin,
             // Scripted runs (a fixed view, a fly-through) keep the free camera.
@@ -131,10 +132,13 @@ impl Plugin for VoxelWorldPlugin {
         .add_systems(Last, save_on_exit.run_if(world_ready))
         .insert_resource(crate::voxel_terrain::render::cave::DayFog(FOG, 1.0))
         .insert_resource(day_cycle())
+        .insert_resource(weather())
         .init_resource::<crate::voxel_terrain::render::cave::Underground>()
         .add_systems(Startup, (setup, init_gpu_water, crate::voxel_terrain::render::cave::spawn_lantern))
         .add_systems(Update, crate::voxel_terrain::render::cave::cave_light.after(hud).after(crate::voxel_terrain::render::daylight::run_day).run_if(world_ready))
-        .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.run_if(world_ready))
+        .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.after(crate::voxel_terrain::render::weather::run_weather).run_if(world_ready))
+        .add_systems(Update, crate::voxel_terrain::render::weather::run_weather.run_if(world_ready))
+        .add_systems(Startup, crate::voxel_terrain::render::weather::spawn_precip)
         .add_systems(Update, finish_loading.before(follow_camera_with_window))
         // Streams from the start-up build on (`TerrainLod::start_all`).
         .add_systems(Update, stream_terrain.after(step_far_water).before(cull_terrain).run_if(resource_exists::<TerrainLod>))
@@ -326,6 +330,19 @@ fn day_cycle() -> crate::voxel_terrain::render::daylight::DayCycle {
     use crate::voxel_terrain::render::daylight::{DayCycle, START};
     let t = std::env::var("BEVY_VERSE_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
     DayCycle::new(t, std::env::var("BEVY_VERSE_SCREENSHOT").is_err())
+}
+
+/// The weather: `BEVY_VERSE_WEATHER=rain` (or a strength 0..1) holds it;
+/// screenshot runs hold it clear; otherwise spells come and go.
+fn weather() -> crate::voxel_terrain::render::weather::Weather {
+    use crate::voxel_terrain::render::weather::Weather;
+    let held = match std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() {
+        Some("rain") => Some(1.0),
+        Some("clear") => Some(0.0),
+        Some(v) => v.parse().ok(),
+        None => std::env::var("BEVY_VERSE_SCREENSHOT").is_ok().then_some(0.0),
+    };
+    Weather::new(held)
 }
 
 /// The camera from `BEVY_VERSE_VIEW`, if set: position and focus.

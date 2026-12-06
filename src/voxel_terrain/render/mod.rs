@@ -10,6 +10,7 @@ pub mod cave;
 pub mod torches;
 pub mod climate;
 pub mod daylight;
+pub mod weather;
 
 use bevy::prelude::{Camera3d, Component, With, Without};
 

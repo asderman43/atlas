@@ -74,7 +74,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Sun: a hard disc and a soft halo; the moon: a pale disc, a faint halo.
-    let s = max(dot(dir, sun), 0.0);
+    let overcast = sky.horizon.w;
+    let s = max(dot(dir, sun), 0.0) * (1.0 - 0.6 * overcast);
     let glow = mix(vec3(1.0, 0.92, 0.75) * 0.35, vec3(0.5, 0.6, 0.8) * 0.12, night);
     colour += glow * pow(s, 24.0);
     colour = mix(colour, mix(vec3(1.0, 0.98, 0.9), vec3(0.85, 0.88, 0.95), night), step(mix(0.9993, 0.9996, night), s));
@@ -86,15 +87,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let cover = smoothstep(0.02, 0.2, up);
         // Posterised bands of one field: cool edges, bright cores. (Comparing
         // two fields for a lit side breaks the bands into shards.)
-        let body = smoothstep(0.545, 0.56, c) * cover;
-        let core = smoothstep(0.615, 0.63, c);
+        // Overcast (sky.horizon.w): the cover spreads and goes grey.
+        let body = smoothstep(0.545 - 0.35 * overcast, 0.56 - 0.35 * overcast, c) * cover;
+        let core = smoothstep(0.615, 0.63, c) * (1.0 - overcast);
         // Clouds take the sky's light: grey-blue by night.
         // At dusk (sky.zenith.w) they glow warm.
         let lit = mix(1.0, 0.03, night);
         let dusk = sky.zenith.w;
         let edge_tone = mix(vec3(0.8, 0.86, 0.95), vec3(0.75, 0.5, 0.55), dusk * 0.7) * lit;
         let core_tone = mix(vec3(1.0, 0.99, 0.96), vec3(1.0, 0.7, 0.5), dusk * 0.7) * lit;
-        colour = mix(colour, mix(edge_tone, core_tone, core), body * 0.95);
+        let tone = mix(mix(edge_tone, core_tone, core), sky.horizon.rgb * 0.72, overcast);
+        colour = mix(colour, tone, body * 0.95);
     }
     return vec4(colour, 1.0);
 }
