@@ -948,7 +948,10 @@ fn finish_loading(
         RenderLayers::from_layers(&[0, CULLED_LAYER]),
         // Sharp near the camera, out to a few hundred units; farther terrain
         // casts none (`stream.rs`), and fog takes over.
-        CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 40.0, maximum_distance: 700.0, ..default() }.build(),
+        // Three cascades to 450 cost a third less than four to 700 (the
+        // last cascade holds every level-0 node in reach) and look the same:
+        // fog has taken over by then.
+        CascadeShadowConfigBuilder { num_cascades: 3, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
         Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
@@ -2557,7 +2560,7 @@ fn hud(
     slot: Res<SaveSlot>,
     water: Res<WaterRegions>,
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
-    (menus, diagnostics): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>),
+    (menus, diagnostics, seen): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>, Query<&ViewVisibility>),
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -2596,7 +2599,7 @@ fn hud(
 
     let page = match menus.open {
         None => None,
-        Some(KeyCode::F1) => Some(debug_page(&grid, &parked, far_shown, &lod, &camera, &diagnostics)),
+        Some(KeyCode::F1) => Some(debug_page(&grid, &parked, far_shown, &lod, &camera, &diagnostics, &seen)),
         Some(key) => {
             let name = MENU_KEYS.iter().find(|(k, _)| *k == key).map_or("?", |(_, n)| *n);
             Some(format!("{name}: nothing bound yet"))
@@ -2621,6 +2624,7 @@ fn debug_page(
     lod: &TerrainLod,
     camera: &Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
     diagnostics: &bevy::diagnostic::DiagnosticsStore,
+    seen: &Query<&ViewVisibility>,
 ) -> String {
     use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
     use std::fmt::Write;
@@ -2669,6 +2673,22 @@ fn debug_page(
         lod.cull_stats.hidden_triangles / 1000,
         lod.cull_stats.micros,
     );
+    // Triangles per level: resident, and in view (frustum and culling
+    // passed, `ViewVisibility`); trees apart.
+    let mut levels = [[0usize; 2]; 16];
+    let mut trees = [0usize; 2];
+    for (level, entity, triangles, tree) in lod.drawn_parts() {
+        let visible = seen.get(entity).is_ok_and(|v| v.get());
+        let row = if tree { &mut trees } else { &mut levels[level.min(15) as usize] };
+        row[0] += triangles;
+        row[1] += triangles * visible as usize;
+    }
+    let total_seen: usize = levels.iter().map(|l| l[1]).sum::<usize>() + trees[1];
+    let _ = write!(out, "in view {} k triangles; by level (in view / resident, k):", total_seen / 1000);
+    for (level, [all, visible]) in levels.iter().enumerate().filter(|(_, l)| l[0] > 0) {
+        let _ = write!(out, "  L{level} {}/{}", visible / 1000, all / 1000);
+    }
+    let _ = writeln!(out, "  trees {}/{}", trees[1] / 1000, trees[0] / 1000);
     let _ = writeln!(
         out,
         "window at chunk {}; water {:.0} cells, {} active; {:.0} cells parked; {:.0} moving outside ({} columns, {} awake)",

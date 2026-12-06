@@ -179,13 +179,32 @@ fn triplanar(layer: i32, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32
 // world-space mask, so a mountainside shows slabs of very different sizes,
 // with strata bands over both.
 fn stone(layer: i32, world: vec3<f32>, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
-    let fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
-    let large = triplanar(layer, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE);
     // Height-blended, so where the scales meet one's slabs overlap the
     // other's instead of the two fading into a double image.
     let region = fbm(world.xz * 0.012 + vec2(world.y * 0.008, 51.0));
-    let hf = fine.a + (1.0 - region);
-    let hl = large.a + region;
+    // The scale the region favours is sampled first. Heights are in
+    // [0, 1], so the other's blend height is at most 1 plus its share: if
+    // the first already tops that by BLEND_DEPTH, the other's weight is
+    // exactly zero and it isn't sampled (most of a mountainside).
+    var fine = vec4(0.0);
+    var large = vec4(0.0);
+    var hf = -10.0;
+    var hl = -10.0;
+    if (region < 0.5) {
+        fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
+        hf = fine.a + (1.0 - region);
+        if (hf < 1.0 + region + BLEND_DEPTH) {
+            large = triplanar(layer, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE);
+            hl = large.a + region;
+        }
+    } else {
+        large = triplanar(layer, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE);
+        hl = large.a + region;
+        if (hl < 2.0 - region + BLEND_DEPTH) {
+            fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
+            hf = fine.a + (1.0 - region);
+        }
+    }
     let wf = max(hf - max(hf, hl) + BLEND_DEPTH, 0.0);
     let wl = max(hl - max(hf, hl) + BLEND_DEPTH, 0.0);
     let c = (fine * wf + large * wl) / max(wf + wl, 1e-4);
@@ -250,13 +269,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     m[3] += m[5] * (1.0 - clings);
     m[5] *= clings;
 
-    // Sample each material present; blend by height plus weight.
+    // Sample each material present; blend by height plus weight. The
+    // heaviest goes first: heights are in [0, 1], so a material whose best
+    // (1 + weight) is BLEND_DEPTH under the heaviest's actual height gets
+    // exactly no share, and isn't sampled.
     var c: array<vec4<f32>, 8>;
     var h: array<f32, 8>;
+    var first = 0;
+    for (var i = 1; i < 8; i++) {
+        if (m[i] > m[first]) {
+            first = i;
+        }
+    }
     var top = -10.0;
-    for (var i = 0; i < 8; i++) {
+    for (var j = 0; j < 8; j++) {
+        // `first`, then the rest in order (0 again stands for `first`).
+        let i = select(select(j, first, j == 0), 0, j == first && first != 0);
         h[i] = -10.0;
-        if (m[i] <= 0.01) {
+        if (m[i] <= 0.01 || (j > 0 && 1.0 + m[i] <= top - BLEND_DEPTH)) {
             continue;
         }
         if (i == 3 || i == 4) {

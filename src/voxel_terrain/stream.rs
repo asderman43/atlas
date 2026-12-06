@@ -249,6 +249,15 @@ impl TerrainLod {
         (self.resident.values().filter(|r| r.entity.is_some() && r.shown).count(), self.pending.len())
     }
 
+    /// Every drawn part of a shown node: its level, entity, triangles and
+    /// whether it is trees (for the debug page's counts).
+    pub fn drawn_parts(&self) -> impl Iterator<Item = (u8, Entity, usize, bool)> + '_ {
+        self.parts
+            .iter()
+            .filter(|(key, _)| self.resident.get(*key).is_some_and(|r| r.entity.is_some() && r.shown))
+            .flat_map(|(key, parts)| parts.iter().map(move |p| (key.level, p.entity, p.triangles, p.tree)))
+    }
+
     /// Nodes with trees drawn, and their triangles.
     pub fn tree_counts(&self) -> (usize, usize) {
         let trees = self.parts.values().flatten().filter(|p| p.tree);

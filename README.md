@@ -1073,6 +1073,18 @@ to run on this laptop GPU, so these are the best of three:
 | sun shadows (cascades 2 and 3 most) | 2.1 ms |
 | depth prepass | 0.9 ms |
 
+2026-12-06, over rock (`BEVY_VERSE_VIEW=3200,200,1980,3260,120,2060`; the F1
+page shows triangles per LOD level, in view and resident): the terrain
+shader now samples the stone scale the region favours first and skips the
+other where its weight is provably zero, and likewise skips any material
+whose best possible blend height is under the heaviest one's actual height
+(screenshots identical within run-to-run noise): main opaque pass 6.9 → 4.3
+ms. Shadows went from four cascades to 700 units to three to 450 (the last
+cascade draws every level-0 node in reach; fog has taken over by then):
+3.15 → 2.1 ms. Frame times on this machine are capped near 60 Hz (the
+NVIDIA GPU presents through the Intel one), even with no vsync, so compare
+GPU pass times, not frame times.
+
 Lighting costs nothing measurable (the terrain unlit was 5.9 ms too), and
 neither does the anti-tiling's noise warp (0.2 ms). The frame is GPU-bound
 at 10–14 ms with no single waste in it: what is left to cut would change
