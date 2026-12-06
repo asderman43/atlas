@@ -128,6 +128,7 @@ streamed around the camera.
 | **T** | cycle the vertex snap: ¼, ⅛, ½ cell, off |
 | **V** | run the water tick on the GPU or the CPU (CPU by default) |
 | **H** | trace the water at half resolution or full (half by default; `BEVY_VERSE_FULL_WATER=1` starts at full) |
+| **F1** | debug view: eye, focus and the `BEVY_VERSE_VIEW` to take the same view again, frame times, terrain and water counts, GPU pass times with `BEVY_VERSE_GPU_TIMES=1` (`BEVY_VERSE_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |

@@ -115,6 +115,9 @@ impl Plugin for VoxelWorldPlugin {
         .init_resource::<WaterChanges>()
         .init_resource::<TerrainSettings>()
         .init_resource::<SaveStatus>()
+        // BEVY_VERSE_DEBUG: start with the F1 page open (screenshot runs).
+        .insert_resource(Menus { open: std::env::var("BEVY_VERSE_DEBUG").is_ok().then_some(KeyCode::F1) })
+        .add_systems(Update, toggle_menus)
         .init_resource::<EditStore>()
         .init_resource::<ParkedWater>()
         .init_resource::<WindowMove>()
@@ -335,6 +338,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
         .filter_map(|k| {
             let (name, at) = k.split_once('@')?;
             let code = match name.trim() {
+                "F1" => KeyCode::F1,
                 "F5" => KeyCode::F5,
                 "F6" => KeyCode::F6,
                 "F9" => KeyCode::F9,
@@ -635,6 +639,47 @@ pub fn build_window(gen: &WorldGen, edits: &EditStore, parked: &mut ParkedWater,
 
 #[derive(Component)]
 struct Hud;
+
+/// Menus on the function keys, Minecraft-style: each key opens its page
+/// top left and pressing it again closes it. F1 is the debug view; the
+/// other free keys (F5, F6 and F9 are saves) open pages not bound yet.
+#[derive(Resource, Default)]
+struct Menus {
+    open: Option<KeyCode>,
+}
+
+const MENU_KEYS: [(KeyCode, &str); 9] = [
+    (KeyCode::F1, "F1"),
+    (KeyCode::F2, "F2"),
+    (KeyCode::F3, "F3"),
+    (KeyCode::F4, "F4"),
+    (KeyCode::F7, "F7"),
+    (KeyCode::F8, "F8"),
+    (KeyCode::F10, "F10"),
+    (KeyCode::F11, "F11"),
+    (KeyCode::F12, "F12"),
+];
+
+/// The bottom line or the menu page (`Has<MenuPanel>`), for `hud`.
+type HudText = (&'static mut Text, &'static mut Visibility, Has<MenuPanel>);
+
+/// The open menu's page.
+#[derive(Component)]
+struct MenuPanel;
+
+fn toggle_menus(keys: Res<ButtonInput<KeyCode>>, mut menus: ResMut<Menus>) {
+    for (key, _) in MENU_KEYS {
+        if keys.just_pressed(key) {
+            menus.open = if menus.open == Some(key) { None } else { Some(key) };
+        }
+    }
+}
+
+/// Eight compass names for a horizontal direction (yaw 0 = -Z, 90 = +X).
+fn facing(yaw: f32) -> &'static str {
+    const NAMES: [&str; 8] = ["-Z", "+X -Z", "+X", "+X +Z", "+Z", "-X +Z", "-X", "-X -Z"];
+    NAMES[((yaw.rem_euclid(360.0) + 22.5) / 45.0) as usize % 8]
+}
 
 /// The world being built at startup, on the async pool, so the window
 /// opens and draws at once (a progress line) instead of a black screen
@@ -993,6 +1038,14 @@ fn finish_loading(
         NotShadowCaster,
         if water.half { Visibility::Inherited } else { Visibility::Hidden },
         ChildOf(main),
+    ));
+    commands.spawn((
+        MenuPanel,
+        Text::new(""),
+        TextFont { font_size: 15.0, ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+        Node { position_type: PositionType::Absolute, top: Val::Px(30.0), left: Val::Px(6.0), padding: UiRect::all(Val::Px(6.0)), ..default() },
+        Visibility::Hidden,
     ));
     commands.spawn((
         Hud,
@@ -2502,8 +2555,10 @@ fn hud(
     spring: Res<Spring>,
     slot: Res<SaveSlot>,
     water: Res<WaterRegions>,
+    camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
+    (menus, diagnostics): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>),
     mut next: Local<f32>,
-    mut text: Query<&mut Text, With<Hud>>,
+    mut texts: Query<HudText, Or<(With<Hud>, With<MenuPanel>)>>,
 ) {
     // Four times a second: the counts walk every water column (and a new
     // string relays the text), about a millisecond a frame otherwise.
@@ -2511,7 +2566,6 @@ fn hud(
         return;
     }
     *next = time.elapsed_secs() + 0.25;
-    let Ok(mut text) = text.single_mut() else { return };
     let spring = match (spring.on, grid.sources.is_empty()) {
         (false, _) => "off",
         (true, false) => "on",
@@ -2528,35 +2582,121 @@ fn hud(
     };
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
-    let mut shown = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)\nwater {:.0} cells, {} active   terrain {} chunks, {} building, {} caves unbuilt, {} hidden ({} by caves, {} behind ground; {} k of {} k triangles, {} us)   window at chunk {}, {:.0} cells of water parked, {:.0} moving outside ({} columns, {} awake)",
+    let mut controls = format!(
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         if water.half { "half" } else { "full" },
         if lod.culling { "on" } else { "off" },
         slot.0,
-        grid.total() as f64 / FULL as f64,
-        grid.active_count(),
+    );
+    if time.elapsed_secs() < status.shown_until {
+        controls.push_str(&format!("\n{}", status.message));
+    }
+
+    let page = match menus.open {
+        None => None,
+        Some(KeyCode::F1) => Some(debug_page(&grid, &parked, far_shown, &lod, &camera, &diagnostics)),
+        Some(key) => {
+            let name = MENU_KEYS.iter().find(|(k, _)| *k == key).map_or("?", |(_, n)| *n);
+            Some(format!("{name}: nothing bound yet"))
+        }
+    };
+    for (mut text, mut visibility, panel) in &mut texts {
+        let shown = if panel { page.clone().unwrap_or_default() } else { controls.clone() };
+        let visible = if panel && page.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        visibility.set_if_neq(visible);
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+}
+
+/// The F1 page: where the camera is and looks (as `BEVY_VERSE_VIEW` takes
+/// it, so a view can be taken again), frame times, and the world's counts.
+fn debug_page(
+    grid: &WaterSim,
+    parked: &ParkedWater,
+    far_shown: (usize, i64, usize),
+    lod: &TerrainLod,
+    camera: &Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
+    diagnostics: &bevy::diagnostic::DiagnosticsStore,
+) -> String {
+    use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+    use std::fmt::Write;
+    let mut out = String::from("Debug (F1)\n");
+    if let Ok((transform, orbit)) = camera.single() {
+        let eye = transform.translation();
+        let focus = orbit.map_or(eye + transform.forward() * 10.0, |o| o.focus);
+        let look = (focus - eye).normalize_or(Vec3::NEG_Z);
+        let yaw = look.x.atan2(-look.z).to_degrees();
+        let pitch = look.y.asin().to_degrees();
+        let chunk = (eye / STRIDE as f32).floor().as_ivec3();
+        let _ = writeln!(out, "eye {:.1} / {:.1} / {:.1}   chunk [{}, {}, {}]", eye.x, eye.y, eye.z, chunk.x, chunk.y, chunk.z);
+        let _ = writeln!(out, "focus {:.1} / {:.1} / {:.1}   {:.0} away", focus.x, focus.y, focus.z, eye.distance(focus));
+        let _ = writeln!(out, "facing {} (yaw {:.0}, pitch {:.0})", facing(yaw), yaw, pitch);
+        let _ = writeln!(
+            out,
+            "BEVY_VERSE_VIEW={:.0},{:.0},{:.0},{:.0},{:.0},{:.0}",
+            eye.x, eye.y, eye.z, focus.x, focus.y, focus.z
+        );
+    }
+    if let Some(frame) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME) {
+        let worst = frame.measurements().map(|m| m.value).fold(0.0, f64::max);
+        let _ = writeln!(
+            out,
+            "frame {:.1} ms average, {:.1} ms worst (last {} frames), {:.0} fps",
+            frame.average().unwrap_or(0.0),
+            worst,
+            frame.history_len(),
+            1000.0 / frame.average().unwrap_or(1000.0).max(0.001),
+        );
+    }
+    let _ = writeln!(
+        out,
+        "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} behind ground)",
         lod.counts().0,
         lod.counts().1,
         lod.cave_counts().0,
         lod.cull_stats.hidden,
         lod.cull_stats.by_caves,
         lod.cull_stats.by_horizon,
-        lod.cull_stats.hidden_triangles / 1000,
+    );
+    let _ = writeln!(
+        out,
+        "triangles {} k, {} k of them hidden; culling took {} us",
         lod.cull_stats.triangles / 1000,
+        lod.cull_stats.hidden_triangles / 1000,
         lod.cull_stats.micros,
+    );
+    let _ = writeln!(
+        out,
+        "window at chunk {}; water {:.0} cells, {} active; {:.0} cells parked; {:.0} moving outside ({} columns, {} awake)",
         lod.window.origin.xz(),
+        grid.total() as f64 / FULL as f64,
+        grid.active_count(),
         parked.cells(),
         far_shown.1.max(0) as f64 / FULL as f64,
         far_shown.0,
         far_shown.2,
     );
-    if time.elapsed_secs() < status.shown_until {
-        shown.push_str(&format!("\n{}", status.message));
+    // GPU pass times, when BEVY_VERSE_GPU_TIMES turned them on.
+    let mut passes: Vec<(String, f64)> = diagnostics
+        .iter()
+        .filter(|d| d.path().as_str().ends_with("elapsed_gpu"))
+        .filter_map(|d| Some((d.path().as_str().trim_start_matches("render/").trim_end_matches("/elapsed_gpu").to_string(), d.average()?)))
+        .filter(|(_, ms)| *ms > 0.05)
+        .collect();
+    if passes.is_empty() {
+        out.push_str("GPU pass times: run with BEVY_VERSE_GPU_TIMES=1");
+    } else {
+        passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let total: f64 = passes.iter().map(|p| p.1).sum();
+        let _ = write!(out, "GPU {total:.1} ms:");
+        for (name, ms) in passes {
+            let _ = write!(out, "\n  {ms:5.2} ms  {name}");
+        }
     }
-    if text.0 != shown {
-        text.0 = shown;
-    }
+    out
 }
 
 #[cfg(test)]
