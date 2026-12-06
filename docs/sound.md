@@ -47,9 +47,10 @@ grains (crunch) or repeated (calls):
   quieter with distance): a cow's falling low, a sheep's wavering bleat
   (tremolo 7 Hz), a pig's grunts; sine plus second and third harmonics.
 
-At most 24 voices play; the output goes through `tanh`.
+At most 24 voices play; the output goes through `tanh`. With the eye under
+water (`Layer::Under`, from the field at the camera) the mix is low-passed:
+only the low end gets through.
 
 ## Not in this
 
-No spatial sound (everything is at the listener), no underwater muffling, no
-music.
+No spatial sound (everything is at the listener), no music.

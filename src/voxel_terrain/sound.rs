@@ -24,6 +24,7 @@ use crate::voxel_terrain::{
     isosurface::{Material, ISO},
     player::Player,
     render::{cave::Underground, daylight::DayCycle, weather::Weather, MainCamera},
+    water::render::WaterField,
     world::terrain::Terrain,
 };
 
@@ -46,8 +47,10 @@ pub enum Layer {
     Birds,
     Crickets,
     Drips,
+    /// Not a sound: how far the ear is under water (muffles everything).
+    Under,
 }
-const LAYERS: usize = 5;
+const LAYERS: usize = 6;
 
 /// What a step sounds like.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -393,6 +396,8 @@ pub struct Synth {
     // Crickets: two, each a chirp of pulses every so often.
     cricket: [(f32, f32, f32); 2],
     master: f32,
+    /// The output low-passed, for under water.
+    muffled: f32,
 }
 
 impl Synth {
@@ -412,6 +417,7 @@ impl Synth {
             // (time to the next chirp, pitch, phase)
             cricket: [(0.3, 4400.0, 0.0), (0.7, 4900.0, 0.0)],
             master: 0.0,
+            muffled: 0.0,
         }
     }
 
@@ -516,6 +522,10 @@ impl Synth {
             None => false,
         });
 
+        // Under water: only the low end gets through.
+        let under = self.levels[Layer::Under as usize];
+        self.muffled += (out - self.muffled) * 0.06;
+        let out = out + (self.muffled * 1.3 - out) * under;
         (out * self.master).tanh()
     }
 }
@@ -591,6 +601,7 @@ fn set_ambience(
     cycle: Res<DayCycle>,
     under: Res<Underground>,
     cameras: Query<&GlobalTransform, MainCamera>,
+    (field, terrain): (Option<Res<WaterField>>, Option<Res<Terrain>>),
 ) {
     let Ok(eye) = cameras.single() else { return };
     let y = eye.translation().y;
@@ -606,6 +617,14 @@ fn set_ambience(
     s.set(Layer::Birds, day * calm * outside * (1.0 - weather.snow) * (1.0 - smooth(200.0, 450.0, y)));
     s.set(Layer::Crickets, night * calm * outside * (1.0 - weather.snow) * (1.0 - smooth(150.0, 350.0, y)));
     s.set(Layer::Drips, under.eye);
+    let wet = match (&field, &terrain) {
+        (Some(f), Some(t)) => {
+            let local = eye.translation() - t.origin().as_vec3();
+            local.cmpge(Vec3::ZERO).all() && local.cmplt(f.dims().as_vec3()).all() && f.value_at(local) > 0.0
+        }
+        _ => false,
+    };
+    s.set(Layer::Under, if wet { 1.0 } else { 0.0 });
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -704,6 +723,7 @@ mod tests {
     fn every_layer_and_shot_sounds_and_stays_in_range() {
         let shared = Arc::new(Shared::default());
         for (i, layer) in [Layer::Rain, Layer::Wind, Layer::Birds, Layer::Crickets, Layer::Drips].into_iter().enumerate() {
+            // (Under is a filter, not a sound.)
             let shared = Arc::new(Shared::default());
             shared.set(layer, 1.0);
             let mut synth = Synth::new(shared);
@@ -719,6 +739,19 @@ mod tests {
             // Every voice ends.
             assert!(synth.voices.is_empty(), "{shot:?} still playing");
         }
+    }
+
+    #[test]
+    fn under_water_muffles() {
+        let loud = |under: f32| {
+            let shared = Arc::new(Shared::default());
+            shared.set(Layer::Rain, 1.0);
+            shared.set(Layer::Under, under);
+            let mut synth = Synth::new(shared);
+            run(&mut synth, 3.0).1
+        };
+        let (dry, wet) = (loud(0.0), loud(1.0));
+        assert!(wet < dry * 0.6, "rain hiss {dry} under water {wet}");
     }
 
     #[test]
