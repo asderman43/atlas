@@ -137,7 +137,7 @@ impl Plugin for VoxelWorldPlugin {
         .insert_resource(day_cycle())
         .insert_resource(weather())
         .init_resource::<crate::voxel_terrain::render::cave::Underground>()
-        .add_systems(Startup, (setup, init_gpu_water, crate::voxel_terrain::render::cave::spawn_lantern))
+        .add_systems(Startup, (setup, init_gpu_water, crate::voxel_terrain::render::cave::spawn_lantern, spawn_brush))
         .add_systems(Update, crate::voxel_terrain::render::cave::cave_light.after(hud).after(crate::voxel_terrain::render::daylight::run_day).run_if(world_ready))
         .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.after(crate::voxel_terrain::render::weather::run_weather).run_if(world_ready))
         .add_systems(Update, crate::voxel_terrain::render::weather::run_weather.run_if(world_ready))
@@ -163,6 +163,7 @@ impl Plugin for VoxelWorldPlugin {
             (
                 follow_camera_with_window,
                 edit,
+                show_brush,
                 pick_material,
                 place_torch,
                 toggle_spring,
@@ -1302,6 +1303,69 @@ const DIGITS: [KeyCode; CHANNELS] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
 ];
+
+/// The brush preview: a faint dome where E or R would act, in the window.
+#[derive(Component)]
+struct Brush;
+
+fn spawn_brush(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    commands.spawn((
+        Brush,
+        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 1.0, 1.0, 0.12),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        })),
+        Transform::default(),
+        Visibility::Hidden,
+        bevy::pbr::NotShadowCaster,
+        bevy::pbr::NotShadowReceiver,
+    ));
+}
+
+/// Puts the brush dome on the window's ground under the cursor, sized to
+/// the brush held (dig 3, build 2.2) and tinted by the action held; hidden
+/// off the window, in the free camera's flight over nothing, and in
+/// screenshot runs. Window only: a far hit would build a far patch on the
+/// main thread just for hovering.
+fn show_brush(
+    keys: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window>,
+    cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
+    terrain: Res<Terrain>,
+    mut brush: Query<(&mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), With<Brush>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok((mut at, mut shown, material)) = brush.single_mut() else { return };
+    let hit = (std::env::var_os("BEVY_VERSE_SCREENSHOT").is_none())
+        .then(|| cursor_ray(&windows, &cameras))
+        .flatten()
+        .and_then(|(origin, dir)| {
+            let o = terrain.origin().as_vec3();
+            terrain.raycast(origin - o, dir, 400.0).map(|h| h + o)
+        });
+    let Some(hit) = hit else {
+        shown.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    shown.set_if_neq(Visibility::Visible);
+    let radius = if keys.pressed(KeyCode::KeyE) { 3.0 } else { 2.2 };
+    *at = Transform::from_translation(hit).with_scale(Vec3::splat(radius));
+    let colour = if keys.pressed(KeyCode::KeyE) {
+        Color::srgba(1.0, 0.45, 0.35, 0.18)
+    } else if keys.pressed(KeyCode::KeyF) {
+        Color::srgba(0.35, 0.6, 1.0, 0.18)
+    } else {
+        Color::srgba(1.0, 1.0, 1.0, 0.12)
+    };
+    if materials.get(&material.0).is_some_and(|m| m.base_color != colour) {
+        if let Some(m) = materials.get_mut(&material.0) {
+            m.base_color = colour;
+        }
+    }
+}
 
 fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut build: ResMut<BuildMaterial>) {
     if let Some(i) = DIGITS.iter().position(|&k| keys.just_pressed(k)) {
