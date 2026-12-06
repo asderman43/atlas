@@ -42,11 +42,14 @@ grains (crunch) or repeated (calls):
   by the material underfoot: soft (grass, dirt, moss), hard (stone), crunch
   (sand, gravel), snow; strokes when swimming, a splash on falling in;
 - dig (low thud), build (thunk), pour (hiss), held at most every 0.22 s;
-- torch (a soft whump, placed or taken), felling (a cracking thud).
+- torch (a soft whump, placed or taken), felling (a cracking thud);
+- animal calls (`animal_calls`: each animal about every 20 s, within 45 units,
+  quieter with distance): a cow's falling low, a sheep's wavering bleat
+  (tremolo 7 Hz), a pig's grunts; sine plus second and third harmonics.
 
 At most 24 voices play; the output goes through `tanh`.
 
 ## Not in this
 
 No spatial sound (everything is at the listener), no underwater muffling, no
-music, no animal calls yet.
+music.
