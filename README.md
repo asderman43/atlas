@@ -121,7 +121,8 @@ streamed around the camera.
 | **Space** | jump; in water, swim up |
 | **Tab** | the character or the free camera |
 | **E** | dig a sphere (hold to repeat), in the window or beyond it; on a tree, fell it (for good) |
-| **R** | build stone |
+| **R** | build (never into the camera or the character) |
+| **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **F** | pour water (beyond the window it runs on in the far sim) |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
 | **G** | toggle the spring |

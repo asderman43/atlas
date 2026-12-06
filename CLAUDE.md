@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: dual marching cubes terrain with per-material
 ## Commands
 
 ```bash
-cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build, F pour, Q torch, G spring, T snap, V GPU/CPU water, H half/full-res water, C culling, F1 debug view)
+cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), F pour, Q torch, G spring, T snap, V GPU/CPU water, H half/full-res water, C culling, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests
@@ -24,7 +24,7 @@ BEVY_VERSE_FLY=60,25[,vy] ...                    # camera and focus glide (units
 BEVY_VERSE_FRAMES=30 BEVY_VERSE_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 BEVY_VERSE_SAVE=/tmp/w.bvs / BEVY_VERSE_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set
-BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 G T V H C E R F Q Tab W A S D Space Shift) at those seconds; from-to holds; E/R/F/Q aim at the screen centre
+BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 G T V H C E R F Q Tab W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/F/Q aim at the screen centre
 BEVY_VERSE_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 BEVY_VERSE_PLAY=1 ...                            # play the character in a scripted run (VIEW/FLY otherwise start in the free camera); VIEW's eye must be above its focus
 BEVY_VERSE_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)

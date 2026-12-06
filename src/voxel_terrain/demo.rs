@@ -43,7 +43,7 @@ use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPoo
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
-    isosurface::{density_from_distance, dual, Material, Sample, S_MAX},
+    isosurface::{density_from_distance, dual, Material, Sample, CHANNELS, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sea::{far_mesh, lake_mesh, river_mesh, spawn_sea, surfaces_mesh, SeaMaterial, SeaMaterials},
@@ -125,6 +125,7 @@ impl Plugin for VoxelWorldPlugin {
         .init_resource::<FarGrounds>()
         .init_resource::<FarJob>()
         .init_resource::<FarPatch>()
+        .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<LakeSheets>()
         .add_systems(Last, save_on_exit.run_if(world_ready))
@@ -148,6 +149,7 @@ impl Plugin for VoxelWorldPlugin {
             (
                 follow_camera_with_window,
                 edit,
+                pick_material,
                 place_torch,
                 toggle_spring,
                 cycle_snap,
@@ -360,6 +362,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "D" => KeyCode::KeyD,
                 "Space" => KeyCode::Space,
                 "Shift" => KeyCode::ShiftLeft,
+                d if d.len() == 1 && ("1"..="8").contains(&d) => DIGITS[d.parse::<usize>().ok()? - 1],
                 _ => return None,
             };
             let (from, to) = match at.split_once('-') {
@@ -807,7 +810,7 @@ fn build_world(progress: &StartProgress) -> World0 {
         generator.generate(&mut terrain);
         edits.apply(&mut terrain);
         let local = centre - terrain.origin().as_vec3();
-        let (lo, hi) = brush(&mut terrain, local, radius, true, S_MAX as f32);
+        let (lo, hi) = brush(&mut terrain, local, radius, true, Material::Stone, S_MAX as f32);
         edits.record(&terrain, lo, hi);
     }
     let (terrain, mut grid) = build_window(&generator, &edits, &mut parked, origin);
@@ -1173,14 +1176,14 @@ fn cursor_hit(
     }
 }
 
-/// Applies a sphere brush: `dig` carves, otherwise fills with stone.
+/// Applies a sphere brush: `dig` carves, otherwise fills with `material`.
 ///
 /// Each sample moves toward the sphere's density by at most `strength`
 /// density units, scaled by a falloff from 1 at the centre to 0 a ramp
 /// beyond the radius. Called every frame with `rate × dt`, the surface grows
 /// or shrinks smoothly instead of in stamps; [`S_MAX`](crate::voxel_terrain::isosurface::S_MAX) stamps at once.
 /// Returns the sample box it touched.
-pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, strength: f32) -> (IVec3, IVec3) {
+pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, material: Material, strength: f32) -> (IVec3, IVec3) {
     let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
     let reach = radius + 2.0;
     let min = (centre - Vec3::splat(reach)).floor().as_ivec3().max(IVec3::ZERO);
@@ -1210,15 +1213,46 @@ pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, streng
                         continue;
                     }
                     let n = (d + step).min(target) as u8;
-                    // Building over air lays stone; growing into existing
-                    // ground keeps its material.
-                    if old.is_solid() { old.with_density(n) } else { Sample::new(n, Material::Stone) }
+                    // Building over air lays the chosen material; growing
+                    // into existing ground keeps its own.
+                    if old.is_solid() { old.with_density(n) } else { Sample::new(n, material) }
                 };
                 terrain.set(x as usize, y as usize, z as usize, new);
             }
         }
     }
     (min, max)
+}
+
+/// How far past the brush radius building stops short of the camera and
+/// the character's capsule axis.
+const BUILD_CLEARANCE: f32 = 1.5;
+
+/// What R builds with: keys 1–8 pick one of [`Material::SOLID`].
+#[derive(Resource, Clone, Copy)]
+pub struct BuildMaterial(pub Material);
+
+impl Default for BuildMaterial {
+    fn default() -> Self {
+        BuildMaterial(Material::Stone)
+    }
+}
+
+const DIGITS: [KeyCode; CHANNELS] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+];
+
+fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut build: ResMut<BuildMaterial>) {
+    if let Some(i) = DIGITS.iter().position(|&k| keys.just_pressed(k)) {
+        build.0 = Material::SOLID[i];
+    }
 }
 
 /// E dig, R build, F pour, where the cursor points: in the window, or
@@ -1270,8 +1304,7 @@ fn edit(
     mut patch: ResMut<FarPatch>,
     mut parked: ResMut<ParkedWater>,
     mut grounds: ResMut<FarGrounds>,
-    mut far_job: ResMut<FarJob>,
-    mut torches: ResMut<Torches>,
+    (mut far_job, mut torches, build, players): (ResMut<FarJob>, ResMut<Torches>, Res<BuildMaterial>, Query<&crate::voxel_terrain::player::Player>),
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyF].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1299,6 +1332,24 @@ fn edit(
     let Some((hit, dir)) = found else { return };
     let dt = time.delta_secs().min(0.05);
     let (radius, strength) = (if dig { 3.0 } else { 2.2 }, BRUSH_RATE * dt);
+    // Never build into the camera or the character: held, R grows a column
+    // toward the eye until the camera sits inside it.
+    if action == KeyCode::KeyR {
+        let world = match hit {
+            CursorHit::Window(h) => h + terrain.origin().as_vec3(),
+            CursorHit::Far(h) => patch.0.as_ref().map_or(Vec3::splat(f32::MAX), |p| h + p.origin().as_vec3()),
+        };
+        let clear = radius + BUILD_CLEARANCE;
+        let eye = cameras.single().map(|(_, t)| t.translation());
+        let near_eye = eye.is_ok_and(|e| e.distance(world) < clear);
+        let near_player = players.iter().any(|p| {
+            let up = (world.y - p.feet.y).clamp(0.0, 1.8);
+            (p.feet + Vec3::Y * up).distance(world) < clear
+        });
+        if near_eye || near_player {
+            return;
+        }
+    }
 
     // The touched box, in world samples.
     let (min, max) = match hit {
@@ -1319,7 +1370,7 @@ fn edit(
             }
             // The far patch's copy of these samples goes stale.
             patch.0 = None;
-            let (min, max) = brush(&mut terrain, hit, radius, dig, strength);
+            let (min, max) = brush(&mut terrain, hit, radius, dig, build.0, strength);
             edits.record(&terrain, min, max);
             let o = terrain.origin();
             (min + o, max + o)
@@ -1335,7 +1386,7 @@ fn edit(
                 with_ground(&mut grounds, &lod.gen, &edits, |g| parked.far.add(far::coarse(cell.xz()), units, &g));
                 return;
             }
-            let (min, max) = brush(far, hit, radius, dig, strength);
+            let (min, max) = brush(far, hit, radius, dig, build.0, strength);
             edits.record(far, min, max);
             let (min, max) = (min + po, max + po);
             // Any of it inside the window: the window takes it too.
@@ -2567,7 +2618,7 @@ fn hud(
     slot: Res<SaveSlot>,
     water: Res<WaterRegions>,
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
-    (menus, diagnostics, seen): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>, Query<&ViewVisibility>),
+    (menus, diagnostics, seen, build): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>, Query<&ViewVisibility>, Res<BuildMaterial>),
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -2594,8 +2645,9 @@ fn hud(
     // While a tick runs, the far water is a stand-in: show it as it set off.
     let far_shown = if far_job.running() { far_job.shown } else { (parked.far.len(), parked.far.held(), parked.far.awake()) };
     let mut controls = format!(
-        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump/swim  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   F pour   Q torch   H water res ({})   G spring ({spring})   T snap ({snap})   V water ({water_on})   C culling ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
+        build.0,
         if water.half { "half" } else { "full" },
         if lod.culling { "on" } else { "off" },
         slot.0,
@@ -2792,7 +2844,7 @@ mod tests {
         assert!(before > 0);
 
         // A pit just outside the basin's x = 40 wall, cutting through it.
-        let (min, max) = brush(&mut terrain, Vec3::new(41.0, 8.0, 30.0), 3.0, true, S_MAX as f32);
+        let (min, max) = brush(&mut terrain, Vec3::new(41.0, 8.0, 30.0), 3.0, true, Material::Stone, S_MAX as f32);
         let chunks = terrain.chunks_containing(min, max);
         assert!(!chunks.is_empty());
         for c in &chunks {

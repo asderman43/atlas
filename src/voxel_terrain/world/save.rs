@@ -383,7 +383,7 @@ mod tests {
         let mut parked = ParkedWater::default();
         let (mut terrain, _) = build_window(&gen, &edits, &mut parked, IVec3::ZERO);
         for (c, r, dig) in [(Vec3::new(60.0, 25.0, 60.0), 5.0, true), (Vec3::new(150.0, 30.0, 180.0), 3.0, false)] {
-            let (lo, hi) = brush(&mut terrain, c, r, dig, S_MAX as f32);
+            let (lo, hi) = brush(&mut terrain, c, r, dig, crate::voxel_terrain::isosurface::Material::Stone, S_MAX as f32);
             edits.record(&terrain, lo, hi);
         }
         // Rebuilt over the edits, as the demo does.
