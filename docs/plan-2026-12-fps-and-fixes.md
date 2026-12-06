@@ -63,3 +63,40 @@ four shadow cascades.
 
 New features or design changes (see CLAUDE.md "Design first"). The F2–F4,
 F7, F8, F10–F12 pages wait for the user's binds.
+
+## Status (2026-12-06, end of the goal run)
+
+Done:
+
+- F1 shows triangles and nodes per LOD level, in view and resident, and
+  GPU pass times with `BEVY_VERSE_GPU_TIMES=1`.
+- Terrain shader: the stone scale and any material whose blend weight is
+  provably zero aren't sampled (image identical within run-to-run noise):
+  main opaque pass 6.9 → 4.3 ms over rock (interleaved runs).
+- Shadows: 3 cascades to 450 instead of 4 to 700: 3.15 → 2.1 ms, no
+  visible change (fog has taken over by 450).
+- Timed GPU passes over the river view: 9.07 → 7.67 ms (best of 3 each).
+- Far-water sheet (`far_mesh`): a fall between pools stays a step; the
+  tilted "broken glass" quads are gone (`a_far_sheet_slopes_over_a_gentle_reach_and_steps_at_a_fall`).
+- The window opens on workspace 1, off the frame, retried until the window
+  manager has it.
+
+Measured, not changed:
+
+- Frame times in scripted runs are capped near 60 Hz because GNOME
+  throttles windows it isn't showing (they open on workspace 1). Compare
+  GPU pass times.
+- The laptop's NVIDIA surface offers only Fifo and Immediate (no Mailbox).
+  At 120 Hz with vsync, a frame over 8.3 ms waits for the next refresh:
+  the 70 fps seen is that. `BEVY_VERSE_NOVSYNC=1` (Immediate) runs uncapped;
+  under GNOME's compositor it shouldn't tear.
+- Level 0 dominates the triangles: in the rocky river canyon 172 level-0
+  nodes hold 9.3 M (54 k each; caves and cliffs), 5.4 M in view. Cutting
+  it means coarser terrain near the camera (smaller `SPLIT`, or the ring of
+  level-0 nodes round the window drawn coarser): a look decision for the
+  user.
+- The first save of a slot blocks the frame ~80–90 ms (all chunks written);
+  later saves write only changed chunks.
+- Without texturing the opaque pass is 1.6 ms (lighting and shadows); the
+  remaining texturing (~2.7 ms over rock) is the anti-tiled triplanar
+  samples themselves.
