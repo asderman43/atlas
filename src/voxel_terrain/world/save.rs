@@ -169,10 +169,10 @@ impl SaveGame {
             parked.insert_outflow(c, units);
         }
         let ground = |k: IVec2| world_ground(gen, &edits, k);
+        parked.far.absorbed = self.absorbed;
         for &(k, water, flux) in &self.far {
             parked.far.insert(k, water, flux, &ground);
         }
-        parked.far.absorbed = self.absorbed;
         let mut felled = Felled::default();
         for &c in &self.felled {
             felled.insert(c);

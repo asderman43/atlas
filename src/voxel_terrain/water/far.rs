@@ -177,9 +177,14 @@ impl FarWater {
 
     /// Puts a column back from a save.
     pub fn insert(&mut self, k: IVec2, water: u64, flux: [f32; 4], ground: &impl Fn(IVec2) -> Ground) {
-        if let Some(c) = self.column(k, ground) {
-            c.water = water;
-            c.flux = flux;
+        match self.column(k, ground) {
+            Some(c) => {
+                c.water = water;
+                c.flux = flux;
+            }
+            // Its ground is a sink now (the generator changed, or saw a
+            // river there it didn't): the water joins it, counted.
+            None => self.absorbed += water as i64 - ground(k).flood() as i64,
         }
         self.wake(k);
     }
@@ -260,6 +265,11 @@ impl FarWater {
     /// Column `k`, stored (with its flood water) if it wasn't; `None` for a
     /// sink.
     fn column(&mut self, k: IVec2, ground: &impl Fn(IVec2) -> Ground) -> Option<&mut FarColumn> {
+        if let (Some(c), Ground::Sink { .. }) = (self.columns.get(&k), ground(k)) {
+            self.absorbed += c.water as i64 - c.flood as i64;
+            self.columns.remove(&k);
+            return None;
+        }
         if !self.columns.contains_key(&k) {
             match ground(k) {
                 Ground::Sink { .. } => return None,

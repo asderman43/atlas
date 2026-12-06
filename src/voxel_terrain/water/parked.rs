@@ -482,6 +482,13 @@ pub fn world_ground(gen: &WorldGen, edits: &EditStore, k: IVec2) -> Ground {
     }
     let level = gen.water_level(x, z);
     if floor >= level {
+        // A river through the column's quarters, if not its middle: water
+        // reaching it joins the river. Judged by the middle alone, a channel
+        // narrower than the column often missed it, and water parked off a
+        // river lay on its banks as flat blocks the ground showed through.
+        if let Some(river) = river_through(gen, k, edits) {
+            return Ground::Sink { level: river };
+        }
         return Ground::Open { floor, level };
     }
     // Dug below the water on ground the generator left dry: a dry hole,
@@ -495,6 +502,26 @@ pub fn world_ground(gen: &WorldGen, edits: &EditStore, k: IVec2) -> Ground {
     } else {
         Ground::Sink { level }
     }
+}
+
+/// The lowest river level over the quarters of coarse column `k` where the
+/// channel holds water (its generated ground under the level, not built
+/// over), if any.
+fn river_through(gen: &WorldGen, k: IVec2, edits: &EditStore) -> Option<f32> {
+    let base = (k * far::STEP).as_vec2();
+    let q = far::STEP as f32 / 4.0;
+    let mut out: Option<f32> = None;
+    for o in [Vec2::new(q, q), Vec2::new(3.0 * q, q), Vec2::new(q, 3.0 * q), Vec2::new(3.0 * q, 3.0 * q)] {
+        let p = base + o;
+        let Some((_, level)) = gen.river_carve(p, None).and_then(|c| c.water) else { continue };
+        let h = gen.shape(p.x, p.y).height;
+        let cell = p.floor().as_ivec2();
+        let built = edits.get(IVec3::new(cell.x, level.floor() as i32, cell.y)).is_some_and(|s| s.is_solid());
+        if h < level && !built {
+            out = Some(out.map_or(level, |l: f32| l.min(level)));
+        }
+    }
+    out
 }
 
 /// The water levels over `sim`, a window whose cell 0 is world `origin`.
@@ -717,6 +744,46 @@ mod tests {
         let k = far::coarse(o.xz() + IVec2::new(x as i32, z as i32));
         let g = world_ground(&gen, &edits, k);
         assert!(matches!(g, Ground::Open { .. }) && g.flood() == 0, "far ground {g:?}");
+    }
+
+    /// A coarse column a river crosses off its middle is the river's: far
+    /// water reaching it joins the river (counted), never lies on the bank.
+    #[test]
+    fn far_water_by_a_river_joins_it() {
+        let gen = WorldGen::default();
+        let edits = EditStore::default();
+        let ground = |k: IVec2| world_ground(&gen, &edits, k);
+        // Points across rivers' channels, any whose coarse middle is dry.
+        let mut found = None;
+        'scan: for river in gen.rivers_over(Vec2::splat(-1500.0), Vec2::splat(1700.0), 0.0) {
+            let pts = &river.points;
+            for i in 1..pts.len().saturating_sub(1) {
+                let side = (pts[i + 1].p - pts[i - 1].p).normalize_or_zero().perp();
+                for f in [-0.7, -0.35, 0.0, 0.35, 0.7] {
+                    let p = pts[i].p + side * pts[i].width * f;
+                    let Some((_, level)) = gen.river_carve(p, None).and_then(|c| c.water) else { continue };
+                    if gen.shape(p.x, p.y).height >= level || level <= SEA_LEVEL + 1.0 {
+                        continue;
+                    }
+                    let k = far::coarse(p.floor().as_ivec2());
+                    let c = far::centre(k);
+                    if gen.water_level(c.x as f32, c.y as f32) <= gen.shape(c.x as f32, c.y as f32).height {
+                        found = Some(k);
+                        break 'scan;
+                    }
+                }
+            }
+        }
+        let k = found.expect("no river beside a coarse middle near the start");
+        assert!(matches!(ground(k), Ground::Sink { .. }), "{k}: {:?}", ground(k));
+        let mut far = FarWater::default();
+        far.add(k + IVec2::X, 2000, &ground);
+        let total = far.excess();
+        for _ in 0..300 {
+            far.tick(&ground, &|_| false, &HashMap::new());
+        }
+        assert_eq!(far.excess(), total, "water made or lost");
+        assert!(far.columns().all(|(c, _)| c != k), "water stored on the river's column");
     }
 
     /// Water drained over a window's side goes on in the far sim, which
