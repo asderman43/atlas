@@ -308,6 +308,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var sum = 0.0;
     var grassy = 0.0;
     var stony = 0.0;
+    var deep_share = 0.0;
     for (var i = 0; i < 8; i++) {
         let b = max(h[i] - top, 0.0);
         colour += c[i].rgb * b;
@@ -318,10 +319,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (i == 3) {
             stony = b;
         }
+        if (i == 4) {
+            deep_share = b;
+        }
     }
     colour /= max(sum, 1e-4);
     grassy /= max(sum, 1e-4);
     stony /= max(sum, 1e-4);
+    deep_share /= max(sum, 1e-4);
     // Bare rock high up turns cold and pale, with frost in its hollows.
     let rocky = (m[3] + m[4]) * smoothstep(340.0, 600.0, world.y);
     colour = mix(colour, colour * vec3(0.92, 1.0, 1.12) + vec3(0.06, 0.07, 0.09), rocky * 0.8);
@@ -369,6 +374,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         band = select(band, vec3(0.66, 0.34, 0.14), r > 0.86);
         let shade = clamp(dot(colour, vec3(0.3, 0.59, 0.11)) * 2.4, 0.55, 1.4);
         colour = mix(colour, band * shade, bad * 0.9);
+    }
+
+    // Ores (`docs/caves-and-mountains.md`, shader only): specks in rock,
+    // clustered in 2-unit cells, each kind below its depth and rarer the
+    // richer: coal, iron, gold, diamond.
+    let rock = stony + deep_share;
+    if (rock > 0.1) {
+        let cell = vec3<i32>(floor(world / 2.0));
+        let h = f32(ihash(bitcast<u32>(cell.x) * 1597334673u ^ bitcast<u32>(cell.y) * 3812015801u ^ bitcast<u32>(cell.z) * 2798796415u) & 0xffffu) / 65535.0;
+        var ore = vec3(-1.0);
+        if (h < 0.1 && world.y < 160.0) {
+            ore = vec3(0.03, 0.03, 0.035);
+        } else if (h < 0.14 && world.y < 60.0) {
+            ore = vec3(0.72, 0.36, 0.16);
+        } else if (h < 0.152 && world.y < 0.0) {
+            ore = vec3(0.95, 0.72, 0.12);
+        } else if (h < 0.158 && world.y < -50.0) {
+            ore = vec3(0.3, 0.9, 0.85);
+        }
+        if (ore.x >= 0.0) {
+            // Specks on a finer lattice, kept off the cell's edge so a
+            // cluster reads as one.
+            let fine = vec3<i32>(floor(world / 0.33));
+            let s = f32(ihash(bitcast<u32>(fine.x) * 2246822519u ^ bitcast<u32>(fine.y) * 3266489917u ^ bitcast<u32>(fine.z) * 668265263u) & 0xffffu) / 65535.0;
+            let inner = 1.0 - smoothstep(1.1, 1.5, length(fract(world / 2.0) - 0.5) * 2.0);
+            let speck = step(0.5, s) * inner * smoothstep(0.1, 0.35, rock);
+            colour = mix(colour, ore, speck);
+        }
     }
 
     pbr_input.material.base_color = vec4(colour, 1.0);
