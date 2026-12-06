@@ -41,3 +41,12 @@ mixed forest.
   colour at the grass's own brightness. Each bake gets a new image handle,
   set on the material: Bevy's bind group keeps the old texture when an image
   asset is changed in place.
+
+## Badlands
+
+Hot, dry rock (`desert + ½ savanna`, times the stone share of the blend) is
+drawn in terracotta bands by height in `terrain.wgsl`: 2.7 units each,
+waving with two noises across the land. Each band's colour (five
+terracottas) is a hash of its index, with the stone's own brightness kept
+as shading. It is only a shader effect: the samples are still stone.
+`world_map` prints the nearest badlands.

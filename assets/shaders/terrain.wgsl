@@ -307,6 +307,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var colour = vec3(0.0);
     var sum = 0.0;
     var grassy = 0.0;
+    var stony = 0.0;
     for (var i = 0; i < 8; i++) {
         let b = max(h[i] - top, 0.0);
         colour += c[i].rgb * b;
@@ -314,9 +315,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (i == 0) {
             grassy = b;
         }
+        if (i == 3) {
+            stony = b;
+        }
     }
     colour /= max(sum, 1e-4);
     grassy /= max(sum, 1e-4);
+    stony /= max(sum, 1e-4);
     // Bare rock high up turns cold and pale, with frost in its hollows.
     let rocky = (m[3] + m[4]) * smoothstep(340.0, 600.0, world.y);
     colour = mix(colour, colour * vec3(0.92, 1.0, 1.12) + vec3(0.06, 0.07, 0.09), rocky * 0.8);
@@ -350,6 +355,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     goal = mix(goal, vec3(0.22, 0.62, 0.30) * lum * 1.8, lush * 0.7);
     goal = mix(goal, vec3(0.45, 0.66, 0.52) * lum * 1.9, tundra * 0.6);
     colour = mix(colour, goal, grassy);
+    // Badlands: hot, dry rock in terracotta bands by height, waving a
+    // little across the land, the stone's own texture kept as shading.
+    let bad = min(desert + 0.5 * savanna, 1.0) * stony;
+    if (bad > 0.01) {
+        let wave = 3.0 * (noise(world.xz / 55.0) - 0.5) + 1.2 * (noise(world.xz / 13.0 + 9.0) - 0.5);
+        let k = floor((world.y + wave) / 2.7);
+        let r = hash(vec2(k, 7.0));
+        var band = vec3(0.55, 0.22, 0.08);
+        band = select(band, vec3(0.40, 0.12, 0.06), r > 0.3);
+        band = select(band, vec3(0.62, 0.46, 0.30), r > 0.55);
+        band = select(band, vec3(0.34, 0.15, 0.07), r > 0.72);
+        band = select(band, vec3(0.66, 0.34, 0.14), r > 0.86);
+        let shade = clamp(dot(colour, vec3(0.3, 0.59, 0.11)) * 2.4, 0.55, 1.4);
+        colour = mix(colour, band * shade, bad * 0.9);
+    }
 
     pbr_input.material.base_color = vec4(colour, 1.0);
     // Sky light dims the ambient and the sky fill, on Minecraft's curve (a

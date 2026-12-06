@@ -50,6 +50,17 @@ fn main() {
             eprintln!("nearest {name}: {} {} (height {:.0})", p.x, p.y, gen.shape(p.x as f32, p.y as f32).height);
         }
     }
+    // Badlands: hot, dry rock (terracotta bands in `terrain.wgsl`).
+    let bad = (0..size * size)
+        .filter(|&i| {
+            let (s, b) = (&shapes[i], &shapes[i].biome);
+            s.rock > 0.6 && s.height > s.water + 20.0 && b.desert + 0.5 * b.savanna > 0.8
+        })
+        .map(|i| origin + IVec2::new((i % size) as i32, (i / size) as i32) * step)
+        .min_by_key(|p| (p.as_vec2() - centre).length() as i32);
+    if let Some(p) = bad {
+        eprintln!("nearest badlands: {} {} (height {:.0})", p.x, p.y, gen.shape(p.x as f32, p.y as f32).height);
+    }
     let mut f = std::fs::File::create(out).unwrap();
     writeln!(f, "P6 {size} {size} 255").unwrap();
     let light = Vec2::new(-0.6, -0.8);
