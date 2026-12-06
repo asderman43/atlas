@@ -184,9 +184,10 @@ replaced by the following.
 - **Shading (`water.wgsl`).**
   - The normal is the field's gradient: smooth inside a cell, kinked at its
     faces, a slight facet in the terrain's style.
-  - Light is three toon bands; still water is broken into low-poly facets
-    (a bobbing triangle lattice, one flat normal per triangle), in the sea
-    sheet too (2026-12-06; they replaced per-pixel ripples and wave lines).
+  - Light is three toon bands; still water and the sea sheet carry slow
+    smooth swells (2026-12-06). A bobbing triangle lattice (one flat normal
+    per triangle) was tried first and dropped the same day: shading on a
+    flat surface, it read as tiles and trapezoids.
   - Slope picks the material, after Enshrouded: waves on flat water, flow
     dashes on gentle slopes, white water on steep ones. Falling water gets
     streaks: noise stretched along y, posterised, projected across x and z
@@ -194,7 +195,7 @@ replaced by the following.
     a maze; one fixed direction smeared where the sheet faced along it).
   - A wobbling foam band sits where the depth prepass says the ground is just
     under the surface.
-  - Whole facets glint as their corners bob.
+  - The sun glints, hard-edged, on swell slopes turned just so.
 - **Costs.** Building the field for the whole world takes 21 ms (only cells
   near water are sampled) and the brick flags 4 ms, at startup. An update
   (voxelise, field, uploads, boxes) takes 1–3 ms every 0.1 s while water

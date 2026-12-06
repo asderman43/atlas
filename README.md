@@ -738,8 +738,8 @@ without a seam at the window's edge. It has:
 - its colours and toon bands;
 - depth from the prepass, so shallows show the sand;
 - shore foam;
-- the same low-poly facets (below) and facet glints, fading to flat
-  before the facets shrink to a few pixels;
+- the same slow swells (below) and their glints, fading to flat
+  before they shrink to a few pixels;
 - the sky mirrored in two Fresnel steps;
 - fog.
 
@@ -764,7 +764,7 @@ the player left, the spring's runoff) is drawn as a quad per column at its
 surface (`ParkedWater::surfaces`, `surfaces_mesh`), rebuilt within a second
 of a change. Far-sim water is a sheet of 4-unit quads (`far_mesh`), corners
 averaged over their four columns so a slope of running water is a slope,
-its flow in the UVs so the facets' swell runs with it; rebuilt every second.
+its flow in the UVs so the sea shader's swell runs with it; rebuilt every second.
 
 ### Water (`water/`)
 
@@ -866,15 +866,18 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
 6. **Shade (`water.wgsl`).**
    - normal from the field's gradient (smooth in a cell, kinked at its
      faces), three toon bands from it;
-   - low-poly facets on still water (`facet_normal`, identical in
-     `sea.wgsl`): a triangle lattice 3.5 units across whose corners ride
-     two crossing swells and a bob of their own; each triangle takes one
-     flat normal, which shades it a little lighter or darker
-     (`facet_shade`), tilts the mirrored sky and the refraction, and makes
-     whole facets glint. They fade to flat water before they shrink to a
-     few pixels. (They replaced per-pixel ripples and wave lines.)
+   - swells on still water (`swell_normal`, identical in `sea.wgsl`):
+     two slow crossing sine waves tilt the normal, which shades slopes a
+     little lighter or darker (`swell_shade`), tilts the mirrored sky and
+     the refraction, and makes the sun glint. They fade to flat water
+     early with distance, so they never line up into stripes. They
+     replaced low-poly facets, a bobbing triangle lattice with one flat
+     normal per triangle: being shading on a flat surface, the lattice
+     read as floor tiles, and neighbours sharing an edge toward the sun lit
+     alike and merged into trapezoids. Before that, per-pixel ripples and
+     wave lines;
    - the hit refined by three halvings and a secant step (eight halvings
-     before the facets; the exact point no longer shows);
+     before the low-poly look; the exact point no longer shows);
    - waves, flow dashes or white water by slope;
    - streaks on falling water: noise stretched along y, posterised,
      projected triplanar-style across x and z;
@@ -886,7 +889,7 @@ their way: columns on the CPU, a sphere-traced field on the GPU. Details in
      gradient; from a mostly smooth normal, so the bank wavers instead of
      breaking into blotches;
    - refraction on still water: the ground under it drawn from the opaque
-     scene, shifted per facet, more in deeper water, but only onto
+     scene, shifted by the swell, more in deeper water, but only onto
      ground that is itself under water (else the bank leaks in). Falling
      water blends, so a pool seen through a fall still shows;
    - from below: Snell's window (sky inside about 49° from the normal,

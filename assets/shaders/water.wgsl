@@ -475,7 +475,7 @@ fn composite(frag: vec4<f32>) -> FragmentOut {
     // past the field's cells), the sheet draws: it is drawn after this pass
     // and would blend over the water a second time.
     // At the sea's level that edge is where the ray meets the sheet's plane
-    // (the facets bob above and below it).
+    // (the traced surface sits a little off it).
     let p = cam + dir * t_hit;
     var edge = p.xz;
     if (abs(p.y - water.mode.y) < 1.0 && abs(dir.y) > 1e-4) {
@@ -548,19 +548,19 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     let fine = pattern_fade(t_drawn, dir, smooth_n);
 
     // Facets tilt the normal of still water: low-poly waves.
-    let facets = facet_fade(t_drawn, dir) * top;
-    n = normalize(mix(n, facet_normal(p.xz, time, vec2(0.0)), facets));
+    let swells = swell_fade(t_drawn, dir) * top;
+    n = normalize(mix(n, swell_normal(p.xz, time, vec2(0.0)), swells));
 
     // Toon light: three bands with soft edges, from the water's own
-    // normal; the facets shade on top of them (`facet_shade`), or each
-    // facet would flip between bands.
+    // normal; the swells shade on top of them (`swell_shade`), or each
+    // swell would flip between bands.
     let lambert = max(dot(smooth_n, sun), 0.0);
     let band = 0.62 + 0.2 * smoothstep(0.2, 0.26, lambert) + 0.18 * smoothstep(0.62, 0.68, lambert);
 
     let shallow = vec3(0.20, 0.62, 0.70);
     let deep = vec3(0.05, 0.27, 0.48);
     let depthy = smoothstep(0.3, 4.0, depth);
-    var colour = mix(shallow, deep, depthy) * band * mix(1.0, facet_shade(n, sun, facet_tint(p.xz, time)), facets);
+    var colour = mix(shallow, deep, depthy) * band * mix(1.0, swell_shade(n, sun), swells);
     // A thin film over the ground is nearly clear.
     var alpha = mix(0.55, 0.85, depthy) * mix(0.3, 1.0, smoothstep(0.05, 0.35, depth));
 
@@ -579,10 +579,10 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     colour = mix(colour, vec3(0.86, 0.94, 0.98) * band, rapids * 0.8);
     alpha = max(alpha, 0.85 * rapids);
 
-    // Sun glint, hard-edged: a whole facet turned just so flashes, so it
-    // twinkles as the corners bob instead of whiting out the sun's whole
+    // Sun glint, hard-edged: only swell slopes turned just so flash, so it
+    // moves with the waves instead of whiting out the sun's whole
     // reflection.
-    let glint = step(0.985, max(dot(reflect(dir, n), sun), 0.0)) * facets;
+    let glint = step(0.985, max(dot(reflect(dir, n), sun), 0.0)) * swells;
     colour += vec3(0.6) * glint;
 
     // The sky, reflected: more at grazing angles (Fresnel), in two hard
@@ -649,73 +649,34 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     return out;
 }
 
-// Low-poly water: the surface shaded as a triangle lattice, FACET units
-// across, whose corners bob. Each triangle takes one flat normal, so the
-// light and the mirrored sky break into facets. Identical in `water.wgsl`
-// and `sea.wgsl`: the two meet at the window's edge.
-const FACET: f32 = 3.5;
-// How far a corner rides up and down.
-const FACET_AMP: f32 = 0.45;
+// Swells: two slow waves crossing tilt the normal of still water and the
+// sea (shading only: the surface stays flat). Smooth, with no lattice, so
+// no triangles or tiles show. Identical in `water.wgsl` and `sea.wgsl`:
+// the two meet at the window's edge. On flowing water (`flow`, units a
+// second) the main swell runs downstream.
+const SWELL_AMP: f32 = 0.45;
 
-// A lattice corner's height (`c` its lattice index, `w` its world xz): two
-// slow swells crossing, so facets line up in rows of waves, and a little of
-// its own; on flowing water (`flow`, units a second) the swell runs
-// downstream.
-fn corner_height(c: vec2<f32>, w: vec2<f32>, time: f32, flow: vec2<f32>) -> f32 {
+fn swell_normal(xz: vec2<f32>, time: f32, flow: vec2<f32>) -> vec3<f32> {
     let speed = length(flow);
     let down = select(vec2(0.8, 0.6), flow / max(speed, 1e-4), speed > 0.01);
-    let swell = sin(dot(w, down) * 0.45 - time * (1.1 + speed * 0.45));
-    let cross = sin(dot(w, vec2(-0.5, 0.87)) * 0.7 - time * 0.8);
-    let own = sin(time * (0.9 + 0.5 * hash(c + vec2(57.0, 11.0))) + hash(c) * 6.2831);
-    return FACET_AMP * (0.55 * swell + 0.3 * cross + 0.35 * own);
+    let side = vec2(-0.5, 0.87);
+    let a = cos(dot(xz, down) * 0.45 - time * (1.1 + speed * 0.45)) * 0.55 * 0.45;
+    let b = cos(dot(xz, side) * 0.7 - time * 0.8) * 0.3 * 0.7;
+    let g = SWELL_AMP * (a * down + b * side);
+    return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
-// The facet normal at world `xz` (simplex lattice: skew, pick the cell's
-// triangle, unskew its corners).
-fn facet_normal(xz: vec2<f32>, time: f32, flow: vec2<f32>) -> vec3<f32> {
-    let F2 = 0.36602540378;
-    let G2 = 0.21132486540;
-    let p = xz / FACET;
-    let i = floor(p + (p.x + p.y) * F2);
-    let x0 = p - (i - (i.x + i.y) * G2);
-    let o = select(vec2(0.0, 1.0), vec2(1.0, 0.0), x0.x > x0.y);
-    let ca = i;
-    let cb = i + o;
-    let cc = i + vec2(1.0);
-    let wa = (ca - (ca.x + ca.y) * G2) * FACET;
-    let wb = (cb - (cb.x + cb.y) * G2) * FACET;
-    let wc = (cc - (cc.x + cc.y) * G2) * FACET;
-    let a = vec3(wa.x, corner_height(ca, wa, time, flow), wa.y);
-    let b = vec3(wb.x, corner_height(cb, wb, time, flow), wb.y);
-    let c = vec3(wc.x, corner_height(cc, wc, time, flow), wc.y);
-    let n = normalize(cross(b - a, c - a));
-    return select(n, -n, n.y < 0.0);
-}
-
-// 1 where facets span plenty of pixels (`t` away, seen along `dir`),
+// 1 where the swells span plenty of pixels (`t` away, seen along `dir`),
 // fading to 0 (flat water) before they shrink to a few and shimmer.
-fn facet_fade(t: f32, dir: vec3<f32>) -> f32 {
+fn swell_fade(t: f32, dir: vec3<f32>) -> f32 {
     let on_surface = pixel_size(t) / max(abs(dir.y), 0.05);
-    return 1.0 - smoothstep(FACET / 24.0, FACET / 8.0, on_surface);
+    return 1.0 - smoothstep(0.15, 0.45, on_surface);
 }
 
-// How a facet's tilt shades it, on top of the toon bands: lit faces a
-// little brighter, faces turned away a little darker.
-// The tilt alone can't keep facets apart: two triangles sharing an edge
-// that runs toward the sun share their slope that way, so they light
-// alike and merge into a rhombus (a trapezoid in perspective). Each
-// triangle also gets its own slowly breathing tint (`facet_tint`).
-fn facet_shade(n: vec3<f32>, sun: vec3<f32>, tint: f32) -> f32 {
-    return clamp(1.0 + 0.9 * (dot(n, sun) - sun.y), 0.75, 1.25) * (1.0 + 0.14 * tint);
-}
-
-// A triangle of the facet lattice's own tint in [-1, 1], at world `xz`.
-fn facet_tint(xz: vec2<f32>, time: f32) -> f32 {
-    let p = xz / FACET;
-    let i = floor(p + (p.x + p.y) * 0.36602540378);
-    let x0 = p - (i - (i.x + i.y) * 0.21132486540);
-    let id = i * 2.0 + select(vec2(0.0), vec2(1.0, 0.0), x0.x > x0.y);
-    return sin(time * (0.4 + 0.3 * hash(id + vec2(13.0, 71.0))) + hash(id) * 6.2831);
+// How a swell's tilt shades it, on top of the toon bands: slopes facing the
+// sun a little brighter, slopes turned away a little darker.
+fn swell_shade(n: vec3<f32>, sun: vec3<f32>) -> f32 {
+    return clamp(1.0 + 0.9 * (dot(n, sun) - sun.y), 0.75, 1.25);
 }
 
 // World size of a screen pixel at distance `t` along the view.
