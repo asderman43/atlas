@@ -27,7 +27,7 @@ use super::{
         generator::WorldGen,
         collide::TriCollider,
         edits::{EditStore, Overlay},
-        foliage::{grass, place, Felled, Tree as Plant},
+        foliage::{grass, mushrooms, place, Felled, Tree as Plant},
         light::{light_at, sky_light},
         lod::{node_buffer, select, swap, BoundsCache, NodeKey, Resident, Window, HOT_SECS},
         occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE},
@@ -639,8 +639,9 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
     });
     add_skirts(&mut surface, &buffer, faces);
     let (mut cull, spaces) = CullData::labelled(key, &buffer, &surface);
-    // Grass only near the camera: the window and the ring round it.
-    let tufts = if collide && !surface.is_empty() { grass(gen, key, &buffer) } else { Vec::new() };
+    // Grass and cave mushrooms only near the camera: the window and the
+    // ring round it.
+    let tufts = if collide && !surface.is_empty() { [grass(gen, key, &buffer), mushrooms(gen, key, &buffer)].concat() } else { Vec::new() };
     // Far out, cards once the atlas is baked.
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
     let trees_mesh = match &cards {

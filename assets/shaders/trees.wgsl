@@ -4,7 +4,9 @@
 //
 // - Wind: the colour's alpha is how much a vertex sways (trees under a
 //   half, grass over); every pass sways alike, or the depth prepass and
-//   the shadows would disagree with what is drawn.
+//   the shadows would disagree with what is drawn. Alpha 1 (255) marks
+//   glowing cave mushrooms instead: unswayed, faded like grass, lit by
+//   their own colour.
 // - Grass fades out with distance, by a dither.
 // - Canopies are dithered away close to the camera and round the line of
 //   sight to what it orbits (the character), in the depth prepass too, or
@@ -50,6 +52,9 @@
 // `globals.time` wraps after this many seconds.
 const TIME_WRAP: f32 = 3600.0;
 
+// How bright glowing vertices are, over their lighting.
+const GLOW: f32 = 0.9;
+
 // Grass is drawn to here, faded out over the last stretch.
 const GRASS_FAR: vec2<f32> = vec2(75.0, 50.0);
 
@@ -78,7 +83,8 @@ fn vertex(v: TreeVertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
     let grass = v.color.a > 0.5;
-    let w = select(v.color.a * 2.0, v.color.a * 2.0 - 1.0, grass);
+    let glow = v.color.a > 254.5 / 255.0;
+    let w = select(select(v.color.a * 2.0, v.color.a * 2.0 - 1.0, grass), 0.0, glow);
     world = vec4(world.xyz + sway(world.xyz, w, grass), 1.0);
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
@@ -89,8 +95,8 @@ fn vertex(v: TreeVertex) -> VertexOutput {
 #ifdef MOTION_VECTOR_PREPASS
     out.previous_world_position = world;
 #endif
-    // uv.x: 1 for grass; uv.y: the crossfade (`fade`).
-    out.uv = vec2(select(0.0, 1.0, grass), fade(mesh_functions::get_tag(v.instance_index)));
+    // uv.x: 1 for grass, 2 glowing; uv.y: the crossfade (`fade`).
+    out.uv = vec2(select(select(0.0, 1.0, grass), 2.0, glow), fade(mesh_functions::get_tag(v.instance_index)));
 #ifndef PREPASS_PIPELINE
     out.world_normal = vec3(0.0, 1.0, 0.0);
     out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
@@ -214,12 +220,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let world = in.world_position.xyz;
     var face = normalize(cross(dpdx(world), dpdy(world)));
     face = select(face, -face, dot(face, view.world_position - world) < 0.0);
-    let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5);
+    let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5 && in.uv.x < 1.5);
     pbr_input.world_normal = n;
     pbr_input.N = n;
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    if in.uv.x > 1.5 {
+        // Glowing: its own colour, as bright as a lit surface.
+        out.color = vec4(out.color.rgb + in.color.rgb * GLOW, out.color.a);
+    }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

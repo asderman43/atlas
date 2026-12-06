@@ -75,10 +75,19 @@ impl Builder {
     }
 
     /// Sets vertex `v`'s sway, 0 to 1, in its colour's alpha: trees under
-    /// a half, grass over (the shader fades grass with distance).
+    /// a half, grass over (the shader fades grass with distance), to 254:
+    /// 255 is [`GLOW`].
     fn sway(&mut self, v: u32, w: f32, grass: bool) {
-        let a = (w.clamp(0.0, 1.0) * 127.0).round() as u8;
+        let a = (w.clamp(0.0, 1.0) * 126.0).round() as u8;
         self.colors[v as usize][3] = if grass { 128 + a } else { a };
+    }
+
+    /// Makes vertices `first..` glow: lit by their own colour, unswayed,
+    /// faded with distance like grass.
+    fn glow(&mut self, first: usize) {
+        for c in &mut self.colors[first..] {
+            c[3] = GLOW;
+        }
     }
 
     fn tri(&mut self, a: u32, b: u32, c: u32) {
@@ -319,9 +328,38 @@ pub(super) fn add_tree(b: &mut Builder, tree: &Tree, origin: Vec3, detail: Detai
     }
 }
 
+/// A vertex alpha marking glowing vertices (cave mushrooms).
+pub const GLOW: u8 = 255;
+
+/// Adds a cluster of glowing mushrooms (`foliage::mushrooms`): one to
+/// three, each a dim stem under a glowing cap of hue `hue`.
+fn add_shrooms(b: &mut Builder, tuft: &Tuft, hue: u8, origin: Vec3) {
+    const CAPS: [Vec3; 3] = [Vec3::new(0.25, 0.95, 0.85), Vec3::new(0.7, 0.4, 1.0), Vec3::new(1.0, 0.65, 0.2)];
+    let cap = CAPS[hue as usize % CAPS.len()];
+    let count = 1 + ((tuft.tint + 1.0) * 1.49) as usize;
+    for k in 0..count {
+        let a = tuft.yaw + k as f32 * 2.3;
+        let s = [1.0, 0.7, 0.5][k];
+        let h = tuft.height * s;
+        let foot = tuft.root - origin + Vec3::new(a.cos(), 0.0, a.sin()) * 0.22 * k as f32 - Vec3::Y * 0.05;
+        let top = foot + Vec3::new(a.cos() * 0.04, h, a.sin() * 0.04);
+        let stem = b.positions.len();
+        b.prism(foot, top, 0.045 * s + 0.02, 0.035 * s + 0.015, 5, a, cap.lerp(Vec3::splat(0.6), 0.75) * 0.25);
+        let lit = b.positions.len();
+        for v in stem..lit {
+            b.sway(v as u32, 0.0, false);
+        }
+        b.cone(top - Vec3::Y * 0.06 * s, 0.13 * s + 0.02, 0.16 * s + 0.04, 6, a, true, cap);
+        b.glow(lit);
+    }
+}
+
 /// Adds a tuft of grass (three blades), or a flower (two blades and a
 /// head), relative to `origin`. Blade tips sway fully, roots not at all.
 fn add_tuft(b: &mut Builder, tuft: &Tuft, origin: Vec3) {
+    if let Some(hue) = tuft.glow {
+        return add_shrooms(b, tuft, hue, origin);
+    }
     const FLOWERS: [Vec3; 4] = [Vec3::new(0.95, 0.95, 0.9), Vec3::new(0.98, 0.85, 0.25), Vec3::new(0.9, 0.35, 0.3), Vec3::new(0.55, 0.6, 0.95)];
     let root = tuft.root - origin;
     let h = tuft.height;

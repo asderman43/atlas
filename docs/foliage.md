@@ -134,3 +134,17 @@ level, every chunk and every reload agrees without storing anything.
   Grass is per node on the CPU, not a GPU field: about 0.2 ms a node, and
   it comes with edits for free.
 - **Step 2** (impostors and the crossfade) followed: `docs/far-trees.md`.
+
+## Glowing cave mushrooms (2026-12-06)
+
+`foliage::mushrooms(gen, key, buffer)`, built with the grass (level 0, window
+and ring only) into the same mesh: one jittered candidate per 2.5-unit cell,
+kept in patches (19-unit noise, about half a patch's cells), on a floor down
+the buffer column that has rock over it (solid seen above in the column, or a
+node wholly 6 units under the generated surface, for caves crossing a node's
+top), flat enough that the +x and +z neighbours are floors at the same sample,
+not grass, snow or sand. A cluster is one to three mushrooms: a dim stem
+(unswayed tree vertices) under a cap that glows teal, violet or amber by a
+61-unit hue field. Glowing vertices have alpha 255 (`trees::GLOW`; sway now
+packs into 0..=254): `trees.wgsl` doesn't sway them, fades them like grass, and
+adds their colour × 0.9 after lighting. They light nothing round them.
