@@ -1071,7 +1071,7 @@ fn finish_loading(
 }
 
 /// The cursor's ray, in world space: origin and direction.
-fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform)>) -> Option<(Vec3, Vec3)> {
+fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
     let window = windows.single().ok()?;
     // Scripted runs aim at the middle of the screen.
     let centre = || std::env::var_os("BEVY_VERSE_PRESS").map(|_| Vec2::new(window.width(), window.height()) / 2.0);
@@ -1134,7 +1134,7 @@ enum CursorHit {
 #[allow(clippy::too_many_arguments)]
 fn cursor_hit(
     windows: &Query<&Window>,
-    cameras: &Query<(&Camera, &GlobalTransform)>,
+    cameras: &Query<(&Camera, &GlobalTransform), MainCamera>,
     terrain: &Terrain,
     gen: &WorldGen,
     edits: &EditStore,
@@ -1225,7 +1225,7 @@ pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, streng
 fn place_torch(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
-    cameras: Query<(&Camera, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
     terrain: Res<Terrain>,
     lod: Res<TerrainLod>,
     edits: Res<EditStore>,
@@ -1254,7 +1254,7 @@ fn edit(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     windows: Query<&Window>,
-    cameras: Query<(&Camera, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
     mut terrain: ResMut<Terrain>,
     mut edits: ResMut<EditStore>,
     mut grid: ResMut<WaterSim>,
