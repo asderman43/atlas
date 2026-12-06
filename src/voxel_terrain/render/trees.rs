@@ -199,9 +199,12 @@ fn colours(tree: &Tree) -> (Vec3, Vec3) {
         Kind::Birch => (srgb(0.52, 0.66, 0.22), srgb(0.86, 0.84, 0.78)),
         Kind::Snag => (srgb(0.42, 0.38, 0.33), srgb(0.45, 0.40, 0.35)),
         Kind::Bush => (srgb(0.30, 0.55, 0.15), srgb(0.40, 0.27, 0.15)),
+        Kind::Cactus => (srgb(0.24, 0.48, 0.20), srgb(0.24, 0.48, 0.20)),
+        Kind::Acacia => (srgb(0.40, 0.50, 0.14), srgb(0.42, 0.30, 0.20)),
     };
-    // Some trees yellower, some bluer.
-    (canopy * Vec3::new(1.0 + 0.18 * t, 1.0 + 0.06 * t, 1.0 - 0.15 * t), trunk)
+    // Some trees yellower, some bluer; dry country's toward straw.
+    let canopy = canopy * Vec3::new(1.0 + 0.18 * t, 1.0 + 0.06 * t, 1.0 - 0.15 * t);
+    (canopy.lerp(srgb(0.55, 0.52, 0.18), 0.45 * tree.dry), trunk)
 }
 
 /// Adds one tree, in world units relative to `origin`.
@@ -243,6 +246,31 @@ pub(super) fn add_tree(b: &mut Builder, tree: &Tree, origin: Vec3, detail: Detai
             b.blob(root + Vec3::Y * 0.5 * h, Vec3::new(0.75, 0.55, 0.75) * h, turn, true, canopy);
             b.blob(root + Vec3::Y * 0.35 * h + side(0.0, 0.5 * h), Vec3::splat(0.4 * h), turn + 1.0, true, canopy * 0.92);
         }
+        (Kind::Cactus, Detail::Full | Detail::Mid) => {
+            // A column and two arms that bend up.
+            let sides = if detail == Detail::Full { 7 } else { 4 };
+            b.prism(up(-0.5), up(h), r, r * 0.85, sides, turn, canopy);
+            for (a, y, l) in [(0.0, 0.4, 0.55), (std::f32::consts::PI, 0.55, 0.4)] {
+                let elbow = up(y * h) + side(a, 0.32 * h * l);
+                b.prism(up(y * h), elbow, r * 0.6, r * 0.6, sides.min(5), turn, canopy);
+                b.prism(elbow - Vec3::Y * r * 0.5, elbow + Vec3::Y * 0.3 * h * l, r * 0.6, r * 0.5, sides.min(5), turn, canopy * 0.95);
+            }
+        }
+        (Kind::Cactus, Detail::Far) => b.prism(up(-0.5), up(h), r * wide, r * 0.85 * wide, 3, turn, canopy),
+        (Kind::Acacia, Detail::Full) => {
+            // A forked trunk, a wide flat crown on each fork.
+            b.prism(up(-1.0), up(0.45 * h), r, r * 0.8, 6, turn, bark);
+            for (a, d) in [(0.0, 0.18), (2.6, 0.16)] {
+                let fork = up(0.72 * h) + side(a, d * h);
+                b.prism(up(0.42 * h), fork, r * 0.6, r * 0.45, 5, turn, bark);
+                b.blob(fork + Vec3::Y * 0.08 * h, Vec3::new(0.34, 0.08, 0.34) * h, turn + a, true, canopy);
+            }
+            b.blob(up(0.86 * h), Vec3::new(0.42, 0.09, 0.42) * h, turn, true, canopy * 1.04);
+        }
+        (Kind::Acacia, Detail::Mid | Detail::Far) => {
+            b.prism(up(-1.0), up(0.8 * h), r, r * 0.6, 3, turn, bark);
+            b.blob(up(0.84 * h), Vec3::new(0.5, 0.1, 0.5) * h * Vec3::new(wide, 1.0, wide), turn, false, canopy);
+        }
         (Kind::Conifer, Detail::Mid) => {
             b.prism(up(-1.0), up(0.3 * h), r, r, 3, turn, bark);
             b.cone(up(0.15 * h), 0.5 * h, 0.29 * h * wide, 5, turn, false, canopy);
@@ -273,8 +301,8 @@ fn add_tuft(b: &mut Builder, tuft: &Tuft, origin: Vec3) {
     let root = tuft.root - origin;
     let h = tuft.height;
     let t = tuft.tint;
-    let base = srgb(0.22, 0.42, 0.09) * (1.0 + 0.1 * t);
-    let tip = srgb(0.5, 0.76, 0.26) * Vec3::new(1.0 + 0.12 * t, 1.0 + 0.05 * t, 1.0 - 0.1 * t);
+    let base = (srgb(0.22, 0.42, 0.09) * (1.0 + 0.1 * t)).lerp(srgb(0.42, 0.40, 0.14), 0.6 * tuft.dry);
+    let tip = (srgb(0.5, 0.76, 0.26) * Vec3::new(1.0 + 0.12 * t, 1.0 + 0.05 * t, 1.0 - 0.1 * t)).lerp(srgb(0.78, 0.70, 0.34), 0.7 * tuft.dry);
     let blades = if tuft.flower.is_some() { 2 } else { 3 };
     for k in 0..blades {
         let a = tuft.yaw + k as f32 * std::f32::consts::TAU / 3.0;

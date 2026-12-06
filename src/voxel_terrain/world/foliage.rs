@@ -21,7 +21,7 @@ use std::sync::Arc;
 use bevy::{platform::collections::HashSet, prelude::*};
 
 use super::{
-    generator::WorldGen,
+    generator::{Biome, WorldGen},
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
@@ -47,6 +47,10 @@ pub enum Kind {
     Snag,
     /// A canopy blob on the ground: forest edges.
     Bush,
+    /// A green column with arms: deserts (`docs/biomes.md`).
+    Cactus,
+    /// A flat umbrella crown on a forked trunk: savanna.
+    Acacia,
 }
 
 /// A tree that stands.
@@ -65,6 +69,8 @@ pub struct Tree {
     pub lean: Vec2,
     /// Canopy colour variation, -1 to 1.
     pub tint: f32,
+    /// How dry its leaves are, 0 (green) to 1 (straw): savanna and plains.
+    pub dry: f32,
 }
 
 impl Tree {
@@ -77,6 +83,8 @@ impl Tree {
                 Kind::Birch => 10.0,
                 Kind::Snag => 8.0,
                 Kind::Bush => 2.2,
+                Kind::Cactus => 3.6,
+                Kind::Acacia => 7.5,
             }
     }
 
@@ -89,6 +97,8 @@ impl Tree {
                 Kind::Birch => 0.25,
                 Kind::Snag => 0.3,
                 Kind::Bush => 0.0,
+                Kind::Cactus => 0.32,
+                Kind::Acacia => 0.3,
             }
     }
 }
@@ -111,6 +121,10 @@ impl Felled {
 /// `thin`th cell each way.
 pub fn thinning(level: u8) -> i32 {
     1 << level.saturating_sub(2)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -197,7 +211,10 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             let Some(tops) = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|&(a, b)| column_top(buffer, i + a, k + b)).collect::<Option<Vec<_>>>() else {
                 continue;
             };
-            if tops.iter().any(|t| t.1 != Material::Grass) {
+            // On grass; on sand only in the desert, snow in the tundra
+            // (checked once the generator is asked).
+            let ground = tops[0].1;
+            if tops.iter().any(|t| t.1 != ground) || !matches!(ground, Material::Grass | Material::Sand | Material::Snow) {
                 continue;
             }
             let f = l - Vec2::new(i as f32, k as f32);
@@ -225,17 +242,37 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             if above < 1.0 {
                 continue;
             }
+            let b = shape.biome;
+            match ground {
+                Material::Sand if b.desert < 0.5 => continue,
+                Material::Snow if b.tundra < 0.5 => continue,
+                _ => {}
+            }
             let (density, conifer) = forest(seed, p, root_y, above, slope, shape.rock);
-            // Lone trees in the meadows, where the forest field is low.
-            let lone = 0.012 * smoothstep(0.75, 0.3, slope) * (1.0 - smoothstep(TREE_LINE.0, TREE_LINE.1, root_y));
+            let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
+            let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
+            // Biomes (`docs/biomes.md`): plains and savanna open up, wet
+            // country closes into forest, the tundra keeps a thin taiga,
+            // the desert only cacti.
+            let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
+            let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
+            let density = lerp(density, 0.22 * flat, b.tundra);
+            // Lone trees in the meadows, where the forest field is low;
+            // more on the savanna, cacti in the desert.
+            let lone = (0.012 + 0.03 * b.savanna) * flat * (1.0 - b.desert) + 0.035 * b.desert * flat;
             let keep = density * 0.9 + lone;
             if r >= keep {
                 continue;
             }
             let k = unit(hash(h ^ 0x7f4a));
             let edge = density < 0.6 && density > 0.02;
-            let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
-            let kind = if edge && k < 0.3 {
+            let kind = if ground == Material::Sand {
+                Kind::Cactus
+            } else if k < 0.85 * b.savanna {
+                Kind::Acacia
+            } else if b.tundra > 0.5 {
+                if k < 0.06 { Kind::Snag } else { Kind::Conifer }
+            } else if edge && k < 0.3 {
                 Kind::Bush
             } else if k < 0.03 + 0.12 * high {
                 Kind::Snag
@@ -259,6 +296,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
                 yaw: unit(hash(h ^ 0x5be0)) * std::f32::consts::TAU,
                 lean,
                 tint: unit(hash(h ^ 0x0f0f)) * 2.0 - 1.0,
+                dry: (b.savanna + 0.5 * b.plains).min(1.0),
             });
         }
     }
@@ -280,6 +318,8 @@ pub struct Tuft {
     pub tint: f32,
     /// A flower's colour index (0–3), if it is one.
     pub flower: Option<u8>,
+    /// How dry the blades are, 0 (green) to 1 (straw): savanna and plains.
+    pub dry: f32,
 }
 
 /// The grass tufts of level-0 node `key` (buffer `buffer`, generator +
@@ -297,7 +337,7 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
     // The ground's top per buffer column, once.
     let tops: Vec<Option<(f32, Material)>> = (0..n * n).map(|j| column_top(buffer, j % n, j / n)).collect();
     // The water level per 6-unit block (the generator is slow per tuft).
-    let mut water: bevy::platform::collections::HashMap<IVec2, f32> = Default::default();
+    let mut water: bevy::platform::collections::HashMap<IVec2, (f32, Biome)> = Default::default();
     let mut tufts = Vec::new();
     let (c0, c1) = ((min.xz().as_vec2() / TUFT).floor().as_ivec2(), (max.xz().as_vec2() / TUFT).ceil().as_ivec2());
     for cz in c0.y..c1.y {
@@ -331,21 +371,24 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
                 continue;
             }
             let block = (p / CELL as f32).floor().as_ivec2();
-            let level = *water.entry(block).or_insert_with(|| {
+            let (level, b) = *water.entry(block).or_insert_with(|| {
                 let c = (block.as_vec2() + 0.5) * CELL as f32;
-                gen.water_level(c.x, c.y)
+                (gen.water_level(c.x, c.y), gen.climate(c).biome())
             });
             if y < level + 0.4 {
                 continue;
             }
             let k = unit(hash(h ^ 0x5151));
-            let flower = (k < 0.035).then(|| (hash(h ^ 0x6161) % 4) as u8);
+            // Plains are full of flowers; the savanna has none.
+            let flower = (k < (0.035 + 0.14 * b.plains) * (1.0 - b.savanna)).then(|| (hash(h ^ 0x6161) % 4) as u8);
             tufts.push(Tuft {
                 root: Vec3::new(p.x, y, p.y),
-                height: (0.45 + 0.5 * unit(hash(h ^ 0x4141))) * (0.6 + 0.6 * patch),
+                // Savanna grass grows tall.
+                height: (0.45 + 0.5 * unit(hash(h ^ 0x4141))) * (0.6 + 0.6 * patch) * (1.0 + 0.6 * b.savanna),
                 yaw: unit(hash(h ^ 0x2121)) * std::f32::consts::TAU,
                 tint: unit(hash(h ^ 0x1111)) * 2.0 - 1.0,
                 flower,
+                dry: (b.savanna + 0.4 * b.plains).min(1.0),
             });
         }
     }

@@ -159,6 +159,48 @@ pub struct Shape {
     /// peaks (snow lower and on steeper ground) and stony peaks (no snow).
     pub frozen: f32,
     pub stony: f32,
+    /// The biome weights here (`docs/biomes.md`), from the climate.
+    pub biome: Biome,
+}
+
+/// The climate at a column (`WorldGen::climate`): heat and moisture, 0 to
+/// 1, both 0.5 round the start (which stays as it was).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Climate {
+    pub heat: f32,
+    pub moist: f32,
+}
+
+/// How much a column is of each biome (`docs/biomes.md`), 0 to 1; all 0 is
+/// the temperate mix the world had before biomes (meadows, forests).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Biome {
+    /// Hot and dry: sand and dunes, cacti, no grass.
+    pub desert: f32,
+    /// Hot: dry yellow grass, lone flat-topped acacias.
+    pub savanna: f32,
+    /// Cold: snow down to the shore, sparse conifers.
+    pub tundra: f32,
+    /// Wet: closed forest.
+    pub lush: f32,
+    /// Dry and temperate: open grass, few trees, many flowers.
+    pub plains: f32,
+}
+
+impl Climate {
+    /// The biome weights of this climate. Each is 0 at the start's
+    /// climate (0.5, 0.5).
+    pub fn biome(self) -> Biome {
+        let hot = smoothstep(0.56, 0.66, self.heat);
+        let dry = smoothstep(0.49, 0.39, self.moist);
+        let desert = hot * dry;
+        let tundra = smoothstep(0.36, 0.27, self.heat);
+        let savanna = smoothstep(0.6, 0.68, self.heat) * (1.0 - desert);
+        let temperate = 1.0 - (desert + savanna + tundra).min(1.0);
+        let lush = smoothstep(0.6, 0.7, self.moist) * temperate;
+        let plains = smoothstep(0.42, 0.33, self.moist) * temperate;
+        Biome { desert, savanna, tundra, lush, plains }
+    }
 }
 
 /// A highland lake ([`WorldGen::lake_at`]).
@@ -712,6 +754,18 @@ impl WorldGen {
             base
         };
 
+        // Biomes (`docs/biomes.md`): deserts grow dunes, long ridges
+        // across a prevailing wind, wobbled so they curve and break.
+        let biome = self.climate(p).biome();
+        let base = if biome.desert > 0.0 {
+            let u = (q.x * 0.8 + q.y * 0.6) / 42.0 + 1.6 * fbm2(q.x / 260.0, q.y / 260.0, 2, s + 185);
+            let crest = (0.5 + 0.5 * (u * std::f32::consts::TAU).sin()).powi(3);
+            let tall = 3.0 + 6.0 * (0.5 + 0.5 * fbm2(q.x / 600.0, q.y / 600.0, 2, s + 187));
+            base + biome.desert * land * smoothstep(SEA_LEVEL + 1.0, SEA_LEVEL + 6.0, base) * crest * tall
+        } else {
+            base
+        };
+
         // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let raised = base + mountain;
         let raised = if raised > 600.0 { 600.0 + 90.0 * ((raised - 600.0) / 90.0).tanh() } else { raised };
@@ -751,7 +805,21 @@ impl WorldGen {
         };
         let dry = 1.0 - lakeness;
 
-        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), water: SEA_LEVEL, continent, deep, dry, entrance, ravine, frozen, stony }
+        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), water: SEA_LEVEL, continent, deep, dry, entrance, ravine, frozen, stony, biome }
+    }
+
+    /// The climate at `p` (`docs/biomes.md`): heat and moisture from slow
+    /// noises a few km across (on the same warped coordinates as the
+    /// shape, so regions and biomes share their wobble), both 0.5 within
+    /// 600 of the start and easing to their own values by 1500.
+    pub fn climate(&self, p: Vec2) -> Climate {
+        let s = self.seed;
+        let warp = Vec2::new(fbm2(p.x / 420.0, p.y / 420.0, 3, s + 1), fbm2(p.x / 420.0 + 5.2, p.y / 420.0 + 1.3, 3, s + 2));
+        let q = p + warp * 90.0;
+        let near = smoothstep(1500.0, 600.0, (p - self.window_centre()).length());
+        let heat = 0.5 + 0.75 * fbm2(q.x / 5200.0 + 31.0, q.y / 5200.0 - 17.0, 3, s + 181);
+        let moist = 0.5 + 0.75 * fbm2(q.x / 3900.0 - 7.0, q.y / 3900.0 + 23.0, 3, s + 183);
+        Climate { heat: lerp(heat.clamp(0.0, 1.0), 0.5, near), moist: lerp(moist.clamp(0.0, 1.0), 0.5, near) }
     }
 
     /// Terraces `raw` into flat ledges `step` apart with steep risers. The
@@ -789,7 +857,11 @@ impl WorldGen {
                 let slope = (gx * gx + gz * gz).sqrt();
                 // Facing the sun: the downhill direction is −∇h.
                 let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
-                let snow_line = SNOW_LINE + SNOW_WAVER * shape.patch + 45.0 * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2);
+                // Tundra: snow down to the shore; deserts and savanna none.
+                let b = shape.biome;
+                let snow_line = SNOW_LINE + SNOW_WAVER * shape.patch + 45.0 * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
+                    - (SNOW_LINE - SEA_LEVEL) * smoothstep(0.35, 0.75, b.tundra + 0.15 * shape.patch)
+                    + 300.0 * (b.desert + b.savanna).min(1.0);
                 // High above the line snow lies on any ground: the shader
                 // bares steep faces by the mesh's own normal (smooth, unlike
                 // this per-sample slope, which speckles rugged peaks).
@@ -801,6 +873,9 @@ impl WorldGen {
                 } else if shape.height < shape.water - GRAVEL_DEPTH + 1.5 * shape.patch {
                     Material::Gravel
                 } else if shape.height < shape.water + 1.2 + 0.8 * shape.patch {
+                    Material::Sand
+                } else if b.desert + 0.2 * shape.patch > 0.5 {
+                    // The desert: sand, on slopes too.
                     Material::Sand
                 } else if slope > 0.95 + 0.25 * shape.patch {
                     // Steep banks show earth.

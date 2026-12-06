@@ -40,7 +40,7 @@ pub const TILE: usize = 64;
 /// Samples per texel per axis in the bake: edges come out antialiased.
 const SUPER: usize = 4;
 /// The kinds, in atlas order (layer = kind × [`VIEWS`] + view).
-pub const KINDS: [Kind; 5] = [Kind::Broadleaf, Kind::Conifer, Kind::Birch, Kind::Snag, Kind::Bush];
+pub const KINDS: [Kind; 7] = [Kind::Broadleaf, Kind::Conifer, Kind::Birch, Kind::Snag, Kind::Bush, Kind::Cactus, Kind::Acacia];
 
 /// A kind's place in [`KINDS`].
 pub fn kind_index(kind: Kind) -> usize {
@@ -72,7 +72,7 @@ struct Texel {
 /// 1, upright, unturned, untinted, with its root at the origin: triangles,
 /// each with its corners' linear colours.
 fn shape(kind: Kind) -> Vec<([Vec3; 3], [Vec3; 3])> {
-    let tree = Tree { cell: IVec2::ZERO, root: Vec3::ZERO, kind, scale: 1.0, yaw: 0.0, lean: Vec2::ZERO, tint: 0.0 };
+    let tree = Tree { cell: IVec2::ZERO, root: Vec3::ZERO, kind, scale: 1.0, yaw: 0.0, lean: Vec2::ZERO, tint: 0.0, dry: 0.0 };
     let mut b = Builder::default();
     add_tree(&mut b, &tree, Vec3::ZERO, Detail::Mid, 1.0);
     let linear = |c: [u8; 4]| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32).map(|v| (v / 255.0).powf(2.2));
@@ -426,7 +426,7 @@ mod tests {
                 // Mip 0: the tree covers a fair share, and never the whole tile.
                 let kept = |texels: &[u8]| texels.chunks(4).filter(|t| t[3] >= 128).count() as f32 / (texels.len() / 4) as f32;
                 let base = kept(&layer[..TILE * TILE * 4]);
-                let floor = if *kind == Kind::Snag { 0.02 } else { 0.15 };
+                let floor = match kind { Kind::Snag => 0.02, Kind::Acacia | Kind::Cactus => 0.08, _ => 0.15 };
                 assert!(base > floor && base < 0.95, "{kind:?} view {v}: {base}");
                 // Mip 3 (8 × 8) keeps about the same share: far trees don't
                 // thin out.
@@ -445,7 +445,7 @@ mod tests {
     fn a_card_is_two_triangles_inside_its_box() {
         let atlas_ext = [Vec2::new(4.0, 9.0); KINDS.len()];
         let trees: Vec<Tree> = (0..3)
-            .map(|i| Tree { cell: IVec2::ZERO, root: Vec3::new(100.0 + 7.0 * i as f32, 20.0, 50.0), kind: KINDS[i], scale: 1.0 + 0.1 * i as f32, yaw: i as f32, lean: Vec2::ZERO, tint: 0.0 })
+            .map(|i| Tree { cell: IVec2::ZERO, root: Vec3::new(100.0 + 7.0 * i as f32, 20.0, 50.0), kind: KINDS[i], scale: 1.0 + 0.1 * i as f32, yaw: i as f32, lean: Vec2::ZERO, tint: 0.0, dry: 0.0 })
             .collect();
         let (mesh, aabb, triangles) = cards_mesh(&trees, Vec3::new(64.0, 0.0, 0.0), 16, 2.0, &atlas_ext).unwrap();
         assert_eq!(triangles, 6);

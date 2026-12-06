@@ -94,9 +94,14 @@ pub struct TerrainExtension {
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
     pub textures: Handle<Image>,
-    /// x: texture repeats per world unit.
+    /// x: texture repeats per world unit; yz: the climate map's world
+    /// origin, w: one over its extent (`render/climate.rs`).
     #[uniform(102)]
     pub params: Vec4,
+    /// Heat and moisture round the camera ([`super::climate::ClimateMap`]).
+    #[texture(103)]
+    #[sampler(104)]
+    pub climate: Handle<Image>,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -146,7 +151,7 @@ impl MaterialExtension for TerrainExtension {
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
 /// Builds the terrain material around a texture array.
-pub fn terrain_material(textures: Handle<Image>) -> TerrainMaterial {
+pub fn terrain_material(textures: Handle<Image>, climate: Handle<Image>) -> TerrainMaterial {
     ExtendedMaterial {
         base: StandardMaterial {
             perceptual_roughness: 0.95,
@@ -156,6 +161,7 @@ pub fn terrain_material(textures: Handle<Image>) -> TerrainMaterial {
         extension: TerrainExtension {
             textures,
             params: Vec4::new(0.5, 0.0, 0.0, 0.0),
+            climate,
         },
     }
 }

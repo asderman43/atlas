@@ -26,6 +26,30 @@ fn main() {
         hi = hi.max(s.height);
     }
     eprintln!("heights {lo:.1}..{hi:.1}");
+    let land: Vec<_> = shapes.iter().filter(|s| s.height >= s.water).collect();
+    let share = |f: &dyn Fn(&bevy_verse::voxel_terrain::world::generator::Biome) -> f32| land.iter().filter(|s| f(&s.biome) > 0.5).count() as f32 / land.len().max(1) as f32 * 100.0;
+    eprintln!(
+        "land biomes: desert {:.0}%, savanna {:.0}%, tundra {:.0}%, lush {:.0}%, plains {:.0}%",
+        share(&|b| b.desert),
+        share(&|b| b.savanna),
+        share(&|b| b.tundra),
+        share(&|b| b.lush),
+        share(&|b| b.plains)
+    );
+    // The nearest land column of each biome to the start, to go and look.
+    let names = ["desert", "savanna", "tundra", "lush", "plains"];
+    for (j, name) in names.iter().enumerate() {
+        let near = (0..size * size)
+            .filter(|&i| {
+                let (s, b) = (&shapes[i], &shapes[i].biome);
+                s.height >= s.water + 2.0 && s.rock < 0.5 && [b.desert, b.savanna, b.tundra, b.lush, b.plains][j] > 0.9
+            })
+            .map(|i| origin + IVec2::new((i % size) as i32, (i / size) as i32) * step)
+            .min_by_key(|p| (p.as_vec2() - centre).length() as i32);
+        if let Some(p) = near {
+            eprintln!("nearest {name}: {} {} (height {:.0})", p.x, p.y, gen.shape(p.x as f32, p.y as f32).height);
+        }
+    }
     let mut f = std::fs::File::create(out).unwrap();
     writeln!(f, "P6 {size} {size} 255").unwrap();
     let light = Vec2::new(-0.6, -0.8);
@@ -53,8 +77,17 @@ fn main() {
         } else if s.height < s.water + 1.2 {
             [214.0 * shade, 196.0 * shade, 140.0 * shade]
         } else {
+            // Biomes: desert sand, tundra snow, savanna straw, lush deep
+            // green, plains pale green, over the temperate green.
             let t = ((s.height - 20.0) / 120.0).clamp(0.0, 1.0);
-            [(80.0 + 60.0 * t) * shade, (140.0 + 10.0 * t) * shade, (60.0 + 40.0 * t) * shade]
+            let b = s.biome;
+            let mut c = [80.0 + 60.0 * t, 140.0 + 10.0 * t, 60.0 + 40.0 * t];
+            for (w, k) in [(b.plains, [140.0, 180.0, 80.0]), (b.lush, [40.0, 100.0, 40.0]), (b.savanna, [190.0, 170.0, 80.0]), (b.tundra, [235.0, 240.0, 245.0]), (b.desert, [225.0, 200.0, 130.0])] {
+                for j in 0..3 {
+                    c[j] += (k[j] - c[j]) * w.min(1.0);
+                }
+            }
+            c.map(|v| v * shade)
         };
         f.write_all(&c.map(|v| v.clamp(0.0, 255.0) as u8)).unwrap();
     }

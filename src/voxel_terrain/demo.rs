@@ -118,6 +118,7 @@ impl Plugin for VoxelWorldPlugin {
         // BEVY_VERSE_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: std::env::var("BEVY_VERSE_DEBUG").is_ok().then_some(KeyCode::F1) })
         .add_systems(Update, toggle_menus)
+        .add_systems(Update, crate::voxel_terrain::render::climate::follow_climate.run_if(world_ready).run_if(resource_exists::<crate::voxel_terrain::render::climate::ClimateMap>))
         .init_resource::<EditStore>()
         .init_resource::<ParkedWater>()
         .init_resource::<WindowMove>()
@@ -964,7 +965,9 @@ fn finish_loading(
     let holds_sea = (origin.y as f32) < SEA_LEVEL && SEA_LEVEL < top;
     spawn_sea(&mut commands, &mut meshes, &mut sea_materials, generator.window, origin.as_vec3(), holds_sea, SUN, FOG);
 
-    lod.material = terrain_materials.add(terrain_material(images.add(textures)));
+    let climate = images.add(crate::voxel_terrain::render::climate::neutral_image());
+    commands.insert_resource(crate::voxel_terrain::render::climate::ClimateMap::new(climate.clone()));
+    lod.material = terrain_materials.add(terrain_material(images.add(textures), climate));
     lod.tree_material = tree_materials.add(crate::voxel_terrain::render::trees::tree_material());
     // Far trees as cards (`docs/far-trees.md`); BEVY_VERSE_NO_CARDS keeps
     // one shape per tree, to compare.

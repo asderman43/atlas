@@ -8,6 +8,7 @@ pub mod trees;
 pub mod impostors;
 pub mod cave;
 pub mod torches;
+pub mod climate;
 
 use bevy::prelude::{Camera3d, Component, With, Without};
 

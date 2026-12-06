@@ -57,6 +57,10 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
 @group(2) @binding(100) var textures: texture_2d_array<f32>;
 @group(2) @binding(101) var textures_sampler: sampler;
 @group(2) @binding(102) var<uniform> params: vec4<f32>;
+// Heat and moisture round the camera (`render/climate.rs`), at
+// (world.xz - params.yz) * params.w; outside it, the start's (0.5, 0.5).
+@group(2) @binding(103) var climate: texture_2d<f32>;
+@group(2) @binding(104) var climate_sampler: sampler;
 
 // Texels per texture repeat.
 const TEXELS: f32 = 32.0;
@@ -320,6 +324,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     colour *= 0.84 + 0.26 * macro_n + 0.1 * (broad - 0.5);
     let dry = smoothstep(0.55, 0.9, fbm(flat_p * 0.024 + 31.0)) * grassy;
     colour = mix(colour, colour * vec3(1.22, 1.08, 0.55), dry * 0.6);
+    // Biomes (`docs/biomes.md`, the same weights as `Climate::biome`):
+    // savanna grass is straw, plains a paler green, wet forest deep green.
+    var hm = vec2(0.5);
+    let uv = (world.xz - params.yz) * params.w;
+    if (params.w > 0.0 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) {
+        hm = textureSampleLevel(climate, climate_sampler, uv, 0.0).xy;
+    }
+    let hot = smoothstep(0.56, 0.66, hm.x);
+    let arid = smoothstep(0.49, 0.39, hm.y);
+    let desert = hot * arid;
+    let tundra = smoothstep(0.36, 0.27, hm.x);
+    let savanna = smoothstep(0.6, 0.68, hm.x) * (1.0 - desert);
+    let temperate = 1.0 - min(desert + savanna + tundra, 1.0);
+    let lush = smoothstep(0.6, 0.7, hm.y) * temperate;
+    let plains = smoothstep(0.42, 0.33, hm.y) * temperate;
+    // Toward each biome's grass colour at the grass's own brightness
+    // (multiplying a saturated green by yellow stays green).
+    let lum = dot(colour, vec3(0.3, 0.59, 0.11));
+    var goal = colour;
+    goal = mix(goal, vec3(0.80, 0.66, 0.26) * lum * 2.3, min(savanna + desert, 1.0));
+    goal = mix(goal, vec3(0.62, 0.78, 0.28) * lum * 1.9, plains * 0.75);
+    goal = mix(goal, vec3(0.22, 0.62, 0.30) * lum * 1.8, lush * 0.7);
+    goal = mix(goal, vec3(0.45, 0.66, 0.52) * lum * 1.9, tundra * 0.6);
+    colour = mix(colour, goal, grassy);
 
     pbr_input.material.base_color = vec4(colour, 1.0);
     // Sky light dims the ambient and the sky fill, on Minecraft's curve (a
