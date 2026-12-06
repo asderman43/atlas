@@ -502,6 +502,30 @@ pub fn window_levels(gen: &WorldGen, sim: &WaterSim, origin: IVec3) -> WaterLeve
     gen.water_levels(origin.xz(), origin.xz() + IVec2::new(d.x, d.z))
 }
 
+/// The rivers' channels in `sim`, a window whose cell 0 is world `origin`,
+/// for [`WaterSim::rivers`]: columns whose level is a river's (not a
+/// lake's: dug open, a lake drains) within the window's height, sorted.
+pub fn river_columns(gen: &WorldGen, sim: &WaterSim, origin: IVec3, levels: &WaterLevels) -> Vec<(u32, u32)> {
+    let d = sim.dims();
+    let mut out = Vec::new();
+    for z in 0..d.z {
+        for x in 0..d.x {
+            let c = origin.xz() + IVec2::new(x as i32, z as i32);
+            if !levels.flowing(c) {
+                continue;
+            }
+            let at = levels.at(c);
+            let in_lake = gen.lake_near(c.as_vec2() + 0.5).is_some_and(|(lake, d)| d < LAKE_RIM && (at - lake.level).abs() < 0.01);
+            let h = at - origin.y as f32;
+            if !in_lake && h > 0.0 && h < d.y as f32 {
+                out.push((sim.column_index(x, z) as u32, (h * FULL as f32) as u32));
+            }
+        }
+    }
+    out.sort_unstable_by_key(|r| r.0);
+    out
+}
+
 /// Column `(x, z)`'s water level, in the window's own heights.
 fn level(levels: &WaterLevels, origin: IVec3, x: u32, z: u32) -> f32 {
     levels.at(origin.xz() + IVec2::new(x as i32, z as i32)) - origin.y as f32
@@ -931,5 +955,49 @@ mod tests {
         assert!(rooms.iter().any(|r| r.1 > FULL / 2), "a dry channel at {}: {rooms:?}", q.p);
         parked.park(&sim, o, &levels);
         assert!(parked.column_count() * 5 < river_columns, "{} of {river_columns} river columns parked", parked.column_count());
+    }
+
+    /// With source water a river's channel holds its level: fed only where
+    /// it enters, the reach drained to a film, which parking then kept (and
+    /// drew as patches on a dry bed). Its columns stay full, and none heap
+    /// over the level enough to spill.
+    #[test]
+    fn a_river_holds_its_level_with_source_water() {
+        use crate::voxel_terrain::water::sim::{Source, RIVER_TOPUP};
+        let gen = WorldGen::default();
+        let river = gen.rivers_over(Vec2::splat(-1500.0), Vec2::splat(1700.0), 0.0).into_iter().max_by_key(|r| r.points.len()).unwrap();
+        let above: Vec<_> = river.points.iter().filter(|q| q.level > crate::voxel_terrain::world::generator::SEA_LEVEL + 3.0).collect();
+        let q = *above[above.len() * 3 / 4];
+        let chunk = |v: f32| (v / STRIDE as f32).floor() as i32;
+        let origin_chunk = IVec3::new(chunk(q.p.x) - 1, chunk(q.level - 20.0).max(0), chunk(q.p.y) - 1);
+        let mut t = Terrain::new_at(UVec3::new(2, 1, 2), origin_chunk);
+        gen.generate(&mut t);
+        let o = t.origin();
+        let mut sim = WaterSim::for_terrain(&t);
+        sim.params = WaterParams { drain_edges: true, edge_level: 0, drain_floor: false, evaporate_at: 2, source_water: true };
+        let levels = window_levels(&gen, &sim, o);
+        sim.set_edge_levels(|x, z| ((levels.at(o.xz() + IVec2::new(x as i32, z as i32)) - o.y as f32).max(0.0) * FULL as f32) as u32);
+        let d = sim.dims().as_ivec3();
+        sim.inflows = gen.river_inflows(o, o + d).into_iter().map(|c| Source { cell: (c - o).as_uvec3(), rate: FULL }).collect();
+        sim.rivers = river_columns(&gen, &sim, o, &levels);
+        assert!(sim.rivers.len() > 100, "{} river columns", sim.rivers.len());
+        let mut parked = ParkedWater::default();
+        parked.unpark(&mut sim, o, &levels);
+        for _ in 0..600 {
+            sim.step();
+            sim.take_drained();
+        }
+        let (mut low, mut high) = (0, 0);
+        for &(i, level) in &sim.rivers {
+            let rooms = sim.column_water(i as usize);
+            let Some(r) = rooms.iter().find(|r| r.0 < level) else { continue };
+            let surface = r.0 + r.1;
+            low += usize::from(surface + FULL < level);
+            high += usize::from(surface > level + RIVER_TOPUP);
+        }
+        assert!(low * 20 < sim.rivers.len(), "{low} of {} river columns drained", sim.rivers.len());
+        assert_eq!(high, 0, "river columns heaped over their level");
+        parked.park(&sim, o, &levels);
+        assert!(parked.column_count() * 10 < sim.rivers.len(), "{} of {} river columns parked", parked.column_count(), sim.rivers.len());
     }
 }

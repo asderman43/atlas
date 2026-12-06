@@ -57,7 +57,7 @@ use super::{
         volume::{blank_like, clear_uploads, field_image, region_dims, WaterBricks, WaterVolume, WaterVolumePlugin},
         gpu::GpuWaterSim,
         far::{self, Ground},
-        parked::{window_covers, window_levels, world_ground, ParkedWater},
+        parked::{river_columns, window_covers, window_levels, world_ground, ParkedWater},
         sim::{Source, WaterSim, FULL},
     },
     player::{PlayMode, PlayerPlugin},
@@ -630,6 +630,8 @@ pub fn build_window(gen: &WorldGen, edits: &EditStore, parked: &mut ParkedWater,
         .into_iter()
         .map(|c| Source { cell: (c - o).as_uvec3(), rate: RIVER_RATE })
         .collect();
+    // Their channels: held at their level.
+    sim.rivers = river_columns(gen, &sim, o, &levels);
     sim.levels = levels.clone();
     let lost = parked.unpark(&mut sim, o, &levels);
     if lost > 0 {
@@ -799,7 +801,7 @@ fn build_world(progress: &StartProgress) -> World0 {
     // recorded as edits.
     for (centre, radius) in dig_override() {
         let around = LodWindow::at_origin(WORLD_CHUNKS);
-        let at = around.follow(centre).unwrap_or(around).origin;
+        let at = around.follow(centre, None).unwrap_or(around).origin;
         let mut terrain = Terrain::new_at(WORLD_CHUNKS, at);
         generator.generate(&mut terrain);
         edits.apply(&mut terrain);
@@ -1988,7 +1990,8 @@ fn follow_camera_with_window(
     let Some(mut job) = pending.0.take() else {
         let Ok((transform, orbit)) = camera.single() else { return };
         let focus = orbit.map_or(transform.translation, |o| o.focus);
-        let Some(window) = lod.window.follow(focus) else { return };
+        let shape = lod.gen.shape(focus.x, focus.z);
+        let Some(window) = lod.window.follow(focus, Some(shape.height.max(shape.water))) else { return };
         // What the new window needs of the parked water, with the old
         // window's as it is now.
         let d = live.grid.dims();
@@ -2696,8 +2699,10 @@ fn debug_page(
     let _ = writeln!(out, "  trees {}/{}", trees[1] / 1000, trees[0] / 1000);
     let _ = writeln!(
         out,
-        "window at chunk {}; water {:.0} cells, {} active; {:.0} cells parked; {:.0} moving outside ({} columns, {} awake)",
-        lod.window.origin.xz(),
+        "window at chunk {} (y {}..{}); water {:.0} cells, {} active; {:.0} cells parked; {:.0} moving outside ({} columns, {} awake)",
+        lod.window.origin,
+        lod.window.origin.y * STRIDE as i32,
+        (lod.window.origin.y + WORLD_CHUNKS.y as i32) * STRIDE as i32,
         grid.total() as f64 / FULL as f64,
         grid.active_count(),
         parked.cells(),

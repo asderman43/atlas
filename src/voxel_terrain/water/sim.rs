@@ -76,6 +76,10 @@ pub const MIN_VISIBLE: u32 = 16;
 /// a room moving less than this (outflow, units per tick, and change) is
 /// still.
 pub const MOVING: f32 = 4.0;
+/// Most a river's column is topped up a tick ([`WaterSim::rivers`]): half
+/// a cell, so a pit dug into a channel fills, but not at once.
+pub const RIVER_TOPUP: u32 = FULL / 2;
+
 /// Ticks a room must stay still to settle into a source.
 pub const SETTLE_TICKS: u16 = 60;
 /// Water a room must hold to settle (thin films never do: a spread stream
@@ -222,6 +226,16 @@ pub struct WaterSim {
     /// The world's own sources: rivers' heads and where rivers enter the
     /// window (`WorldGen::river_inflows`). Ticked as `sources` are.
     pub inflows: Vec<Source>,
+    /// Rivers' channels as generated, with [`WaterParams::source_water`]:
+    /// per column (index) the river's level in units. Each tick tops the
+    /// room under it back up toward that level (at most [`RIVER_TOPUP`]),
+    /// as a Minecraft river is source blocks: water flowing down a reach
+    /// is replaced, so the window's river stays as full as the generator
+    /// made it instead of draining to a film (fed only where it enters,
+    /// it did, and parking then kept the film). Water heaped more than
+    /// [`RIVER_TOPUP`] over the level goes (into `vanished`). Sorted by
+    /// column.
+    pub rivers: Vec<(u32, u32)>,
     pub params: WaterParams,
     /// Bumped by every edit from outside the tick (adding water, terrain,
     /// rooms), so the GPU sim knows to re-upload.
@@ -255,6 +269,7 @@ impl WaterSim {
             is_active: vec![false; n],
             sources: Vec::new(),
             inflows: Vec::new(),
+            rivers: Vec::new(),
             params: WaterParams::default(),
             revision: 0,
             drained: HashMap::default(),
@@ -648,6 +663,27 @@ impl WaterSim {
             }
             self.wake(i);
         }
+        // Rivers' channels: topped back up to their level.
+        if self.params.source_water {
+            for k in 0..self.rivers.len() {
+                let (i, level) = self.rivers[k];
+                let i = i as usize;
+                let col = &mut self.columns[i];
+                let Some(r) = col.room_at_or_below(level.saturating_sub(1)) else { continue };
+                let room = &mut col.rooms[r];
+                if room.lo >= level {
+                    continue;
+                }
+                fed.insert((i, r));
+                let have = (room.lo + room.water) as i64 + room.delta.max(0);
+                let added = (level.min(room.hi) as i64 - have).clamp(0, RIVER_TOPUP as i64);
+                if added > 0 {
+                    room.delta += added;
+                    room.source = true;
+                    self.wake(i);
+                }
+            }
+        }
 
         let mut active = std::mem::take(&mut self.active);
         active.sort_unstable();
@@ -773,6 +809,7 @@ impl WaterSim {
                 Vec::new()
             };
             let mut vanished = 0u64;
+            let river = self.rivers.binary_search_by_key(&(i as u32), |r| r.0).ok().map(|k| self.rivers[k].1);
             let col = &mut self.columns[i];
             let mut any = false;
             let mut busy = false;
@@ -801,6 +838,16 @@ impl WaterSim {
                     }
                     // Flowing water is watched until it settles or goes.
                     busy |= !room.source;
+                }
+                // A river's channel holds its level: what piles over it
+                // (momentum heaps water at bends, and it spilled over the
+                // banks) goes, as the sea takes what reaches it.
+                if let Some(level) = river.filter(|&l| sources && room.lo < l && l <= room.hi) {
+                    let cap = (level + RIVER_TOPUP).min(room.hi).saturating_sub(room.lo);
+                    if w > cap {
+                        vanished += (w - cap) as u64;
+                        w = cap;
+                    }
                 }
                 if drain {
                     let kept = w.min(edge_level.saturating_sub(room.lo));

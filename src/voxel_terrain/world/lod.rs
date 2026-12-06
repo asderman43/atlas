@@ -181,8 +181,13 @@ impl Window {
     /// [`DEEP_FLOOR`], where the deepest caves end), once the focus is
     /// [`BAND_MARGIN`] past its band: bands never overlap, so the water
     /// parked for one ([`ParkedWater`](crate::voxel_terrain::water::parked::ParkedWater))
-    /// is never half covered by another.
-    pub fn follow(self, focus: Vec3) -> Option<Window> {
+    /// is never half covered by another. With `surface`, the height of the
+    /// ground (or water) over the focus's column, a focus in the band
+    /// holding that surface takes it without the margin: climbing out of a
+    /// hole dug just under a band's floor, the river and banks round it are
+    /// the window's again, not left to the parked water's sheets. (Going
+    /// down still waits for the margin, so the band can't flicker.)
+    pub fn follow(self, focus: Vec3, surface: Option<f32>) -> Option<Window> {
         let mut origin = self.origin;
         if (focus.xz() - self.centre()).abs().max_element() > FOLLOW {
             let half = self.chunks.xz().as_vec2() * STRIDE as f32 * 0.5;
@@ -192,8 +197,10 @@ impl Window {
         let band = (self.chunks.y * STRIDE as u32) as f32;
         let (lo, hi) = (self.min().y as f32, self.max().y as f32);
         let lowest = ((DEEP_FLOOR - APRON as f32) / band).floor() as i32;
-        if focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > lowest * self.chunks.y as i32) {
-            let k = (((focus.y - APRON as f32) / band).floor() as i32).max(lowest);
+        let band_of = |y: f32| (((y - APRON as f32) / band).floor() as i32).max(lowest);
+        let k = band_of(focus.y);
+        let at_surface = surface.is_some_and(|s| band_of(s) == k);
+        if at_surface || focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > lowest * self.chunks.y as i32) {
             origin.y = k * self.chunks.y as i32;
         }
         (origin != self.origin).then_some(Window { origin, ..self })
@@ -702,20 +709,20 @@ mod tests {
         let c = w.centre();
         assert_eq!(c, Vec2::splat(122.0));
         // Inside the dead zone: stays.
-        assert_eq!(w.follow(Vec3::new(c.x + FOLLOW, 40.0, c.y - FOLLOW)), None);
+        assert_eq!(w.follow(Vec3::new(c.x + FOLLOW, 40.0, c.y - FOLLOW), None), None);
         // Past it: moves, keeps its size and height, centres on the focus.
         let focus = Vec3::new(c.x + FOLLOW + 1.0, 40.0, c.y - 500.0);
-        let moved = w.follow(focus).unwrap();
+        let moved = w.follow(focus, None).unwrap();
         assert_eq!(moved.chunks, w.chunks);
         assert_eq!(moved.origin.y, w.origin.y);
         assert_eq!(moved.origin.x, 2);
         let off = (focus.xz() - moved.centre()).abs();
         assert!(off.max_element() <= STRIDE as f32 / 2.0, "{off}");
         // And then stays.
-        assert_eq!(moved.follow(focus), None);
+        assert_eq!(moved.follow(focus, None), None);
         // Far into negative coordinates too.
         let far = Vec3::new(-5000.0, 0.0, -7321.0);
-        let m = w.follow(far).unwrap();
+        let m = w.follow(far, None).unwrap();
         assert!((far.xz() - m.centre()).abs().max_element() <= STRIDE as f32 / 2.0);
     }
 
@@ -771,22 +778,40 @@ mod tests {
         let c = w.centre();
         let at = |y: f32| Vec3::new(c.x, y, c.y);
         // Inside its band and just past it: stays.
-        assert_eq!(w.follow(at(100.0)), None);
-        assert_eq!(w.follow(at(122.0 + BAND_MARGIN)), None);
+        assert_eq!(w.follow(at(100.0), None), None);
+        assert_eq!(w.follow(at(122.0 + BAND_MARGIN), None), None);
         // Up a band, a whole band of chunks.
-        let up = w.follow(at(122.0 + BAND_MARGIN + 1.0)).unwrap();
+        let up = w.follow(at(122.0 + BAND_MARGIN + 1.0), None).unwrap();
         assert_eq!(up.origin, IVec3::new(0, 2, 0));
         assert_eq!(up.min().y, 122);
         // Back down only past the margin below it.
-        assert_eq!(up.follow(at(122.0 - BAND_MARGIN)), None);
-        assert_eq!(up.follow(at(100.0)).unwrap().origin.y, 0);
+        assert_eq!(up.follow(at(122.0 - BAND_MARGIN), None), None);
+        assert_eq!(up.follow(at(100.0), None).unwrap().origin.y, 0);
         // Straight to a high peak; down into the deep caves, but never
         // below the band that holds their floor.
-        assert_eq!(w.follow(at(390.0)).unwrap().origin.y, 6);
-        assert_eq!(w.follow(at(-2.0 + BAND_MARGIN)), None);
-        let down = w.follow(at(-50.0)).unwrap();
+        assert_eq!(w.follow(at(390.0), None).unwrap().origin.y, 6);
+        assert_eq!(w.follow(at(-2.0 + BAND_MARGIN), None), None);
+        let down = w.follow(at(-50.0), None).unwrap();
         assert_eq!(down.origin.y, -2);
         assert!(down.min().y as f32 <= DEEP_FLOOR);
-        assert_eq!(down.follow(at(-400.0)), None);
+        assert_eq!(down.follow(at(-400.0), None), None);
+    }
+
+    /// In the band holding the surface over it, the focus takes that band
+    /// at once: a hole dug just under the band's floor doesn't keep the
+    /// window below the ground (and the river) round it.
+    #[test]
+    fn the_window_takes_the_surface_band_at_once() {
+        let c = WINDOW.centre();
+        let at = |y: f32| Vec3::new(c.x, y, c.y);
+        let down = WINDOW.follow(at(-50.0), None).unwrap();
+        // Just over the band's floor: the margin alone keeps it down...
+        assert_eq!(down.follow(at(4.0), None), None);
+        // ...but not with the ground 40 above it, in the same band.
+        assert_eq!(down.follow(at(4.0), Some(40.0)).unwrap().origin.y, 0);
+        // Under the floor, with the surface above, it stays down.
+        assert_eq!(down.follow(at(-1.0), Some(40.0)), None);
+        // Going down out of the surface band still waits for the margin.
+        assert_eq!(WINDOW.follow(at(-10.0), Some(40.0)), None);
     }
 }

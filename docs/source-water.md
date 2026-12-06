@@ -91,7 +91,7 @@ it keeps the sim, the rendering, the parking and the far water we have.
 - A spring's stream vanishes within N seconds after the spring is switched
   off; a filled pond stays after the pour stops.
 - Cutting a river with a wall drains the reach below it; the reach above
-  stays.
+  stays. (Superseded: rivers are held at their level, see "Rivers held".)
 - A settled pond dug open drains into the hole. Then the spill goes, and
   the pond's water is accounted for (absorbed + held).
 - Lakes and the sea are unchanged by the pass (all sources, so the lake
@@ -114,6 +114,16 @@ it keeps the sim, the rendering, the parking and the far water we have.
   that comes back as a flood stay. Parked and far water aren't flagged
   yet: water parked as stored columns comes back flowing and settles again
   if still.
+- **Rivers held (2026-12-06):** fed only by `inflows` where it enters the
+  window, a river ran down its reach and out over the downstream side,
+  leaving a film in 40 s; leaving the window parked that film (more than a
+  cell off its flood), drawn as patches on a dry bed. Now every column of a
+  river's channel (`parked::river_columns`: the generated level is a
+  river's, not a lake's) is a source the sim tops back up toward its level
+  (`RIVER_TOPUP`, half a cell a tick), and water heaped more than that over
+  the level vanishes (momentum piled it at bends, over the banks). A
+  diverting ditch dug from a river fills from it without end, as in
+  Minecraft; a dammed river stays full below the dam.
 - **GPU tick:** not mirrored in `sim.wgsl`; V refuses the GPU tick while
   source water is on.
 - **Saves:** unchanged (no flag stored): loaded water comes back flowing
