@@ -1336,7 +1336,6 @@ fn place_torch(
 /// beside the window are; water poured there waits as loose water for the
 /// window to come).
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn edit(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
