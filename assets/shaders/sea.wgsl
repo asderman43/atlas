@@ -92,6 +92,9 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     return mix(mix(horizon, mid, smoothstep(0.0, 0.25, up)), zenith, smoothstep(0.25, 0.9, up));
 }
 
+const PLAIN_WATER: bool = true;
+const PLAIN_BLUE: vec3<f32> = vec3(0.05, 0.25, 0.6);
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let time = globals.time;
@@ -103,6 +106,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = length(to);
     let dir = to / t;
     let sun = normalize(sea.sun.xyz);
+    // Plain water, as `water.wgsl`'s `PLAIN_WATER`: one flat blue, fogged.
+    if (PLAIN_WATER) {
+        let f = clamp((t - sea.fog.x) / (sea.fog.y - sea.fog.x), 0.0, 1.0);
+        return vec4(mix(PLAIN_BLUE, sea.fog_colour.rgb, f), 1.0);
+    }
 
     // Vertical depth of the sea floor under this point, from the prepass.
     var depth = 100.0;

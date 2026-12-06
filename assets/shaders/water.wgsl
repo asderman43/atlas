@@ -194,6 +194,11 @@ fn pixel_under(frag: vec4<f32>) -> bool {
 
 // The water's colour seen through itself, and how far it takes to close in.
 const MURK: vec3<f32> = vec3(0.012, 0.13, 0.22);
+// Plain water: one flat, opaque blue for every surface (still, falling,
+// seen from below), fogged with distance and dark in caves like the rock.
+// False brings back the full shading. Must match `sea.wgsl`.
+const PLAIN_WATER: bool = true;
+const PLAIN_BLUE: vec3<f32> = vec3(0.05, 0.25, 0.6);
 const MURK_CELLS: f32 = 6.0;
 // Screen shift of refracted ground per unit of ripple tilt, in screen
 // heights.
@@ -503,6 +508,9 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
         discard;
     }
     let t_drawn = select(t_hit, t_scene * (1.0 - 1e-4), behind);
+    if (PLAIN_WATER) {
+        return finish(PLAIN_BLUE * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, cam + dir * t_drawn, t_drawn);
+    }
 
     // Normal: the field's gradient points into the water.
     let e = 0.3;
@@ -718,6 +726,9 @@ fn finish(colour: vec3<f32>, alpha: f32, drawn: vec3<f32>, t: f32) -> FragmentOu
 // rippling; outside it the surface reflects the water below, a flat
 // darker sheen. Toon-style: a hard edge between the two, no gradient.
 fn from_below(frag: vec4<f32>, p: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, t: f32) -> FragmentOut {
+    if (PLAIN_WATER) {
+        return finish(PLAIN_BLUE * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)), 1.0, p, t);
+    }
     let time = globals.time;
     let q = floor(p * PIXELS) / PIXELS;
     // A slow wobble on the window's edge (smooth, not on the lattice: a
