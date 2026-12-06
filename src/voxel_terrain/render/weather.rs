@@ -42,6 +42,13 @@ pub struct Weather {
     /// How wet the ground is: soaks up in rain over half a minute, dries
     /// over two (the terrain darkens and shines with it).
     pub wet: f32,
+    /// Lightning: the flash now (1 at a strike, fading in a fraction of a
+    /// second), strikes so far (the sound's thunder counts them), when the
+    /// next comes and the flicker after one.
+    pub flash: f32,
+    pub bolts: u32,
+    bolt_at: f32,
+    rebolt: f32,
     rng: u32,
     looked: f32,
 }
@@ -49,7 +56,7 @@ pub struct Weather {
 impl Weather {
     /// Clear, the first rain some minutes off; or held at `rain`.
     pub fn new(held: Option<f32>) -> Self {
-        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, wet: held.unwrap_or(0.0), rng: 0x9e37_79b9, looked: -1.0 };
+        let mut w = Weather { rain: held.unwrap_or(0.0), target: held.unwrap_or(0.0), next: None, snow: 0.0, falls: 1.0, wet: held.unwrap_or(0.0), flash: 0.0, bolts: 0, bolt_at: 0.0, rebolt: 0.0, rng: 0x9e37_79b9, looked: -1.0 };
         if held.is_none() {
             w.next = Some(240.0 + 240.0 * w.random());
         }
@@ -194,6 +201,29 @@ pub fn run_weather(
             weather.snow = if eye.y > snow_line - 20.0 || biome.tundra > 0.5 { 1.0 } else { 0.0 };
             weather.falls = 1.0 - biome.desert.min(1.0);
         }
+    }
+    // Lightning in heavy rain (not snow, not while the weather is held, so
+    // screenshots stay still): a strike every 8-33 s, a flicker after it.
+    let dt = time.delta_secs();
+    weather.flash *= (-8.0 * dt).exp();
+    if weather.rebolt > 0.0 {
+        weather.rebolt -= dt;
+        if weather.rebolt <= 0.0 {
+            weather.flash = weather.flash.max(0.7);
+        }
+    }
+    if weather.shown() * (1.0 - weather.snow) > 0.7 && weather.next.is_some() {
+        if now >= weather.bolt_at {
+            // The first time round only sets the clock.
+            if weather.bolt_at > 0.0 {
+                weather.flash = 1.0;
+                weather.rebolt = 0.12;
+                weather.bolts += 1;
+            }
+            weather.bolt_at = now + 8.0 + 25.0 * weather.random();
+        }
+    } else {
+        weather.bolt_at = 0.0;
     }
     // The ground soaks up rain (not snow) and dries slowly.
     let soak = weather.shown() * (1.0 - weather.snow);

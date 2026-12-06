@@ -36,11 +36,14 @@ pub struct DayCycle {
     /// The light last handed to the materials, to skip updates that change
     /// nothing visible.
     last: Option<Light>,
+    /// A lightning flash is lighting the scene (the materials are put back
+    /// when it is over).
+    flashing: bool,
 }
 
 impl DayCycle {
     pub fn new(t: f32, running: bool) -> Self {
-        DayCycle { t: t.rem_euclid(1.0), running, last: None }
+        DayCycle { t: t.rem_euclid(1.0), running, last: None, flashing: false }
     }
 
     /// The sun's direction (toward it) at this time; below the horizon at
@@ -187,6 +190,20 @@ pub fn run_day(
             if let Some(m) = skies.get_mut(&h.0) {
                 m.uniform.extra.x = bow;
             }
+        }
+    }
+    // Lightning (`Weather::flash`): the ambient and the sky flare for a
+    // moment, every frame of it; then the light is handed over afresh.
+    let flash = weather.as_ref().map_or(0.0, |w| w.flash);
+    if flash > 0.002 || cycle.flashing {
+        cycle.flashing = flash > 0.002;
+        ambient.brightness = light.ambient + flash * 2500.0;
+        if let Some(m) = sky.single().ok().and_then(|h| skies.get_mut(&h.0)) {
+            m.uniform.horizon = (light.fog + Vec3::splat(0.8 * flash)).extend(light.rain);
+            m.uniform.zenith = (light.zenith + Vec3::splat(0.6 * flash)).extend(light.dusk);
+        }
+        if !cycle.flashing {
+            cycle.last = None;
         }
     }
     // The light itself moves every frame (cheap); the materials change

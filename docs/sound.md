@@ -43,6 +43,8 @@ grains (crunch) or repeated (calls):
   (sand, gravel), snow; strokes when swimming, a splash on falling in;
 - dig (low thud), build (thunk), pour (hiss), held at most every 0.22 s;
 - torch (a soft whump, placed or taken), felling (a cracking thud);
+- thunder 1–4 s after each lightning strike (`thunder`, from `Weather::bolts`):
+  a deep rumble of low-passed noise, crackling at first;
 - animal calls (`animal_calls`: each animal about every 20 s, within 45 units,
   quieter with distance): a cow's falling low, a sheep's wavering bleat
   (tremolo 7 Hz), a pig's grunts; sine plus second and third harmonics.

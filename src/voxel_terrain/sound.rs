@@ -85,6 +85,8 @@ pub enum Shot {
     Fell,
     /// An animal's call, at a loudness (by distance).
     Call(Kind, f32),
+    /// Thunder, after a delay (seconds), at a loudness.
+    Thunder(f32, f32),
 }
 
 impl Shot {
@@ -100,6 +102,7 @@ impl Shot {
             Shot::Torch => 6,
             Shot::Fell => 7,
             Shot::Call(..) => 8,
+            Shot::Thunder(..) => 9,
         }
     }
 }
@@ -127,7 +130,7 @@ impl Shared {
 pub struct Sfx {
     pub shared: Arc<Shared>,
     /// When each kind of shot last played (game time), for [`Sfx::held`].
-    last: [f32; 9],
+    last: [f32; 10],
 }
 
 impl Sfx {
@@ -354,6 +357,13 @@ fn shot_voice(shot: Shot, rng: &mut Rng) -> Voice {
             v.grains = 0.002;
             v
         }
+        Shot::Thunder(delay, loud) => {
+            // A deep rumble, crackling at first.
+            let mut v = Voice::hit(rng.range(2.5, 4.0), 55.0, 30.0, 0.25, 9.0, 0.012, 0.9 * loud.clamp(0.0, 1.0));
+            v.grains = 0.0015;
+            v.wait = delay;
+            v
+        }
         Shot::Call(kind, loud) => {
             let mut v = match kind {
                 Kind::Cow => Voice::hit(1.1, 125.0 * k, 92.0 * k, 1.0, 0.15, 0.05, 0.22),
@@ -562,10 +572,10 @@ impl Plugin for SoundPlugin {
         let shared = Arc::new(Shared::default());
         shared.muted.store(!sound_on(), Ordering::Relaxed);
         app.add_audio_source::<Ambience>()
-            .insert_resource(Sfx { shared, last: [f32::MIN; 9] })
+            .insert_resource(Sfx { shared, last: [f32::MIN; 10] })
             .init_resource::<Steps>()
             .add_systems(Startup, start_sound)
-            .add_systems(Update, (toggle_sound, set_ambience, footsteps, animal_calls).run_if(crate::voxel_terrain::demo::world_ready));
+            .add_systems(Update, (toggle_sound, set_ambience, footsteps, animal_calls, thunder).run_if(crate::voxel_terrain::demo::world_ready));
     }
 }
 
@@ -677,6 +687,18 @@ fn animal_calls(time: Res<Time>, mut rng: Local<u32>, sfx: Res<Sfx>, animals: Qu
     }
 }
 
+/// Thunder after each lightning strike, a second to four later (as if
+/// 0.3-1.4 km off), quieter underground.
+fn thunder(mut heard: Local<Option<u32>>, mut rng: Local<u32>, sfx: Res<Sfx>, weather: Res<Weather>, under: Res<Underground>) {
+    let seen = *heard.get_or_insert(weather.bolts);
+    if weather.bolts != seen {
+        *heard = Some(weather.bolts);
+        *rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let delay = 1.0 + 3.0 * (*rng >> 8) as f32 / (1u32 << 24) as f32;
+        sfx.play(Shot::Thunder(delay, (1.2 - delay * 0.15) * (1.0 - 0.7 * under.eye)));
+    }
+}
+
 /// How far an animal's call carries.
 const HEARD: f32 = 45.0;
 
@@ -730,11 +752,11 @@ mod tests {
             let (peak, rms) = run(&mut synth, 6.0);
             assert!(peak <= 1.0 && rms > 1e-4, "layer {i}: peak {peak} rms {rms}");
         }
-        let sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 9] };
+        let sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 10] };
         let mut synth = Synth::new(shared);
-        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Stroke, Shot::Splash, Shot::Dig, Shot::Build, Shot::Pour, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0)] {
+        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Stroke, Shot::Splash, Shot::Dig, Shot::Build, Shot::Pour, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0), Shot::Thunder(0.2, 1.0)] {
             sfx.play(shot);
-            let (peak, _) = run(&mut synth, 1.3);
+            let (peak, _) = run(&mut synth, 4.5);
             assert!(peak > 0.01 && peak <= 1.0, "{shot:?}: peak {peak}");
             // Every voice ends.
             assert!(synth.voices.is_empty(), "{shot:?} still playing");
@@ -759,7 +781,7 @@ mod tests {
         let shared = Arc::new(Shared::default());
         shared.set(Layer::Rain, 1.0);
         shared.muted.store(true, Ordering::Relaxed);
-        let mut sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 9] };
+        let mut sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 10] };
         sfx.play(Shot::Dig);
         assert!(shared.queue.lock().unwrap().is_empty());
         let mut synth = Synth::new(shared.clone());

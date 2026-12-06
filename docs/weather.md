@@ -53,3 +53,15 @@ minute and dries over two; `run_weather` hands it to the terrain material
 `terrain.wgsl` darkens what is open to the sky (vertex sky light near full:
 nothing under overhangs or in caves) by up to 30% and lowers its roughness
 to 0.35, walls half as much as floors. `BEVY_VERSE_WEATHER=rain` starts wet.
+
+## Thunderstorms
+
+In heavy rain (shown rain × not snow over 0.7), lightning strikes every
+8–33 s (`run_weather`; never while the weather is held, so screenshot runs
+stay still). A strike sets `Weather::flash` to 1, fading at e^(−8t), with a
+0.7 flicker 0.12 s later, and counts `Weather::bolts`. `run_day` adds the
+flash to the ambient (+2500 at full) and brightens the sky's horizon and
+zenith every frame of it, then hands the light over afresh. Caves stay dark:
+the terrain's ambient is scaled by sky light. `sound.rs` `thunder` hears each
+new bolt and rumbles 1–4 s later (deep low-passed noise, crackling at first),
+quieter the later and underground.
