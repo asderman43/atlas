@@ -272,29 +272,33 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
 
 /// A sheet over the far sim's moving water ([`FarWater::surfaces`]): a
 /// quad per coarse column at its surface, each corner the mean of the
-/// columns with water round it, so flowing water slopes instead of
-/// stepping; flow in the UVs, as a river's.
+/// columns round it whose surface is within [`FAR_JOIN`] of this column's,
+/// so gently flowing water slopes instead of stepping, but a step in a river
+/// (a fall between pools) stays a step: averaging across it tilted quads
+/// through the banks, like broken glass. Flow in the UVs, as a river's.
 ///
 /// [`FarWater::surfaces`]: crate::voxel_terrain::water::far::FarWater::surfaces
 pub fn far_mesh(surfaces: &[(IVec2, f32, Vec2)]) -> Mesh {
     use crate::voxel_terrain::water::far::STEP;
     use std::collections::HashMap;
     let at: HashMap<IVec2, (f32, Vec2)> = surfaces.iter().map(|&(k, h, f)| (k, (h, f))).collect();
-    let corner = |c: IVec2| {
+    let corner = |c: IVec2, own: f32| {
         let (mut h, mut f, mut n) = (0.0, Vec2::ZERO, 0.0);
         for k in [c - IVec2::ONE, c - IVec2::X, c - IVec2::Y, c] {
-            if let Some(&(hk, fk)) = at.get(&k) {
+            if let Some(&(hk, fk)) = at.get(&k).filter(|&&(hk, _)| (hk - own).abs() <= FAR_JOIN) {
                 (h, f, n) = (h + hk, f + fk, n + 1.0);
             }
         }
         (h / n, f / n)
     };
     let (mut positions, mut flows, mut indices) = (Vec::new(), Vec::new(), Vec::new());
-    let mut index: HashMap<IVec2, u32> = HashMap::new();
-    for &(k, _, _) in surfaces {
+    // Corners shared by the quads that agree on them: keyed by the corner
+    // and the height it took.
+    let mut index: HashMap<(IVec2, u32), u32> = HashMap::new();
+    for &(k, own, _) in surfaces {
         let quad = [k, k + IVec2::X, k + IVec2::ONE, k + IVec2::Y].map(|c| {
-            *index.entry(c).or_insert_with(|| {
-                let (h, f) = corner(c);
+            let (h, f) = corner(c, own);
+            *index.entry((c, h.to_bits())).or_insert_with(|| {
                 let p = c * STEP;
                 positions.push([p.x as f32, h, p.y as f32]);
                 flows.push([f.x, f.y]);
@@ -310,6 +314,10 @@ pub fn far_mesh(surfaces: &[(IVec2, f32, Vec2)]) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, flows)
         .with_inserted_indices(Indices::U32(indices))
 }
+
+/// Far columns whose surfaces differ by more than this meet at a step in
+/// [`far_mesh`], not a slope.
+pub const FAR_JOIN: f32 = 1.5;
 
 /// How fast a far river's ripples move on the level, in world units a
 /// second.
@@ -401,6 +409,32 @@ mod tests {
     }
 
     /// Where a lake's water has gone, its sheet leaves the quads out.
+    #[test]
+    fn a_far_sheet_slopes_over_a_gentle_reach_and_steps_at_a_fall() {
+        use crate::voxel_terrain::water::far::STEP;
+        // A reach along x: gentle (0.5 a column), then a 6-unit fall.
+        let heights = [10.0, 9.5, 9.0, 3.0, 2.5];
+        let surfaces: Vec<_> = heights.iter().enumerate().map(|(i, &h)| (IVec2::new(i as i32, 0), h, Vec2::X)).collect();
+        let mesh = far_mesh(&surfaces);
+        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let Some(Indices::U32(idx)) = mesh.indices() else { panic!() };
+        for (i, quad) in idx.as_chunks::<6>().0.iter().enumerate() {
+            let own = heights[i];
+            for &v in quad {
+                let y = p[v as usize][1];
+                // No corner leaves its column's surface by more than the
+                // join: nothing tilts across the fall.
+                assert!((y - own).abs() <= FAR_JOIN, "column {i} at {own}: corner at {y}");
+            }
+        }
+        // Over the gentle reach, neighbours share their corner (a slope).
+        let corner_y = |x: i32| p.iter().filter(|q| q[0] == (x * STEP) as f32 && q[2] == 0.0).map(|q| q[1]).collect::<Vec<_>>();
+        assert_eq!(corner_y(1).len(), 1);
+        assert!((corner_y(1)[0] - 9.75).abs() < 1e-5);
+        // At the fall, two corners: one for each side.
+        assert_eq!(corner_y(3).len(), 2);
+    }
+
     #[test]
     fn a_lake_sheet_leaves_out_where_it_drained() {
         use crate::voxel_terrain::world::generator::WorldGen;

@@ -20,7 +20,7 @@ cargo run --release --example texture_sheet -- sheet.ppm  # every texture layer 
 BEVY_VERSE_SCREENSHOT=/tmp/x.png BEVY_VERSE_VIEW=60,100,85,22,48,30 cargo run   # screenshot after 6 s (BEVY_VERSE_SCREENSHOT_SECS) and exit
 BEVY_VERSE_DIG="160,21,145,6" ...                # dig spheres (world coordinates, anywhere) before starting, to see exposed ground
 BEVY_VERSE_FAR_POUR="300,140,2000" ...           # pour cells of water into the far sim at world column x,z at start
-BEVY_VERSE_FLY=60,25 ...                         # camera and focus glide (units/s) so the window follows; logs frames over 50 ms
+BEVY_VERSE_FLY=60,25[,vy] ...                    # camera and focus glide (units/s; vy climbs, to cross height bands) so the window follows; logs frames over 50 ms
 BEVY_VERSE_FRAMES=30 BEVY_VERSE_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 BEVY_VERSE_SAVE=/tmp/w.bvs / BEVY_VERSE_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set

@@ -262,8 +262,9 @@ fn screenshot_and_exit(
     }
 }
 
-/// `BEVY_VERSE_FLY=vx,vz`: the camera and its focus glide at this speed
-/// (units per second), to watch the window follow; frame times are logged.
+/// `BEVY_VERSE_FLY=vx,vz[,vy]`: the camera and its focus glide at this
+/// speed (units per second), to watch the window follow (`vy` climbs, so it
+/// changes height bands); frame times are logged.
 #[derive(Resource)]
 struct Fly {
     velocity: Vec3,
@@ -274,7 +275,7 @@ struct Fly {
 
 fn fly_velocity() -> Option<Vec3> {
     let v: Vec<f32> = std::env::var("BEVY_VERSE_FLY").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    (v.len() == 2).then(|| Vec3::new(v[0], 0.0, v[1]))
+    (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))
 }
 
 fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<(&mut Transform, Option<&mut PanOrbitCamera>), MainCamera>) {
