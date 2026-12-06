@@ -662,6 +662,7 @@ const MENU_KEYS: [(KeyCode, &str); 9] = [
 
 /// The bottom line or the menu page (`Has<MenuPanel>`), for `hud`.
 type HudText = (&'static mut Text, &'static mut Visibility, Has<MenuPanel>);
+type HudFilter = Or<(With<Hud>, With<MenuPanel>)>;
 
 /// The open menu's page.
 #[derive(Component)]
@@ -2558,7 +2559,7 @@ fn hud(
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
     (menus, diagnostics): (Res<Menus>, Res<bevy::diagnostic::DiagnosticsStore>),
     mut next: Local<f32>,
-    mut texts: Query<HudText, Or<(With<Hud>, With<MenuPanel>)>>,
+    mut texts: Query<HudText, HudFilter>,
 ) {
     // Four times a second: the counts walk every water column (and a new
     // string relays the text), about a millisecond a frame otherwise.
