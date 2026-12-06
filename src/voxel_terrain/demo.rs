@@ -1295,10 +1295,6 @@ fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut build: ResMut<BuildMateria
     }
 }
 
-/// E dig, R build, F pour, where the cursor points: in the window, or
-/// beyond it (a [`FarPatch`]: edits are recorded and remeshed as edits
-/// beside the window are; water poured there waits as loose water for the
-/// window to come).
 #[allow(clippy::too_many_arguments)]
 /// Q: a torch where the cursor points, or the one there taken back.
 fn place_torch(
@@ -1310,6 +1306,7 @@ fn place_torch(
     edits: Res<EditStore>,
     mut patch: ResMut<FarPatch>,
     mut torches: ResMut<Torches>,
+    field: Res<WaterField>,
 ) {
     if !keys.just_pressed(KeyCode::KeyQ) {
         return;
@@ -1323,11 +1320,22 @@ fn place_torch(
         },
     };
     if !torches.take_near(at, TAKE_REACH) {
+        // Not under water (the cursor ray goes through it to the bed), as
+        // in Minecraft. Only inside the field: outside it reads its edge.
+        let local = at - terrain.origin().as_vec3() + Vec3::Y * 0.3;
+        if local.cmpge(Vec3::ZERO).all() && local.cmplt(field.dims().as_vec3()).all() && field.value_at(local) > 0.0 {
+            return;
+        }
         // Its foot a little out of the ground, toward the camera.
         torches.0.push(at - dir * 0.25);
     }
 }
 
+/// E dig, R build, F pour, where the cursor points: in the window, or
+/// beyond it (a [`FarPatch`]: edits are recorded and remeshed as edits
+/// beside the window are; water poured there waits as loose water for the
+/// window to come).
+#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn edit(
     keys: Res<ButtonInput<KeyCode>>,

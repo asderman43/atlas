@@ -399,7 +399,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let fine = vec3<i32>(floor(world / 0.33));
             let s = f32(ihash(bitcast<u32>(fine.x) * 2246822519u ^ bitcast<u32>(fine.y) * 3266489917u ^ bitcast<u32>(fine.z) * 668265263u) & 0xffffu) / 65535.0;
             let inner = 1.0 - smoothstep(1.1, 1.5, length(fract(world / 2.0) - 0.5) * 2.0);
-            let speck = step(0.5, s) * inner * smoothstep(0.1, 0.35, rock);
+            // Faded out far off, where a speck is under a pixel and the
+            // clusters read as dirt on the rock.
+            let far = 1.0 - smoothstep(50.0, 110.0, distance(world, view.world_position));
+            let speck = step(0.5, s) * inner * smoothstep(0.1, 0.35, rock) * far;
             colour = mix(colour, ore, speck);
         }
     }

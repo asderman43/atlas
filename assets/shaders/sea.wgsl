@@ -10,7 +10,8 @@
 
 #import bevy_pbr::{
     forward_io::VertexOutput,
-    mesh_view_bindings::{view, globals},
+    mesh_view_bindings::{view, globals, clusterable_objects},
+    clustered_forward,
     view_transformations::depth_ndc_to_view_z,
 }
 #ifdef DEPTH_PREPASS
@@ -95,6 +96,26 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
 const PLAIN_WATER: bool = true;
 const PLAIN_BLUE: vec3<f32> = vec3(0.05, 0.25, 0.6);
 
+// Torches and the lantern on the plain water: the point lights of the
+// pixel's cluster, Lambert on a level surface, in the units the plain colour
+// is in (exposed like the PBR terrain). Same in `water.wgsl` and `sea.wgsl`.
+fn point_glow(frag: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
+    let view_z = (view.view_from_world * vec4(p, 1.0)).z;
+    let ranges = clustered_forward::unpack_clusterable_object_index_ranges(
+        clustered_forward::fragment_cluster_index(frag, view_z, false));
+    var sum = vec3(0.0);
+    for (var i = ranges.first_point_light_index_offset; i < ranges.first_spot_light_index_offset; i++) {
+        let light = &clusterable_objects.data[clustered_forward::get_clusterable_object_id(i)];
+        let d = (*light).position_radius.xyz - p;
+        let d2 = dot(d, d);
+        let f = d2 * (*light).color_inverse_square_range.w;
+        let fade = clamp(1.0 - f * f, 0.0, 1.0);
+        let up = clamp(d.y * inverseSqrt(max(d2, 1e-4)), 0.0, 1.0);
+        sum += (*light).color_inverse_square_range.rgb * fade * fade / max(d2, 1e-4) * up;
+    }
+    return sum * view.exposure / 3.14159265;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let time = globals.time;
@@ -109,7 +130,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Plain water, as `water.wgsl`'s `PLAIN_WATER`: one flat blue, fogged.
     if (PLAIN_WATER) {
         let f = clamp((t - sea.fog.x) / (sea.fog.y - sea.fog.x), 0.0, 1.0);
-        return vec4(mix(PLAIN_BLUE * sea.sun.w, sea.fog_colour.rgb, f), 1.0);
+        return vec4(mix(PLAIN_BLUE * (sea.sun.w + point_glow(in.position.xy, p)), sea.fog_colour.rgb, f), 1.0);
     }
 
     // Vertical depth of the sea floor under this point, from the prepass.
