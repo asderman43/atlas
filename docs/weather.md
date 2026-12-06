@@ -29,3 +29,18 @@ the eye. `MaterialPlugin` has no prepass and no shadows.
 
 The sky's `horizon.w` (overcast) spreads the cloud cover and greys it, and
 dims the sun disc. A clear sky is exactly the light it was before.
+
+## Fireflies
+
+`render/fireflies.rs` + `fireflies.wgsl`, built 2026-12-06. On calm nights in
+temperate land (savanna at half; none in deserts, tundra, rain or caves), 128
+flies blink over the grass within 30 units of the camera. The CPU keeps one
+anchor per fly: a raycast down the window's samples at a random column round
+the camera, kept if the solid sample under the hit is grass and the field is
+dry there, lifted 0.5–1.9 units; anchors that fall behind are moved ahead, six
+a frame. The anchors go to the shader as a uniform array (rewritten only when
+one moves: `Assets::get_mut` marks a material changed, so it is called only
+then; `run_weather` does the same now). The shader drifts each fly a metre or
+two round its anchor, blinks it (lit about 40% of a 2–4 s period) and draws a
+small hot core in a wide halo, added onto the scene (`AlphaMode::Add`). They
+light nothing. Outside the window (the camera beyond it) there are none.

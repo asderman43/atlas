@@ -11,6 +11,7 @@ pub mod torches;
 pub mod climate;
 pub mod daylight;
 pub mod weather;
+pub mod fireflies;
 
 use bevy::prelude::{Camera3d, Component, With, Without};
 

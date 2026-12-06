@@ -192,10 +192,12 @@ pub fn run_weather(
         }
     }
     let shown = weather.shown() * (1.0 - under.eye);
-    if let Some(m) = precip.single().ok().and_then(|h| materials.get_mut(&h.0)) {
-        let light = cycle.light().day * 0.85 + 0.15;
-        let want = Vec4::new(shown, weather.snow, BOX, light);
-        if m.uniform.params.distance(want) > 0.002 {
+    let light = cycle.light().day * 0.85 + 0.15;
+    let want = Vec4::new(shown, weather.snow, BOX, light);
+    // `get_mut` marks the material changed (a new bind group): only when it is.
+    let Ok(handle) = precip.single() else { return };
+    if materials.get(&handle.0).is_some_and(|m| m.uniform.params.distance(want) > 0.002) {
+        if let Some(m) = materials.get_mut(&handle.0) {
             m.uniform.params = want;
         }
     }

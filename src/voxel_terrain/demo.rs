@@ -103,6 +103,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::trees::TreeMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::impostors::CardMaterial>::default(),
             MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
+            MaterialPlugin::<crate::voxel_terrain::render::fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             WaterVolumePlugin,
             crate::voxel_terrain::render::torches::TorchPlugin,
             crate::voxel_terrain::sound::SoundPlugin,
@@ -141,6 +142,9 @@ impl Plugin for VoxelWorldPlugin {
         .add_systems(Update, crate::voxel_terrain::render::daylight::run_day.after(crate::voxel_terrain::render::weather::run_weather).run_if(world_ready))
         .add_systems(Update, crate::voxel_terrain::render::weather::run_weather.run_if(world_ready))
         .add_systems(Startup, crate::voxel_terrain::render::weather::spawn_precip)
+        .init_resource::<crate::voxel_terrain::render::fireflies::Swarm>()
+        .add_systems(Startup, crate::voxel_terrain::render::fireflies::spawn_fireflies)
+        .add_systems(Update, crate::voxel_terrain::render::fireflies::run_fireflies.after(crate::voxel_terrain::render::weather::run_weather).run_if(world_ready))
         .add_systems(Startup, crate::voxel_terrain::animals::setup_herd)
         .add_systems(Update, (crate::voxel_terrain::animals::spawn_animals, crate::voxel_terrain::animals::move_animals).chain().run_if(world_ready))
         .add_systems(Update, finish_loading.before(follow_camera_with_window))
