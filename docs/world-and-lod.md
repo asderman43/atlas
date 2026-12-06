@@ -237,7 +237,8 @@ box: a lake above the window's band still shows over it).
   first: where it winds back through a pond the strip folded over itself,
   and the translucent layers and corners at the upper stretch's level
   showed as dark slabs floating over the pond. Cells spanning more than a
-  unit of level (waterfalls) are left out. Its UVs carry the flow downstream
+  unit of level (waterfalls) are a flat step at the level at their centre
+  (left out, the dry bed showed at every step). Its UVs carry the flow downstream
   (1.2 units a second, more where it falls), and the shader moves the
   ripples along it with a two-phase flow map. Lakes and rivers are found and
   meshed on the async pool when the camera enters another lake cell (the
