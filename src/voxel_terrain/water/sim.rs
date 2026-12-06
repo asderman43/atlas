@@ -72,6 +72,12 @@ pub const FALL_MIN: u32 = FULL / 2;
 /// Below this many units a room is drawn dry.
 pub const MIN_VISIBLE: u32 = 16;
 
+/// Water outside the window (parked rooms, far columns) is drawn as flat
+/// opaque sheets at its surface, so a film there would show as a blue
+/// patch lying on the ground where the window's trace shows nothing: such
+/// sheets are drawn only from this depth, a sixth of a sample.
+pub const SHEET_MIN: u32 = FULL / 6;
+
 /// Source water (`docs/source-water.md`, with [`WaterParams::source_water`]):
 /// a room moving less than this (outflow, units per tick, and change) is
 /// still.

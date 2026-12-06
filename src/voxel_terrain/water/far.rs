@@ -43,6 +43,9 @@ const GAIN: f32 = 0.1 * CELL as f32;
 const CARRY: f32 = 0.3;
 /// Water on dry ground below this evaporates.
 pub const FILM: u64 = CELL / 64;
+/// Columns are drawn only from this deep ([`SHEET_MIN`](super::sim::SHEET_MIN)
+/// of a sample over the column).
+const SHEET: u64 = (STEP * STEP) as u64 * super::sim::SHEET_MIN as u64;
 /// A column this close to its flood water, and still, is put back to the
 /// flood rule.
 const TOLERANCE: u64 = CELL / 32;
@@ -381,7 +384,7 @@ impl FarWater {
         let mut out: Vec<_> = self
             .columns
             .iter()
-            .filter(|(_, c)| c.water >= FILM && (c.water > c.flood + TOLERANCE || c.water + DRAWN_DOWN < c.flood))
+            .filter(|(_, c)| c.water >= SHEET && (c.water > c.flood + TOLERANCE || c.water + DRAWN_DOWN < c.flood))
             .map(|(k, c)| {
                 let net = Vec2::new(c.flux[0] - c.flux[1], c.flux[2] - c.flux[3]);
                 // Units a tick over a side → speed: volume over the side's

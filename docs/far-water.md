@@ -179,3 +179,11 @@ held sinks, and cave water outside waits (undrawn, exact) for a window.
   it.
 - Rivers and the sea outside aren't simulated: they hold their generated
   level.
+
+## Films are not drawn (2026-12-06)
+
+Far columns and parked rooms are drawn as flat opaque sheets at their
+surface. A film (a sixtyfourth of a sample, the evaporation floor) lay on
+sloping ground as a blue patch where the window's trace showed nothing. Both
+now draw only from `sim::SHEET_MIN`, a sixth of a sample deep; the water is
+still simulated and counted, only not drawn.

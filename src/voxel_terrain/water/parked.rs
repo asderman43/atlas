@@ -35,7 +35,7 @@ use bevy::{
 
 use super::{
     far::{self, FarWater, Ground},
-    sim::{Drained, WaterSim, FULL, MIN_VISIBLE},
+    sim::{Drained, WaterSim, FULL, SHEET_MIN},
 };
 use crate::voxel_terrain::world::{
     edits::EditStore,
@@ -389,7 +389,8 @@ impl ParkedWater {
 
     /// The surfaces of the parked water, to draw it while no window
     /// simulates it: per room with visible water, its world column and
-    /// world surface height. Sorted, so a mesh of them is deterministic.
+    /// world surface height (rooms at least [`SHEET_MIN`] deep). Sorted, so a
+    /// mesh of them is deterministic.
     pub fn surfaces(&self) -> Vec<(IVec2, f32)> {
         let mut out: Vec<(IVec2, f32)> = self
             .columns
@@ -397,7 +398,7 @@ impl ParkedWater {
             .flat_map(|(c, rooms)| {
                 rooms
                     .iter()
-                    .filter(|(_, w, _)| *w >= MIN_VISIBLE)
+                    .filter(|(_, w, _)| *w >= SHEET_MIN)
                     .map(move |(lo, w, _)| (c.xz(), c.y as f32 + (lo + w) as f32 / FULL as f32))
             })
             .collect();
