@@ -2678,6 +2678,10 @@ fn debug_page(
     // passed, `ViewVisibility`); trees apart.
     let mut levels = [[0usize; 2]; 16];
     let mut trees = [0usize; 2];
+    let mut nodes = [0usize; 16];
+    for key in lod.drawn_keys() {
+        nodes[key.level.min(15) as usize] += 1;
+    }
     for (level, entity, triangles, tree) in lod.drawn_parts() {
         let visible = seen.get(entity).is_ok_and(|v| v.get());
         let row = if tree { &mut trees } else { &mut levels[level.min(15) as usize] };
@@ -2687,7 +2691,7 @@ fn debug_page(
     let total_seen: usize = levels.iter().map(|l| l[1]).sum::<usize>() + trees[1];
     let _ = write!(out, "in view {} k triangles; by level (in view / resident, k):", total_seen / 1000);
     for (level, [all, visible]) in levels.iter().enumerate().filter(|(_, l)| l[0] > 0) {
-        let _ = write!(out, "  L{level} {}/{}", visible / 1000, all / 1000);
+        let _ = write!(out, "  L{level} {}/{} ({} nodes)", visible / 1000, all / 1000, nodes[level]);
     }
     let _ = writeln!(out, "  trees {}/{}", trees[1] / 1000, trees[0] / 1000);
     let _ = writeln!(

@@ -21,7 +21,7 @@ impl Plugin for WorkspacePlugin {
             },
             Err(_) => 1,
         };
-        app.insert_resource(Workspace { wanted: wanted - 1, tries: 0 }).add_systems(Update, move_to_workspace);
+        app.insert_resource(Workspace { wanted: wanted - 1 }).add_systems(Update, move_to_workspace);
     }
 }
 
@@ -29,47 +29,57 @@ impl Plugin for WorkspacePlugin {
 struct Workspace {
     /// From 0, as EWMH counts.
     wanted: u32,
-    /// Frames since the window got its handle: the message is sent a few
-    /// times early on, since a window manager may place a window only once
-    /// it is mapped.
-    tries: u32,
 }
 
-fn move_to_workspace(workspace: Option<ResMut<Workspace>>, windows: Query<&RawHandleWrapper, With<bevy::window::PrimaryWindow>>, mut commands: Commands) {
-    let (Some(mut workspace), Ok(handle)) = (workspace, windows.single()) else { return };
-    workspace.tries += 1;
-    if matches!(workspace.tries, 1 | 10 | 60) {
-        if let Err(e) = send(handle, workspace.wanted) {
-            if workspace.tries == 1 {
-                info!("window not moved to workspace {}: {e}", workspace.wanted + 1);
-            }
-            commands.remove_resource::<Workspace>();
+/// Once the window has its handle, a thread asks the window manager to move
+/// it, then checks the window's `_NET_WM_DESKTOP` and asks again until it
+/// is there (a request sent before the window manager has taken the window
+/// on is dropped), for up to 10 s. Off the frame: connecting to the X server
+/// takes milliseconds.
+fn move_to_workspace(workspace: Option<Res<Workspace>>, windows: Query<&RawHandleWrapper, With<bevy::window::PrimaryWindow>>, mut commands: Commands) {
+    let (Some(workspace), Ok(handle)) = (workspace, windows.single()) else { return };
+    let desktop = workspace.wanted;
+    commands.remove_resource::<Workspace>();
+    let window = match handle.get_window_handle() {
+        raw_window_handle::RawWindowHandle::Xlib(h) => h.window as u32,
+        raw_window_handle::RawWindowHandle::Xcb(h) => h.window.get(),
+        _ => {
+            info!("window not moved to workspace {}: not an X11 window (native Wayland can't pick a workspace)", desktop + 1);
             return;
         }
-    }
-    if workspace.tries >= 60 {
-        commands.remove_resource::<Workspace>();
-    }
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = keep_asking(window, desktop) {
+            info!("window not moved to workspace {}: {e}", desktop + 1);
+        }
+    });
 }
 
-fn send(handle: &RawHandleWrapper, desktop: u32) -> Result<(), String> {
-    use raw_window_handle::RawWindowHandle;
+fn keep_asking(window: u32, desktop: u32) -> Result<(), String> {
     use x11rb::{
         connection::Connection,
-        protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask},
+        protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask},
     };
-    let window = match handle.get_window_handle() {
-        RawWindowHandle::Xlib(h) => h.window as u32,
-        RawWindowHandle::Xcb(h) => h.window.get(),
-        _ => return Err("not an X11 window (native Wayland can't pick a workspace)".into()),
-    };
-    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let err = |e: &dyn std::fmt::Display| e.to_string();
+    let (conn, screen) = x11rb::connect(None).map_err(|e| err(&e))?;
     let root = conn.setup().roots[screen].root;
-    let atom = conn.intern_atom(false, b"_NET_WM_DESKTOP").map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.atom;
-    // data: desktop, source indication 1 (a normal application).
-    let event = ClientMessageEvent::new(32, window, atom, [desktop, 1, 0, 0, 0]);
-    conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event).map_err(|e| e.to_string())?;
-    conn.flush().map_err(|e| e.to_string())?;
-    debug!("asked to move window {window:#x} to workspace {}", desktop + 1);
-    Ok(())
+    let atom = conn.intern_atom(false, b"_NET_WM_DESKTOP").map_err(|e| err(&e))?.reply().map_err(|e| err(&e))?.atom;
+    for _ in 0..40 {
+        let on = conn
+            .get_property(false, window, atom, AtomEnum::CARDINAL, 0, 1)
+            .map_err(|e| err(&e))?
+            .reply()
+            .ok()
+            .and_then(|r| r.value32().and_then(|mut v| v.next()));
+        if on == Some(desktop) {
+            debug!("window {window:#x} is on workspace {}", desktop + 1);
+            return Ok(());
+        }
+        // data: desktop, source indication 1 (a normal application).
+        let event = ClientMessageEvent::new(32, window, atom, [desktop, 1, 0, 0, 0]);
+        conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event).map_err(|e| err(&e))?;
+        conn.flush().map_err(|e| err(&e))?;
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err("the window manager didn't move it".into())
 }

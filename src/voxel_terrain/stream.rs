@@ -258,6 +258,11 @@ impl TerrainLod {
             .flat_map(|(key, parts)| parts.iter().map(move |p| (key.level, p.entity, p.triangles, p.tree)))
     }
 
+    /// The shown nodes with a mesh.
+    pub fn drawn_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.resident.iter().filter(|(_, r)| r.entity.is_some() && r.shown).map(|(&k, _)| k)
+    }
+
     /// Nodes with trees drawn, and their triangles.
     pub fn tree_counts(&self) -> (usize, usize) {
         let trees = self.parts.values().flatten().filter(|p| p.tree);
