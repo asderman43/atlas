@@ -200,6 +200,12 @@ const MURK: vec3<f32> = vec3(0.012, 0.13, 0.22);
 // False brings back the full shading. Must match `sea.wgsl`.
 const PLAIN_WATER: bool = true;
 const PLAIN_BLUE: vec3<f32> = vec3(0.05, 0.25, 0.6);
+// Falling water, plain: paler, so a fall reads against the pool under it.
+const PLAIN_FALL: vec3<f32> = vec3(0.42, 0.62, 0.85);
+// Plain water's side faces (a stream's step, a fall's edge): one darker
+// band, toon-style, so steps read; level water keeps PLAIN_BLUE exactly
+// (the sea sheet's colour).
+const PLAIN_SIDE: f32 = 0.72;
 
 // Torches and the lantern on the plain water: the point lights of the
 // pixel's cluster, Lambert on a level surface, in the units the plain colour
@@ -521,6 +527,23 @@ fn composite(frag: vec4<f32>) -> FragmentOut {
 // The surface at `t_hit` along the ray `dir` from `cam`, at pixel `frag`,
 // shaded: `t_scene` is how far the terrain is, `under` whether the pixel
 // looks out from under water.
+// Plain water's colour at surface point `p`: PLAIN_BLUE on level water, a
+// darker band on steep faces, paler where it falls.
+fn plain(p: vec3<f32>) -> vec3<f32> {
+    let e = 0.3;
+    let grad = vec3(
+        field(p + vec3(e, 0.0, 0.0)).x - field(p - vec3(e, 0.0, 0.0)).x,
+        field(p + vec3(0.0, e, 0.0)).x - field(p - vec3(0.0, e, 0.0)).x,
+        field(p + vec3(0.0, 0.0, e)).x - field(p - vec3(0.0, 0.0, e)).x,
+    );
+    let up = -normalize(grad + vec3(0.0, -1e-5, 0.0)).y;
+    // Falling water is pale all over, ledge pools and splash included (the
+    // field marks them falling): by slope, a fall's ledges came out blue.
+    let flat = smoothstep(0.55, 0.7, abs(up));
+    let falling = smoothstep(0.3, 0.7, field(p).y);
+    return mix(PLAIN_BLUE * mix(PLAIN_SIDE, 1.0, flat), PLAIN_FALL, falling);
+}
+
 fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f32, under: bool) -> FragmentOut {
     let p = cam + dir * t_hit;
     // Behind the terrain: only falling water, drawn on the terrain (SKIN).
@@ -531,7 +554,7 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     let t_drawn = select(t_hit, t_scene * (1.0 - 1e-4), behind);
     if (PLAIN_WATER) {
         let drawn = cam + dir * t_drawn;
-        return finish(PLAIN_BLUE * (water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)) + point_glow(frag.xy, drawn)), 1.0, drawn, t_drawn);
+        return finish(plain(p) * (water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)) + point_glow(frag.xy, drawn)), 1.0, drawn, t_drawn);
     }
 
     // Normal: the field's gradient points into the water.
@@ -749,7 +772,7 @@ fn finish(colour: vec3<f32>, alpha: f32, drawn: vec3<f32>, t: f32) -> FragmentOu
 // darker sheen. Toon-style: a hard edge between the two, no gradient.
 fn from_below(frag: vec4<f32>, p: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, t: f32) -> FragmentOut {
     if (PLAIN_WATER) {
-        return finish(PLAIN_BLUE * (water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)) + point_glow(frag.xy, p)), 1.0, p, t);
+        return finish(plain(p) * (water.sun.w * mix(0.04, 1.0, smoothstep(0.1, 0.9, field(p).z)) + point_glow(frag.xy, p)), 1.0, p, t);
     }
     let time = globals.time;
     let q = floor(p * PIXELS) / PIXELS;
