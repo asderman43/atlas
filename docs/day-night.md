@@ -31,3 +31,17 @@ still so runs compare; `BEVY_VERSE_TIME=t` picks it (and overrides a save).
 The light moves every frame. Materials are touched only when the light
 has visibly changed (`close`), so a 20-minute day costs a few updates a
 second.
+
+## Shooting stars and rainbows
+
+Added 2026-12-06, in `sky.wgsl` alone. Shooting stars: time is cut into 6 s
+slots; in 45% of them (hashed by slot) one streaks for 0.7–1.1 s from a hashed
+point 20–50° up, across and down along a great circle, a short bright tail,
+faded in and out, by night only and under the clouds. Rainbows: `sky.extra.x`,
+set by `run_day` from `daylight::rainbow(rain, target, falls)`: only while a
+shower clears (target below the rain), strongest as the rain falls through
+0.15–0.3, none after snow, times the day; drawn 40–42.4° round the antisolar
+point, red outside, faded toward the horizon, under the clouds.
+`BEVY_VERSE_WEATHER=clearing` starts with a shower ending (rain 0.3), to see
+one: e.g. `BEVY_VERSE_TIME=0.06 BEVY_VERSE_WEATHER=clearing
+BEVY_VERSE_SCREENSHOT_SECS=1.5 BEVY_VERSE_VIEW=60,60,200,160,75,100`.

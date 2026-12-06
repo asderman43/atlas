@@ -147,6 +147,18 @@ pub struct Sun;
 /// The water and sea materials the light is handed to.
 type WaterLights<'w> = (Res<'w, WaterFogMaterials>, ResMut<'w, Assets<WaterMaterial>>, Option<Res<'w, SeaMaterials>>, ResMut<'w, Assets<SeaMaterial>>);
 
+/// How strong the rainbow is with the rain at `rain` heading to `target`
+/// (where `falls` of it is rain, not snow or nothing): only while it clears,
+/// strongest as the last of it falls.
+pub fn rainbow(rain: f32, target: f32, falls: f32) -> f32 {
+    if target >= rain {
+        return 0.0;
+    }
+    let up = ((rain - 0.03) / 0.12).clamp(0.0, 1.0);
+    let down = 1.0 - ((rain - 0.3) / 0.3).clamp(0.0, 1.0);
+    up * down * falls.clamp(0.0, 1.0)
+}
+
 /// Runs the clock and sets the scene's light from it.
 #[allow(clippy::too_many_arguments)]
 pub fn run_day(
@@ -167,7 +179,16 @@ pub fn run_day(
     if cycle.running || keys.pressed(KeyCode::KeyN) {
         cycle.t = (cycle.t + time.delta_secs() * speed / DAY_SECS).rem_euclid(1.0);
     }
-    let light = light_at(cycle.t, weather.map_or(0.0, |w| w.shown()));
+    let light = light_at(cycle.t, weather.as_ref().map_or(0.0, |w| w.shown()));
+    // A rainbow while a shower clears in daylight, opposite the sun.
+    let bow = weather.as_ref().map_or(0.0, |w| rainbow(w.rain, w.target, w.falls * (1.0 - w.snow))) * light.day * (1.0 - light.night);
+    if let Ok(h) = sky.single() {
+        if skies.get(&h.0).is_some_and(|m| (m.uniform.extra.x - bow).abs() > 0.01) {
+            if let Some(m) = skies.get_mut(&h.0) {
+                m.uniform.extra.x = bow;
+            }
+        }
+    }
     // The light itself moves every frame (cheap); the materials change
     // only when the light has visibly changed.
     if let Ok((mut l, mut at)) = suns.single_mut() {
@@ -242,6 +263,15 @@ mod tests {
         let start = light_at(START, 0.0);
         assert!((start.ambient - 900.0).abs() < 5.0, "{}", start.ambient);
         assert!(start.fog.distance(DAY_FOG) < 0.02, "{}", start.fog);
+    }
+
+    #[test]
+    fn rainbows_come_as_rain_clears() {
+        assert_eq!(rainbow(0.2, 1.0, 1.0), 0.0, "not while it sets in");
+        assert_eq!(rainbow(0.0, 0.0, 1.0), 0.0, "not when dry");
+        assert_eq!(rainbow(0.9, 0.0, 1.0), 0.0, "not in a downpour");
+        assert!(rainbow(0.2, 0.0, 1.0) > 0.9);
+        assert_eq!(rainbow(0.2, 0.0, 0.0), 0.0, "not after snow");
     }
 
     #[test]

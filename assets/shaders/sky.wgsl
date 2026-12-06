@@ -14,6 +14,8 @@ struct SkyUniform {
     sun: vec4<f32>,
     horizon: vec4<f32>,
     zenith: vec4<f32>,
+    // x: rainbow.
+    extra: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> sky: SkyUniform;
@@ -71,6 +73,47 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let twinkle = 0.7 + 0.3 * sin(globals.time * (1.5 + 3.0 * h) + h * 40.0);
         let star = step(0.985, h) * smoothstep(0.16, 0.05, spot) * twinkle;
         colour += vec3(0.9, 0.93, 1.0) * star * night * smoothstep(0.0, 0.15, up);
+    }
+
+    // Shooting stars: in each 6-second slot, maybe one, streaking for under
+    // a second along a great circle.
+    if (night > 0.0 && up > 0.0) {
+        let slot = floor(globals.time / 6.0);
+        let k = hash(vec2(slot, 91.0));
+        let life = 0.7 + 0.4 * hash(vec2(slot, 7.0));
+        let age = globals.time - slot * 6.0 - 3.0 * hash(vec2(slot, 13.0));
+        if (k < 0.45 && age > 0.0 && age < life) {
+            let az = 6.2832 * hash(vec2(slot, 3.0));
+            let el = 0.35 + 0.5 * hash(vec2(slot, 5.0));
+            let start = vec3(cos(az) * cos(el), sin(el), sin(az) * cos(el));
+            // Across the sky and downward.
+            let side = normalize(cross(start, vec3(0.0, 1.0, 0.0)));
+            let heading = normalize(side * select(-1.0, 1.0, hash(vec2(slot, 11.0)) < 0.5) - vec3(0.0, 0.6, 0.0));
+            let head = normalize(start + heading * age * 0.45);
+            let tail = normalize(start + heading * max(age - 0.18, 0.0) * 0.45);
+            let ab = head - tail;
+            let f = clamp(dot(dir - tail, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+            let d = length(dir - (tail + ab * f));
+            let fade = sin(3.1416 * age / life);
+            colour += vec3(1.0, 0.97, 0.9) * smoothstep(0.003, 0.0, d) * f * fade * night * 1.4;
+        }
+    }
+
+    // A rainbow (sky.extra.x) 40-42 degrees round the point opposite the
+    // sun, red outside, faint violet inside.
+    let bow = sky.extra.x;
+    if (bow > 0.0 && up > -0.02) {
+        let angle = degrees(acos(clamp(dot(dir, -sun), -1.0, 1.0)));
+        let x = (angle - 40.0) / 2.4;
+        if (x > 0.0 && x < 1.0) {
+            let band = vec3(
+                smoothstep(0.45, 0.95, x),
+                smoothstep(0.15, 0.55, x) * (1.0 - smoothstep(0.65, 0.95, x)),
+                1.0 - smoothstep(0.1, 0.5, x),
+            );
+            let edge = smoothstep(0.0, 0.15, x) * smoothstep(1.0, 0.85, x);
+            colour += band * edge * bow * 0.3 * smoothstep(-0.02, 0.12, up);
+        }
     }
 
     // Sun: a hard disc and a soft halo; the moon: a pale disc, a faint halo.

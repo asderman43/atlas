@@ -27,6 +27,8 @@ mod uniform {
         pub sun: Vec4,
         pub horizon: Vec4,
         pub zenith: Vec4,
+        /// x: the rainbow (rain clearing by day), 0..1.
+        pub extra: Vec4,
     }
 }
 
@@ -74,7 +76,7 @@ pub fn spawn_sky(
         Vec4::new(l.red, l.green, l.blue, 1.0)
     };
     let material = materials.add(SkyMaterial {
-        uniform: SkyUniform { sun: sun.normalize().extend(0.0), horizon: lin(horizon).truncate().extend(0.0), zenith: lin(zenith).truncate().extend(0.0) },
+        uniform: SkyUniform { sun: sun.normalize().extend(0.0), horizon: lin(horizon).truncate().extend(0.0), zenith: lin(zenith).truncate().extend(0.0), extra: Vec4::ZERO },
     });
     commands.spawn((
         Name::new("Sky"),
