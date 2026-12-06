@@ -560,7 +560,7 @@ fn shade(frag: vec4<f32>, cam: vec3<f32>, dir: vec3<f32>, t_hit: f32, t_scene: f
     let shallow = vec3(0.20, 0.62, 0.70);
     let deep = vec3(0.05, 0.27, 0.48);
     let depthy = smoothstep(0.3, 4.0, depth);
-    var colour = mix(shallow, deep, depthy) * band * mix(1.0, facet_shade(n, sun), facets);
+    var colour = mix(shallow, deep, depthy) * band * mix(1.0, facet_shade(n, sun, facet_tint(p.xz, time)), facets);
     // A thin film over the ground is nearly clear.
     var alpha = mix(0.55, 0.85, depthy) * mix(0.3, 1.0, smoothstep(0.05, 0.35, depth));
 
@@ -701,8 +701,21 @@ fn facet_fade(t: f32, dir: vec3<f32>) -> f32 {
 
 // How a facet's tilt shades it, on top of the toon bands: lit faces a
 // little brighter, faces turned away a little darker.
-fn facet_shade(n: vec3<f32>, sun: vec3<f32>) -> f32 {
-    return clamp(1.0 + 2.0 * (dot(n, sun) - sun.y), 0.75, 1.25);
+// The tilt alone can't keep facets apart: two triangles sharing an edge
+// that runs toward the sun share their slope that way, so they light
+// alike and merge into a rhombus (a trapezoid in perspective). Each
+// triangle also gets its own slowly breathing tint (`facet_tint`).
+fn facet_shade(n: vec3<f32>, sun: vec3<f32>, tint: f32) -> f32 {
+    return clamp(1.0 + 0.9 * (dot(n, sun) - sun.y), 0.75, 1.25) * (1.0 + 0.14 * tint);
+}
+
+// A triangle of the facet lattice's own tint in [-1, 1], at world `xz`.
+fn facet_tint(xz: vec2<f32>, time: f32) -> f32 {
+    let p = xz / FACET;
+    let i = floor(p + (p.x + p.y) * 0.36602540378);
+    let x0 = p - (i - (i.x + i.y) * 0.21132486540);
+    let id = i * 2.0 + select(vec2(0.0), vec2(1.0, 0.0), x0.x > x0.y);
+    return sin(time * (0.4 + 0.3 * hash(id + vec2(13.0, 71.0))) + hash(id) * 6.2831);
 }
 
 // World size of a screen pixel at distance `t` along the view.
