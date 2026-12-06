@@ -1188,8 +1188,30 @@ fn ground_hit(gen: &WorldGen, origin: Vec3, dir: Vec3, max: f32, skip: (Vec3, Ve
 /// A patch of the world around a cursor hit beyond the window (generator
 /// plus edits), kept while the cursor stays in it: the cursor hits and
 /// edits it where the window's terrain doesn't reach.
+///
+/// A patch takes 100–350 ms to generate (more in a dev build), so it is
+/// built on the async pool (`building`); until it lands the cursor has only
+/// the window. Edits keep the patch in step (`copy_box`), never drop it.
 #[derive(Resource, Default)]
-struct FarPatch(Option<Terrain>);
+struct FarPatch(Option<Terrain>, Option<(IVec3, Task<Terrain>)>);
+
+/// Copies the samples of the world box `min..=max` from `from` into `to`
+/// where both hold them: an edit made in one shown in the other.
+fn copy_box(from: &Terrain, to: &mut Terrain, min: IVec3, max: IVec3) {
+    let (fo, to_o) = (from.origin(), to.origin());
+    let fd = IVec3::from_array(from.dims().map(|d| d as i32));
+    let td = IVec3::from_array(to.dims().map(|d| d as i32));
+    let lo = min.max(fo).max(to_o);
+    let hi = max.min(fo + fd - 1).min(to_o + td - 1);
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let (f, t) = (IVec3::new(x, y, z) - fo, IVec3::new(x, y, z) - to_o);
+                to.set(t.x as usize, t.y as usize, t.z as usize, from.get(f.x as usize, f.y as usize, f.z as usize));
+            }
+        }
+    }
+}
 
 /// Chunks per side of a [`FarPatch`].
 const PATCH_CHUNKS: u32 = 2;
@@ -1225,12 +1247,27 @@ fn cursor_hit(
     let p = origin + dir * t;
     let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
     if patch.0.as_ref().map(|t| t.origin_chunk()) != Some(chunk) {
-        let mut t = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), chunk);
-        gen.generate(&mut t);
-        edits.apply(&mut t);
-        patch.0 = Some(t);
+        // Landed: the edits laid over it here, so those made meanwhile count.
+        if let Some((_, task)) = patch.1.as_mut().filter(|(c, _)| *c == chunk) {
+            if let Some(mut t) = block_on(poll_once(task)) {
+                edits.apply(&mut t);
+                patch.0 = Some(t);
+                patch.1 = None;
+            }
+        } else {
+            let gen = gen.clone();
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                let mut t = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), chunk);
+                gen.generate(&mut t);
+                t
+            });
+            patch.1 = Some((chunk, task));
+        }
     }
-    let patch = patch.0.as_ref()?;
+    let patch = patch.0.as_ref().filter(|t| t.origin_chunk() == chunk);
+    let Some(patch) = patch else {
+        return near.map(|h| (CursorHit::Window(h), dir));
+    };
     let po = patch.origin().as_vec3();
     let start = origin + dir * (t - 25.0).max(0.0);
     match patch.raycast(start - po, dir, 60.0) {
@@ -1520,11 +1557,13 @@ fn edit(
                 }
                 return;
             }
-            // The far patch's copy of these samples goes stale.
-            patch.0 = None;
             let (min, max) = brush(&mut terrain, hit, radius, dig, build.0, strength);
             edits.record(&terrain, min, max);
             let o = terrain.origin();
+            // The far patch's copy of these samples follows.
+            if let Some(far) = patch.0.as_mut() {
+                copy_box(&terrain, far, min + o, max + o);
+            }
             (min + o, max + o)
         }
         CursorHit::Far(hit) => {
@@ -1542,10 +1581,7 @@ fn edit(
             edits.record(far, min, max);
             let (min, max) = (min + po, max + po);
             // Any of it inside the window: the window takes it too.
-            let (o, top) = (terrain.origin(), IVec3::from_array(terrain.dims().map(|d| d as i32 - 1)));
-            if (min - o).cmple(top).all() && (max - o).cmpge(IVec3::ZERO).all() {
-                edits.apply(&mut terrain);
-            }
+            copy_box(far, &mut terrain, min, max);
             (min, max)
         }
     };
@@ -1865,6 +1901,7 @@ fn load_on_key(
         to.cycle.t = t;
     }
     to.patch.0 = None;
+    to.patch.1 = None;
     // The edits changed: the far ground goes with them.
     to.grounds.0.clear();
     let window = LodWindow { chunks: WORLD_CHUNKS, origin: save.origin };
