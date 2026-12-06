@@ -244,10 +244,21 @@ pub fn river_mesh(river: &River, water: impl Fn(Vec2) -> Option<f32>) -> Mesh {
     for c in cells {
         let ks = [c, c + IVec2::X, c + IVec2::ONE, c + IVec2::Y];
         // A river falls a few tenths a cell: a cell spanning more is a
-        // waterfall or a step down into a lower stretch, left to the
-        // terrain (a slant there showed as a sheet standing on edge).
+        // waterfall or a step down into a lower stretch. A slant there
+        // showed as a sheet standing on edge, and leaving it out showed the
+        // dry bed at every step, so it is a flat step of its own at the
+        // level at its centre.
         let (lo, hi) = ks.iter().fold((f32::MAX, f32::MIN), |(lo, hi), k| (lo.min(level_at[k]), hi.max(level_at[k])));
         if hi - lo > 1.0 {
+            let mid = c.as_vec2() + 0.5;
+            let level = water(mid).unwrap_or(ks.iter().map(|k| level_at[k]).sum::<f32>() / 4.0).clamp(lo, hi);
+            let quad = ks.map(|k| {
+                let (_, _, _, flow) = corners[&k];
+                positions.push([k.x as f32, level, k.y as f32]);
+                flows.push([flow.x, flow.y]);
+                positions.len() as u32 - 1
+            });
+            indices.extend_from_slice(&[quad[0], quad[2], quad[1], quad[0], quad[3], quad[2]]);
             continue;
         }
         let quad = ks.map(|k| {
@@ -496,6 +507,33 @@ mod tests {
                 }
                 q += 1.7;
             }
+        }
+    }
+
+    #[test]
+    fn a_river_sheet_steps_down_a_fall_instead_of_leaving_it_dry() {
+        use crate::voxel_terrain::world::rivers::RiverPoint;
+        use bevy::render::mesh::VertexAttributeValues;
+        // East, dropping 3 at x 10 (a waterfall in one cell).
+        let points: Vec<_> = (0..6)
+            .map(|k| {
+                let x = k as f32 * 4.0;
+                RiverPoint { p: Vec2::new(x, 0.0), level: if x <= 8.0 { 30.0 } else { 27.0 }, width: 3.0, depth: 1.5 }
+            })
+            .collect();
+        let river = River { points, head: Vec2::ZERO, head_level: 30.0 };
+        let mesh = river_mesh(&river, |p| Some(if p.x <= 10.0 { 30.0 } else { 27.0 }));
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let Some(Indices::U32(idx)) = mesh.indices() else { panic!() };
+        // Every cell along the line is covered, the fall's by a flat step.
+        for x in 0..20 {
+            let c = Vec2::new(x as f32 + 0.5, 0.5);
+            let covered = idx.chunks(3).any(|t| {
+                let [a, b, d] = [0, 1, 2].map(|i| Vec3::from_array(pos[t[i] as usize]));
+                let centre = (a + b + d) / 3.0;
+                (centre.xz() - c).abs().max_element() < 0.5 && (a.y.max(b.y).max(d.y) - a.y.min(b.y).min(d.y)) <= 1.0
+            });
+            assert!(covered, "cell {x} left dry");
         }
     }
 
