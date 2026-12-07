@@ -73,8 +73,6 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
   - The value goes into a vertex attribute. `terrain.wgsl` scales the sun,
     ambient and hemisphere fill by it.
   - Far nodes (coarse levels) read it the same way.
-  - The mirror in `dual.wgsl` gets the same pass, and the parity tests
-    cover it.
 - **A light on the character:** a warm point light at the shoulder (a
   lantern), with shadows, on whenever the sky light at the head is low.
   Torches you place (a key at the cursor, saved with the edits) are the
@@ -90,8 +88,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
   dark. Each vertex takes the trilinear mix of its cell's open corners
   (`light_at`), packed into the terrain normal's w (±1..127, the sign is
   still "flat").
-  - It is computed outside the mesher, so `dual.wgsl` needs no mirror and
-    the `Surface` is unchanged.
+  - It is computed outside the mesher, so the `Surface` is unchanged.
   - `terrain.wgsl` curves it as `0.8^(15·(1−l))` into
     `diffuse_occlusion` (ambient) and the hemisphere fill. The sun is left
     alone, because its shadows already darken caves.
@@ -121,7 +118,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
 The vertex colour holds four weights, one per material. Going to **8** adds
 a second four-channel attribute. Everything that writes or reads weights
 changes together:
-- `dual.rs` / `dual.wgsl` (parity tests);
+- the mesher;
 - skirts;
 - the texture array (8 × 4 variants);
 - `terrain.wgsl`'s height blend.
@@ -143,12 +140,11 @@ changes together:
 
 ### As built (phase 3)
 
-- **Eight channels.** `Material` gains DeepStone (5, sharp like stone),
+- **Eight channels.** `Material` gains DeepStone (5, flat-shaded like stone),
   Snow (6), Gravel (7) and Moss (8); `CHANNELS` = 8, `Weights` =
   `[f32; 8]`.
-  - `dual.rs` and `dual.wgsl` both write eight weights. The WGSL vertex has
-    a second `vec4`, and the bias table covers ids up to 8; the GPU parity
-    test now also compares the total weight per channel.
+  - The mesher writes eight weights (today `flying_edges.rs`: one-hot, the
+    solid end's material).
   - Packed vertices are 24 bytes: a second `Unorm8x4` attribute. In the
     fragment it rides in `world_tangent` (Bevy reads tangents only for
     normal maps).

@@ -1,8 +1,9 @@
 # Architecture
 
-> **Superseded (2026-12-03).** Written for the flying-edges extractor, which
-> has been replaced by dual marching cubes. See
-> [dual-contouring.md](dual-contouring.md) and the README.
+> **Superseded (2026-12-03).** Written for the October 2026 flying-edges
+> extractor, which was replaced by dual marching cubes, itself replaced
+> (2026-12-07) by today's flying-edges mesher. See
+> [flying-edges.md](flying-edges.md) and the README.
 > Kept for its reasoning; its file and line references are stale.
 
 *Overview. Only the isosurface extractor exists; everything else here is a

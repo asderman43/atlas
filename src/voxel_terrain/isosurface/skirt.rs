@@ -93,7 +93,7 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
             if near & (0b11 << (axis * 2)) != 0 {
                 quads.push(hung(&|n| hang(n, axis)));
             }
-            // A high face: the mesh stops half a cell short of it.
+            // A high face: a small lip over the seam.
             if near & (0b10 << (axis * 2)) != 0 {
                 let plane = (size - APRON) as f32;
                 if let (Some(fa), Some(fb)) = (flange(pa, na, axis, plane), flange(pb, nb, axis, plane)) {
@@ -120,13 +120,12 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
 /// plane, dipping a little under it. `None` where the surface runs nearly
 /// along the face (its curtain closes that) or already reaches it.
 ///
-/// Each mesh's vertices sit inside its cells, so it ends half a cell short
-/// of its high faces and starts half a cell past its low ones. Same-step
-/// neighbours meet exactly; but a coarser chunk below a finer one ends
-/// further short than the finer one starts, and leaves a gap of half a fine
-/// cell. Curtains close it only underneath: from above, a line shows
-/// whatever is between the surface and the curtain (sky, or the ground
-/// beyond). The flange closes it at the surface, under the finer neighbour.
+/// Meshes end exactly on their chunk faces, so same-step neighbours meet
+/// exactly; between levels the coarser surface can still cross the face at
+/// another height than the finer one. Curtains close that only underneath:
+/// the flange (to `FLANGE_PAST` past the face) is a small lip over the seam
+/// from above. It was needed when dual contouring ended meshes half a cell
+/// short of their high faces.
 fn flange(p: Vec3, n: Vec3, axis: usize, plane: f32) -> Option<Vec3> {
     // The axis's direction along the surface.
     let mut d = -n * n[axis];

@@ -34,7 +34,8 @@ four shadow cascades.
 3. **Fewer triangles far away.** Try `SPLIT` 1.5 → 1.25 (and `MERGE` to
    match), measured against the look at 300–1500 units. Then, if still
    heavy: simplify coarse-level meshes (merge coplanar flat-shaded
-   triangles, or mesh levels ≥ 2 with a larger snap). Target: ≤ 5 M
+   triangles, or mesh levels ≥ 2 with a larger snap; the snap lattice went with dual
+   marching cubes on 2026-12-07). Target: ≤ 5 M
    triangles in the user's view.
 4. **Cheaper prepass/opaque per triangle.** Check whether far nodes are
    drawn with the full terrain shader (height-blend, anti-tiling: 8

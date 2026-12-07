@@ -1,14 +1,14 @@
 # bevy-verse
 
 A Bevy 0.16 voxel terrain prototype in Rust, after Enshrouded's look in
-miniature: low-resolution voxels meshed by **dual marching cubes**, where
-grass is smooth and stone keeps sharp ledges, with vertices snapped to a
-quarter-cell lattice for a faceted, handheld-era look (Ocarina of Time 3D
-near, Breath of the Wild vastness far). Around an editable valley the
+miniature: low-resolution voxels meshed by **marching cubes, walked the
+flying-edges way**, where grass is smooth and stone is flat-shaded into
+facets, for a handheld-era look (Ocarina of Time 3D near, Breath of the
+Wild vastness far). Around an editable valley the
 generated world reaches the horizon: chunks **stream in at coarser LOD
 steps** with distance, to mountains a few hundred units high. Terrain
-textures are height-blended and anti-tiled. The mesher
-also runs as a **compute shader**.
+textures are height-blended and anti-tiled. Water is being rebuilt and is
+not in the game yet.
 
 > **Status: playable tech demo.** A dense 4×2×4-chunk editable window
 > that follows the camera through a streamed, generated world with LOD.
@@ -46,8 +46,8 @@ Dependencies pinned in `Cargo.toml`:
 
 ### Windows — prebuilt binary
 
-A prebuilt `bevy-verse.exe` ships in the project root. **It predates the dual
-contouring rewrite** and still shows the old flying-edges demo; rebuild it with
+A prebuilt `bevy-verse.exe` ships in the project root. **It predates the
+current world** and still shows the old October 2026 demo; rebuild it with
 `cargo build --release` to get the current world. Run it from a terminal opened **in the project root** rather
 than double-clicking, so the working directory is correct:
 
@@ -117,8 +117,6 @@ streamed around the camera.
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
 | **N** | hold: time runs 60× as fast (a day is 20 minutes; the HUD shows the clock) |
 | **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
-| **G** | mesher: flying edges (marching cubes, the default) or dual marching cubes (`mesher = dual` in `bevy-verse.cfg` starts with it); remeshes everything |
-| **T** | cycle dual marching cubes' vertex snap: ¼, ⅛, ½ cell, off |
 | **F1** | debug view: eye, focus and the `BEVY_VERSE_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `BEVY_VERSE_GPU_TIMES=1` (`BEVY_VERSE_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
@@ -145,8 +143,8 @@ Environment variables, for scripted captures:
   of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
   `BEVY_VERSE_FRESH=1` neither loads nor saves. Screenshot runs ignore
   saves unless `BEVY_VERSE_SAVE` is set.
-- `BEVY_VERSE_PRESS=F6@2,F9@3`: presses keys (F5, F6, F9, T, M) at
-  those seconds, to test saving and loading without a keyboard.
+- `BEVY_VERSE_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F9, C, E, R, Q, N, M, Tab,
+  W, A, S, D, Space, Shift, 1–8) at those seconds (`K@a-b` holds from a to b), to test saving and loading without a keyboard.
 - `BEVY_VERSE_NOVSYNC=1` presents without waiting for the display, so the
   FPS counter shows the frame's real cost even when the compositor holds
   frames back.
@@ -169,12 +167,10 @@ src/
     isosurface/                 the mesher (pure, no ECS)
       mod.rs                    Sample constants (S_MAX, ISO, CROSSING, RAMP), Surface, queue/plugin
       buffer.rs                 Sample (u16: density | material << 8), VoxelBuffer
-      material.rs               Material ids, blend channels, sharpness bias
-      dual.rs                   dual marching cubes: patches, placement, snapping, quads
-      gpu.rs, dual.wgsl         the same mesher as a compute shader, with CPU fallback
-      qef.rs                    regularised QEF + 3×3 Jacobi eigen-solve
+      material.rs               Material ids, blend channels, which are flat-shaded
+      flying_edges.rs           the mesher: marching cubes over u64 row bitmasks, welded edge vertices; APRON, crossing_t
       skirt.rs                  skirts on open chunk edges, to close LOD cracks
-      tables.rs                 corner/edge layout, MC triangle table, derived PATCHES
+      tables.rs                 corner/edge layout, MC triangle table
       test_maps.rs, tests.rs    fields and tests
     world/
       terrain.rs                Terrain: the dense window grid at a chunk origin, chunk buffers, raycast
@@ -203,7 +199,7 @@ examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- 
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
-docs/dual-contouring.md         design notes: mesher, textures
+docs/flying-edges.md            design notes: mesher, textures
 docs/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
 docs/character.md               design notes: the playable character
 docs/culling.md                 design notes: culling from chunk data
@@ -225,53 +221,45 @@ well-formed field ramps over a couple of samples (`RAMP = 64` density per
 sample, `density_from_distance`); a hard 0/255 step puts every crossing at the
 edge midpoint and gives the mesher no normals to work with.
 
-Materials: `Grass`, `Dirt`, `Sand` (smooth) and `Stone` (sharp). Each maps to
-one of the four channels of the vertex colour, which the shader reads as
-blend weights.
+Materials: `Grass`, `Dirt`, `Sand`, `Stone`, `DeepStone`, `Snow`, `Gravel` and
+`Moss`. Each maps to one of eight blend channels (two packed `Unorm8x4`
+vertex attributes), which the shader reads as blend weights. Stone and deep
+stone are flat-shaded (`Material::flat_shaded`); the rest are smooth.
 
-### Meshing: dual marching cubes (`dual.rs`)
+### Meshing: flying edges (`flying_edges.rs`)
 
-1. **Patches.** A cell's marching cubes case splits its cut edges into one or
-   more surface sheets. `PATCHES` derives that grouping, at compile time, from
-   the triangle table: edges are on one sheet when a chain of the case's
-   triangles joins them. Each sheet gets **one vertex**. So the table's face
-   ambiguity rule (empty corners kept apart, solid joins diagonally) carries
-   over unchanged.
-2. **Hermite data.** For each crossing: the point (linear to `CROSSING`) and a
-   normal, the central-difference gradient at the edge's **empty** sample. The
-   empty side of a surface is where an SDF is cleanest; inside, a box's `max`
-   gives every sample near a corner the same diagonal gradient.
-3. **Placement by material.** Each crossing votes with its solid sample's
-   material. The patch's bias λ is the geometric mean of those materials'
-   `sharpness_bias`.
-   - Smooth (λ = 100): the mass point of the crossings (surface nets).
-   - Sharp (stone, λ = 0.002): the QEF minimiser `Σ(n·(x−p))² + λk‖x−m‖²`,
-     solved relative to the mass point with eigenvalues under 10% of the
-     largest truncated (`qef.rs`). It lands on the ridge or corner the planes
-     meet at. If the result, clamped into the cell, fits worse than the mass
-     point, the mass point is kept.
-4. **Snapping.** The vertex is snapped to the centre of one of 4³ slots in its
-   cell. The slots form one global lattice of pitch ¼ offset by ⅛, so a vertex
-   never sits on a cell face and two cells can never produce the same point.
-5. **Quads.** Each cut grid edge joins the four patch vertices around it,
-   wound to face the empty side. The diagonal is chosen after snapping: a split
-   whose triangles all face the empty side is preferred, and between two valid
-   ones the flatter. A triangle whose corners snapped onto one point is
-   dropped. One whose corners merely snapped collinear is kept, or its edges
-   would open a hole.
-6. **Shading.** Smooth vertices are welded, carrying the mean crossing normal.
-   Sharp vertices are emitted per triangle with its face normal, so rock reads
-   as flat facets.
+Marching cubes, walked the flying-edges way (Schroeder, Maynard & Geveci
+2015): only the cells a surface can be in are visited.
+
+1. **Cut cells by bitmask.** A buffer is at most 64 samples a side, so a row
+   of solid bits is one `u64`. A row of cells reads four sample rows; a cell
+   is cut unless its eight corner bits agree, so the row's cut cells are the
+   set bits of one mask, walked with `trailing_zeros`.
+2. **Triangles.** Each cut cell emits `TRIANGLE_TABLE`'s triangles for its
+   case (bit `i` set when corner `i` is empty). The table keeps empty corners
+   apart, so solid joins diagonally; the mesh is closed and wound toward the
+   empty side.
+3. **Vertices.** One per cut grid edge, shared by the cells around it (a
+   welded mesh): where the density crosses `CROSSING` on the edge, linearly
+   (`crossing_t`). Its normal is the density gradient, central differences
+   at the edge's two samples interpolated by the same `t`; its material is
+   the solid end's, as a one-hot blend weight. A vertex only moves along its
+   edge, so its position is a function of the edge's two samples alone. No
+   snapping.
+4. **Shading.** Where all three corners are flat-shaded materials (stone,
+   deep stone), the triangle gets its own copies with the face normal, so rock
+   reads as flat facets; grass and the others stay smooth.
 
 ### Chunks (`world/terrain.rs`)
 
 The window is one dense sample grid. Chunk buffers are 64³ and laid out every
-`STRIDE = 60` samples. Each chunk owns the edges based in `2..62`, so there is
-an **apron of 2**: one sample for the cells around a boundary edge, one more
-for the central differences at their corners. Placement reads only a cell's
-corners and their neighbours, in cell-local coordinates, so two chunks compute
-bit-identical boundary vertices. `chunks_mesh_seamlessly` checks that chunked
-meshing reproduces the whole-field mesh exactly.
+`STRIDE = 60` samples. Each chunk owns the cells based in `2..62` (`MeshOptions::chunk`,
+`mesh_chunk`), so there is an **apron of 2** (`APRON`): one sample for the far
+corner of the last cell, one more for the central differences there. A vertex
+reads only its edge's two samples and their direct neighbours, so two chunks
+compute the same boundary vertices, and meshes end exactly on their chunk
+faces. `chunks_mesh_seamlessly` checks that chunked meshing reproduces the
+whole-field mesh triangle for triangle (positions to 1/1024 of a cell).
 
 ### World generation (`world/generator.rs`, `world/noise.rs`)
 
@@ -680,42 +668,29 @@ field, posterised into two tones). The noise hashes integers, not
 `fract(sin(..))`: that loses precision at the large coordinates the cloud
 plane reaches near the horizon and breaks the clouds into shards.
 
-### GPU meshing (`isosurface/gpu.rs`, `dual.wgsl`)
-
-`dual::mesh` as two compute passes:
-- `place`: one thread per cell writes its patch vertices;
-- `quads`: one thread per owned edge writes its triangles.
-
-Readback is two-stage: first the counters, then only the used ranges. A chunk
-that overflows the fixed buffers is meshed on the CPU instead. The demo no
-longer uses it: it waited on the GPU twice per chunk on the main thread
-(`Maintain::Wait`, behind the frame being rendered), 7 ms for a 4-chunk
-edit headless and a visible hitch in the app, every frame of digging.
-Edits remesh on the CPU's compute pool instead, without blocking. It is
-kept, tested for parity, for the bench.
-
 ---
 
 ## Performance
 
 Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`):
 
-| Case | CPU | GPU |
-|---|---|---|
-| 64³ grass sphere | 5.2 ms | 1.8 ms |
-| 64³ stone sphere | 9.0 ms | 4.4 ms |
-| world chunk (mountains / hills) | 5.0 / 2.5 ms | 2.5 / 1.1 ms |
-| 64³ pure noise (worst case) | 165 ms | overflows → CPU |
-| window, 32 chunks | 21 ms (all cores) | 30 ms (sequential) |
-| window generation, 244×124×244 | 21 ms (all cores; was 15 before caves and 8 materials) | |
-| LOD node, generate + mesh with skirts (level 0 hills, 68 k triangles / deep caves / level 2 / 4) | 25 + 21 / 36 + 19 / 6.7 + 3.2 / 6.8 + 3.1 ms | |
-| LOD node, sky (known empty from the bounds cache) | 0 (no build) | |
-| LOD selection, ~1400 nodes | 23 µs | |
-| culling pass, ~1300 nodes (cave walk + horizon, on the pool) | 0.7 + 1.2–2.2 ms | |
-| whole view from the valley floor (~1400 nodes, 13 M triangles, 8 M of them caves below y 2) | 1.9 s (all cores) | |
-| streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst | |
+| Case | Time |
+|---|---|
+| 64³ grass sphere | 1.4 ms |
+| 64³ stone sphere (flat-shaded) | 2.4 ms |
+| world chunk (mountains / hills) | 1.4 / 0.7 ms |
+| 64³ pure noise (worst case) | 41 ms |
+| window, 32 chunks | 11 ms (all cores) |
+| window generation, 244×124×244 | 25 ms (all cores; was 15 before caves and 8 materials) |
+| LOD node, generate + mesh with skirts (level 0 hills, 70 k triangles / deep caves / level 2 / 4) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
+| LOD node, sky (known empty from the bounds cache) | 0 (no build) |
+| LOD selection, ~1400 nodes | 23 µs |
+| culling pass, ~1300 nodes (cave walk + horizon, on the pool) | 0.4–0.6 + 1.2–2.1 ms |
+| whole view from the valley floor (~1400 nodes, 14 M triangles, 9 M of them caves below y 2) | 1.3 s (all cores) |
+| streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst |
 
-About half the GPU time per chunk is the submit-and-wait round trip.
+The mesher is about 4× faster than the dual marching cubes it replaced
+(2026-12-07) at the same triangle count.
 
 The demo (release, RTX 3050 laptop, 120 Hz display, under X11:
 `WAYLAND_DISPLAY= cargo run --release`) runs at the display's rate. A
@@ -776,21 +751,20 @@ slopes.
 cargo test
 ```
 
-- **Mesher:**
-  - every case's patches cover exactly its cut edges;
-  - closed shapes are watertight (manifold for smooth shapes; noise and a
-    diagonal pair may pinch, see below), snapped and unsnapped;
+- **Mesher** (flying edges):
+  - closed shapes (spheres, boxes, a tilted box, hills; grass and stone) are
+    watertight and manifold; noise and a diagonal pair are closed and
+    consistently wound, where two sheets may touch along an edge;
   - every face and vertex normal points away from the solid;
-  - every vertex is on the snap lattice and used;
-  - the sphere is where it should be;
-  - stone keeps box corners (0.12 cells) while grass rounds them (0.92);
-  - stone is flat-shaded, and material weights follow and blend;
-  - chunked meshing matches whole-field meshing triangle for triangle.
-- **QEF:** eigen-decomposition, planes meeting at a corner, the flat-patch
-  and large-bias limits.
-- **GPU mesher:** it matches the CPU mesher (counts, and triangles to 0.5%)
-  on spheres, boxes, hills and noise, snapped, chunked and unsnapped; an
-  overflowing chunk falls back to the CPU. These tests skip without a GPU.
+  - every vertex lies on a grid edge and is used;
+  - stone is flat-shaded (face normals, its own copies per triangle) and
+    grass smooth (welded);
+  - material weights are one-hot and follow the material; grass and stone
+    meet in one closed mesh;
+  - uniform fields give nothing;
+  - the sphere is where it should be (within 0.2 cells);
+  - chunked meshing matches whole-field meshing triangle for triangle, to
+    1/1024 of a cell.
 - **Generator:** a block generated on its own matches the window where
   they overlap; coarse blocks keep a ramp; blocks reported uniform are;
   coarse chunks show the top layer; rock never floats on gentle ground;
@@ -828,8 +802,8 @@ cargo test
 ## Project status
 
 Done:
-- Dual marching cubes with per-material sharpness, grid snapping and seamless
-  chunks.
+- Flying-edges marching cubes with flat-shaded stone, smooth grass and
+  seamless chunks.
 - u16 samples with materials; triplanar, height-blended textures with
   4 variants per material, anti-tiled by ragged patches.
 - Saving and loading edits: four slots (F5, F6, F9; on exit and
@@ -847,11 +821,12 @@ Done:
 - A playable character (walk, run, jump) colliding with the terrain
   meshes, edits included; the camera and the window follow it.
 - Edits remesh off the main thread: digging never waits for a mesh.
-- Configurable snapping, and meshing on the GPU with CPU fallback.
 
 Not done:
-- GPU meshing is one chunk per round trip; batching would make it win for
-  the whole world too.
+- Water: being rebuilt. `bevy-verse.cfg` (read at start-up, `config.rs`)
+  already holds its settings, `water_spread = 7` (cells flowing water runs
+  from its source, 1–15) and `water_hz = 20` (updates per second, 1–60), but
+  there is no water in the game yet.
 
 ---
 
@@ -865,17 +840,10 @@ Not done:
 - **The sign convention is load-bearing.** Density `<= ISO` is empty. Faces
   are wound to face the empty side. Get it backwards and the mesh is
   inside-out, which under back-face culling looks like nothing rendering.
-- **Dual marching cubes is not manifold everywhere.** Where an ambiguous
-  face's two contour segments belong to one patch in both cells, the two
-  vertices share four quads: a pinch where two sheets touch along an edge. It
-  is closed and consistently wound, and smooth terrain doesn't hit it. Manifold
-  DMC (splitting such vertices) is the fix if it ever matters.
-- **Snapping caps corner accuracy.** The lattice is offset by ⅛, so a stone
-  corner lands up to half a slot diagonal (≈ 0.22 cells) from the true one.
-- **GPU parity needs corrected division.** WGSL's `/` and `sqrt` may be off
-  by an ulp or two, which moves a crossing that sits exactly on a snap
-  boundary into the next slot. `dual.wgsl` corrects both with one FMA step.
-  Keep that when touching the shader.
+- **Diagonal solid touches along an edge.** The triangle table keeps empty
+  corners apart, so solid joins diagonally across an ambiguous face, and
+  where it does two sheets can share an edge. The mesh stays closed and
+  consistently wound; smooth terrain rarely hits it.
 - **`--features dev` and mimalloc.** With Bevy as a dylib, the binary's
   `#[global_allocator]` and the dylib's disagree, and memory freed across
   the boundary aborts with `free(): invalid size`. `main.rs` drops mimalloc
@@ -891,10 +859,9 @@ Not done:
   that for windows that aren't on screen, without sending an occlusion
   event. The app isn't doing work. The same build runs at full rate when the
   window is visible, so the overlay's number is only meaningful then.
-- **The headless adapter.** `GpuMesher::headless` asks for high
-  performance. The default picked the integrated GPU here, which was 3× slower.
 - **Edits must write ramps, not steps.** Brushes use `density_from_distance`;
-  a hard step gives the QEF nothing to work with.
+  a hard step puts every crossing at the edge midpoint and leaves the
+  gradient normals nothing to work with.
 - **Window-local and world coordinates.** `Terrain` works in
   window-local samples (index 0 at `Terrain::origin()`). `NodeKey`s, the
   `EditStore` and everything drawn are in world coordinates. Convert at
