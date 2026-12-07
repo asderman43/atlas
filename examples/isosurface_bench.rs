@@ -210,7 +210,7 @@ fn culling(generator: &WorldGen, window: Window) {
             home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| eye_space(&b, (eye.floor().as_ivec3() - k.min()).as_uvec3())))
         });
         let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &data, space));
-        let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data));
+        let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data, 0.0));
         let total: usize = tris.values().sum();
         let mut by_level = [(0usize, 0usize); 8];
         for (k, t) in &tris {

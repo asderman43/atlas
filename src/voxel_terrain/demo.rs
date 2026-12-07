@@ -1,10 +1,11 @@
 //! The demo app: a generated world, meshed per chunk, with editing.
 //!
-//! Controls (aim with the mouse cursor):
+//! Controls (aim with the mouse cursor, or the crosshair while the mouse is
+//! locked):
 //! - **E**: dig, **R**: build stone. Hold the key: the brush works
 //!   continuously, a little every frame.
-//! - **T**: cycle the vertex snap (4, 8, 2 slots per cell, off)
-//! - Orbit, pan and zoom with the mouse (PanOrbitCamera).
+//! - Fly with the noclip camera (`camera.rs`): WASD, Space up, Ctrl down,
+//!   Shift fast, the wheel the speed; click to look with the mouse.
 //!
 //! `BEVY_VERSE_SCREENSHOT=out.png` saves a screenshot after a few seconds and
 //! exits (after `BEVY_VERSE_SCREENSHOT_SECS`, default 6);
@@ -18,7 +19,6 @@
 //! it.
 
 use crate::voxel_terrain::render::MainCamera;
-use crate::voxel_terrain::sound::{Sfx, Shot};
 use std::{
     collections::HashSet,
     sync::Arc,
@@ -34,7 +34,6 @@ use bevy::{
     },
 };
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, ComputeTaskPool, Task};
-use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
     isosurface::{density_from_distance, Material, Sample, CHANNELS, S_MAX},
@@ -44,7 +43,7 @@ use super::{
         textures::terrain_textures,
         torches::{Torches, TAKE_REACH},
     },
-    player::{PlayMode, PlayerPlugin},
+    camera::{NoclipCamera, NoclipPlugin},
     stream::{cull_terrain, stream_terrain, TerrainLod, CULLED_LAYER},
     world::{
         edits::EditStore,
@@ -81,13 +80,10 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             MaterialPlugin::<crate::voxel_terrain::render::fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             crate::voxel_terrain::render::torches::TorchPlugin,
-            crate::voxel_terrain::sound::SoundPlugin,
             crate::voxel_terrain::water::world::WorldWaterPlugin,
-            // Scripted runs (a fixed view, a fly-through) keep the free camera.
-            // BEVY_VERSE_PLAY plays the character in them too.
-            PlayerPlugin {
-                play: std::env::var("BEVY_VERSE_PLAY").is_ok() || (view_override().is_none() && std::env::var("BEVY_VERSE_FLY").is_err()),
-            },
+            // A scripted view (BEVY_VERSE_VIEW) ignores input, so the shot
+            // is the one asked for.
+            NoclipPlugin { enabled: view_override().is_none() },
         ))
         .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
         .init_resource::<DirtyChunks>()
@@ -122,8 +118,7 @@ impl Plugin for VoxelWorldPlugin {
         .add_systems(Update, stream_terrain.after(remesh_dirty_chunks).before(cull_terrain).run_if(resource_exists::<TerrainLod>))
         .add_systems(
             PostUpdate,
-            (follow_camera.after(PanOrbitCameraSystemSet), crate::voxel_terrain::render::trees::follow_focus)
-                .chain()
+            follow_camera
                 .run_if(world_ready)
                 .before(TransformSystem::TransformPropagate),
         )
@@ -266,7 +261,7 @@ fn fly_velocity() -> Option<Vec3> {
     (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))
 }
 
-fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<(&mut Transform, Option<&mut PanOrbitCamera>), MainCamera>) {
+fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<&mut Transform, MainCamera>) {
     let dt = time.delta_secs();
     // The first frames build the world; after that, a frame over 50 ms is
     // a hitch.
@@ -282,12 +277,8 @@ fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<(&mut Transfor
         }
     }
     let step = state.velocity * dt.min(0.1);
-    if let Ok((mut t, orbit)) = camera.single_mut() {
+    if let Ok(mut t) = camera.single_mut() {
         t.translation += step;
-        if let Some(mut o) = orbit {
-            o.focus += step;
-            o.target_focus += step;
-        }
     }
 }
 
@@ -751,11 +742,8 @@ fn finish_loading(
         Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
         Msaa::Off,
         DepthPrepass,
-        // PanOrbitCamera derives yaw, pitch and radius from this transform.
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),
-        // A scripted view (BEVY_VERSE_VIEW) ignores the mouse, so the shot is
-        // the one asked for.
-        PanOrbitCamera { focus, enabled: view_override().is_none() || std::env::var("BEVY_VERSE_PLAY").is_ok(), ..default() },
+        NoclipCamera::from_transform(&Transform::from_translation(eye).looking_at(focus, Vec3::Y)),
         DistanceFog {
             color: FOG.0,
             falloff: FogFalloff::Linear { start: FOG.1, end: FOG.2 },
@@ -791,8 +779,12 @@ fn finish_loading(
 pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
     let window = windows.single().ok()?;
     // Scripted runs aim at the middle of the screen.
-    let centre = || std::env::var_os("BEVY_VERSE_PRESS").map(|_| Vec2::new(window.width(), window.height()) / 2.0);
-    let cursor = window.cursor_position().or_else(centre)?;
+    let centre = Vec2::new(window.width(), window.height()) / 2.0;
+    let cursor = if crate::voxel_terrain::camera::mouse_locked(window) {
+        centre
+    } else {
+        window.cursor_position().or_else(|| std::env::var_os("BEVY_VERSE_PRESS").map(|_| centre))?
+    };
     let (camera, transform) = cameras.single().ok()?;
     let ray = camera.viewport_to_world(transform, cursor).ok()?;
     Some((ray.origin, *ray.direction))
@@ -1073,7 +1065,6 @@ fn place_torch(
     edits: Res<EditStore>,
     mut patch: ResMut<FarPatch>,
     mut torches: ResMut<Torches>,
-    sfx: Res<Sfx>,
 ) {
     if !keys.just_pressed(KeyCode::KeyQ) {
         return;
@@ -1090,7 +1081,6 @@ fn place_torch(
         // Its foot a little out of the ground, toward the camera.
         torches.0.push(at - dir * 0.25);
     }
-    sfx.play(Shot::Torch);
 }
 
 /// E dig, R build, where the cursor points: in the window, or beyond it (a
@@ -1099,8 +1089,6 @@ fn place_torch(
 type EditExtras<'w, 's> = (
     ResMut<'w, Torches>,
     Res<'w, BuildMaterial>,
-    Query<'w, 's, &'static crate::voxel_terrain::player::Player>,
-    ResMut<'w, Sfx>,
     EventWriter<'w, crate::voxel_terrain::water::world::GroundEdited>,
 );
 
@@ -1116,7 +1104,7 @@ fn edit(
     mut moving: ResMut<WindowMove>,
     mut lod: ResMut<TerrainLod>,
     mut patch: ResMut<FarPatch>,
-    (mut torches, build, players, mut sfx, mut ground_edited): EditExtras,
+    (mut torches, build, mut ground_edited): EditExtras,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1136,7 +1124,6 @@ fn edit(
             if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
                 if lod.fell(&tree) {
                     dirty.0.insert(key);
-                    sfx.play(Shot::Fell);
                 }
                 return;
             }
@@ -1145,7 +1132,7 @@ fn edit(
     let Some((hit, _)) = found else { return };
     let dt = time.delta_secs().min(0.05);
     let (radius, strength) = (if dig { 3.0 } else { 2.2 }, BRUSH_RATE * dt);
-    // Never build into the camera or the character: held, R grows a column
+    // Never build into the camera: held, R grows a column
     // toward the eye until the camera sits inside it.
     if action == KeyCode::KeyR {
         let world = match hit {
@@ -1155,16 +1142,11 @@ fn edit(
         let clear = radius + BUILD_CLEARANCE;
         let eye = cameras.single().map(|(_, t)| t.translation());
         let near_eye = eye.is_ok_and(|e| e.distance(world) < clear);
-        let near_player = players.iter().any(|p| {
-            let up = (world.y - p.feet.y).clamp(0.0, 1.8);
-            (p.feet + Vec3::Y * up).distance(world) < clear
-        });
-        if near_eye || near_player {
+        if near_eye {
             return;
         }
     }
 
-    sfx.held(if dig { Shot::Dig } else { Shot::Build }, time.elapsed_secs());
     // The touched box, in world samples.
     let (min, max) = match hit {
         CursorHit::Window(hit) => {
@@ -1265,14 +1247,12 @@ struct SaveSources<'w, 's> {
     chunk_saves: ResMut<'w, ChunkSaves>,
     torches: Res<'w, Torches>,
     cycle: Res<'w, crate::voxel_terrain::render::daylight::DayCycle>,
-    camera: Query<'w, 's, (&'static Transform, Option<&'static PanOrbitCamera>), MainCamera>,
+    camera: Query<'w, 's, &'static Transform, MainCamera>,
 }
 
 fn save_world(w: &mut SaveSources, slot: u8) -> String {
     let path = save_path(slot);
-    let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |(t, orbit)| {
-        (t.translation, orbit.map_or(t.translation + *t.forward() * 10.0, |o| o.focus))
-    });
+    let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |t| (t.translation, t.translation + *t.forward() * 10.0));
     let save = SaveGame::capture(&w.lod.gen, WORLD_CHUNKS, w.lod.window.origin, camera, &w.lod.felled, &w.torches.0, w.cycle.t);
     // The chunks: those changed since this slot last had them, or all of
     // them (every one the window has held, every one edited) for a slot
@@ -1360,7 +1340,7 @@ struct LoadTargets<'w, 's> {
     pending: ResMut<'w, WindowMove>,
     torches: ResMut<'w, Torches>,
     cycle: ResMut<'w, crate::voxel_terrain::render::daylight::DayCycle>,
-    camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut PanOrbitCamera>), MainCamera>,
+    camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut NoclipCamera>), MainCamera>,
 }
 
 /// F9: loads the slot. The edits are replaced at once; the window is
@@ -1406,15 +1386,12 @@ fn load_on_key(
     let (gen, edits) = (lod.gen.clone(), to.edits.clone());
     let task = AsyncComputeTaskPool::get().spawn(async move { build_window(&gen, &edits, window.origin) });
     to.pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: true });
-    if let Ok((mut transform, orbit)) = to.camera.single_mut() {
+    if let Ok((mut transform, noclip)) = to.camera.single_mut() {
         let (eye, focus) = save.camera;
         *transform = Transform::from_translation(eye).looking_at(focus, Vec3::Y);
-        if let Some(mut orbit) = orbit {
-            // Re-derived from the transform, as at start-up.
-            orbit.focus = focus;
-            orbit.target_focus = focus;
-            (orbit.yaw, orbit.pitch, orbit.radius) = (None, None, None);
-            orbit.initialized = false;
+        if let Some(mut noclip) = noclip {
+            let speed = noclip.speed;
+            *noclip = NoclipCamera { speed, ..NoclipCamera::from_transform(&transform) };
         }
     }
     status.message = format!("loaded {} ({n} chunks)", path.display());
@@ -1444,14 +1421,14 @@ struct WindowMove(Option<PendingMove>);
 /// plus the edits); only their skirts change, in the background.
 fn follow_camera_with_window(
     mut pending: ResMut<WindowMove>,
-    camera: Query<(&Transform, Option<&PanOrbitCamera>), MainCamera>,
+    camera: Query<&Transform, MainCamera>,
     mut lod: ResMut<TerrainLod>,
     edits: Res<EditStore>,
     mut terrain: ResMut<Terrain>,
 ) {
     let Some(mut job) = pending.0.take() else {
-        let Ok((transform, orbit)) = camera.single() else { return };
-        let focus = orbit.map_or(transform.translation, |o| o.focus);
+        let Ok(transform) = camera.single() else { return };
+        let focus = transform.translation;
         let shape = lod.gen.shape(focus.x, focus.z);
         let Some(window) = lod.window.follow(focus, Some(shape.height)) else { return };
         let (gen, edits) = (lod.gen.clone(), edits.clone());
@@ -1502,7 +1479,6 @@ type HudExtras<'w, 's> = (
     Query<'w, 's, &'static ViewVisibility>,
     Res<'w, BuildMaterial>,
     Res<'w, crate::voxel_terrain::render::daylight::DayCycle>,
-    Res<'w, Sfx>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -1510,10 +1486,9 @@ fn hud(
     lod: Res<TerrainLod>,
     time: Res<Time>,
     status: Res<SaveStatus>,
-    play: Res<PlayMode>,
     slot: Res<SaveSlot>,
-    camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
-    (menus, diagnostics, seen, build, cycle, sfx): HudExtras,
+    camera: Query<&GlobalTransform, MainCamera>,
+    (menus, diagnostics, seen, build, cycle): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -1523,13 +1498,11 @@ fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   F water (G takes it)   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
-        if play.on { "free camera" } else { "character" },
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   F water (G takes it)   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
         build.0,
         if lod.culling { "on" } else { "off" },
         ((6.0 + cycle.t * 24.0) as u32) % 24,
         ((cycle.t * 24.0 * 60.0) as u32) % 60,
-        if crate::voxel_terrain::sound::muted(&sfx) { "off" } else { "on" },
         slot.0,
     );
     if time.elapsed_secs() < status.shown_until {
@@ -1558,16 +1531,16 @@ fn hud(
 /// it, so a view can be taken again), frame times, and the world's counts.
 fn debug_page(
     lod: &TerrainLod,
-    camera: &Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
+    camera: &Query<&GlobalTransform, MainCamera>,
     diagnostics: &bevy::diagnostic::DiagnosticsStore,
     seen: &Query<&ViewVisibility>,
 ) -> String {
     use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
     use std::fmt::Write;
     let mut out = String::from("Debug (F1)\n");
-    if let Ok((transform, orbit)) = camera.single() {
+    if let Ok(transform) = camera.single() {
         let eye = transform.translation();
-        let focus = orbit.map_or(eye + transform.forward() * 10.0, |o| o.focus);
+        let focus = eye + transform.forward() * 10.0;
         let look = (focus - eye).normalize_or(Vec3::NEG_Z);
         let yaw = look.x.atan2(-look.z).to_degrees();
         let pitch = look.y.asin().to_degrees();

@@ -7,7 +7,6 @@
 
 use crate::voxel_terrain::{
     isosurface::Material,
-    player::{PlayMode, Player},
     stream::TerrainLod,
     world::terrain::Terrain,
 };
@@ -15,7 +14,6 @@ use bevy::{
     prelude::*,
     render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
 };
-use bevy_panorbit_camera::PanOrbitCamera;
 use std::f32::consts::{PI, TAU};
 
 /// How many are about at once.
@@ -25,7 +23,6 @@ const SPAWN: (f32, f32) = (24.0, 75.0);
 /// ...and gone past this.
 const GONE: f32 = 115.0;
 /// The character this near: they shy away.
-const SHY: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -235,9 +232,9 @@ pub fn spawn_animals(
     terrain: Res<Terrain>,
     lod: Res<TerrainLod>,
     animals: Query<(Entity, &Animal)>,
-    focus: Query<&PanOrbitCamera>,
+    focus: Query<&GlobalTransform, crate::voxel_terrain::render::MainCamera>,
 ) {
-    let Ok(focus) = focus.single().map(|o| o.focus) else { return };
+    let Ok(focus) = focus.single().map(|t| t.translation()) else { return };
     // Left far behind (or out of the window): gone.
     let mut count = 0;
     for (e, a) in &animals {
@@ -301,26 +298,13 @@ pub fn move_animals(
     time: Res<Time>,
     mut herd: ResMut<Herd>,
     terrain: Res<Terrain>,
-    mode: Res<PlayMode>,
-    players: Query<&Player>,
     mut animals: Query<(&mut Animal, &mut Transform, &Children)>,
     mut legs: Query<(&Leg, &mut Transform), Without<Animal>>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let player = players.single().ok().filter(|_| mode.on).map(|p| p.feet);
     for (mut a, mut t, children) in &mut animals {
         a.timer -= dt;
-        // Shy of the character: turn away and hurry.
-        let mut hurry = 1.0;
-        if let Some(p) = player {
-            let away = a.feet.xz() - p.xz();
-            if away.length() < SHY {
-                a.turn_to = heading_of(away);
-                a.walking = true;
-                a.timer = a.timer.max(1.5);
-                hurry = 2.2;
-            }
-        }
+        let hurry = 1.0;
         if a.timer <= 0.0 {
             a.walking = !a.walking && herd.random() < 0.7;
             a.timer = if a.walking { 2.0 + 4.0 * herd.random() } else { 1.5 + 5.0 * herd.random() };
@@ -387,12 +371,6 @@ pub fn move_animals(
     }
 }
 
-/// The heading (0 = +x, turning toward −z, as `Quat::from_rotation_y`)
-/// that walks along world direction `v` (x, z).
-fn heading_of(v: Vec2) -> f32 {
-    (-v.y).atan2(v.x)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,17 +386,6 @@ mod tests {
             let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) = leg.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
             let low = p.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
             assert!((low + len).abs() < 1e-5, "{k:?}");
-        }
-    }
-
-    #[test]
-    fn heading_and_direction_agree() {
-        // Walking along a heading moves along its direction, so a shy
-        // animal's turn faces away.
-        for away in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::new(1.0, -1.0).normalize()] {
-            let h = heading_of(away);
-            let dir = Vec2::new(h.cos(), -h.sin());
-            assert!(dir.distance(away) < 1e-5, "{away}: {dir}");
         }
     }
 }

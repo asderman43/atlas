@@ -1,6 +1,5 @@
 //! The world: voxel storage, generation and editing.
 
-pub mod collide;
 pub mod edits;
 pub mod foliage;
 pub mod light;

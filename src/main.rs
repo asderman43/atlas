@@ -3,7 +3,6 @@ use bevy::{
     prelude::*,
     window::PresentMode,
 };
-use bevy_panorbit_camera::PanOrbitCameraPlugin;
 use bevy_verse::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePlugin};
 
 /// mimalloc instead of the system allocator: it keeps freed memory for reuse,
@@ -52,7 +51,6 @@ fn main() {
                     ..default()
                 },
             },
-            PanOrbitCameraPlugin,
         ));
     #[cfg(target_os = "linux")]
     app.add_plugins(workspace::WorkspacePlugin);

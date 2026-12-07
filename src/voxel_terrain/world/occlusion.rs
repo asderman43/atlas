@@ -608,7 +608,15 @@ fn sector(angle: f32) -> i64 {
 /// horizon of every sector it touches, built only from boxes wholly nearer
 /// than it, is hidden: every line of sight to it passes through some box
 /// between its floor and its top.
-pub fn horizon_hidden(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>) -> HashSet<NodeKey> {
+///
+/// `slack` is how far the eye may be from `eye` by the time the answer is
+/// used (a moving camera: the pass takes frames). Past [`EYE_SLACK`] (which
+/// the slope margin covers) occluders shrink and drawn boxes grow by the
+/// rest, every way: moving the eye by `v` is moving the world by `−v`, and
+/// a box grown by `e` holds every such move of it, one shrunk lies inside
+/// every move, so what is hidden here is hidden from anywhere that close.
+pub fn horizon_hidden(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, slack: f32) -> HashSet<NodeKey> {
+    let e = (slack - EYE_SLACK).max(0.0);
     struct Box {
         far: f32,
         floor: f32,
@@ -636,14 +644,17 @@ pub fn horizon_hidden(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>)
             let step = key.step();
             let side = BOX_CELLS as i32 * step;
             let lo = key.min().xz() + IVec2::new(b as i32 % BOXES as i32, b as i32 / BOXES as i32) * side;
-            let (lo, hi) = (lo.as_vec2(), (lo + side).as_vec2());
+            let (lo, hi) = (lo.as_vec2() + e, (lo + side).as_vec2() - e);
+            if lo.cmpge(hi).any() {
+                continue;
+            }
             let (near, far) = rect_distances(p, lo, hi);
             if near < 1.0 {
                 continue;
             }
-            let floor = if grounded { f32::NEG_INFINITY } else { floor_under(key, b, tree, data, &mut floors) };
+            let floor = if grounded { f32::NEG_INFINITY } else { floor_under(key, b, tree, data, &mut floors) + e };
             let (start, width) = azimuths(p, lo, hi);
-            boxes.push(Box { far, floor, top: (key.min().y + cells * step) as f32, near, start, width });
+            boxes.push(Box { far, floor, top: (key.min().y + cells * step) as f32 - e, near, start, width });
         }
     }
     boxes.sort_by(|a, b| a.far.total_cmp(&b.far));
@@ -661,6 +672,7 @@ pub fn horizon_hidden(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>)
         .iter()
         .filter_map(|&key| {
             let (lo, hi) = data.get(&key)?.bounds?;
+            let (lo, hi) = (lo - e, hi + e);
             let (near, far) = rect_distances(p, lo.xz(), hi.xz());
             if near < 1.0 {
                 return None;
@@ -1011,7 +1023,7 @@ mod tests {
                 .then(|| (Vec3::new(k.min().x as f32, solid_to as f32 - 1.0, k.min().z as f32), Vec3::new(k.max().x as f32, solid_to as f32 + 1.0, k.max().z as f32)));
             data.insert(k, CullData { occlusion, bounds });
         }
-        horizon_hidden(eye, &tree, &data).contains(&far)
+        horizon_hidden(eye, &tree, &data, EYE_SLACK).contains(&far)
     }
 
     #[test]

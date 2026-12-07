@@ -426,33 +426,13 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     Some((mesh, Aabb::from_min_max(lo, hi), triangles))
 }
 
-/// The trunks as world-space triangles, for the character to bump into: a
-/// hexagonal prism each, from below the ground to the canopy.
-pub fn trunk_triangles(trees: &[Tree]) -> Vec<[Vec3; 3]> {
-    let mut b = Builder::default();
-    for tree in trees {
-        let r = tree.trunk();
-        if r <= 0.0 {
-            continue;
-        }
-        let h = tree.height() * if tree.kind == Kind::Conifer { 0.3 } else { 0.55 };
-        let top = tree.root + Vec3::new(tree.lean.x * h, h, tree.lean.y * h);
-        b.prism(tree.root - Vec3::Y, top, r, r * 0.8, 6, tree.yaw, Vec3::ONE);
-    }
-    b.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| b.positions[i as usize])).collect()
-}
-
 /// The tree material: Bevy's PBR over the vertex colours, matte, with
-/// canopies dithered away where they would hide the view (`trees.wgsl`).
+/// canopies dithered away right in front of the camera (`trees.wgsl`).
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 /// The extension half of [`TreeMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct TreeExtension {
-    /// xyz: the point the camera looks at (the character); w: 1 to fade
-    /// trees in the line of sight to it. Kept by [`follow_focus`].
-    #[uniform(100)]
-    pub focus: Vec4,
     /// x: the wind's strength (0 holds still: screenshot runs, so two runs
     /// compare pixel for pixel); y: seconds a level change's crossfade
     /// takes ([`tree_fade`]); z: snow lying, w: the snow line it lies above
@@ -526,20 +506,8 @@ pub fn tree_material() -> TreeMaterial {
             ..default()
         },
         extension: TreeExtension {
-            focus: Vec4::ZERO,
             wind: Vec4::new(if std::env::var_os("BEVY_VERSE_SCREENSHOT").is_some() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
         },
     }
 }
 
-/// Keeps the tree material's focus on what the orbit camera looks at.
-pub fn follow_focus(lod: Option<Res<crate::voxel_terrain::stream::TerrainLod>>, orbit: Query<&bevy_panorbit_camera::PanOrbitCamera>, mut materials: ResMut<Assets<TreeMaterial>>) {
-    let (Some(lod), Ok(orbit)) = (lod, orbit.single()) else { return };
-    let focus = orbit.focus.extend(1.0);
-    let Some(m) = materials.get(&lod.tree_material) else { return };
-    if m.extension.focus.distance_squared(focus) > 1e-4 {
-        if let Some(m) = materials.get_mut(&lod.tree_material) {
-            m.extension.focus = focus;
-        }
-    }
-}

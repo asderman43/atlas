@@ -10,7 +10,6 @@ use crate::voxel_terrain::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
 use crate::voxel_terrain::{
-    player::{PlayMode, Player},
     stream::TerrainLod,
     world::{generator::WorldGen, terrain::Terrain},
 };
@@ -104,18 +103,13 @@ pub fn cave_light(
     time: Res<Time>,
     terrain: Res<Terrain>,
     lod: Option<Res<TerrainLod>>,
-    mode: Res<PlayMode>,
     mut under: ResMut<Underground>,
     mut cameras: Query<(&GlobalTransform, &mut DistanceFog), MainCamera>,
-    players: Query<&Player>,
     mut lanterns: Query<(&mut Transform, &mut PointLight), With<Lantern>>,
 ) {
     let Ok((eye, mut fog)) = cameras.single_mut() else { return };
     let eye = eye.translation();
-    let carrier = match players.single() {
-        Ok(p) if mode.on => p.feet + Vec3::Y * 1.5,
-        _ => eye,
-    };
+    let carrier = eye;
     let step = FADE * time.delta_secs();
     let ease = |v: &mut f32, target: Option<f32>| {
         let Some(t) = target else { return };

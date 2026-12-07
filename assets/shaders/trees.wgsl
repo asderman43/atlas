@@ -8,10 +8,10 @@
 //   glowing cave mushrooms instead: unswayed, faded like grass, lit by
 //   their own colour.
 // - Grass fades out with distance, by a dither.
-// - Canopies are dithered away close to the camera and round the line of
-//   sight to what it orbits (the character), in the depth prepass too, or
-//   its depth would still hide what is behind. The sun's shadow pass (an
-//   orthographic view) keeps every leaf, so shadows don't flicker.
+// - Canopies are dithered away within a few units of the camera (flying
+//   through a tree), in the depth prepass too, or its depth would still
+//   hide what is behind. The sun's shadow pass (an orthographic view)
+//   keeps every leaf, so shadows don't flicker.
 // - Level changes crossfade (`docs/far-trees.md`): a node's `MeshTag` says
 //   when its trees began fading in or out; the two sides dither on
 //   complementary patterns, so each pixel shows one of them. In every pass,
@@ -45,7 +45,6 @@
 #endif
 
 // xyz: the point the camera looks at (the character); w: 1 to fade.
-@group(2) @binding(100) var<uniform> focus: vec4<f32>;
 // x: the wind's strength; y: seconds a crossfade takes; z: snow lying
 // (0 to 1); w: the snow line it lies above.
 @group(2) @binding(101) var<uniform> wind: vec4<f32>;
@@ -154,21 +153,7 @@ fn keep(p: vec3<f32>, grass: bool) -> f32 {
     if grass {
         return smoothstep(GRASS_FAR.x, GRASS_FAR.y, far);
     }
-    if focus.w == 0.0 {
-        return 1.0;
-    }
-    var k = smoothstep(1.5, 4.0, far);
-    // Round the line of sight to the focus, short of it.
-    let d = focus.xyz - eye;
-    let len = length(d);
-    if len > 0.1 {
-        let t = dot(p - eye, d) / (len * len);
-        if t > 0.0 && t < 1.0 - 1.0 / len {
-            let r = distance(p, eye + d * t);
-            k = min(k, smoothstep(1.4, 2.8, r));
-        }
-    }
-    return k;
+    return smoothstep(1.5, 4.0, far);
 }
 
 fn discarded(in: VertexOutput) -> bool {
