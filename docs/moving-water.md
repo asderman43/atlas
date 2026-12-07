@@ -3,7 +3,8 @@
 > **Status (2026-12-07): design proposal, not agreed.** It comes from the user's idea
 > (water pushed away from the marching-cubes faces, by amount, on the terrain's own grid),
 > worked through by three independent analyses: geometry, flow, and an adversarial review.
-> Every count below was computed from the real `TRIANGLE_TABLE` (`isosurface/tables.rs`).
+> The three analyses are in `docs/moving-water-analyses/`. Every count below was computed
+> from the real `TRIANGLE_TABLE` (`isosurface/tables.rs`).
 > The decisions marked **Q** are the user's to make. Only moving (flowing) water: no
 > settled pools in this iteration.
 
