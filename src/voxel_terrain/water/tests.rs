@@ -369,3 +369,37 @@ fn sleeping_the_still_columns_changes_no_tick() {
         }
     }
 }
+
+#[test]
+fn a_shallow_ditch_off_a_lake_fills_and_settles() {
+    // A lake of source water (surface at 3 cells) and a one-wide ditch off
+    // its shore, floored a quarter cell under the lake's level: too thin
+    // to settle as flowing water, but joined to the lake. It must fill to
+    // the lake's level and stay, not drain and refill for ever.
+    let mut g = source_tank(UVec3::new(14, 8, 9));
+    for z in 1..8 {
+        for x in 1..13 {
+            let lake = x < 6;
+            let ditch = !lake && z == 4;
+            let floor = if lake { FULL } else if ditch { 3 * FULL - FULL / 4 } else { 4 * FULL };
+            g.set_rooms(x, z, &[(floor, 8 * FULL)]);
+            if lake {
+                let i = g.column_index(x, z);
+                g.set_column_water(i, &[(FULL, 2 * FULL, [0.0; 4])]);
+                g.columns[i].rooms[0].source = true;
+            }
+        }
+    }
+    for _ in 0..600 {
+        g.step();
+    }
+    // Level with the lake (which filling it lowered a little).
+    let lake = g.column(3, 4).rooms[0].surface();
+    let ditch: Vec<(u32, bool)> = (6..13).map(|x| &g.column(x, 4).rooms[0]).map(|r| (r.surface(), r.source)).collect();
+    assert!(ditch.iter().all(|&(s, source)| source && s.abs_diff(lake) <= 4 * MIN_HEAD), "the ditch settled at the lake's level {lake}: {ditch:?}");
+    let (held, vanished) = (g.total(), g.vanished);
+    for _ in 0..600 {
+        g.step();
+    }
+    assert_eq!((g.total(), g.vanished), (held, vanished), "nothing drains away once settled");
+}

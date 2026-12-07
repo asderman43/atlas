@@ -164,11 +164,21 @@ pub struct Room {
     pub source: bool,
     /// Ticks this flowing room has been still.
     pub(super) still: u16,
+    /// Flowing water joined to a source: hops to the nearest source room
+    /// beside it at or over its surface, through joined rooms; 0 = none.
+    /// Joined water is fed by the source without moving a whole unit a
+    /// tick, so it doesn't drain. Taken from the neighbours each tick, so
+    /// with the source gone it counts up to [`MAX_REACH`] and lets go.
+    pub(super) reach: u8,
 }
+
+/// Hops from a source past which water no longer counts as joined to it
+/// ([`Room::reach`]).
+const MAX_REACH: u8 = 64;
 
 impl Room {
     fn new(lo: u32, hi: u32) -> Self {
-        Room { lo, hi, water: 0, flux: [0.0; 4], delta: 0, source: false, still: 0 }
+        Room { lo, hi, water: 0, flux: [0.0; 4], delta: 0, source: false, still: 0, reach: 0 }
     }
 
     pub fn capacity(&self) -> u32 {
@@ -807,16 +817,42 @@ impl WaterSim {
             let evaporate_at = self.params.evaporate_at;
             // Source rooms beside each of this column's rooms, at their
             // level (Minecraft's two-source rule), read before it changes.
-            let beside: Vec<u32> = if sources {
+            // And whether one beside stands at or over its surface: water
+            // joined to a source is fed by it, even once the flux from it
+            // has decayed under a unit a tick and no longer counts as a
+            // move. Without, a shallow bay or ditch off a lake drained a
+            // little, refilled from it, drained again, for ever (flicker,
+            // and the lake leaked into `vanished`).
+            let beside: Vec<(u32, u8)> = if sources {
                 (0..self.columns[i].rooms.len())
                     .map(|r| {
                         let room = &self.columns[i].rooms[r];
+                        if room.source || room.water == 0 {
+                            return (0, 0);
+                        }
                         let s = room.surface();
-                        SIDES
-                            .iter()
-                            .filter_map(|&d| self.neighbour(i, d))
-                            .filter(|&n| self.columns[n].rooms.iter().any(|o| o.source && o.water > 0 && o.lo < room.hi && room.lo < o.hi && o.surface().abs_diff(s) <= MIN_HEAD))
-                            .count() as u32
+                        let (mut level, mut reach) = (0, u8::MAX);
+                        for n in SIDES.iter().filter_map(|&d| self.neighbour(i, d)) {
+                            let mut at_level = false;
+                            for o in &self.columns[n].rooms {
+                                if !(o.water > 0 && o.lo < room.hi && room.lo < o.hi) {
+                                    continue;
+                                }
+                                // Its water stands into this room, at or
+                                // over this room's surface.
+                                let joins = o.surface() + MIN_HEAD >= s && o.surface() > o.lo.max(room.lo);
+                                if o.source {
+                                    at_level |= o.surface().abs_diff(s) <= MIN_HEAD;
+                                    if joins {
+                                        reach = 1;
+                                    }
+                                } else if joins && o.reach > 0 {
+                                    reach = reach.min(o.reach.saturating_add(1));
+                                }
+                            }
+                            level += at_level as u32;
+                        }
+                        (level, if reach > MAX_REACH { 0 } else { reach })
                     })
                     .collect()
             } else {
@@ -837,7 +873,10 @@ impl WaterSim {
                     let moving = outflow >= MOVING || delta.unsigned_abs() as f32 >= MOVING;
                     // Unfed and thin (a film, a stream): it goes. Deep
                     // water waits to come to rest, and settles.
-                    if !fed.contains(&(i, r)) && w < SETTLE_DEPTH {
+                    let (level, reach) = beside[r];
+                    room.reach = reach;
+                    let joined = reach > 0;
+                    if !fed.contains(&(i, r)) && !joined && w < SETTLE_DEPTH {
                         let gone = w.min(DRAIN);
                         w -= gone;
                         vanished += gone as u64;
@@ -847,7 +886,7 @@ impl WaterSim {
                     } else {
                         room.still = room.still.saturating_add(1);
                     }
-                    if (room.still >= SETTLE_TICKS && w >= SETTLE_DEPTH) || beside[r] >= 2 {
+                    if (room.still >= SETTLE_TICKS && (w >= SETTLE_DEPTH || joined)) || level >= 2 {
                         room.source = true;
                     }
                     // Flowing water is watched until it settles or goes.
@@ -882,6 +921,7 @@ impl WaterSim {
                     room.flux = [0.0; 4];
                     room.source = false;
                     room.still = 0;
+                    room.reach = 0;
                 }
                 if w != before {
                     any = true;
