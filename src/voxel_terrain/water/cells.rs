@@ -24,13 +24,25 @@ pub struct WaterCells {
     /// top: under the sky. Water in a room below a ceiling is in a cave,
     /// and drawn dark.
     sky: Vec<bool>,
+    /// Whether the cell holds the surface of a thin film on the move (a
+    /// cascade down a slope): drawn like falling water, over the terrain's
+    /// bumps, which would otherwise hide it in patches.
+    flowing: Vec<bool>,
 }
+
+/// A room shallower than this, in units, whose outflow is at least
+/// [`FLOWING_FLUX`], is a flowing film ([`WaterCells::is_flowing`]).
+const FLOWING_DEPTH: u32 = FULL / 2;
+
+/// Outflow, units per tick over all sides, of a flowing film. Still water
+/// stays under half a unit; a cascade's films carry a few units and more.
+const FLOWING_FLUX: f32 = 2.0;
 
 impl WaterCells {
     /// All open and dry.
     pub fn new(dims: UVec3) -> Self {
         let n = (dims.x * dims.y * dims.z) as usize;
-        WaterCells { dims, level: vec![0; n], open: vec![true; n], stream: vec![0; n], sky: vec![true; n] }
+        WaterCells { dims, level: vec![0; n], open: vec![true; n], stream: vec![0; n], sky: vec![true; n], flowing: vec![false; n] }
     }
 
     /// The whole sim, voxelised.
@@ -67,6 +79,16 @@ impl WaterCells {
     /// Whether the cell is open to the sky (in its column's top room).
     pub fn is_sky(&self, c: UVec3) -> bool {
         self.sky[self.index(c)]
+    }
+
+    /// Whether the cell holds a flowing film's surface.
+    pub fn is_flowing(&self, c: UVec3) -> bool {
+        self.flowing[self.index(c)]
+    }
+
+    pub fn set_flowing(&mut self, c: UVec3, flowing: bool) {
+        let i = self.index(c);
+        self.flowing[i] = flowing;
     }
 
     /// Waterfall flow through the cell, units per tick.
@@ -108,6 +130,7 @@ impl WaterCells {
             let mut open = false;
             let mut sky = false;
             let mut level = 0u8;
+            let mut flowing = false;
             for r in &col.rooms {
                 if r.hi <= lo || r.lo >= hi {
                     continue;
@@ -121,6 +144,7 @@ impl WaterCells {
                 if s > lo {
                     let l = ((s.min(hi) - lo) as f32 / FULL as f32 * 255.0).round().max(1.0) as u8;
                     level = level.max(l);
+                    flowing |= r.water < FLOWING_DEPTH && r.flux.iter().map(|f| f.abs()).sum::<f32>() >= FLOWING_FLUX;
                 }
             }
             let mut stream = 0u32;
@@ -131,7 +155,8 @@ impl WaterCells {
             }
             let k = self.index(c);
             let stream = stream.min(u16::MAX as u32) as u16;
-            if self.level[k] != level || self.open[k] != open || self.stream[k] != stream || self.sky[k] != sky {
+            if self.level[k] != level || self.open[k] != open || self.stream[k] != stream || self.sky[k] != sky || self.flowing[k] != flowing {
+                self.flowing[k] = flowing;
                 self.level[k] = level;
                 self.open[k] = open;
                 self.stream[k] = stream;

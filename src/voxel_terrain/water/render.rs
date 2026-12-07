@@ -432,7 +432,11 @@ fn near_sky(cells: &WaterCells, c: IVec3) -> bool {
 /// on into ([`sided`]) get it too, so the material is even across the
 /// sheet.
 fn near_stream(cells: &WaterCells, c: IVec3) -> bool {
-    let at = |p: IVec3| inside(cells, p).is_some_and(|u| is_stream(cells, u));
+    // Flowing films too ([`WaterCells::is_flowing`]): a cascade down a
+    // slope is a film a tenth of a cell deep, under the terrain's bumps
+    // (QEF corners, the snap) but where they dip; drawn as falling water,
+    // it runs on over them, one ribbon instead of blue patches.
+    let at = |p: IVec3| inside(cells, p).is_some_and(|u| is_stream(cells, u) || cells.is_flowing(u));
     at(c) || at(c + IVec3::Y) || at(c - IVec3::Y) || AROUND.iter().any(|&d| at(c + d))
 }
 
@@ -865,6 +869,21 @@ mod tests {
             }
         }
         assert!(checked > 0, "the spring made no waterfall to check");
+    }
+
+    /// A cascade down a slope is a thin film on the move: shaded as falling
+    /// water, so the trace draws it over the terrain's bumps (`SKIN`), not
+    /// in patches where they dip under it. Still films stay still.
+    #[test]
+    fn a_flowing_film_is_drawn_as_falling() {
+        let mut cells = WaterCells::new(UVec3::new(3, 4, 3));
+        let c = UVec3::new(1, 1, 1);
+        cells.set_level(c, Some(0.1));
+        assert!(!is_falling(sample(&cells, c).material()));
+        cells.set_flowing(c, true);
+        assert!(is_falling(sample(&cells, c).material()));
+        // And the ground under it, which holds the field's crossing.
+        assert!(is_falling(sample(&cells, c - UVec3::Y).material()));
     }
 
     /// A thin film the fall runs over (a lip, a ledge pool) has its surface
