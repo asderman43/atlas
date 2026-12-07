@@ -1,6 +1,10 @@
 # Moving water as a film on the terrain's faces
 
-> **Status (2026-12-07): design proposal, not agreed.** It comes from the user's idea
+> **Status (2026-12-07): agreed with the recommended answers to Q1–Q7 and built** on branch
+> `water-in-world`: `water/sim.rs` (samples, 6-connected), `water/film.rs` (R1–R7),
+> `water/world.rs` (F/G in the game, whole-window mesh each update). Not yet: saves (Q7, sources
+> only), per-chunk meshing on the compute pool, a water shader, drips and far water (Q5).
+> It comes from the user's idea
 > (water pushed away from the marching-cubes faces, by amount, on the terrain's own grid),
 > worked through by three independent analyses: geometry, flow, and an adversarial review.
 > The three analyses are in `docs/moving-water-analyses/`. Every count below was computed

@@ -91,10 +91,19 @@ pub fn pour_water(
         info!("water: the cursor doesn't meet the window's ground");
         return;
     };
-    let cell = (hit - dir.normalize() * 0.35).floor().as_ivec3();
+    // Water lives at empty samples (integer points): the open sample nearest
+    // a point just in front of the hit, among the 3³ round it.
+    let near = hit - dir.normalize() * 0.5;
+    let cell = near.round().as_ivec3();
     if pour {
         let water = &mut *water;
-        for c in [cell, cell + IVec3::Y] {
+        let mut candidates: Vec<IVec3> = (0..27)
+            .map(|i| cell + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1))
+            .collect();
+        candidates.sort_by(|a, b| {
+            a.as_vec3().distance_squared(near).total_cmp(&b.as_vec3().distance_squared(near))
+        });
+        for c in candidates {
             if water.sim.add_source(&*terrain, c) {
                 water.sources.insert(c + o);
                 info!("water: a source at {}", c + o);
