@@ -213,25 +213,31 @@ impl ParkedWater {
                 }
                 continue;
             }
-            // Out over the nearest side.
-            let out = if c.x == 0 {
-                IVec2::new(-1, c.y)
+            // Out over the nearest side, into a coarse column that isn't
+            // the window's.
+            let side = if c.x == 0 {
+                IVec2::NEG_X
             } else if c.x + 1 == d.x as i32 {
-                IVec2::new(c.x + 1, c.y)
+                IVec2::X
             } else if c.y == 0 {
-                IVec2::new(c.x, -1)
+                IVec2::NEG_Y
             } else {
-                IVec2::new(c.x, c.y + 1)
+                IVec2::Y
             };
-            self.far.add(far::coarse(origin.xz() + out), w.units, ground);
+            let size = IVec2::new(d.x as i32, d.z as i32);
+            let k = far::outside(origin.xz() + c + side, side, origin.xz(), origin.xz() + size);
+            self.far.add(k, w.units, ground);
         }
     }
 
     /// Hands the far sim the columns of `sim` (cell 0 at world `origin`)
     /// that were parked still flowing: what they hold over their flood
     /// goes on in the far sim, and they go back to the flood rule. Columns
-    /// at rest stay exact.
-    pub fn park_moving(&mut self, sim: &WaterSim, origin: IVec3, levels: &WaterLevels, ground: &impl Fn(IVec2) -> Ground) {
+    /// at rest stay exact. Columns the next window (at `next`, same size)
+    /// covers stay parked: it catches them up exactly, rooms and flux, so
+    /// a stream across the overlap isn't flattened to its flood and a
+    /// puddle on every move.
+    pub fn park_moving(&mut self, sim: &WaterSim, origin: IVec3, next: Option<IVec3>, levels: &WaterLevels, ground: &impl Fn(IVec2) -> Ground) {
         let d = sim.dims();
         // The stored columns, not every column: few are. In the order a
         // walk over the window would meet them, so the far sim's adds
@@ -239,7 +245,7 @@ impl ParkedWater {
         let mut moving: Vec<IVec3> = self
             .columns
             .iter()
-            .filter(|&(&c, rooms)| in_window(c, origin, d) && rooms.iter().any(|(_, _, f)| f.iter().any(|f| *f > MOVING)))
+            .filter(|&(&c, rooms)| in_window(c, origin, d) && !next.is_some_and(|n| in_window(c, n, d)) && rooms.iter().any(|(_, _, f)| f.iter().any(|f| *f > MOVING)))
             .map(|(&c, _)| c)
             .collect();
         moving.sort_unstable_by_key(|c| (c.z, c.x));
@@ -338,7 +344,10 @@ impl ParkedWater {
         // that has one, or it would wait there for ever.
         let top_room = |sim: &WaterSim, l: IVec2| -> Option<UVec3> {
             let inside = l.cmpge(IVec2::ZERO).all() && l.cmplt(d.xz()).all();
-            let r = sim.column(l.x as u32, l.y as u32).rooms.last().filter(|_| inside)?;
+            if !inside {
+                return None;
+            }
+            let r = sim.column(l.x as u32, l.y as u32).rooms.last()?;
             // The first cell whose centre is in the room: `add` looks
             // for the room at or below the centre.
             (r.capacity() > r.water).then(|| UVec3::new(l.x as u32, ((r.lo + FULL / 2 - 1) / FULL).min(d.y as u32 - 1), l.y as u32))
@@ -858,7 +867,7 @@ mod tests {
         let levels = WaterLevels::flat(-1.0);
         let mut parked = ParkedWater::default();
         parked.park(&a, o, &levels);
-        parked.park_moving(&a, o, &levels, &ground);
+        parked.park_moving(&a, o, None, &levels, &ground);
         assert!(parked.far.excess() > 0, "nothing was moving");
         assert_eq!(parked.total() as i64 + parked.far.excess(), total);
         assert!(parked.total() >= still / 2, "the still pond went too");

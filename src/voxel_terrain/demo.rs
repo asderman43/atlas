@@ -839,8 +839,17 @@ fn build_world(progress: &StartProgress) -> World0 {
             }
             Err(e) => {
                 // Kept aside, so the next save doesn't overwrite it.
+                // Its chunks too: the next save to a slot not loaded this
+                // session wipes the slot's regions.
                 let aside = path.with_extension("bvs.unloaded");
-                let kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
+                let mut kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
+                let regions = Regions::beside(&path).dir;
+                if regions.exists() {
+                    let to = path.with_extension("regions.unloaded");
+                    if let Err(e) = std::fs::rename(&regions, &to) {
+                        kept += &format!("; could not move its regions aside: {e}");
+                    }
+                }
                 warn!("not loading the save: {e}; {kept}");
                 None
             }
@@ -1703,8 +1712,13 @@ fn save_path(slot: u8) -> std::path::PathBuf {
 /// runs (screenshots) unless `BEVY_VERSE_SAVE` names a file: they see the
 /// generated world.
 fn saves_enabled() -> bool {
-    let scripted = std::env::var("BEVY_VERSE_SCREENSHOT").is_ok() && std::env::var("BEVY_VERSE_SAVE").is_err();
-    !scripted && std::env::var("BEVY_VERSE_FRESH").is_err()
+    !scripted_without_save() && std::env::var("BEVY_VERSE_FRESH").is_err()
+}
+
+/// A screenshot run with no `BEVY_VERSE_SAVE`: its slots are the user's
+/// real files, so F5/F9 there (scripted presses) must not touch them.
+fn scripted_without_save() -> bool {
+    std::env::var("BEVY_VERSE_SCREENSHOT").is_ok() && std::env::var("BEVY_VERSE_SAVE").is_err()
 }
 
 /// The last save's outcome, shown in the HUD for a few seconds.
@@ -1817,7 +1831,10 @@ fn save_on_key(
     mut slot: ResMut<SaveSlot>,
     mut status: ResMut<SaveStatus>,
 ) {
-    if keys.just_pressed(KeyCode::F5) {
+    if keys.just_pressed(KeyCode::F5) && scripted_without_save() {
+        status.message = "not saving: a scripted run without BEVY_VERSE_SAVE".into();
+        status.shown_until = time.elapsed_secs() + 4.0;
+    } else if keys.just_pressed(KeyCode::F5) {
         status.message = save_world(&mut sources, slot.0);
     } else if keys.just_pressed(KeyCode::F6) {
         slot.0 = slot.0 % SLOTS + 1;
@@ -1867,7 +1884,7 @@ fn load_on_key(
     mut status: ResMut<SaveStatus>,
     mut to: LoadTargets,
 ) {
-    if !keys.just_pressed(KeyCode::F9) {
+    if !keys.just_pressed(KeyCode::F9) || scripted_without_save() {
         return;
     }
     status.shown_until = time.elapsed_secs() + 4.0;
@@ -2284,7 +2301,8 @@ fn follow_camera_with_window(
         parked.park(&live.grid, o, &live.grid.levels);
         // Water still flowing goes on in the far sim.
         let parked = &mut *parked;
-        with_ground(&mut grounds, &lod.gen, &edits, |g| parked.park_moving(&live.grid, o, &live.grid.levels, &g));
+        let next = build.terrain.origin();
+        with_ground(&mut grounds, &lod.gen, &edits, |g| parked.park_moving(&live.grid, o, Some(next), &live.grid.levels, &g));
     }
     let t_park = t.elapsed();
     let mut changed = Vec::new();
@@ -2620,7 +2638,8 @@ fn set_far_edge_levels(grid: &mut WaterSim, parked: &ParkedWater, o: IVec3) {
         };
         let w = o.xz() + IVec2::new(x as i32, z as i32);
         let flood = grid.levels.at(w);
-        let head = parked.far.get(far::coarse(w + side)).filter(|c| c.water > c.flood).map_or(flood, |c| c.head().max(flood));
+        let size = IVec2::new(d.x as i32, d.z as i32);
+        let head = parked.far.get(far::outside(w + side, side, o.xz(), o.xz() + size)).filter(|c| c.water > c.flood).map_or(flood, |c| c.head().max(flood));
         ((head - o.y as f32).max(0.0) * FULL as f32) as u32
     };
     let mut differs = false;
@@ -2632,7 +2651,13 @@ fn set_far_edge_levels(grid: &mut WaterSim, parked: &ParkedWater, o: IVec3) {
         }
     }
     if differs {
-        let levels: Vec<u32> = (0..d.x * d.z).map(|i| far_head(grid, i % d.x, i / d.x)).collect();
+        // Only edge columns have an edge level; the rest are never read.
+        let levels: Vec<u32> = (0..d.x * d.z)
+            .map(|i| {
+                let (x, z) = (i % d.x, i / d.x);
+                if x == 0 || z == 0 || x + 1 == d.x || z + 1 == d.z { far_head(grid, x, z) } else { 0 }
+            })
+            .collect();
         grid.set_edge_levels(|x, z| levels[(x + d.x * z) as usize]);
     }
 }

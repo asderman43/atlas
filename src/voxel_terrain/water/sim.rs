@@ -211,6 +211,20 @@ impl Column {
         self.rooms.iter().position(|r| r.lo <= h && h < r.hi)
     }
 
+    /// Moves what doesn't fit in a room up the column; the top room, open
+    /// to the sky, takes the rest.
+    fn spill_up(&mut self) {
+        for r in 0..self.rooms.len().saturating_sub(1) {
+            let cap = self.rooms[r].capacity();
+            let excess = self.rooms[r].water.saturating_sub(cap);
+            if excess > 0 {
+                self.rooms[r].water = cap;
+                self.rooms[r + 1].water += excess;
+                self.rooms[r + 1].source |= self.rooms[r].source;
+            }
+        }
+    }
+
     /// The room `h` is in, or the nearest one below it.
     pub(super) fn room_at_or_below(&self, h: u32) -> Option<usize> {
         self.rooms.iter().rposition(|r| r.lo <= h)
@@ -384,6 +398,9 @@ impl WaterSim {
             // Water put back (parked, flooded, saved) was at rest: source.
             room.source = true;
             room.flux = flux;
+            // Ground changed since (a build over a parked pond): what no
+            // longer fits goes up the column, not into overpressure.
+            col.spill_up();
             self.wake(i as usize);
         }
         lost
@@ -565,7 +582,9 @@ impl WaterSim {
                 let old = std::mem::replace(&mut self.columns[i].rooms, rooms);
                 let col = &mut self.columns[i];
                 if col.rooms.is_empty() {
-                    // Solid to the sky: nowhere to keep water. Rare; drop it.
+                    // Solid to the sky: nowhere to keep water. Rare; drop
+                    // it, counted.
+                    self.vanished += old.iter().map(|o| o.water as u64).sum::<u64>();
                     continue;
                 }
                 // Each old body goes to the first new room that reaches above
@@ -578,18 +597,7 @@ impl WaterSim {
                     col.rooms[t].water += o.water;
                     col.rooms[t].source |= o.source;
                 }
-                // What doesn't fit moves up the column; the top room, open to
-                // the sky, takes the rest.
-                let n = col.rooms.len();
-                for r in 0..n - 1 {
-                    let cap = col.rooms[r].capacity();
-                    let excess = col.rooms[r].water.saturating_sub(cap);
-                    if excess > 0 {
-                        col.rooms[r].water = cap;
-                        col.rooms[r + 1].water += excess;
-                        col.rooms[r + 1].source |= col.rooms[r].source;
-                    }
-                }
+                col.spill_up();
                 col.falls.clear();
             }
         }
@@ -675,11 +683,11 @@ impl WaterSim {
                 let (i, level) = self.rivers[k];
                 let i = i as usize;
                 let col = &mut self.columns[i];
-                let Some(r) = col.room_at_or_below(level.saturating_sub(1)) else { continue };
+                // Only the room holding the level: with rock there (a bank,
+                // a built-over bed), the nearest room below is a cave, which
+                // would be topped up without end.
+                let Some(r) = col.room_at(level.saturating_sub(1)) else { continue };
                 let room = &mut col.rooms[r];
-                if room.lo >= level {
-                    continue;
-                }
                 fed.insert((i, r));
                 let have = (room.lo + room.water) as i64 + room.delta.max(0);
                 let added = (level.min(room.hi) as i64 - have).clamp(0, RIVER_TOPUP as i64);
@@ -865,6 +873,8 @@ impl WaterSim {
                     w = 0;
                 }
                 if stuck && w <= evaporate_at {
+                    // Counted, like every other loss.
+                    vanished += w as u64;
                     w = 0;
                 }
                 room.water = w;

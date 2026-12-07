@@ -421,7 +421,14 @@ fn walk_from(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, start: O
     let open = Occlusion::open();
     let spaces = |key: NodeKey| data.get(&key).map_or(open.spaces.clone(), |d| d.occlusion.spaces.clone());
     // The eye's space to begin with (all of its leaf's without one).
-    let seeds = spaces(first).iter().enumerate().filter(|(_, s)| start.is_none_or(|e| e == **s)).map(|(j, _)| (first, j as u16)).collect();
+    let mut seeds: HashSet<(NodeKey, u16)> = spaces(first).iter().enumerate().filter(|(_, s)| start.is_none_or(|e| e == **s)).map(|(j, _)| (first, j as u16)).collect();
+    // None matches: the leaf's data is older than the samples the eye's
+    // space came from (a dig whose remesh hasn't landed). All of them, as
+    // without one: hiding the ground under the eye is never conservative.
+    // The walk itself still starts from the eye's space.
+    if seeds.is_empty() {
+        seeds = (0..spaces(first).len()).map(|j| (first, j as u16)).collect();
+    }
     let start: Arc<[Space]> = Arc::from(vec![start.unwrap_or(Space::ALL)]);
     let (nodes, spaces) = walk(tree, data, vec![(first, start, 0)], seeds, true, unknown_open);
     Some(Reached { nodes, spaces })

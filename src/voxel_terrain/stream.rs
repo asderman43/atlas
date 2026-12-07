@@ -356,7 +356,10 @@ impl TerrainLod {
     /// Whether the level-0 node holding world point `p` is built (with a
     /// collider, or known empty): something to stand on is known there.
     pub fn level_zero_built(&self, p: Vec3) -> bool {
-        self.resident.contains_key(&NodeKey { level: 0, index: level_zero_index(p) })
+        let key = NodeKey { level: 0, index: level_zero_index(p) };
+        // A node that came into the collider ring resident without one is
+        // stale until rebuilt with it: not yet something to stand on.
+        self.resident.contains_key(&key) && (self.colliders.contains_key(&key) || !self.stale.contains(&key))
     }
 
     /// The nearest standing tree the ray from `origin` along `dir` (unit)
@@ -443,7 +446,10 @@ impl TerrainLod {
                 }
                 self.install(commands, meshes, handles, key, built);
                 // The window moved meanwhile: its skirts are the old window's.
-                if batch.window != self.window && batch.window.skirt_faces(key) != self.window.skirt_faces(key) {
+                // Or its collider: built for a window it was out of the ring of.
+                if batch.window != self.window
+                    && (batch.window.skirt_faces(key) != self.window.skirt_faces(key) || collides(batch.window, key) != collides(self.window, key))
+                {
                     self.stale.insert(key);
                 }
             }
@@ -826,6 +832,9 @@ pub fn stream_terrain(
                 // Its trees stay a moment on their own, fading out while the
                 // new node's fade in.
                 commands.entity(part.entity).remove::<ChildOf>().insert((key.transform(), fade_tag(&time, true)));
+                // Still fading in (shown less than a fade ago): that entry
+                // would end by tagging it opaque, mid fade-out.
+                lod.fading.retain(|(f, ..)| *f != part.entity);
                 lod.fading.push((part.entity, secs + lod.tree_fade, true));
             } else {
                 despawn(&mut commands, &mut meshes, &handles, part.entity);

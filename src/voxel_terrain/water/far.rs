@@ -133,6 +133,19 @@ pub fn centre(k: IVec2) -> IVec2 {
     k * STEP + STEP / 2
 }
 
+/// The coarse column over world column `w`, stepped along `side` until its
+/// centre is off the window's columns (`lo..hi`). A window isn't a whole
+/// number of coarse columns wide (243), so the column just past its +x or
+/// +z edge has its centre inside and counts as the window's
+/// ([`super::parked::window_covers`]): water put there never steps.
+pub fn outside(w: IVec2, side: IVec2, lo: IVec2, hi: IVec2) -> IVec2 {
+    let mut k = coarse(w);
+    while { let c = centre(k); c.cmpge(lo).all() && c.cmplt(hi).all() } {
+        k += side;
+    }
+    k
+}
+
 impl FarWater {
     pub fn is_empty(&self) -> bool {
         self.columns.is_empty()
