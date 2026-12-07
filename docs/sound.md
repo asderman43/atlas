@@ -1,5 +1,7 @@
 # Sound
 
+> **Removed 2026-12-07** at the user's request, to experiment again later: the code is in git before commit c32a1c3.
+
 Built 2026-12-06 (the goal "more Minecraft": the world was silent). Every
 sound is synthesised; there are no sound files.
 

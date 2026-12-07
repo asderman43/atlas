@@ -5,14 +5,18 @@
 //! rebuilt when the water changes. Sources are kept in world cells, so a
 //! window move re-places them and settles again. Not saved yet.
 
-use bevy::{pbr::NotShadowCaster, platform::collections::HashSet, prelude::*};
+use bevy::{
+    pbr::{DistanceFog, NotShadowCaster},
+    platform::collections::HashSet,
+    prelude::*,
+};
 
 use super::{
     film::mesh as water_mesh,
-    render::{water_bevy_mesh, water_texture},
+    render::{water_bevy_mesh, water_material, WaterMaterial},
     sim::{Ground, Water, WaterSim},
 };
-use crate::voxel_terrain::{config::Config, demo::cursor_ray, render::MainCamera, world::terrain::Terrain};
+use crate::voxel_terrain::{config::Config, demo::cursor_ray, render::MainCamera, stream::replace_mesh, world::terrain::Terrain};
 
 /// Samples (world) whose ground changed: the water there recomputes.
 #[derive(Event, Clone, Copy, Debug)]
@@ -29,10 +33,9 @@ pub struct WorldWater {
     /// Every source, in world cells.
     sources: HashSet<IVec3>,
     clock: f32,
-    scroll: f32,
     dirty: bool,
     entity: Option<Entity>,
-    material: Handle<StandardMaterial>,
+    material: Handle<WaterMaterial>,
 }
 
 impl WorldWater {
@@ -45,27 +48,18 @@ pub struct WorldWaterPlugin;
 
 impl Plugin for WorldWaterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<GroundEdited>().add_systems(Startup, setup_water);
+        app.add_plugins(MaterialPlugin::<WaterMaterial>::default()).add_event::<GroundEdited>().add_systems(Startup, setup_water);
     }
 }
 
-fn setup_water(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let material = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 1.0, 1.0, 0.8),
-        base_color_texture: Some(images.add(water_texture())),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.12,
-        reflectance: 0.5,
-        cull_mode: None,
-        double_sided: true,
-        ..default()
-    });
+fn setup_water(mut commands: Commands, mut materials: ResMut<Assets<WaterMaterial>>) {
+    // Screenshot runs hold the ripples still, so runs compare.
+    let material = materials.add(water_material(std::env::var_os("BEVY_VERSE_SCREENSHOT").is_some()));
     commands.insert_resource(WorldWater {
         sim: WaterSim::new(UVec3::splat(2), 7),
         origin: IVec3::MAX,
         sources: HashSet::default(),
         clock: 0.0,
-        scroll: 0.0,
         dirty: false,
         entity: None,
         material,
@@ -130,7 +124,8 @@ pub fn run_water(
     mut edited: EventReader<GroundEdited>,
     mut water: ResMut<WorldWater>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+    fog: Query<&DistanceFog, MainCamera>,
 ) {
     let water = &mut *water;
     let o = terrain.origin();
@@ -169,21 +164,34 @@ pub fn run_water(
         }
     }
     water.clock = water.clock.min(step);
-    water.scroll += time.delta_secs();
-    if let Some(m) = materials.get_mut(&water.material) {
-        m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, -water.scroll * 0.6));
+    // The sky it reflects: the fog's colour (day, dusk, night, caves).
+    if let Ok(fog) = fog.single() {
+        let c = fog.color.to_linear();
+        let sky = Vec3::new(c.red, c.green, c.blue);
+        if materials.get(&water.material).is_some_and(|m| m.extension.sky.truncate().distance(sky) > 0.004) {
+            if let Some(m) = materials.get_mut(&water.material) {
+                m.extension.sky = sky.extend(m.extension.sky.w);
+            }
+        }
     }
     if !water.dirty {
         return;
     }
     water.dirty = false;
-    if let Some(e) = water.entity.take() {
-        commands.entity(e).despawn();
-    }
     let m = water_mesh(&water.sim, &*terrain, IVec3::ZERO, water.sim.cells().as_ivec3());
     if m.indices.is_empty() {
+        if let Some(e) = water.entity.take() {
+            commands.entity(e).despawn();
+        }
         return;
     }
-    let mesh = meshes.add(water_bevy_mesh(&m, o.as_vec3(), [1.0; 4]));
-    water.entity = Some(commands.spawn((Mesh3d(mesh), MeshMaterial3d(water.material.clone()), NotShadowCaster, Transform::default(), Name::new("water"))).id());
+    let mesh = water_bevy_mesh(&m, o.as_vec3());
+    // The entity stays and takes the new mesh: a new entity is drawn only
+    // from the next frame, so respawning it made the water blink.
+    match water.entity {
+        Some(e) => replace_mesh(&mut commands, &mut meshes, e, mesh),
+        None => {
+            water.entity = Some(commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(water.material.clone()), NotShadowCaster, Transform::default(), Name::new("water"))).id());
+        }
+    }
 }

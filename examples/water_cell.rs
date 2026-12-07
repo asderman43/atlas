@@ -183,7 +183,7 @@ fn make_look(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>
             ..default()
         }),
         water: materials.add(StandardMaterial {
-            base_color: Color::WHITE,
+            base_color: Color::srgba(0.15, 0.45, 0.95, 0.85),
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
@@ -227,7 +227,10 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &Look, c
         child(commands, (Mesh3d(meshes.add(to_mesh(terrain.positions, terrain.normals, terrain.indices))), MeshMaterial3d(look.terrain.clone()), Transform::default()));
     }
     if !water.indices.is_empty() {
-        let mesh = water_bevy_mesh(&water, Vec3::ZERO, [0.15, 0.45, 0.95, 0.85]);
+        // Plain blue here (the material's), not the game's water shading:
+        // the vertex colours carry the shader's data.
+        let mut mesh = water_bevy_mesh(&water, Vec3::ZERO);
+        mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
         child(commands, (Mesh3d(meshes.add(mesh)), MeshMaterial3d(look.water.clone()), Transform::default()));
     }
     for i in 0..8 {

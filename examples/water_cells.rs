@@ -20,7 +20,7 @@ use bevy::{
     render::{
         camera::RenderTarget,
         mesh::{Indices, PrimitiveTopology},
-        render_resource::{Extent3d, Face, PipelineCache, TextureDimension, TextureFormat, TextureUsages},
+        render_resource::{Extent3d, PipelineCache, TextureDimension, TextureFormat, TextureUsages},
         view::{
             screenshot::{Screenshot, ScreenshotCaptured},
             RenderLayers,
@@ -35,7 +35,7 @@ use bevy_verse::voxel_terrain::{
     isosurface::{density_from_distance, flying_edges, Material, Sample, VoxelBuffer},
     water::{
         film::{mesh as water_mesh, FilmMesh as WaterMesh},
-        render::{water_bevy_mesh, water_texture},
+        render::{water_bevy_mesh, water_material, WaterMaterial},
         sim::{Ground, WaterSim},
     },
 };
@@ -269,6 +269,7 @@ fn headless(out: String) {
                 .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
                 .disable::<WinitPlugin>(),
         )
+        .add_plugins(MaterialPlugin::<WaterMaterial>::default())
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(Headless(true))
         .insert_resource(Shots { targets: vec![], taken: false, out, done: default() })
@@ -286,7 +287,7 @@ fn windowed() {
             primary_window: Some(Window { title: "water cells".into(), ..default() }),
             ..default()
         }))
-        .add_plugins(PanOrbitCameraPlugin)
+        .add_plugins((PanOrbitCameraPlugin, MaterialPlugin::<WaterMaterial>::default()))
         .insert_resource(Headless(false))
         .insert_resource(Shots { targets: vec![], taken: false, out: String::new(), done: default() })
         .insert_resource(Viewer::default())
@@ -302,9 +303,8 @@ struct Viewer {
     current: usize,
     /// Set to show `current` (a new camera on its layer).
     dirty: bool,
-    water: Handle<StandardMaterial>,
+    water: Handle<WaterMaterial>,
     paused: bool,
-    clock: f32,
 }
 
 #[derive(Component)]
@@ -374,15 +374,13 @@ fn pick_scene(
     }
 }
 
-/// Scrolls the water texture along v, which runs with the flow (down on
-/// falls): the 2004 way, one transform for all the water.
-fn flow_water(time: Res<Time>, mut viewer: ResMut<Viewer>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    if !viewer.paused {
-        viewer.clock += time.delta_secs();
-    }
-    let clock = viewer.clock;
+/// Space holds the ripples still (the shader moves them downstream).
+fn flow_water(viewer: Res<Viewer>, mut materials: ResMut<Assets<WaterMaterial>>) {
+    let rate = if viewer.paused { 0.0 } else { 1.0 };
     if let Some(m) = materials.get_mut(&viewer.water) {
-        m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, -clock * 0.6));
+        if m.extension.sky.w != rate {
+            m.extension.sky.w = rate;
+        }
     }
 }
 
@@ -408,22 +406,15 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut shots: ResMut<Shots>,
     headless: Res<Headless>,
     viewer: Option<ResMut<Viewer>>,
 ) {
     let ground_material = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
-    let water_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 1.0, 1.0, 0.82),
-        base_color_texture: Some(images.add(water_texture())),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.15,
-        reflectance: 0.6,
-        cull_mode: None::<Face>,
-        double_sided: true,
-        ..default()
-    });
+    // Headless sheets hold the ripples still, so runs compare.
+    let water_material = water_materials.add(water_material(headless.0));
     let all = scenes();
     let mut views = vec![];
     let mut layers = vec![];
@@ -437,14 +428,11 @@ fn setup(
         }
         let ticks = sim.settle(&scene.ground, 1000);
         let (min, max) = (IVec3::ZERO, sim.cells().as_ivec3());
-        let parts: Vec<(WaterMesh, [f32; 4])> = match scene.seam {
-            None => vec![(water_mesh(&sim, &scene.ground, min, max), [1.0; 4])],
-            Some(x) => vec![
-                (water_mesh(&sim, &scene.ground, min, IVec3::new(x, max.y, max.z)), [1.0, 0.45, 0.45, 1.0]),
-                (water_mesh(&sim, &scene.ground, IVec3::new(x, 0, 0), max), [0.45, 1.0, 0.45, 1.0]),
-            ],
+        let parts: Vec<WaterMesh> = match scene.seam {
+            None => vec![water_mesh(&sim, &scene.ground, min, max)],
+            Some(x) => vec![water_mesh(&sim, &scene.ground, min, IVec3::new(x, max.y, max.z)), water_mesh(&sim, &scene.ground, IVec3::new(x, 0, 0), max)],
         };
-        let tris: usize = parts.iter().map(|p| p.0.triangles()).sum();
+        let tris: usize = parts.iter().map(|p| p.triangles()).sum();
         if std::env::var("WATER_CELLS_DUMP").is_ok_and(|v| v == scene.name) {
             for (c, w) in sim.wet() {
                 info!("{c} {w:?}");
@@ -453,8 +441,8 @@ fn setup(
         views.push((scene.name, scene.eye, scene.focus));
         info!("{}: {} wet cells, settled in {ticks} ticks, {tris} water triangles", scene.name, sim.wet().count());
         commands.spawn((Mesh3d(meshes.add(terrain_mesh(&scene.ground))), MeshMaterial3d(ground_material.clone()), layer.clone()));
-        for (m, tint) in parts {
-            commands.spawn((Mesh3d(meshes.add(water_bevy_mesh(&m, Vec3::ZERO, tint))), MeshMaterial3d(water_material.clone()), NotShadowCaster, layer.clone()));
+        for m in parts {
+            commands.spawn((Mesh3d(meshes.add(water_bevy_mesh(&m, Vec3::ZERO))), MeshMaterial3d(water_material.clone()), NotShadowCaster, layer.clone()));
         }
         if !headless.0 {
             continue;

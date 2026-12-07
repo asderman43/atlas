@@ -1,5 +1,7 @@
 # A playable character
 
+> **Removed 2026-12-07** at the user's request, to experiment again later: the code is in git before commit c32a1c3. The game now has a noclip camera (`src/voxel_terrain/camera.rs`).
+
 Agreed 2026-12-04: a third-person character that walks and jumps
 in the editable window, colliding with the terrain's own meshes.
 
