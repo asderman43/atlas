@@ -1428,8 +1428,12 @@ fn follow_camera_with_window(
 ) {
     let Some(mut job) = pending.0.take() else {
         let Ok(transform) = camera.single() else { return };
-        let focus = transform.translation;
-        let shape = lod.gen.shape(focus.x, focus.z);
+        // The noclip camera flies high: the window keeps to the ground under
+        // it (it holds what can be edited and where water runs), and follows
+        // the eye down only underground.
+        let eye = transform.translation;
+        let shape = lod.gen.shape(eye.x, eye.z);
+        let focus = Vec3::new(eye.x, eye.y.min(shape.height + 8.0), eye.z);
         let Some(window) = lod.window.follow(focus, Some(shape.height)) else { return };
         let (gen, edits) = (lod.gen.clone(), edits.clone());
         let task = AsyncComputeTaskPool::get().spawn(async move { build_window(&gen, &edits, window.origin) });
