@@ -1,24 +1,20 @@
-//! One cell of terrain and water, every configuration: which corner columns
-//! the water reaches, rock columns, open floor, a ledge, tilted (flowing)
-//! water, and how the surface and its shoreline move as the level rises.
-//!
-//! The cell is a 2³ buffer. Each corner column (x, z) is one of:
-//! ground at a height (solid below it, the common case), rock (solid all
-//! the way up: that corner can never be wet), air (the ground is below the
-//! cell) or a ledge (rock hanging from the top down to a height). The water
-//! is `water::mesh::cell_surface` at corner heights: flat for settled water,
-//! tilted for flowing.
+//! One cell of terrain and its moving-water film (`docs/moving-water.md`),
+//! configuration by configuration: which corners are rock, which empty
+//! corners hold water and whether it flows or falls. The film is
+//! `water::film::mesh`: the cell's own marching-cubes triangles, each
+//! vertex slid along its grid edge toward the wet empty corner; ceilings
+//! stay dry, falling water clings to walls, a falling corner with nothing
+//! to cling to hangs as a sheet.
 //!
 //! cargo run --release --example water_cell                  # a window
 //! cargo run --release --example water_cell -- --headless [out_dir]
 //!
-//! Window: ←/→ configuration, ↑/↓ water level (1/16), Space sweeps the level
-//! up and down, drag to orbit, scroll to zoom, Esc quits. Headless writes
-//! `cases.png` (every configuration at its level) and `levels.png` (three
-//! configurations at eight levels) into out_dir.
+//! Window: ←/→ configuration, ↑/↓ water level, Space sweeps it, drag to
+//! orbit, scroll to zoom, Esc quits. Headless writes `cases.png` (every
+//! configuration) and `levels.png` (three at eight levels) into out_dir.
 //!
-//! Markers: corners green (solid) or grey (empty); water vertices white on
-//! the corner columns, orange on the shore (they lie on terrain edges).
+//! Markers: corners green (rock), grey (empty, dry), blue (flowing water),
+//! cyan (falling water); film vertices white, orange where it fades out.
 
 use bevy::{
     app::{AppExit, ScheduleRunnerPlugin},
@@ -41,7 +37,11 @@ use bevy::{
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_verse::voxel_terrain::{
     isosurface::{flying_edges, Material, Sample, VoxelBuffer},
-    water::mesh::{cell_surface, Heights, WaterMesh},
+    water::{
+        film::mesh as film_mesh,
+        render::water_bevy_mesh,
+        sim::{Ground, Water, WaterSim},
+    },
 };
 use std::sync::{
     atomic::{AtomicU32, Ordering},
@@ -49,105 +49,102 @@ use std::sync::{
 };
 use std::time::Duration;
 
-/// A corner column of the cell.
-#[derive(Clone, Copy, Debug)]
-enum Col {
-    /// Solid below this height (share of the cell), empty above.
-    Ground(f32),
-    /// Solid all the way up.
-    Rock,
-    /// Empty all the way: the ground is below the cell.
-    Air,
-    /// Empty below this height, solid above (rock hanging over).
-    Ledge(f32),
-}
-
-impl Col {
-    /// (lower, upper) densities, crossing at the height.
-    fn densities(self) -> (u8, u8) {
-        // The crossing of a pair (solid a, empty b) is (127.5 − a)/(b − a).
-        let pair = |g: f32| {
-            let g = g.clamp(0.02, 0.98);
-            let d = (127.5 / g).min(127.5 / (1.0 - g));
-            let solid = 127.5 + g * d;
-            (solid.round().clamp(128.0, 255.0) as u8, (solid - d).round().clamp(0.0, 127.0) as u8)
-        };
-        match self {
-            Col::Ground(g) => pair(g),
-            Col::Rock => (255, 255),
-            Col::Air => (0, 0),
-            Col::Ledge(g) => {
-                // Solid on top, crossing g up from the bottom.
-                let (s, e) = pair(1.0 - g);
-                (e, s)
-            }
-        }
-    }
-
-    fn label(self) -> String {
-        match self {
-            Col::Ground(g) => format!("ground {g:.2}"),
-            Col::Rock => "rock".into(),
-            Col::Air => "air".into(),
-            Col::Ledge(g) => format!("ledge {g:.2}"),
-        }
-    }
+/// Water at a corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wet {
+    Dry,
+    Flowing,
+    Falling,
 }
 
 #[derive(Clone, Debug)]
 struct Case {
     name: String,
-    /// Corner columns by (x, z): (0,0), (1,0), (0,1), (1,1).
-    cols: [Col; 4],
-    /// Surface heights at the corner columns, as a share of the cell.
-    level: [f32; 4],
+    /// Bit i: corner i is rock.
+    solid: u8,
+    water: [Wet; 8],
+    /// Flowing water's level, as a share of full.
+    level: f32,
 }
 
+const FULL: u8 = 8;
+
 impl Case {
+    /// The cell as a 2³ buffer, crossings off the middle a little.
     fn buffer(&self) -> VoxelBuffer {
         VoxelBuffer::from_fn(2, |x, y, z| {
-            let (lo, hi) = self.cols[x + 2 * z].densities();
-            Sample::new(if y == 0 { lo } else { hi }, Material::Stone)
+            let i = x + 2 * y + 4 * z;
+            let d = if self.solid >> i & 1 == 1 { 190 + 20 * (i as u8 % 3) } else { 40 + 15 * (i as u8 % 4) };
+            Sample::new(d, Material::Stone)
         })
     }
 
+    fn sim(&self, g: &VoxelBuffer) -> WaterSim {
+        let mut sim = WaterSim::new(g.extent(), FULL - 1);
+        let level = ((self.level * FULL as f32).round() as u8).clamp(1, FULL - 1);
+        for i in 0..8 {
+            let c = IVec3::new(i & 1, i >> 1 & 1, i >> 2 & 1);
+            match self.water[i as usize] {
+                Wet::Dry => {}
+                Wet::Flowing => sim.place(c, if level >= FULL - 1 { Water::Source } else { Water::Flowing(level) }),
+                Wet::Falling => sim.place(c, Water::Falling),
+            }
+        }
+        sim
+    }
+
     fn at(&self, level: f32) -> Case {
-        let mean = self.level.iter().sum::<f32>() / 4.0;
-        Case { level: self.level.map(|l| (l - mean + level).clamp(1.0 / 64.0, 1.0)), ..self.clone() }
+        Case { level, ..self.clone() }
     }
 }
 
-const WET: Col = Col::Ground(0.2);
-const DRY: Col = Col::Ground(0.8);
+/// Corner masks: bottom 0,1,4,5; top 2,3,6,7.
+const BOTTOM: u8 = 0b0011_0011;
+const TOP: u8 = 0b1100_1100;
 
 fn cases() -> Vec<Case> {
-    let flat = |l: f32| [l; 4];
     let mut v = Vec::new();
-    let mut add = |name: String, cols, level| v.push(Case { name, cols, level });
-    // Which corner columns the water reaches: ground under (wet) or over
-    // (dry) a level of 0.5.
-    for mask in 0..16 {
-        let cols = std::array::from_fn(|k| if mask >> k & 1 == 1 { WET } else { DRY });
-        let marks: String = (0..4).map(|k| if mask >> k & 1 == 1 { 'W' } else { '-' }).collect();
-        add(format!("wet corners {marks} (W wet, - dry; x0z0 x1z0 x0z1 x1z1)"), cols, flat(0.5));
-    }
-    add("rock column at one corner".into(), [Col::Rock, WET, WET, WET], flat(0.5));
-    add("rock columns, two side by side".into(), [Col::Rock, Col::Rock, WET, WET], flat(0.5));
-    add("rock columns on the diagonal".into(), [Col::Rock, WET, WET, Col::Rock], flat(0.5));
-    add("rock columns at three corners".into(), [Col::Rock, Col::Rock, Col::Rock, WET], flat(0.5));
-    add("air: the floor below the cell at one corner".into(), [Col::Air, WET, WET, WET], flat(0.5));
-    add("ledge over one corner, water under it".into(), [Col::Ledge(0.7), WET, WET, WET], flat(0.5));
-    add("ledge over one corner, water over its underside".into(), [Col::Ledge(0.6), WET, WET, WET], flat(0.8));
-    add("a ramp: ground 0.85 0.6 0.35 0.1".into(), [Col::Ground(0.85), Col::Ground(0.6), Col::Ground(0.35), Col::Ground(0.1)], flat(0.5));
-    add("tilted (flowing) on flat ground".into(), [WET; 4], [0.9, 0.6, 0.6, 0.3]);
-    add("tilted, one corner's ground over it".into(), [WET, WET, WET, Col::Ground(0.55)], [0.85, 0.6, 0.6, 0.35]);
-    add("tilted into a rock column".into(), [WET, WET, WET, Col::Rock], [0.85, 0.6, 0.6, 0.35]);
+    // Water at every empty corner of `solid`, flowing or falling.
+    let mut add = |name: &str, solid: u8, wet: &[usize], state: Wet| {
+        let mut water = [Wet::Dry; 8];
+        for &i in wet {
+            assert!(solid >> i & 1 == 0, "{name}: water at rock corner {i}");
+            water[i] = state;
+        }
+        v.push(Case { name: name.to_string(), solid, water, level: 0.6 });
+    };
+    let empty = |solid: u8| (0..8).filter(|i| solid >> i & 1 == 0).collect::<Vec<_>>();
+    add("floor, flowing", BOTTOM, &empty(BOTTOM), Wet::Flowing);
+    add("floor, one top corner wet", BOTTOM, &[7], Wet::Flowing);
+    add("floor, two top corners wet", BOTTOM, &[6, 7], Wet::Flowing);
+    add("floor, three top corners wet", BOTTOM, &[3, 6, 7], Wet::Flowing);
+    add("slope: floor + rock at corner 2", BOTTOM | 1 << 2, &empty(BOTTOM | 1 << 2), Wet::Flowing);
+    add("steep slope: rock 0 1 4 5 2 6", BOTTOM | 1 << 2 | 1 << 6, &empty(BOTTOM | 1 << 2 | 1 << 6), Wet::Flowing);
+    let wall = 0b0101_0101; // x = 0 side
+    add("wall (x0 rock), flowing: meniscus", wall, &empty(wall), Wet::Flowing);
+    add("wall (x0 rock), falling: runs down it", wall, &empty(wall), Wet::Falling);
+    add("ceiling (top rock), flowing: dry", TOP, &empty(TOP), Wet::Flowing);
+    add("ceiling (top rock), falling: no hold, a sheet", TOP, &empty(TOP), Wet::Falling);
+    add("floor nub (rock corner 0), flowing", 1, &empty(1), Wet::Flowing);
+    add("hanging nub (rock corner 7), falling", 1 << 7, &empty(1 << 7), Wet::Falling);
+    let g = !(1u8 | 1 << 7);
+    add("case g: only 0 and 7 empty, water at 7", g, &[7], Wet::Flowing);
+    add("case g: only 0 and 7 empty, water at 0", g, &[0], Wet::Falling);
+    let inv = 1u8 | 1 << 7;
+    add("inverse: rock 0 and 7, flowing everywhere", inv, &empty(inv), Wet::Flowing);
+    add("inverse: rock 0 and 7, falling everywhere", inv, &empty(inv), Wet::Falling);
+    let saddle = !(1u8 | 1 << 1 | 1 << 3 | 1 << 4); // case 27: empties 0 1 3 4
+    add("saddle (case 27), flowing", saddle, &empty(saddle), Wet::Flowing);
+    let pinch = 1u8 | 1 << 1 | 1 << 4 | 1 << 5 | 1 << 2 | 1 << 7; // top face: 3, 6 empty diagonal
+    add("diagonal pinch on top (3, 6 empty)", pinch, &empty(pinch), Wet::Flowing);
+    add("diagonal pinch, only 3 wet", pinch, &[3], Wet::Flowing);
+    add("tunnel slot (rock top and bottom at x0)", 0b0101_0101 | 1 << 1 | 1 << 5, &empty(0b0101_0101 | 1 << 1 | 1 << 5), Wet::Flowing);
     v
 }
 
 /// Configurations swept through the levels in `levels.png`.
-const SWEPT: [&str; 3] = ["a ramp", "wet corners W--W", "ledge over one corner, water under"];
-const LEVELS: [f32; 8] = [0.06, 0.18, 0.3, 0.42, 0.54, 0.66, 0.78, 0.92];
+const SWEPT: [&str; 3] = ["slope: floor", "wall (x0 rock), falling", "inverse: rock 0 and 7, flowing"];
+const LEVELS: [f32; 8] = [0.13, 0.25, 0.38, 0.5, 0.63, 0.75, 0.88, 1.0];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -166,6 +163,8 @@ struct Look {
     solid: Handle<StandardMaterial>,
     empty: Handle<StandardMaterial>,
     shore: Handle<StandardMaterial>,
+    flowing: Handle<StandardMaterial>,
+    falling: Handle<StandardMaterial>,
     column: Handle<StandardMaterial>,
     edge: Handle<StandardMaterial>,
     sphere: Handle<Mesh>,
@@ -184,7 +183,7 @@ fn make_look(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>
             ..default()
         }),
         water: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.15, 0.45, 0.95, 0.8),
+            base_color: Color::WHITE,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
@@ -194,6 +193,8 @@ fn make_look(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>
         solid: materials.add(unlit(Color::srgb(0.2, 0.8, 0.25))),
         empty: materials.add(unlit(Color::srgb(0.6, 0.6, 0.6))),
         shore: materials.add(unlit(Color::srgb(1.0, 0.55, 0.1))),
+        flowing: materials.add(unlit(Color::srgb(0.1, 0.3, 1.0))),
+        falling: materials.add(unlit(Color::srgb(0.1, 0.9, 1.0))),
         column: materials.add(unlit(Color::WHITE)),
         edge: materials.add(unlit(Color::srgb(0.15, 0.15, 0.2))),
         sphere: meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap()),
@@ -214,8 +215,9 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &Look, c
     let layer = RenderLayers::layer(layer);
     let buffer = case.buffer();
     let terrain = flying_edges::mesh(&buffer, &flying_edges::MeshOptions { owned: None });
-    let mut water = WaterMesh::default();
-    let ok = cell_surface(&buffer, IVec3::ZERO, Heights(case.level), Vec3::ZERO, &mut water);
+    let sim = case.sim(&buffer);
+    let water = film_mesh(&sim, &buffer, IVec3::ZERO, IVec3::splat(2));
+    let ok = true;
     let root = commands.spawn((Transform::default(), Visibility::default())).id();
     let child = |commands: &mut Commands, b: (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)| {
         let e = commands.spawn((b, layer.clone())).id();
@@ -225,17 +227,22 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &Look, c
         child(commands, (Mesh3d(meshes.add(to_mesh(terrain.positions, terrain.normals, terrain.indices))), MeshMaterial3d(look.terrain.clone()), Transform::default()));
     }
     if !water.indices.is_empty() {
-        child(commands, (Mesh3d(meshes.add(to_mesh(water.positions.clone(), water.normals.clone(), water.indices.clone()))), MeshMaterial3d(look.water.clone()), Transform::default()));
+        let mesh = water_bevy_mesh(&water, Vec3::ZERO, [0.15, 0.45, 0.95, 0.85]);
+        child(commands, (Mesh3d(meshes.add(mesh)), MeshMaterial3d(look.water.clone()), Transform::default()));
     }
     for i in 0..8 {
         let p = Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
         let solid = buffer.get(i & 1, i >> 1 & 1, i >> 2 & 1).is_solid();
-        let m = if solid { &look.solid } else { &look.empty };
+        let m = match (solid, case.water[i]) {
+            (true, _) => &look.solid,
+            (false, Wet::Dry) => &look.empty,
+            (false, Wet::Flowing) => &look.flowing,
+            (false, Wet::Falling) => &look.falling,
+        };
         child(commands, (Mesh3d(look.sphere.clone()), MeshMaterial3d(m.clone()), Transform::from_translation(p).with_scale(Vec3::splat(0.035))));
     }
-    for &p in &water.positions {
-        let on_column = p.x.fract() == 0.0 && p.z.fract() == 0.0;
-        let m = if on_column { &look.column } else { &look.shore };
+    for (k, &p) in water.positions.iter().enumerate() {
+        let m = if water.alpha[k] > 0.5 { &look.column } else { &look.shore };
         child(commands, (Mesh3d(look.sphere.clone()), MeshMaterial3d(m.clone()), Transform::from_translation(p).with_scale(Vec3::splat(0.022))));
     }
     // The cell's twelve edges.
@@ -254,16 +261,16 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &Look, c
     (root, ok, water.triangles())
 }
 
-fn describe(case: &Case, ok: bool, tris: usize) -> String {
-    let cols: Vec<String> = case.cols.iter().map(|c| c.label()).collect();
-    let level: Vec<String> = case.level.iter().map(|l| format!("{l:.2}")).collect();
-    format!(
-        "{}\ncolumns {}\nlevel {}  |  {tris} triangles{}",
-        case.name,
-        cols.join(" | "),
-        level.join(" "),
-        if ok { "" } else { "  |  CUT DIDN'T CLOSE" }
-    )
+fn describe(case: &Case, _ok: bool, tris: usize) -> String {
+    let corners: String = (0..8)
+        .map(|i| match (case.solid >> i & 1 == 1, case.water[i]) {
+            (true, _) => '#',
+            (false, Wet::Dry) => '.',
+            (false, Wet::Flowing) => '~',
+            (false, Wet::Falling) => '|',
+        })
+        .collect();
+    format!("{}\ncorners 0-7: {corners}  (# rock . dry ~ flowing | falling)\nlevel {:.2}  |  {tris} water triangles", case.name, case.level)
 }
 
 const EYE: Vec3 = Vec3::new(1.9, 1.75, 2.35);
@@ -343,11 +350,10 @@ fn view_input(
         viewer.level = None;
         viewer.dirty = true;
     }
-    let mean = |c: &Case| c.level.iter().sum::<f32>() / 4.0;
-    let current = viewer.level.unwrap_or_else(|| mean(&viewer.cases[viewer.index]));
-    for (key, step) in [(KeyCode::ArrowUp, 1.0 / 16.0), (KeyCode::ArrowDown, -1.0 / 16.0)] {
+    let current = viewer.level.unwrap_or(viewer.cases[viewer.index].level);
+    for (key, step) in [(KeyCode::ArrowUp, 1.0 / 8.0), (KeyCode::ArrowDown, -1.0 / 8.0)] {
         if keys.just_pressed(key) {
-            viewer.level = Some((current + step).clamp(1.0 / 64.0, 1.0));
+            viewer.level = Some((current + step).clamp(1.0 / 8.0, 1.0));
             viewer.sweep = None;
             viewer.dirty = true;
         }

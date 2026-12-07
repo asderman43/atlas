@@ -1,7 +1,7 @@
 //! Renders the meshed water in every configuration, headless, to PNGs: each
 //! scene is a small buffer of ground, a few sources settled by the sim
 //! (`water::sim`), the terrain meshed by flying edges and the water by
-//! `water::mesh`, seen by its own camera into an offscreen image. Water
+//! `water::film`, seen by its own camera into an offscreen image. Water
 //! textures are streaks along the flow, so stills show which way it moves.
 //!
 //! cargo run --release --example water_cells                  # a window: look round each scene
@@ -34,7 +34,7 @@ use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_verse::voxel_terrain::{
     isosurface::{density_from_distance, flying_edges, Material, Sample, VoxelBuffer},
     water::{
-        mesh::{mesh as water_mesh, mesh_cell, WaterMesh},
+        film::{mesh as water_mesh, FilmMesh as WaterMesh},
         render::{water_bevy_mesh, water_texture},
         sim::{Ground, WaterSim},
     },
@@ -236,7 +236,7 @@ fn bench() {
     let local = t.elapsed() / reps;
     println!("chunk 64³: {placed} sources, {wet} wet cells");
     println!("  settle: {ticks} ticks in {:.2} ms ({:.1} µs a tick)", settle.as_secs_f64() * 1e3, settle.as_secs_f64() * 1e6 / ticks.max(1) as f64);
-    println!("  mesh whole chunk: {:.2} ms, {} triangles, {} vertices, {} KB", mesh_time.as_secs_f64() * 1e3, m.triangles(), m.positions.len(), m.memory() / 1024);
+    println!("  mesh whole chunk: {:.2} ms, {} triangles, {} vertices, {} KB", mesh_time.as_secs_f64() * 1e3, m.triangles(), m.positions.len(), (m.positions.len() * 44 + m.indices.len() * 4) / 1024);
     println!("  remove a source: recedes in {steps} ticks, {changed} cell changes, {:.2} ms", recede.as_secs_f64() * 1e3);
     println!("  remesh round one cell (3³): {:.1} µs", local.as_secs_f64() * 1e6);
     println!("  sim memory: {} KB ({:.1} B a wet cell)", sim.memory() / 1024, sim.memory() as f64 / wet.max(1) as f64);
@@ -445,11 +445,6 @@ fn setup(
             ],
         };
         let tris: usize = parts.iter().map(|p| p.0.triangles()).sum();
-        let mut scratch = WaterMesh::default();
-        let failed = sim.wet().filter(|&(c, _)| !mesh_cell(&sim, &scene.ground, c, &mut scratch)).count();
-        if failed > 0 {
-            warn!("{}: {failed} cells' surfaces didn't close", scene.name);
-        }
         if std::env::var("WATER_CELLS_DUMP").is_ok_and(|v| v == scene.name) {
             for (c, w) in sim.wet() {
                 info!("{c} {w:?}");

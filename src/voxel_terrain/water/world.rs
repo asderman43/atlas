@@ -8,7 +8,7 @@
 use bevy::{pbr::NotShadowCaster, platform::collections::HashSet, prelude::*};
 
 use super::{
-    mesh::mesh as water_mesh,
+    film::mesh as water_mesh,
     render::{water_bevy_mesh, water_texture},
     sim::{Ground, Water, WaterSim},
 };

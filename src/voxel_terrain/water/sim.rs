@@ -1,17 +1,18 @@
-//! Water by Minecraft's rules, on the terrain's cells.
+//! Water by Minecraft's rules, on the terrain's samples.
 //!
-//! A cell (`x..x+1` between samples) can hold water unless all eight of its
-//! corners are solid: the same samples the terrain mesh is made from, so
-//! water reaches exactly the cells the surface passes through. Each wet
-//! cell is one of:
+//! Water lives at **empty** samples (density ≤ ISO) of the terrain lattice
+//! and moves only between face neighbours (6-connected): exactly how the
+//! marching-cubes mesh joins empty space (its table keeps empty corners
+//! apart), so water never crosses a seal the terrain draws closed
+//! (`docs/moving-water.md` R1, R2). A wet sample is one of:
 //!
-//! - **source**: placed (pouring, a spring). Settled: it never moves and
-//!   never runs out. Two sources never make a third (no infinite water).
-//! - **falling**: under any water, in an open cell. Full height.
-//! - **flowing**: beside water that can't fall (its cell below is closed,
-//!   or a source), one level lower than it. A source, a landing fall, is
-//!   [`WaterSim::full`]; the level drops by one per cell, so water runs
-//!   [`WaterSim::spread`] cells over flat ground.
+//! - **source**: placed (pouring, a spring). It never moves and never runs
+//!   out. Two sources never make a third (no infinite water).
+//! - **falling**: under any water, at an empty sample. Full.
+//! - **flowing**: beside water that can't fall (the sample below it is
+//!   solid, or a source), one level lower than it. A source, a landing
+//!   fall, is [`WaterSim::full`]; the level drops by one per sample, so
+//!   water runs [`WaterSim::spread`] samples over flat ground.
 //!
 //! Like Minecraft, water spreads only toward the nearest drop within
 //! [`SEEK`] cells where there is one, so a spill runs off as a stream
@@ -19,8 +20,8 @@
 //! falling water is a function of the sources and the ground, and it
 //! recedes when its source goes.
 //!
-//! Each [`tick`](WaterSim::tick) recomputes the cells near the last
-//! changes from the state before it (Jacobi), so water advances one cell a
+//! Each [`tick`](WaterSim::tick) recomputes the samples near the last
+//! changes from the state before it (Jacobi), so water advances one sample a
 //! tick and the result doesn't depend on the order cells are visited.
 
 use bevy::{
@@ -132,12 +133,12 @@ pub struct WaterSim {
 }
 
 impl WaterSim {
-    /// No water, over ground of `samples` samples per axis (cells one fewer);
-    /// water runs `spread` cells from its source.
+    /// No water, over ground of `samples` samples per axis; water runs
+    /// `spread` samples from its source.
     pub fn new(samples: UVec3, spread: u8) -> Self {
         assert!((1..=15).contains(&spread));
         WaterSim {
-            cells: samples.saturating_sub(UVec3::ONE),
+            cells: samples,
             full: spread + 1,
             bricks: HashMap::default(),
             active: HashSet::default(),
@@ -145,6 +146,7 @@ impl WaterSim {
         }
     }
 
+    /// Samples per axis (water lives on samples).
     pub fn cells(&self) -> UVec3 {
         self.cells
     }
@@ -186,14 +188,9 @@ impl WaterSim {
         }
     }
 
-    /// Whether cell `c` can hold water: inside, and not all eight corners
-    /// solid.
+    /// Whether sample `c` can hold water: inside, and empty.
     pub fn open(&self, ground: &impl Ground, c: IVec3) -> bool {
-        if !self.inside(c) {
-            return false;
-        }
-        let c = c.as_uvec3();
-        (0..8).any(|i| !ground.solid(c.x + (i & 1), c.y + (i >> 1 & 1), c.z + (i >> 2 & 1)))
+        self.inside(c) && !ground.solid(c.x as u32, c.y as u32, c.z as u32)
     }
 
     /// Places a source in cell `c` (if it can hold water).
@@ -204,6 +201,14 @@ impl WaterSim {
         self.set(c, Water::Source);
         self.wake(c);
         true
+    }
+
+    /// Puts water state `w` at sample `c` as it is, without ticking (for
+    /// previews and tests: a picture of water mid-flow).
+    pub fn place(&mut self, c: IVec3, w: Water) {
+        if self.inside(c) {
+            self.set(c, w);
+        }
     }
 
     /// Takes the source out of cell `c`: its water recedes.
@@ -450,17 +455,17 @@ mod tests {
     fn a_source_spreads_its_reach_on_flat_ground() {
         let g = ground(32, |_, _| 3.5);
         let mut sim = WaterSim::new(g.extent(), 7);
-        let s = IVec3::new(15, 3, 15);
+        let s = IVec3::new(15, 4, 15);
         assert!(sim.add_source(&g, s));
         let ticks = sim.settle(&g, 100);
         assert!(ticks < 20, "{ticks} ticks");
-        let at = levels_at_y(&sim, 3);
+        let at = levels_at_y(&sim, 4);
         for ((x, z), w) in &at {
             let d = (x - 15).abs() + (z - 15).abs();
             let want = if d == 0 { Water::Source } else { Water::Flowing(8 - d as u8) };
             assert_eq!(*w, want, "at {x},{z}");
         }
-        // 1 + 4·(1+…+7) cells.
+        // 1 + 4·(1+…+7) samples.
         assert_eq!(at.len(), 1 + 4 * 28);
         assert_eq!(sim.wet().count(), at.len(), "water off the floor");
     }
@@ -469,34 +474,34 @@ mod tests {
     /// full and spreads on the pit's floor.
     #[test]
     fn water_runs_to_the_nearest_drop_and_falls() {
-        // Floor at 6.5, a pit 3 cells east of the source down to 1.5.
+        // Floor at 6.5 (empty from y 7), a pit from x 14 down to 1.5.
         let g = ground(24, |x, _| if (14..18).contains(&x) { 1.5 } else { 6.5 });
         let mut sim = WaterSim::new(g.extent(), 7);
-        let s = IVec3::new(11, 6, 11);
+        let s = IVec3::new(11, 7, 11);
         sim.add_source(&g, s);
         sim.settle(&g, 200);
-        let top = levels_at_y(&sim, 6);
+        let top = levels_at_y(&sim, 7);
         // Toward the pit only: nothing west of the source.
         assert!(top.keys().all(|&(x, _)| x >= 11), "{:?}", top.keys().filter(|k| k.0 < 11).collect::<Vec<_>>());
         assert_eq!(top.get(&(12, 11)), Some(&Water::Flowing(7)));
         assert_eq!(top.get(&(13, 11)), Some(&Water::Flowing(6)));
-        // Cell 13 straddles the cliff (its x+1 corners are over the pit), so
-        // it is open all the way down: the water falls there, full height,
-        // to the pit floor's cell (y 1: its top corners are empty).
-        for y in 1..6 {
-            assert_eq!(sim.get(IVec3::new(13, y, 11)), Water::Falling, "y {y}");
+        // Over the pit's edge it falls, full, down to the pit floor's
+        // first empty sample.
+        assert_eq!(top.get(&(14, 11)), Some(&Water::Flowing(5)));
+        for y in 2..7 {
+            assert_eq!(sim.get(IVec3::new(14, y, 11)), Water::Falling, "y {y}");
         }
-        assert_eq!(sim.get(IVec3::new(13, 0, 11)), Water::None);
+        assert_eq!(sim.get(IVec3::new(14, 1, 11)), Water::None);
         // And spreads on the pit floor.
-        assert_eq!(sim.get(IVec3::new(14, 1, 11)), Water::Flowing(7));
-        assert_eq!(sim.get(IVec3::new(15, 1, 11)), Water::Flowing(6));
+        assert_eq!(sim.get(IVec3::new(15, 2, 11)), Water::Flowing(7));
+        assert_eq!(sim.get(IVec3::new(16, 2, 11)), Water::Flowing(6));
     }
 
     #[test]
     fn taking_the_source_away_dries_everything() {
         let g = ground(24, |x, _| if x > 14 { 1.5 } else { 6.5 });
         let mut sim = WaterSim::new(g.extent(), 7);
-        let s = IVec3::new(10, 6, 10);
+        let s = IVec3::new(10, 7, 10);
         sim.add_source(&g, s);
         sim.settle(&g, 200);
         assert!(sim.wet().count() > 10);
@@ -513,11 +518,11 @@ mod tests {
     fn two_sources_never_make_a_third() {
         let g = ground(24, |_, _| 3.5);
         let mut sim = WaterSim::new(g.extent(), 7);
-        let (a, b) = (IVec3::new(10, 3, 10), IVec3::new(12, 3, 10));
+        let (a, b) = (IVec3::new(10, 4, 10), IVec3::new(12, 4, 10));
         sim.add_source(&g, a);
         sim.add_source(&g, b);
         sim.settle(&g, 100);
-        assert_eq!(sim.get(IVec3::new(11, 3, 10)), Water::Flowing(7));
+        assert_eq!(sim.get(IVec3::new(11, 4, 10)), Water::Flowing(7));
         assert_eq!(sim.wet().filter(|(_, w)| *w == Water::Source).count(), 2);
         sim.remove_source(a);
         sim.remove_source(b);
@@ -525,16 +530,16 @@ mod tests {
         assert_eq!(sim.wet().count(), 0);
     }
 
-    /// Water never enters solid cells, under a cave roof or anywhere.
+    /// Water never enters solid samples, under a cave roof or anywhere.
     #[test]
-    fn water_stays_out_of_solid_cells() {
+    fn water_stays_out_of_solid_samples() {
         // A cave: floor at 3.5, roof from 6.5 up, open only for z < 12.
         let g = VoxelBuffer::from_fn(24, |_, y, z| {
             let solid = (y as f32) < 3.5 || (y as f32) > 6.5 && z < 12 || z >= 12 && (y as f32) > 3.5 - 10.0;
             Sample::new(if solid { 255 } else { 0 }, Material::Stone)
         });
         let mut sim = WaterSim::new(g.extent(), 7);
-        sim.add_source(&g, IVec3::new(10, 3, 6));
+        sim.add_source(&g, IVec3::new(10, 4, 6));
         sim.settle(&g, 200);
         assert!(sim.wet().count() > 5);
         for (c, _) in sim.wet() {
@@ -548,9 +553,9 @@ mod tests {
     fn edits_reroute_the_water() {
         let mut g = ground(24, |_, _| 3.5);
         let mut sim = WaterSim::new(g.extent(), 7);
-        sim.add_source(&g, IVec3::new(5, 3, 10));
+        sim.add_source(&g, IVec3::new(5, 4, 10));
         sim.settle(&g, 100);
-        assert!(sim.get(IVec3::new(9, 3, 10)).is_wet());
+        assert!(sim.get(IVec3::new(9, 4, 10)).is_wet());
         // A wall at x = 7..8, the floor's whole width and up.
         for z in 0..24 {
             for y in 0..10 {
@@ -561,8 +566,8 @@ mod tests {
         }
         sim.ground_changed(&g, IVec3::new(6, 0, 0), IVec3::new(8, 9, 23));
         sim.settle(&g, 100);
-        assert!(!sim.get(IVec3::new(9, 3, 10)).is_wet(), "water got past the wall");
-        assert!(sim.get(IVec3::new(5, 3, 10)) == Water::Source);
+        assert!(!sim.get(IVec3::new(9, 4, 10)).is_wet(), "water got past the wall");
+        assert!(sim.get(IVec3::new(5, 4, 10)) == Water::Source);
         // Dug out again.
         for z in 0..24 {
             for y in 4..10 {
@@ -573,7 +578,7 @@ mod tests {
         }
         sim.ground_changed(&g, IVec3::new(6, 0, 0), IVec3::new(8, 9, 23));
         sim.settle(&g, 100);
-        assert!(sim.get(IVec3::new(9, 3, 10)).is_wet());
+        assert!(sim.get(IVec3::new(9, 4, 10)).is_wet());
     }
 
     /// The result doesn't depend on when sources come: all at once or one
@@ -609,7 +614,7 @@ mod tests {
         let g = ground(24, |_, _| 3.5);
         for spread in [1u8, 3, 7] {
             let mut sim = WaterSim::new(g.extent(), spread);
-            sim.add_source(&g, IVec3::new(11, 3, 11));
+            sim.add_source(&g, IVec3::new(11, 4, 11));
             sim.settle(&g, 100);
             let far = sim.wet().map(|(c, _)| (c.x - 11).abs() + (c.z - 11).abs()).max().unwrap();
             assert_eq!(far, spread as i32);
@@ -622,7 +627,7 @@ mod tests {
     fn a_stream_runs_down_a_staircase() {
         let g = ground(40, |x, z| if (9..12).contains(&z) { 20.5 - (x / 3) as f32 } else { 30.0 });
         let mut sim = WaterSim::new(g.extent(), 7);
-        sim.add_source(&g, IVec3::new(1, 20, 10));
+        sim.add_source(&g, IVec3::new(1, 21, 10));
         sim.settle(&g, 400);
         // Water reaches the bottom end of the channel.
         let lowest = sim.wet().filter(|(c, _)| c.x >= 36).count();
@@ -631,5 +636,30 @@ mod tests {
         for x in 1..38 {
             assert!((0..30).any(|y| sim.get(IVec3::new(x, y, 10)).is_wet()), "dry at x {x}");
         }
+    }
+
+    /// Case g of `docs/moving-water.md` (E1): two empty samples diagonal
+    /// across a cell, rock everywhere else. Water at one never reaches the
+    /// other through the rock; with a real path of empty samples it does.
+    #[test]
+    fn water_never_crosses_a_diagonal_seal() {
+        let (a, b) = (IVec3::new(5, 6, 5), IVec3::new(4, 5, 4));
+        let build = |open: &[IVec3]| {
+            VoxelBuffer::from_fn(12, |x, y, z| {
+                let p = IVec3::new(x as i32, y as i32, z as i32);
+                Sample::new(if open.contains(&p) { 0 } else { 255 }, Material::Stone)
+            })
+        };
+        let sealed = build(&[a, b]);
+        let mut sim = WaterSim::new(sealed.extent(), 7);
+        assert!(sim.add_source(&sealed, a));
+        sim.settle(&sealed, 50);
+        assert_eq!(sim.get(b), Water::None, "water passed through rock");
+        // A path round: a → (4,6,5) → (4,6,4) → down into b.
+        let path = build(&[a, b, IVec3::new(4, 6, 5), IVec3::new(4, 6, 4)]);
+        let mut sim = WaterSim::new(path.extent(), 7);
+        sim.add_source(&path, a);
+        sim.settle(&path, 50);
+        assert_eq!(sim.get(b), Water::Falling);
     }
 }

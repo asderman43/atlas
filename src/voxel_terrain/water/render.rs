@@ -12,35 +12,35 @@ use bevy::{
     },
 };
 
-use super::mesh::WaterMesh;
+use super::film::FilmMesh;
 
-/// Streaks along the flow: `v` runs with it, so the texture's streaks
-/// (along v) line up with the current; falls get `v` = −y.
-pub fn water_bevy_mesh(m: &WaterMesh, offset: Vec3, tint: [f32; 4]) -> Mesh {
-    let uvs: Vec<[f32; 2]> = m
-        .positions
-        .iter()
-        .zip(&m.flow)
-        .zip(&m.normals)
-        .map(|((p, f), n)| {
-            let p = *p + offset;
-            if n.y.abs() < 0.5 {
-                // A curtain: along its face, down.
+/// UVs with `v` running downstream everywhere, so one scroll of `v` moves
+/// every stream its own way (`docs/moving-water.md` R9), chosen per
+/// triangle: on sheets and steep film `v` follows height (down), `u` the
+/// horizontal; on gentle film `v` follows the triangle's flow. Alpha (the
+/// film's fade at its edges and lips) goes in the vertex colour.
+pub fn water_bevy_mesh(m: &FilmMesh, offset: Vec3, tint: [f32; 4]) -> Mesh {
+    let mut uvs = vec![[0.0f32; 2]; m.positions.len()];
+    for t in m.indices.chunks(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+        let n = m.normals[a];
+        let flow = m.flow[a] + m.flow[b] + m.flow[c];
+        let d = Vec2::new(flow.x, flow.z);
+        for i in [a, b, c] {
+            let p = m.positions[i] + offset;
+            uvs[i] = if m.sheet[i] || n.y.abs() < 0.85 {
                 let along = if n.x.abs() > n.z.abs() { p.z } else { p.x };
-                [along * 0.5, -p.y * 0.25]
+                [along * 0.5, -p.y * 0.35]
+            } else if d.length() < 0.1 {
+                [p.x * 0.25, p.z * 0.25]
             } else {
-                let d = Vec2::new(f.x, f.z);
-                if d.length() < 0.1 {
-                    [p.x * 0.25, p.z * 0.25]
-                } else {
-                    let d = d.normalize();
-                    let side = Vec2::new(-d.y, d.x);
-                    [Vec2::new(p.x, p.z).dot(side) * 0.5, Vec2::new(p.x, p.z).dot(d) * 0.25]
-                }
-            }
-        })
-        .collect();
-    let colors = vec![tint; m.positions.len()];
+                let d = d.normalize();
+                let side = Vec2::new(-d.y, d.x);
+                [Vec2::new(p.x, p.z).dot(side) * 0.5, Vec2::new(p.x, p.z).dot(d) * 0.25]
+            };
+        }
+    }
+    let colors: Vec<[f32; 4]> = m.alpha.iter().map(|&a| [tint[0], tint[1], tint[2], tint[3] * a]).collect();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.iter().map(|p| *p + offset).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, m.normals.clone())
