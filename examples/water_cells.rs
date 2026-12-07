@@ -15,7 +15,6 @@
 use bevy::{
     app::{AppExit, ScheduleRunnerPlugin},
     asset::RenderAssetUsages,
-    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     pbr::NotShadowCaster,
     prelude::*,
     render::{
