@@ -233,6 +233,7 @@ pub fn run_water(
         }
     }
     let Some(grid) = &mut water.grid else { return };
+    grid.animate(time.delta_secs());
     let mut dirty = grid.take_dirty();
     if dirty.is_empty() {
         return;

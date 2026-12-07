@@ -194,8 +194,25 @@ Building and rendering the scenes changed these rules:
   river recomputation cost 3 ms a tick on a busy chunk.
 - **One step** (`rivers::step`): still tick → springs → river tick →
   puddles. The game and the example both run it.
-- **Drawing.** Ground under water is full (255): the surface sits at the
-  amount over it. Ground beside water takes the highest neighbouring
+- **Drawing (2026-12-07, after the user's screenshot of bumps).** The
+  water's surface is kept out of places it doesn't belong, and it moves
+  smoothly:
+  - **Kept inside the ground.** On an edge between a ground sample and a
+    *dry* open sample, a water vertex never goes past the terrain's own
+    crossing (it is put `UNDER` = 0.04 of the edge inside). Running the
+    water on into the ground made it come out again where the ground was
+    lower than the water: bumps up walls, and a bulge out of the slope
+    under a pool. Edges into wet samples carry the water's own surface and
+    are left alone.
+  - **Depth from the real ground.** Over ground, the surface is at the
+    sim's height (the amount's share of the cell from half a sample down),
+    or `FILM` (0.08) over the terrain's own surface where that is higher.
+    Otherwise thin water drew under sloped ground.
+  - **Eased.** `WaterGrid` keeps the drawn amount per sample, easing it
+    toward the simulated each frame (`EASE` 14/s); chunks are remeshed
+    while it moves, so the mesh glides instead of stepping 20 times a
+    second. The example snaps (`snap`).
+- **Ground under water** is full (255) (or as `column` says over ground). Ground beside water takes the highest neighbouring
   value. `WaterGrid` keeps the drawn value and flags per window sample,
   updated from the changes, and marks the chunks whose buffers hold a
   changed sample (±2) dirty. At most 6 chunks are remeshed a frame.

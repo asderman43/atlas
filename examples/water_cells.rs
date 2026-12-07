@@ -117,6 +117,7 @@ fn water_mesh(g: &VoxelBuffer, still: &StillWater, rivers: &Rivers) -> Option<Me
         let (v, f) = drawn(still, rivers, c);
         grid.set(c, v, f);
     }
+    grid.snap();
     let land = BufLand(g);
     grid.mesh(g, UVec3::ZERO, |c| rivers.flow(&land, still, c))
 }
