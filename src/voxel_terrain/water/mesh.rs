@@ -511,11 +511,31 @@ fn clip_convex(subject: &[Vec2], clip: &[Vec2]) -> Vec<Vec2> {
     out
 }
 
-/// The corner heights of cell `c`'s surface: Minecraft's average round
-/// each corner (absolute y).
+/// Thinnest water over the ground: flowing water at a low level over
+/// ground high in its cell would otherwise sink under it.
+pub const MIN_DEPTH: f32 = 0.12;
+
+/// Where the ground is in column `(x, z)` within layer `y`, as a share of
+/// the cell: its crossing on that vertical edge; 0 over open ground below,
+/// 1 when buried.
+fn ground_at(ground: &impl Ground, x: i32, y: i32, z: i32) -> f32 {
+    let (a, b) = (ground.density(x as u32, y as u32, z as u32), ground.density(x as u32, y as u32 + 1, z as u32));
+    match (a > ISO, b > ISO) {
+        (false, _) => 0.0,
+        (true, true) => 1.0,
+        (true, false) => crossing_t(a, b),
+    }
+}
+
+/// The corner heights of cell `c`'s surface (absolute y), Minecraft's way:
+/// each corner averages the cells round it, sources and falls weighing ten
+/// times, dry open cells pulling it down to the ground, full under water.
+/// Over the ground a wet cell's water is at least [`MIN_DEPTH`] deep.
 pub fn heights(sim: &WaterSim, ground: &impl Ground, c: IVec3) -> Heights {
     let floor = c.y as f32;
     let corner = |x: i32, z: i32| {
+        let g = ground_at(ground, c.x + x, c.y, c.z + z);
+        let wet = |w: Water| sim.fill(w).max(g + MIN_DEPTH);
         let mut sum = 0.0;
         let mut weight = 0.0;
         for dz in -1..=0 {
@@ -527,15 +547,16 @@ pub fn heights(sim: &WaterSim, ground: &impl Ground, c: IVec3) -> Heights {
                 match sim.get(n) {
                     Water::None => {
                         if sim.open(ground, n) {
+                            sum += g;
                             weight += 1.0;
                         }
                     }
                     w @ (Water::Source | Water::Falling) => {
-                        sum += 10.0 * sim.fill(w);
+                        sum += 10.0 * wet(w);
                         weight += 10.0;
                     }
                     w => {
-                        sum += sim.fill(w);
+                        sum += wet(w);
                         weight += 1.0;
                     }
                 }
