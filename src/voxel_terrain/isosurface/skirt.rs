@@ -8,7 +8,7 @@
 
 use bevy::{math::Vec3, platform::collections::HashMap};
 
-use super::{dual::APRON, Surface, VoxelBuffer};
+use super::{flying_edges::APRON, Surface, VoxelBuffer};
 
 /// Skirt length, in the chunk's own cells: enough for a neighbour one
 /// level coarser, whose surface strays up to two of these cells.
@@ -50,7 +50,8 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
         return;
     }
     let size = buffer.size();
-    // Mesher positions sit on a fine lattice; quantise to find coincident ones.
+    // Quantise positions to find coincident ones (flat-shaded copies are
+    // exact, but be safe).
     let key = |p: Vec3| (p * 64.0).round().as_ivec3();
     let mut edges: HashMap<_, (u32, [u32; 2])> = HashMap::default();
     for t in surface.indices.as_chunks::<3>().0 {
@@ -191,7 +192,7 @@ mod tests {
     use super::*;
     use crate::voxel_terrain::isosurface::{
         density_from_distance,
-        dual::{self, MeshOptions},
+        flying_edges,
         Material, Sample, VoxelBuffer,
     };
 
@@ -201,7 +202,7 @@ mod tests {
             let h = 7.0 + 0.3 * x as f32 + 0.2 * z as f32;
             Sample::new(density_from_distance(h - y as f32), Material::Grass)
         });
-        (dual::mesh(&buffer, &MeshOptions::chunk(size, dual::SNAP)), buffer)
+        (flying_edges::mesh_chunk(&buffer), buffer)
     }
 
     #[test]
@@ -215,8 +216,7 @@ mod tests {
         assert!(added.is_multiple_of(4) && added >= 4 * 4 * 14, "{added}");
         // Every new vertex is below the surface it hangs from: curtains
         // well below; flanges, which carry the surface on past its high
-        // faces, within the snap lattice of it (the vertices they go on from
-        // are snapped to it too).
+        // faces, within a little of it.
         for i in plain.vertex_count()..skirted.vertex_count() {
             let p = skirted.positions[i];
             let h = 7.0 + 0.3 * p.x + 0.2 * p.z;
@@ -238,10 +238,11 @@ mod tests {
         add_skirts(&mut all, &buffer, ALL_FACES);
         let n = one.triangle_count() - plain.triangle_count();
         assert!(n > 0 && n < (all.triangle_count() - plain.triangle_count()) / 2);
-        // Open edges within a cell and a half of the face (x = 2), and
-        // curtains down the normal at most a skirt's length further in.
+        // Open edges with their midpoint within 1.6 cells of the face
+        // (x = 2), so an end at most a cell further, and curtains down the
+        // normal at most a skirt's length further in.
         for i in plain.vertex_count()..one.vertex_count() {
-            assert!(one.positions[i].x < 3.6 + SKIRT_CELLS * 0.3, "skirt off the -x face at {}", one.positions[i]);
+            assert!(one.positions[i].x < 4.6 + SKIRT_CELLS * 0.3, "skirt off the -x face at {}", one.positions[i]);
         }
     }
 
@@ -255,7 +256,7 @@ mod tests {
             let d = 0.75 - (x as f32 - 10.0).abs();
             Sample::new(density_from_distance(d), Material::Stone)
         });
-        let plain = dual::mesh(&buffer, &MeshOptions::chunk(size, dual::SNAP));
+        let plain = flying_edges::mesh_chunk(&buffer);
         let mut skirted = plain.clone();
         add_skirts(&mut skirted, &buffer, ALL_FACES);
         assert!(skirted.vertex_count() > plain.vertex_count());
@@ -272,7 +273,7 @@ mod tests {
             let d = 6.0 - (Vec3::new(x as f32, y as f32, z as f32) - 12.0).length();
             Sample::new(density_from_distance(d), Material::Stone)
         });
-        let plain = dual::mesh(&buffer, &MeshOptions::chunk(size, dual::SNAP));
+        let plain = flying_edges::mesh_chunk(&buffer);
         let mut skirted = plain.clone();
         add_skirts(&mut skirted, &buffer, ALL_FACES);
         assert_eq!(plain, skirted);
@@ -289,7 +290,7 @@ mod tests {
         let (coarse_o, fine_o) = (0.0, 34.0);
         let mesh = |step: f32| {
             let buffer = VoxelBuffer::from_fn(size, |_, y, _| Sample::new(density_from_distance((h - y as f32 * step) / step), Material::Sand));
-            let mut s = dual::mesh(&buffer, &MeshOptions::chunk(size, dual::SNAP));
+            let mut s = flying_edges::mesh_chunk(&buffer);
             add_skirts(&mut s, &buffer, ALL_FACES);
             s
         };

@@ -18,7 +18,7 @@ use bevy::{
 };
 use bevy_verse::voxel_terrain::{
     demo::{build_window, WORLD_CHUNKS},
-    isosurface::{dual, flying_edges, gpu::GpuMesher, test_maps, Material, MeshOptions, Mesher, VoxelBuffer},
+    isosurface::{flying_edges, test_maps, Material, MeshOptions, VoxelBuffer},
     world::{
         edits::{EditStore, Overlay},
         generator::WorldGen,
@@ -41,8 +41,8 @@ fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     (total / runs as u32, best, out)
 }
 
-fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions, gpu: Option<&GpuMesher>) {
-    let (mean, best, s) = time(20, || dual::mesh(buffer, options));
+fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions) {
+    let (mean, best, s) = time(20, || flying_edges::mesh(buffer, options));
     println!(
         "{name:<28} {:>4}³  mean {:>8.2?}  best {:>8.2?}  {:>7} tris  {:>7} verts",
         buffer.size(),
@@ -51,31 +51,6 @@ fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions, gpu: Option
         s.triangle_count(),
         s.vertex_count()
     );
-    if buffer.size() <= flying_edges::MAX_SIZE {
-        let (mean, best, s) = time(20, || flying_edges::mesh(buffer, options));
-        println!(
-            "{:<28}        mean {:>8.2?}  best {:>8.2?}  {:>7} tris  {:>7} verts",
-            "  flying edges",
-            mean,
-            best,
-            s.triangle_count(),
-            s.vertex_count()
-        );
-    }
-    if let Some(gpu) = gpu.filter(|g| g.size() == buffer.size()) {
-        let (mean, best, s) = time(20, || gpu.mesh(buffer, options));
-        match s {
-            Some(s) => println!(
-                "{:<28}        mean {:>8.2?}  best {:>8.2?}  {:>7} tris  {:>7} verts",
-                "  on the GPU",
-                mean,
-                best,
-                s.triangle_count(),
-                s.vertex_count()
-            ),
-            None => println!("{:<28}        overflows: falls back to the CPU", "  on the GPU"),
-        }
-    }
 }
 
 fn main() {
@@ -89,16 +64,11 @@ fn main() {
         return;
     }
     println!("-- mesher --");
-    let gpu = GpuMesher::headless(CHUNK);
-    if gpu.is_none() {
-        println!("(no GPU adapter: CPU only)");
-    }
-    let gpu = gpu.as_ref();
-    let snap = MeshOptions::default();
-    mesh_row("sphere, grass", &test_maps::sphere(64, 28.0, Material::Grass), &snap, gpu);
-    mesh_row("sphere, stone", &test_maps::sphere(64, 28.0, Material::Stone), &snap, gpu);
-    mesh_row("hills, grass", &test_maps::hills(64, Material::Grass), &snap, gpu);
-    mesh_row("noise (worst case)", &test_maps::pseudo_random(64, 1), &snap, gpu);
+    let whole = MeshOptions::default();
+    mesh_row("sphere, grass", &test_maps::sphere(64, 28.0, Material::Grass), &whole);
+    mesh_row("sphere, stone", &test_maps::sphere(64, 28.0, Material::Stone), &whole);
+    mesh_row("hills, grass", &test_maps::hills(64, Material::Grass), &whole);
+    mesh_row("noise (worst case)", &test_maps::pseudo_random(64, 1), &whole);
 
     let generator = WorldGen::default();
     let mut terrain = Terrain::new(WORLD_CHUNKS);
@@ -111,38 +81,21 @@ fn main() {
     println!("generate world {:?} samples: {:.2?} (first: {first:.2?})", terrain.dims(), start.elapsed());
     for c in [UVec3::new(0, 0, 0), UVec3::new(1, 0, 2)] {
         let buffer = terrain.chunk_buffer(c);
-        mesh_row(&format!("world chunk {c}"), &buffer, &MeshOptions::chunk(CHUNK, dual::SNAP), gpu);
+        mesh_row(&format!("world chunk {c}"), &buffer, &MeshOptions::chunk(CHUNK));
     }
 
-    // The whole world: CPU on every core, as the demo does, against the GPU
-    // one chunk after another.
+    // The whole window: every core, as the demo does.
     let chunks: Vec<UVec3> = (0..WORLD_CHUNKS.z)
         .flat_map(|z| (0..WORLD_CHUNKS.y).flat_map(move |y| (0..WORLD_CHUNKS.x).map(move |x| UVec3::new(x, y, z))))
         .collect();
     let buffers: Vec<VoxelBuffer> = chunks.iter().map(|&c| terrain.chunk_buffer(c)).collect();
-    let options = MeshOptions::chunk(CHUNK, dual::SNAP);
-    let mesher = Mesher::default();
     let (mean, _, _) = time(5, || {
         std::thread::scope(|s| {
-            let handles: Vec<_> = buffers.iter().map(|b| s.spawn(|| mesher.mesh(b, &options))).collect();
+            let handles: Vec<_> = buffers.iter().map(|b| s.spawn(|| flying_edges::mesh_chunk(b))).collect();
             handles.into_iter().map(|h| h.join().unwrap().triangle_count()).sum::<usize>()
         })
     });
     println!("whole world, {} chunks, CPU threads: {:.2?}", chunks.len(), mean);
-    if let Some(gpu) = gpu {
-        let (mean, _, _) = time(5, || buffers.iter().map(|b| gpu.mesh_or_cpu(b, &options).triangle_count()).sum::<usize>());
-        println!("whole world, {} chunks, GPU:         {:.2?}", chunks.len(), mean);
-    }
-    // An edit touching 4 chunks, as the demo remeshed it before: the GPU
-    // mesher on the main thread, chunk after chunk, each two round trips.
-    // Now it is copied out (all the frame pays) and meshed on the pool.
-    let edit = &buffers[..4];
-    if let Some(gpu) = gpu {
-        let (mean, best, _) = time(10, || edit.iter().map(|b| gpu.mesh_or_cpu(b, &options).triangle_count()).sum::<usize>());
-        println!("edit, 4 chunks, GPU on the main thread (before): mean {mean:.2?}, best {best:.2?}");
-    }
-    let (mean, _, _) = time(10, || edit.iter().map(|_| terrain.chunk_buffer(chunks[0]).size()).sum::<usize>());
-    println!("edit, 4 chunks, copied out for the pool (now, on the main thread): {mean:.2?}");
 
     println!("-- LOD --");
     let window = Window::at_origin(WORLD_CHUNKS);
@@ -155,8 +108,8 @@ fn main() {
         ("level 2, deep caves", NodeKey { level: 2, index: IVec3::new(6, -1, 5) }),
     ] {
         let (mean, _, buffer) = time(5, || node_buffer(key, &generator, &Overlay::default(), &BoundsCache::default()));
-        let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111, Mesher::default())).map_or(0, |s| s.triangle_count());
-        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111, Mesher::default())));
+        let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111)).map_or(0, |s| s.triangle_count());
+        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111)));
         println!("{name:<28} generate {mean:>8.2?}  mesh + skirts {mesh:>8.2?}  {tris:>7} tris");
     }
     let camera = Vec3::new(-400.0, 60.0, 500.0);
@@ -173,7 +126,7 @@ fn main() {
                 .iter()
                 .map(|&k| {
                     let (generator, cache) = (&generator, &cache);
-                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b, 0b11_1111, Mesher::default())).map_or(0, |s| s.triangle_count()))
+                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b, 0b11_1111)).map_or(0, |s| s.triangle_count()))
                 })
                 .collect();
             jobs.into_iter().map(|h| h.join().unwrap()).sum::<usize>()
@@ -220,7 +173,7 @@ fn culling(generator: &WorldGen, window: Window) {
                     let (generator, cache) = (generator, &cache);
                     scope.spawn(move || match node_buffer(k, generator, &Overlay::default(), cache) {
                         Some(b) => {
-                            let surface = node_surface(&b, 0b11_1111, Mesher::default()).unwrap_or_default();
+                            let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
                             VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
                             if !surface.is_empty() {
                                 let mesh = bevy_verse::voxel_terrain::render::terrain_material::terrain_mesh(surface.clone(), |_| 1.0);

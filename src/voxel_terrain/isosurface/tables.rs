@@ -6,13 +6,8 @@
 //! 8-11 along z. Tables written for Bourke's corner layout cannot be reused
 //! without remapping.
 //!
-//! The dual mesher never emits the triangles in [`TRIANGLE_TABLE`]. It uses
-//! the table for **topology** only: [`PATCHES`] groups each case's cut edges
-//! into the separate surface sheets the marching cubes triangulation would
-//! draw through the cell, and the mesher places one vertex per sheet. So the
-//! table's ambiguity rule (empty corners kept apart, solid joins diagonally;
-//! see `docs/transvoxel-face-ambiguity.md`) carries over unchanged, and so does
-//! manifoldness.
+//! [`TRIANGLE_TABLE`]'s ambiguity rule: empty corners are kept apart, solid
+//! joins diagonally (`docs/transvoxel-face-ambiguity.md`).
 
 use bevy::math::{prelude::Vec3, vec3};
 
@@ -43,98 +38,8 @@ pub const EDGE_VERTEX_INDICES: [(usize, usize); 12] = [
     (2, 6),
 ];
 
-/// No patch: the edge is not cut in this case.
-pub const NO_PATCH: u8 = u8::MAX;
-
-/// Per case: how many separate surface sheets pass through the cell, and which
-/// sheet each of the 12 edges belongs to ([`NO_PATCH`] for an uncut edge).
-#[derive(Clone, Copy, Debug)]
-pub struct Patches {
-    pub count: u8,
-    pub edge_patch: [u8; 12],
-}
-
-/// [`Patches`] for every case, derived from [`TRIANGLE_TABLE`]: two cut edges
-/// are on the same sheet when a chain of the case's triangles joins them.
-pub const PATCHES: [Patches; 256] = {
-    let mut out = [Patches { count: 0, edge_patch: [NO_PATCH; 12] }; 256];
-    let mut case = 0;
-    while case < 256 {
-        // Union-find over the 12 edges.
-        let mut parent = [0usize; 12];
-        let mut i = 0;
-        while i < 12 {
-            parent[i] = i;
-            i += 1;
-        }
-        let mut used = [false; 12];
-        let row = &TRIANGLE_TABLE[case];
-        let mut t = 0;
-        while t + 2 < 16 && row[t] != -1 {
-            let a = row[t] as usize;
-            let mut k = 0;
-            while k < 3 {
-                let e = row[t + k] as usize;
-                used[e] = true;
-                // union(a, e)
-                let mut ra = a;
-                while parent[ra] != ra {
-                    ra = parent[ra];
-                }
-                let mut re = e;
-                while parent[re] != re {
-                    re = parent[re];
-                }
-                if ra != re {
-                    parent[re] = ra;
-                }
-                k += 1;
-            }
-            t += 3;
-        }
-        // Number the roots in edge order.
-        let mut root_id = [NO_PATCH; 12];
-        let mut count = 0u8;
-        let mut e = 0;
-        while e < 12 {
-            if used[e] {
-                let mut r = e;
-                while parent[r] != r {
-                    r = parent[r];
-                }
-                if root_id[r] == NO_PATCH {
-                    root_id[r] = count;
-                    count += 1;
-                }
-                out[case].edge_patch[e] = root_id[r];
-            }
-            e += 1;
-        }
-        out[case].count = count;
-        case += 1;
-    }
-    out
-};
-
-/// For a corner and an axis (0 = x, 1 = y, 2 = z): the cube edge running from
-/// that corner in the + direction of that axis, or `u8::MAX` if the corner is
-/// already on the + side.
-pub const EDGE_FROM_CORNER: [[u8; 3]; 8] = {
-    let mut out = [[u8::MAX; 3]; 8];
-    let mut e = 0;
-    while e < 12 {
-        let (a, b) = EDGE_VERTEX_INDICES[e];
-        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        let bit = hi - lo;
-        let axis = if bit == 1 { 0 } else if bit == 2 { 1 } else { 2 };
-        out[lo][axis] = e as u8;
-        e += 1;
-    }
-    out
-};
-
 /// Marching cubes triangles per case, as edge triples; -1 ends the list. Case
-/// bit `i` is set when corner `i` is **empty**. Only [`PATCHES`] reads it.
+/// bit `i` is set when corner `i` is **empty**.
 pub const TRIANGLE_TABLE: [[i8; 16]; 256] = [
     [
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,

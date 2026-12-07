@@ -37,7 +37,7 @@ use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPoo
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
-    isosurface::{density_from_distance, Material, Mesher, Sample, CHANNELS, S_MAX},
+    isosurface::{density_from_distance, Material, Sample, CHANNELS, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sky::{follow_camera, spawn_sky, SkyMaterial},
@@ -90,7 +90,7 @@ impl Plugin for VoxelWorldPlugin {
         ))
         .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
         .init_resource::<DirtyChunks>()
-        .init_resource::<TerrainSettings>()
+        .insert_resource(crate::voxel_terrain::config::Config::load())
         .init_resource::<SaveStatus>()
         // BEVY_VERSE_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: std::env::var("BEVY_VERSE_DEBUG").is_ok().then_some(KeyCode::F1) })
@@ -134,7 +134,6 @@ impl Plugin for VoxelWorldPlugin {
                 show_brush,
                 pick_material,
                 place_torch,
-                cycle_snap,
                 toggle_culling,
                 save_on_key,
                 load_on_key,
@@ -359,8 +358,6 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "F5" => KeyCode::F5,
                 "F6" => KeyCode::F6,
                 "F9" => KeyCode::F9,
-                "T" => KeyCode::KeyT,
-                "G" => KeyCode::KeyG,
                 "C" => KeyCode::KeyC,
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
@@ -438,32 +435,6 @@ fn dig_override() -> Vec<(Vec3, f32)> {
 /// Level-0 nodes an edit touched.
 #[derive(Resource, Default)]
 struct DirtyChunks(HashSet<NodeKey>);
-
-/// Runtime terrain options.
-#[derive(Resource, Debug)]
-pub struct TerrainSettings {
-    /// Dual marching cubes instead of flying edges (G; `mesher` in `bevy-verse.cfg`).
-    pub dual: bool,
-    /// Dual marching cubes' snap slots per cell per axis, 0 for off (T; `snap`).
-    pub snap: u32,
-}
-
-impl Default for TerrainSettings {
-    fn default() -> Self {
-        let config = crate::voxel_terrain::config::Config::load();
-        TerrainSettings { dual: config.dual, snap: config.snap }
-    }
-}
-
-impl TerrainSettings {
-    /// The mesher these settings pick.
-    pub fn mesher(&self) -> Mesher {
-        if self.dual { Mesher::Dual { snap: self.snap } } else { Mesher::FlyingEdges }
-    }
-}
-
-/// The snap settings T cycles through.
-const SNAP_CYCLE: [u32; 4] = [4, 8, 2, 0];
 
 /// Brush speed: density units per second at the brush centre. A sample
 /// goes from empty to solid in about half a second.
@@ -679,7 +650,6 @@ fn finish_loading(
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut tree_materials: ResMut<Assets<crate::voxel_terrain::render::trees::TreeMaterial>>,
     mut card_materials: ResMut<Assets<crate::voxel_terrain::render::impostors::CardMaterial>>,
-    settings: Res<TerrainSettings>,
 ) {
     use std::sync::atomic::Ordering::Relaxed;
     let dots = ".".repeat(1 + (time.elapsed_secs() * 2.0) as usize % 3);
@@ -762,7 +732,7 @@ fn finish_loading(
         lod.card_extents = Some(atlas.extents);
         info!("tree cards baked in {:.1?}", started.elapsed());
     }
-    lod.start_all(&terrain, &edits, eye, settings.mesher());
+    lod.start_all(&terrain, &edits, eye);
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((
         Camera3d::default(),
@@ -1216,36 +1186,6 @@ fn edit(
     }
 }
 
-/// T: next snap setting (dual marching cubes only); G: flying edges or
-/// dual marching cubes. Either remeshes every chunk.
-fn cycle_snap(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut settings: ResMut<TerrainSettings>,
-    mut lod: ResMut<TerrainLod>,
-    mut dirty: ResMut<DirtyChunks>,
-) {
-    let before = settings.mesher();
-    if keys.just_pressed(KeyCode::KeyT) {
-        let at = SNAP_CYCLE.iter().position(|&s| s == settings.snap).unwrap_or(0);
-        settings.snap = SNAP_CYCLE[(at + 1) % SNAP_CYCLE.len()];
-    }
-    if keys.just_pressed(KeyCode::KeyG) {
-        settings.dual = !settings.dual;
-    }
-    if settings.mesher() != before {
-        // The window now; everything else rebuilds in the background.
-        let origin = lod.window.origin;
-        for z in 0..WORLD_CHUNKS.z {
-            for y in 0..WORLD_CHUNKS.y {
-                for x in 0..WORLD_CHUNKS.x {
-                    dirty.0.insert(NodeKey { level: 0, index: origin + UVec3::new(x, y, z).as_ivec3() });
-                }
-            }
-        }
-        lod.rebuild_generated();
-    }
-}
-
 /// C: culling hidden terrain on or off (`docs/culling.md`), to compare.
 fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut lod: ResMut<TerrainLod>) {
     if keys.just_pressed(KeyCode::KeyC) {
@@ -1532,7 +1472,6 @@ fn remesh_dirty_chunks(
     mut lod: ResMut<TerrainLod>,
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
-    settings: Res<TerrainSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
 ) {
@@ -1540,7 +1479,7 @@ fn remesh_dirty_chunks(
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
-    lod.remesh(&terrain, &edits, dirty.0.drain(), settings.mesher());
+    lod.remesh(&terrain, &edits, dirty.0.drain());
 }
 
 type HudExtras<'w, 's> = (
@@ -1557,7 +1496,6 @@ fn hud(
     lod: Res<TerrainLod>,
     time: Res<Time>,
     status: Res<SaveStatus>,
-    settings: Res<TerrainSettings>,
     play: Res<PlayMode>,
     slot: Res<SaveSlot>,
     camera: Query<(&GlobalTransform, Option<&PanOrbitCamera>), MainCamera>,
@@ -1570,13 +1508,8 @@ fn hud(
         return;
     }
     *next = time.elapsed_secs() + 0.25;
-    let (mesher, snap) = match (settings.dual, settings.snap) {
-        (false, _) => ("flying edges", "dual only".to_string()),
-        (true, 0) => ("dual", "off".to_string()),
-        (true, n) => ("dual", format!("1/{n}")),
-    };
     let mut controls = format!(
-        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   G mesher ({mesher})   T snap ({snap})   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         build.0,
         if lod.culling { "on" } else { "off" },
@@ -1760,7 +1693,7 @@ mod tests {
         let chunks = terrain.chunks_containing(min, max);
         assert!(chunks.len() >= 2, "{chunks:?}");
         for c in &chunks {
-            assert!(!Mesher::default().mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
+            assert!(!crate::voxel_terrain::isosurface::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
         }
         assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
     }

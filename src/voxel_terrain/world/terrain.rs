@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::voxel_terrain::isosurface::{
-    dual::{chunk_stride, APRON},
+    flying_edges::{chunk_stride, APRON},
     Sample, VoxelBuffer, CROSSING, ISO,
 };
 

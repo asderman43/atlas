@@ -34,7 +34,7 @@ use super::{
     generator::WorldGen,
     terrain::{Terrain, STRIDE},
 };
-use crate::voxel_terrain::isosurface::{dual::APRON, Sample};
+use crate::voxel_terrain::isosurface::{flying_edges::APRON, Sample};
 
 const MAGIC: &[u8; 4] = b"BVRG";
 const VERSION: u32 = 1;

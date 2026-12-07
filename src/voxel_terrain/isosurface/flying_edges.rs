@@ -25,29 +25,96 @@
 //! gradient (central differences at the two ends, interpolated). Its
 //! material is the solid end's, as a one-hot blend weight.
 //!
-//! Sharp materials ([`Material::sharpness_bias`] under [`SHARP_BELOW`]:
+//! Flat-shaded materials ([`Material::flat_shaded`](super::Material::flat_shaded):
 //! stone) are emitted per triangle with its face normal where all three
-//! corners are sharp, so rock reads as facets and grass stays smooth. There
-//! is no snapping: a vertex only moves along its edge.
+//! corners are flat, so rock reads as facets and grass stays smooth. A
+//! vertex only ever moves along its edge, so where it lies is a pure
+//! function of the edge's two samples: the water mesh relies on that to
+//! meet the terrain exactly.
 //!
 //! # Chunks
 //!
 //! [`MeshOptions::owned`] is the range of cell bases meshed. Chunk buffers
-//! of `size` samples laid out at a stride of
-//! [`chunk_stride`](super::dual::chunk_stride) each own the cells based at
+//! of `size` samples laid out at a stride of [`chunk_stride`] each own the
+//! cells based at
 //! `APRON..size-APRON` and tile space exactly. A vertex reads only its
 //! edge's two samples and their direct neighbours (the normal), all inside
 //! the buffer, so a vertex two chunks share along their seam is computed
 //! from the same samples in both.
 
+use std::ops::Range;
+
 use bevy::prelude::*;
 
 use super::{
-    dual::{crossing_t, sample_gradient},
-    material::SHARP_BELOW,
     tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE},
-    MeshOptions, Surface, VoxelBuffer, Weights, CHANNELS,
+    Sample, Surface, VoxelBuffer, Weights, CHANNELS, CROSSING, ISO,
 };
+
+/// Samples a chunk buffer carries beyond the cells it owns, on each side:
+/// one for the far corner of its last cell, one more for the central
+/// differences there.
+pub const APRON: usize = 2;
+
+/// The sample stride between chunk buffers of `size` samples, so that their
+/// owned cells tile space exactly.
+pub const fn chunk_stride(size: usize) -> usize {
+    size - 2 * APRON
+}
+
+/// How to mesh a buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MeshOptions {
+    /// Buffer-local base-sample range, per axis, of the cells that are
+    /// meshed. `None`: every cell.
+    pub owned: Option<[Range<usize>; 3]>,
+}
+
+impl MeshOptions {
+    /// The ownership for a chunk buffer in a grid laid out at
+    /// [`chunk_stride`]: cells based at `APRON..size-APRON` along every axis.
+    pub fn chunk(size: usize) -> Self {
+        let r = APRON..size - APRON;
+        MeshOptions { owned: Some([r.clone(), r.clone(), r]) }
+    }
+}
+
+/// Where the surface crosses an edge between densities `from` and `to`, as a
+/// fraction of the way from `from`. Only meaningful when exactly one side is
+/// solid; then it is strictly inside (0, 1).
+///
+/// Linear, to [`CROSSING`].
+pub fn crossing_t(from: u8, to: u8) -> f32 {
+    (CROSSING - from as f32) / (to as f32 - from as f32)
+}
+
+/// The density gradient at a sample: central differences inside the buffer,
+/// one-sided on its faces.
+pub fn sample_gradient(buffer: &VoxelBuffer, x: usize, y: usize, z: usize) -> Vec3 {
+    let n = buffer.size();
+    let d = |x: usize, y: usize, z: usize| buffer.get(x, y, z).density() as f32;
+    let along = |c: usize, at: &dyn Fn(usize) -> f32| {
+        let (lo, hi) = (c.saturating_sub(1), (c + 1).min(n - 1));
+        (at(hi) - at(lo)) / (hi - lo).max(1) as f32
+    };
+    Vec3::new(along(x, &|i| d(i, y, z)), along(y, &|i| d(x, i, z)), along(z, &|i| d(x, y, i)))
+}
+
+/// The case index of a cell: bit `i` set when corner `i` is empty.
+pub fn case_index(corners: &[Sample; 8]) -> usize {
+    let mut case = 0;
+    for (i, c) in corners.iter().enumerate() {
+        if c.density() <= ISO {
+            case |= 1 << i;
+        }
+    }
+    case
+}
+
+/// Meshes a chunk buffer: the cells it owns ([`MeshOptions::chunk`]).
+pub fn mesh_chunk(buffer: &VoxelBuffer) -> Surface {
+    mesh(buffer, &MeshOptions::chunk(buffer.size()))
+}
 
 /// The largest buffer [`mesh`] takes: a row of solid bits is one `u64`.
 pub const MAX_SIZE: usize = 64;
@@ -118,7 +185,7 @@ impl Slab {
     }
 }
 
-/// Meshes `buffer`. [`MeshOptions::snap`] is ignored.
+/// Meshes `buffer`.
 ///
 /// # Panics
 /// If `buffer.size()` exceeds [`MAX_SIZE`].
@@ -212,7 +279,7 @@ fn edge_vertex(buffer: &VoxelBuffer, axis: usize, base: [usize; 3]) -> Vertex {
     if let Some(ch) = material.channel() {
         weights[ch] = 1.0;
     }
-    Vertex { position, normal, weights, sharp: material.sharpness_bias() < SHARP_BELOW, emitted: u32::MAX }
+    Vertex { position, normal, weights, sharp: material.flat_shaded(), emitted: u32::MAX }
 }
 
 /// Emits a triangle of welded vertices `ids`: shared, or per triangle with

@@ -6,29 +6,27 @@
 //! about and ignored.
 //!
 //! ```text
-//! mesher = flying_edges   # or dual (G switches in game)
-//! snap = 4                # dual marching cubes' snap slots per cell: 0, 2, 4 or 8 (T)
+//! water_spread = 7   # how far flowing water runs from its source, in cells (1-15)
+//! water_hz = 20      # water updates per second (1-60)
 //! ```
 
-use bevy::log::warn;
-
-use super::isosurface::dual;
+use bevy::{log::warn, prelude::Resource};
 
 /// Where the file is read from.
 pub const PATH: &str = "bevy-verse.cfg";
 
 /// The settings the file holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Config {
-    /// Dual marching cubes instead of flying edges.
-    pub dual: bool,
-    /// Dual marching cubes' snap slots per cell per axis, 0 for off.
-    pub snap: u32,
+    /// How many cells flowing water runs sideways from its source.
+    pub water_spread: u8,
+    /// Water updates per second.
+    pub water_hz: f32,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { dual: false, snap: dual::SNAP }
+        Config { water_spread: 7, water_hz: 20.0 }
     }
 }
 
@@ -55,14 +53,13 @@ impl Config {
             };
             let (key, value) = (key.trim(), value.trim());
             match key {
-                "mesher" => match value {
-                    "flying_edges" => config.dual = false,
-                    "dual" => config.dual = true,
-                    _ => warn!("{name}:{}: mesher is flying_edges or dual, not {value}", n + 1),
+                "water_spread" => match value.parse() {
+                    Ok(s @ 1..=15) => config.water_spread = s,
+                    _ => warn!("{name}:{}: water_spread is 1 to 15, not {value}", n + 1),
                 },
-                "snap" => match value.parse() {
-                    Ok(s @ (0 | 2 | 4 | 8)) => config.snap = s,
-                    _ => warn!("{name}:{}: snap is 0, 2, 4 or 8, not {value}", n + 1),
+                "water_hz" => match value.parse::<f32>() {
+                    Ok(h) if (1.0..=60.0).contains(&h) => config.water_hz = h,
+                    _ => warn!("{name}:{}: water_hz is 1 to 60, not {value}", n + 1),
                 },
                 _ => warn!("{name}:{}: unknown setting {key}", n + 1),
             }
@@ -77,9 +74,9 @@ mod tests {
 
     #[test]
     fn settings_parse_and_bad_lines_keep_defaults() {
-        let c = Config::parse("# a comment\nmesher = dual  # trailing\n\nsnap=8\n", "test");
-        assert_eq!(c, Config { dual: true, snap: 8 });
-        let c = Config::parse("mesher = marching\nsnap = 3\nwater = yes\nnonsense\n", "test");
+        let c = Config::parse("# a comment\nwater_spread = 9  # trailing\n\nwater_hz=10\n", "test");
+        assert_eq!(c, Config { water_spread: 9, water_hz: 10.0 });
+        let c = Config::parse("water_spread = 40\nwater_hz = 0\nmesher = dual\nnonsense\n", "test");
         assert_eq!(c, Config::default());
         assert_eq!(Config::parse("", "test"), Config::default());
     }

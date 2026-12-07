@@ -25,7 +25,7 @@ use super::{
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
-use crate::voxel_terrain::isosurface::{dual::crossing_t, Material, VoxelBuffer};
+use crate::voxel_terrain::isosurface::{flying_edges::crossing_t, Material, VoxelBuffer};
 
 /// Candidate cell size, in world units.
 pub const CELL: i32 = 6;

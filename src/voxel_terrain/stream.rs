@@ -17,7 +17,7 @@ use bevy::{
 };
 
 use super::{
-    isosurface::{dual::APRON, skirt::add_skirts, Mesher, Surface, VoxelBuffer},
+    isosurface::{flying_edges::{self, APRON}, skirt::add_skirts, Surface, VoxelBuffer},
     render::{
         terrain_material::{terrain_mesh, TerrainMaterial},
         trees::{foliage_mesh, tree_fade, trunk_triangles, widening, TreeMaterial},
@@ -146,7 +146,8 @@ pub struct TerrainLod {
     /// Level-0 nodes' colliders, swapped in with their meshes.
     colliders: HashMap<NodeKey, Arc<TriCollider>>,
     bounds: BoundsCache,
-    /// Built with old settings (the snap): rebuilt, then replaced in place.
+    /// Built from data that changed since (edits far out, a window move, a
+    /// load): rebuilt, then replaced in place.
     stale: HashSet<NodeKey>,
     /// Chunks the window left: built without skirts on their inner faces, so
     /// they crack once a neighbour turns coarse. Rebuilt before anything else.
@@ -414,7 +415,7 @@ impl TerrainLod {
     /// meshes built on the compute pool, all at once, and put in place by
     /// [`Self::finish_remeshes`] when every one is done. The old meshes
     /// stay drawn until then.
-    pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>, mesher: Mesher) {
+    pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>) {
         let pool = ComputeTaskPool::get();
         let mut tasks = Vec::new();
         for key in keys {
@@ -426,7 +427,7 @@ impl TerrainLod {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), self.felled.clone());
             let (collide, cards) = (collides(self.window, key), self.card_extents);
-            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, mesher, collide, &felled, cards) })));
+            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, collide, &felled, cards) })));
         }
         if !tasks.is_empty() {
             self.remeshes.push_back(EditBatch { window: self.window, tasks });
@@ -546,7 +547,7 @@ impl TerrainLod {
     /// installs the nodes as they land, so each mesh goes to the GPU and
     /// leaves main memory as soon as it is built; [`Self::start_progress`]
     /// says when all are in.
-    pub fn start_all(&mut self, terrain: &Terrain, edits: &EditStore, camera: Vec3, mesher: Mesher) {
+    pub fn start_all(&mut self, terrain: &Terrain, edits: &EditStore, camera: Vec3) {
         let selection = select(camera, self.window, &self.split);
         // The surface's row first, bottom-up, so the sky over a column and
         // the rock under it (the row below) find its bounds cached and are
@@ -558,7 +559,7 @@ impl TerrainLod {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, collide) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), collides(self.window, key));
             let (felled, cards) = (self.felled.clone(), self.card_extents);
-            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, mesher, collide, &felled, cards) }));
+            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, collide, &felled, cards) }));
         }
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
@@ -633,10 +634,10 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCach
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, mesher: Mesher, collide: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, collide: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>) -> Built {
     // No buffer: all one side of the surface, which the bounds now know.
     let Some(buffer) = build_buffer(key, gen, source, cache) else { return Built::uniform(cache.known_uniform(key).unwrap_or(false)) };
-    let mut surface = mesher.mesh_chunk(&buffer);
+    let mut surface = flying_edges::mesh_chunk(&buffer);
     let trees = if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) };
     let collider = (collide && !surface.is_empty()).then(|| {
         let o = key.sample_origin().as_vec3();
@@ -728,7 +729,6 @@ pub fn stream_terrain(
     mut lod: ResMut<TerrainLod>,
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
-    settings: Res<crate::voxel_terrain::demo::TerrainSettings>,
     camera: Query<&GlobalTransform, MainCamera>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
@@ -815,10 +815,9 @@ pub fn stream_terrain(
             let source = lod.source(key, &terrain, &edits);
             let (gen, cache) = (lod.gen.clone(), lod.bounds.clone());
             let faces = lod.window.skirt_faces(key);
-            let mesher = settings.mesher();
             let collide = collides(lod.window, key);
             let (felled, cards) = (lod.felled.clone(), lod.card_extents);
-            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, mesher, collide, &felled, cards) }));
+            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, collide, &felled, cards) }));
         }
     }
 

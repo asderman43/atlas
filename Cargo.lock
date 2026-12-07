@@ -313,7 +313,6 @@ dependencies = [
  "flate2",
  "mimalloc",
  "raw-window-handle",
- "wgpu",
  "x11rb",
 ]
 

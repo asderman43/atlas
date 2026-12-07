@@ -25,7 +25,7 @@ use super::{
     noise::{fbm2, hash, perlin2, perlin3, ridged2},
     terrain::{Terrain, STRIDE},
 };
-use crate::voxel_terrain::isosurface::{density_from_distance, dual::APRON, Material, Sample};
+use crate::voxel_terrain::isosurface::{density_from_distance, flying_edges::APRON, Material, Sample};
 
 /// The lowlands' height, in samples: the continent's low ground bottoms
 /// out 11 under it, inland ground starts 7 over it.

@@ -30,7 +30,7 @@ use super::{
     lod::{NodeKey, LEVELS},
     terrain::STRIDE,
 };
-use crate::voxel_terrain::isosurface::{dual::APRON, Surface, VoxelBuffer, ISO};
+use crate::voxel_terrain::isosurface::{flying_edges::APRON, Surface, VoxelBuffer, ISO};
 
 /// Faces, in order: −x, +x, −y, +y, −z, +z.
 const FACES: usize = 6;

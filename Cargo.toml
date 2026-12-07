@@ -9,8 +9,6 @@ bevy_panorbit_camera = "0.26"
 mimalloc = "0.1.52"
 # Chunk saves: zlib, as Minecraft's region files.
 flate2 = "1"
-# The GPU mesher drives wgpu directly; the version bevy uses.
-wgpu = { version = "24", default-features = false, features = ["wgsl"] }
 
 # Moves the window to a workspace on X11 (`src/workspace.rs`); winit's own
 # version, already in the tree.
