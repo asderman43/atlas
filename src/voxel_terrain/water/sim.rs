@@ -28,7 +28,10 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
 };
 
-use crate::voxel_terrain::{isosurface::VoxelBuffer, world::terrain::Terrain};
+use crate::voxel_terrain::{
+    isosurface::{VoxelBuffer, ISO},
+    world::terrain::Terrain,
+};
 
 /// How far (in cells) flowing water looks for a drop to run toward.
 pub const SEEK: u32 = 4;
@@ -84,15 +87,18 @@ impl Water {
 pub trait Ground {
     /// Samples per axis.
     fn extent(&self) -> UVec3;
-    fn solid(&self, x: u32, y: u32, z: u32) -> bool;
+    fn density(&self, x: u32, y: u32, z: u32) -> u8;
+    fn solid(&self, x: u32, y: u32, z: u32) -> bool {
+        self.density(x, y, z) > ISO
+    }
 }
 
 impl Ground for VoxelBuffer {
     fn extent(&self) -> UVec3 {
         UVec3::splat(self.size() as u32)
     }
-    fn solid(&self, x: u32, y: u32, z: u32) -> bool {
-        self.get(x as usize, y as usize, z as usize).is_solid()
+    fn density(&self, x: u32, y: u32, z: u32) -> u8 {
+        self.get(x as usize, y as usize, z as usize).density()
     }
 }
 
@@ -101,8 +107,8 @@ impl Ground for Terrain {
         let [x, y, z] = self.dims();
         UVec3::new(x as u32, y as u32, z as u32)
     }
-    fn solid(&self, x: u32, y: u32, z: u32) -> bool {
-        self.get(x as usize, y as usize, z as usize).is_solid()
+    fn density(&self, x: u32, y: u32, z: u32) -> u8 {
+        self.get(x as usize, y as usize, z as usize).density()
     }
 }
 

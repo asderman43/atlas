@@ -3,3 +3,4 @@
 //! tilted and vertical quads clipped to the terrain mesh.
 
 pub mod sim;
+pub mod mesh;
