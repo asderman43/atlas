@@ -117,7 +117,7 @@ streamed around the camera.
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
 | **N** | hold: time runs 60× as fast (a day is 20 minutes; the HUD shows the clock) |
 | **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
-| **G** | mesher: flying edges (marching cubes, the default) or dual marching cubes (`BEVY_VERSE_MESHER=dual` starts with it); remeshes everything |
+| **G** | mesher: flying edges (marching cubes, the default) or dual marching cubes (`mesher = dual` in `bevy-verse.cfg` starts with it); remeshes everything |
 | **T** | cycle dual marching cubes' vertex snap: ¼, ⅛, ½ cell, off |
 | **F1** | debug view: eye, focus and the `BEVY_VERSE_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `BEVY_VERSE_GPU_TIMES=1` (`BEVY_VERSE_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |

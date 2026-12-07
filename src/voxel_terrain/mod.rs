@@ -1,4 +1,5 @@
 pub mod animals;
+pub mod config;
 pub mod isosurface;
 pub mod demo;
 pub mod player;

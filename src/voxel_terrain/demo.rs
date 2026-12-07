@@ -37,7 +37,7 @@ use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPoo
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
-    isosurface::{density_from_distance, dual, Material, Mesher, Sample, CHANNELS, S_MAX},
+    isosurface::{density_from_distance, Material, Mesher, Sample, CHANNELS, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sky::{follow_camera, spawn_sky, SkyMaterial},
@@ -442,15 +442,16 @@ struct DirtyChunks(HashSet<NodeKey>);
 /// Runtime terrain options.
 #[derive(Resource, Debug)]
 pub struct TerrainSettings {
-    /// Dual marching cubes instead of flying edges (G; `BEVY_VERSE_MESHER=dual`).
+    /// Dual marching cubes instead of flying edges (G; `mesher` in `bevy-verse.cfg`).
     pub dual: bool,
-    /// Dual marching cubes' snap slots per cell per axis, 0 for off (T).
+    /// Dual marching cubes' snap slots per cell per axis, 0 for off (T; `snap`).
     pub snap: u32,
 }
 
 impl Default for TerrainSettings {
     fn default() -> Self {
-        TerrainSettings { dual: std::env::var("BEVY_VERSE_MESHER").is_ok_and(|m| m == "dual"), snap: dual::SNAP }
+        let config = crate::voxel_terrain::config::Config::load();
+        TerrainSettings { dual: config.dual, snap: config.snap }
     }
 }
 
