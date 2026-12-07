@@ -14,7 +14,7 @@ own, made in code like the terrain textures.
 - **Trees.** Four kinds, all low-poly with a few blob or cone canopies:
   - broadleaf (round canopy clusters; meadows and valleys);
   - conifer (stacked cones; slopes and high ground);
-  - birch-like pale trunks (lake shores);
+  - birch-like pale trunks;
   - dead/bare snag (rare, on rock and in the wild region).
   
   Each tree varies by hash: height 0.7–1.4×, rotation, lean, canopy tint.
@@ -32,11 +32,10 @@ level, every chunk and every reload agrees without storing anything.
 - **Trees.** A jittered grid of 6-unit cells, one candidate per cell (hash
   → offset, kind, size). A candidate is kept if:
   - the forest density field allows it (slow noise, raised by
-    `wild`/region, lowered near the start valley's water tests);
+    `wild`/region);
   - the ground there is mostly grass (the material weights at the
     surface);
-  - the slope is under about 30° and the point is above its water level by
-    1 or more;
+  - the slope is under about 30°;
   - the generator's surface is at that point (no tree on a cave roof
     opening or an overhang).
 - **Grass and flowers:** a denser grid (1 unit), decided per frame chunk on
@@ -71,11 +70,10 @@ level, every chunk and every reload agrees without storing anything.
   colliders' height grid, baked to a small texture per window). It is not
   in any LOD node.
 
-## Collision and water
+## Collision
 
 - Trunks are vertical capsules for the character (from the placement, near
   the player only). Canopies don't collide.
-- Water ignores trees: they aren't in the density field.
 
 ## Cost (to measure)
 
@@ -95,8 +93,7 @@ level, every chunk and every reload agrees without storing anything.
 
 - **Placement** (`world/foliage.rs`), as above. The forest field was
   tuned by eye against wide views:
-  - moisture `0.5 + 0.55·fbm(p/900)`, plus 0.15 within 3–12 units above
-    the water level;
+  - moisture `0.5 + 0.55·fbm(p/900)`;
   - forest where it passes 0.5–0.56, a short ramp, so edges are edges;
   - tree line 95–160 (land's median height is 27, its 95th percentile
     128);
@@ -105,8 +102,8 @@ level, every chunk and every reload agrees without storing anything.
   - rock over 0.1–0.4 clears it;
   - lone trees at 1.2% outside.
   
-  Birches within 2.5–7 units above water, bushes at edges, snags rare and
-  high, conifers up high and on slopes.
+  Birches a flat 15% share, bushes at edges, snags rare and high, conifers
+  up high and on slopes.
 - **Ground from the node's buffer**, not the generator alone: the trees
   follow edits and caves, and coarse nodes put trees on their own coarse
   surface. A candidate must also be within 1.5 + step of the generator's

@@ -1,5 +1,5 @@
 //! The playable character (`docs/character.md`): a kinematic capsule that
-//! walks, jumps and swims, colliding with the level-0 terrain meshes
+//! walks and jumps, colliding with the level-0 terrain meshes
 //! ([`TerrainLod::colliders_near`]). The orbit camera's focus follows its
 //! head, so the window follows it too. Tab switches to the free camera and
 //! back.
@@ -10,7 +10,6 @@ use bevy_panorbit_camera::PanOrbitCamera;
 
 use super::{
     stream::TerrainLod,
-    water::render::WaterField,
     world::{
         collide::{resolve_capsule, Capsule},
         terrain::Terrain,
@@ -34,16 +33,6 @@ const GRAVITY: f32 = 25.0;
 const JUMP: f32 = 8.5;
 /// A contact normal at least this far up (cos 50°) is ground.
 const GROUND_NORMAL: f32 = 0.64;
-/// Swimming: speed, the push up while the shoulders are under, gravity
-/// left over, drag per second, and the stroke up with Space.
-const SWIM: f32 = 3.5;
-const BUOYANCY: f32 = 30.0;
-const WATER_GRAVITY: f32 = 6.0;
-const WATER_DRAG: f32 = 3.0;
-const STROKE: f32 = 14.0;
-/// Where the body counts as in water, and where it floats, above the feet.
-const CHEST: f32 = 1.0;
-const SHOULDERS: f32 = 1.35;
 /// Fallen this far under the lowest ground loaded: put back on top.
 const FALL_LIMIT: f32 = 300.0;
 /// A camera focus moved further than this from where the character put it
@@ -62,7 +51,6 @@ pub struct Player {
     pub feet: Vec3,
     pub velocity: Vec3,
     pub grounded: bool,
-    pub swimming: bool,
     /// Put on the ground yet (it waits until the terrain under it is built).
     placed: bool,
     /// The focus it last gave the camera.
@@ -162,7 +150,6 @@ fn move_player(
     mode: Res<PlayMode>,
     lod: Res<TerrainLod>,
     terrain: Res<Terrain>,
-    field: Res<WaterField>,
     mut players: Query<(&mut Player, &mut Transform, &mut Visibility)>,
     mut camera: Query<OrbitCamera, (MainCamera, Without<Player>)>,
 ) {
@@ -216,30 +203,14 @@ fn move_player(
     let wish = wish.normalize_or_zero();
     let running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 
-    // In water at the chest: swim.
-    let local = |h: f32| p.feet + Vec3::Y * h - terrain.origin().as_vec3();
-    p.swimming = field.value_at(local(CHEST)) > 0.0;
-    if p.swimming {
-        let target = wish * SWIM * if running { 1.6 } else { 1.0 };
-        let h = p.velocity.xz().move_towards(target.xz(), GROUND_ACCEL * 0.5 * dt);
-        p.velocity.x = h.x;
-        p.velocity.z = h.y;
-        let under = field.value_at(local(SHOULDERS)) > 0.0;
-        p.velocity.y += (if under { BUOYANCY } else { 0.0 } - WATER_GRAVITY) * dt;
-        if keys.pressed(KeyCode::Space) {
-            p.velocity.y += STROKE * dt;
-        }
-        p.velocity *= (1.0 - WATER_DRAG * dt).max(0.0);
-    } else {
-        let speed = if running { RUN } else { WALK };
-        let accel = if p.grounded { GROUND_ACCEL } else { AIR_ACCEL };
-        let h = p.velocity.xz().move_towards(wish.xz() * speed, accel * dt);
-        p.velocity.x = h.x;
-        p.velocity.z = h.y;
-        p.velocity.y -= GRAVITY * dt;
-        if p.grounded && keys.just_pressed(KeyCode::Space) {
-            p.velocity.y = JUMP;
-        }
+    let speed = if running { RUN } else { WALK };
+    let accel = if p.grounded { GROUND_ACCEL } else { AIR_ACCEL };
+    let h = p.velocity.xz().move_towards(wish.xz() * speed, accel * dt);
+    p.velocity.x = h.x;
+    p.velocity.z = h.y;
+    p.velocity.y -= GRAVITY * dt;
+    if p.grounded && keys.just_pressed(KeyCode::Space) {
+        p.velocity.y = JUMP;
     }
 
     // Move in substeps of at most half a radius, pushing out of the
@@ -276,7 +247,7 @@ fn move_player(
     }
     p.grounded = grounded;
     // On the ground with no input: stop, instead of creeping.
-    if p.grounded && wish == Vec3::ZERO && !p.swimming {
+    if p.grounded && wish == Vec3::ZERO {
         p.velocity.x *= (1.0 - 12.0 * dt).max(0.0);
         p.velocity.z *= (1.0 - 12.0 * dt).max(0.0);
     }

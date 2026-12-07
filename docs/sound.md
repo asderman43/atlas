@@ -40,8 +40,8 @@ grains (crunch) or repeated (calls):
 
 - steps every 1.7 units walked (`footsteps`, from the character's velocity),
   by the material underfoot: soft (grass, dirt, moss), hard (stone), crunch
-  (sand, gravel), snow; strokes when swimming, a splash on falling in;
-- dig (low thud), build (thunk), pour (hiss), held at most every 0.22 s;
+  (sand, gravel), snow;
+- dig (low thud) and build (thunk), held at most every 0.22 s;
 - torch (a soft whump, placed or taken), felling (a cracking thud);
 - thunder 1–4 s after each lightning strike (`thunder`, from `Weather::bolts`):
   a deep rumble of low-passed noise, crackling at first;
@@ -49,9 +49,7 @@ grains (crunch) or repeated (calls):
   quieter with distance): a cow's falling low, a sheep's wavering bleat
   (tremolo 7 Hz), a pig's grunts; sine plus second and third harmonics.
 
-At most 24 voices play; the output goes through `tanh`. With the eye under
-water (`Layer::Under`, from the field at the camera) the mix is low-passed:
-only the low end gets through.
+At most 24 voices play; the output goes through `tanh`.
 
 ## Not in this
 

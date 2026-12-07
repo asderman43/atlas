@@ -4,12 +4,10 @@
 //! array, so a chunk generated on demand anywhere, at any LOD step, matches
 //! the dense window bit for bit where the two meet (`docs/world-and-lod.md`).
 //!
-//! - **Height** (`shape`): a continent (sea far from the window, land
-//!   around it), warped rolling hills, ridged-multifractal mountains that
-//!   grow taller away from the window, terraced mesas with ragged ledges,
-//!   the start valley's lake, and highland lakes (`lake_at`): bowls cut
-//!   into high ground on a sparse grid, dammed by a rim where the ground
-//!   falls away, each with its own water level (`water_level`).
+//! - **Height** (`shape`): a continent (lowlands far from the window,
+//!   upland around it), warped rolling hills, ridged-multifractal mountains
+//!   that grow taller away from the window, terraced mesas with ragged
+//!   ledges.
 //! - **Distance**: `(h − y) / √(1 + |∇h|²)`, so the density ramp is the
 //!   same width on a cliff as on a meadow. Rock adds 3D noise, too weak to
 //!   lift anything off a slope but enough to hollow and overhang a cliff.
@@ -29,24 +27,18 @@ use super::{
 };
 use crate::voxel_terrain::isosurface::{density_from_distance, dual::APRON, Material, Sample};
 
-/// The sea's and the start lake's water level, in samples.
-pub const SEA_LEVEL: f32 = 17.3;
-/// No generated surface lies below this: the sea floor bottoms out at
-/// `SEA_LEVEL - 11` (hills only raise land above it), lakes and rivers sit
-/// above the sea, and the deepest caves stop at [`DEEP_FLOOR`]. Below it the
+/// The lowlands' height, in samples: the continent's low ground bottoms
+/// out 11 under it, inland ground starts 7 over it.
+pub const BASE_LEVEL: f32 = 17.3;
+/// No generated surface lies below this: the lowlands bottom out at
+/// `BASE_LEVEL - 11` (hills only raise land above it), and the deepest
+/// caves stop at [`DEEP_FLOOR`]. Below it the
 /// generator is solid rock (`lod::below_ground` skips such nodes unbuilt).
 pub const GROUND_FLOOR: f32 = -124.0;
 /// The deep caves (caverns, tunnels, crawlways) close above this.
 pub const DEEP_FLOOR: f32 = -116.0;
 
-/// A [`WaterLevels`] level for a column the generator left dry: below
-/// any floor, so flooding gives it nothing.
-pub const NO_WATER: f32 = -1.0e6;
-/// How far above its water level a column's generated ground must be for
-/// the column to count as dry land ([`WorldGen::water_levels`]).
-pub const DRY_MARGIN: f32 = 1.0;
-
-/// Chunks in the dense, editable, simulated window.
+/// Chunks in the dense, editable window.
 pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
 
 /// Amplitude of the 3D noise on rock, in samples. With the noise's
@@ -84,10 +76,6 @@ const TUNNEL_SCALE: f32 = 70.0;
 const CRAWL_SCALE: f32 = 24.0;
 /// No cavern this near the surface.
 const CAVERN_COVER: f32 = 12.0;
-/// The sea's band, below and above its level, that no deep cave enters
-/// next to low ground: water can't reach a cave below it or above it.
-const SEA_BAND: (f32, f32) = (20.0, 2.0);
-
 /// Stone turns to deep stone below this height, over a dithered band
 /// `DEEP_STONE_BLEND` deep (`docs/caves-and-mountains.md` §4).
 const DEEP_STONE_Y: f32 = -10.0;
@@ -104,8 +92,6 @@ const SUNWARD: Vec2 = Vec2::new(-0.707, 0.707);
 const PEAK_HEIGHT: f32 = 400.0;
 /// Meadow plateaus' height range.
 const MEADOW: (f32, f32) = (150.0, 250.0);
-/// Beds this far below their water are gravel, not sand.
-const GRAVEL_DEPTH: f32 = 6.0;
 /// Stalactites and stalagmites: at most one per this many units square,
 /// in this share of cells (`formations`).
 const FORM_CELL: f32 = 8.0;
@@ -137,19 +123,11 @@ pub struct Shape {
     pub rock: f32,
     /// Cave tunnel radius, in noise units: 0 where there are no caves.
     pub cave: f32,
-    /// Noise for patches of dirt and the beach line, in [-1, 1].
+    /// Noise for patches of dirt, in [-1, 1].
     pub patch: f32,
-    /// The water level here: a highland lake's, or [`SEA_LEVEL`].
-    pub water: f32,
-    /// The continent noise, before the start is raised out of the sea:
-    /// lower towards the coasts (rivers route down it).
-    pub continent: f32,
     /// Deep caves and ravines here: 0 round the start (which stays as it
     /// was), 1 from 450 out.
     pub deep: f32,
-    /// 0 in and near a lake or river (where deep caves stay 30 under the
-    /// ground), 1 well away from them.
-    pub dry: f32,
     /// Where tunnels may break the surface, 0 to 1.
     pub entrance: f32,
     /// A ravine: distance from its centre line, half width at the top, and
@@ -179,7 +157,7 @@ pub struct Biome {
     pub desert: f32,
     /// Hot: dry yellow grass, lone flat-topped acacias.
     pub savanna: f32,
-    /// Cold: snow down to the shore, sparse conifers.
+    /// Cold: snow down to the lowlands, sparse conifers.
     pub tundra: f32,
     /// Wet: closed forest.
     pub lush: f32,
@@ -208,109 +186,7 @@ impl Climate {
     }
 }
 
-/// A highland lake ([`WorldGen::lake_at`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lake {
-    pub centre: Vec2,
-    pub radius: f32,
-    /// Water level, in samples.
-    pub level: f32,
-    /// Bed depth below the level at the centre.
-    depth: f32,
-    /// The long axis (unit), and how much longer than `radius` the lake
-    /// is along it.
-    pub axis: Vec2,
-    pub stretch: f32,
-}
-
-impl Lake {
-    /// How far `p` is from the centre, in radii: the long axis squeezed,
-    /// shore lobes added. The water is where this is below [`LAKE_SHORE`]
-    /// at most, the rim out to [`LAKE_RIM`].
-    pub fn distance(&self, p: Vec2, seed: u32) -> f32 {
-        let o = p - self.centre;
-        let (u, v) = (o.dot(self.axis) / self.stretch, o.perp_dot(self.axis));
-        Vec2::new(u, v).length() / self.radius + LAKE_LOBES * fbm2(p.x / 70.0, p.y / 70.0, 2, seed + 71)
-    }
-
-    /// Samples from the centre beyond which the lake changes nothing.
-    pub fn reach(&self) -> f32 {
-        lake_reach(self.radius * self.stretch)
-    }
-}
-
-/// The highland lakes' grid: at most one lake per cell this wide.
-pub const LAKE_CELL: f32 = 600.0;
-/// Lake radii, in samples.
-const LAKE_RADIUS: (f32, f32) = (40.0, 80.0);
-/// Most a lake is stretched along its long axis.
-const LAKE_STRETCH: f32 = 1.8;
-/// How far a lake changes the ground beyond [`LAKE_CONE`] radii: its cone
-/// steepens until it clears any mountain within this many samples.
-const LAKE_CLEAR: f32 = 110.0;
-/// Where a lake's cone (above its rim) starts to steepen, in radii.
-const LAKE_CONE: f32 = 1.6;
-/// How far, in radii, a lake's water reaches at most (its shore, pushed out
-/// by lobes); its rim stands from there to [`LAKE_RIM`].
-pub const LAKE_SHORE: f32 = 1.2;
-/// The outer edge of the rim (in radii), at least a sample above the water
-/// all round: a sheet of radius [`LAKE_SHORE`]..[`LAKE_RIM`] at the level
-/// covers the water and stays inside the rim.
-pub const LAKE_RIM: f32 = 1.45;
-/// A lake cell has a candidate when its priority is at least this.
-pub(super) const LAKE_ODDS: f32 = 0.2;
-/// Lobe noise on a lake's shore, in radii.
-const LAKE_LOBES: f32 = 0.3;
-/// The window's height band (`Window::follow`), so a lake can sit inside one.
-const BAND: f32 = (WINDOW_CHUNKS.y * STRIDE as u32) as f32;
-
-/// How far a lake of `radius` changes the ground, in samples.
-fn lake_reach(radius: f32) -> f32 {
-    (LAKE_CONE + LAKE_LOBES) * radius + LAKE_CLEAR
-}
-
-/// The water level per world column over a region (a window): the sea's,
-/// a lake's within its rim, or a river's in its channel. Built once for a
-/// window ([`WorldGen::water_levels`], in the background with it), so
-/// parking and flooding look levels up instead of asking the generator.
-#[derive(Clone, Debug, Default)]
-pub struct WaterLevels {
-    origin: IVec2,
-    size: IVec2,
-    levels: Vec<f32>,
-    /// Lake or river water, which flows (a river) or follows a flow (a
-    /// lake feeding one): parking compares it loosely.
-    flowing: Vec<bool>,
-    /// Outside the region.
-    fallback: f32,
-}
-
-impl WaterLevels {
-    /// `level` everywhere: no lakes or rivers.
-    pub fn flat(level: f32) -> Self {
-        WaterLevels { fallback: level, ..default() }
-    }
-
-    fn index(&self, c: IVec2) -> Option<usize> {
-        let o = c - self.origin;
-        (o.cmpge(IVec2::ZERO).all() && o.cmplt(self.size).all()).then(|| (o.x + self.size.x * o.y) as usize)
-    }
-
-    /// The water level of world column `c`.
-    pub fn at(&self, c: IVec2) -> f32 {
-        self.index(c).map_or(self.fallback, |i| self.levels[i])
-    }
-
-    /// Whether column `c`'s water is a lake's or a river's.
-    pub fn flowing(&self, c: IVec2) -> bool {
-        self.index(c).is_some_and(|i| self.flowing[i])
-    }
-}
-
 thread_local! {
-    /// [`WorldGen::lake_at`] by seed and cell: a lake costs a dozen shape
-    /// samples to place, and every column near it asks.
-    static LAKES: RefCell<HashMap<(u32, IVec2), Option<Lake>>> = RefCell::new(HashMap::default());
     /// [`WorldGen::formations`] by seed and cell: each scans its column of
     /// cavern noise.
     static FORMS: FormationCache = RefCell::new(HashMap::default());
@@ -351,9 +227,6 @@ struct Column {
     /// `1 / √(1 + |∇h|²)`: turns a height difference into a distance.
     scale: f32,
     top: Material,
-    /// The lowest of the eight columns round it: low ground beside the sea
-    /// band keeps deep caves out of it.
-    low: f32,
 }
 
 /// What decides whether a block over some columns has any surface: kept
@@ -429,255 +302,8 @@ impl WorldGen {
         self.window * 0.5
     }
 
-    /// The start lake: centre and radius.
-    fn lake(&self) -> (Vec2, f32) {
-        (self.window * Vec2::new(0.42, 0.55), self.window.x * 0.26)
-    }
-
-    /// The shape of column `(x, z)`, in world samples: [`raw_shape`]
-    /// with the highland lakes cut in.
-    ///
-    /// A lake of level `L` and radius `r`, at `d` radii from its centre
-    /// (shore lobes added), lays three rules over the ground, each
-    /// continuous, so the result is:
-    /// - a **dam** raises the ground to `L + 1` out to [`LAKE_RIM`], then
-    ///   falls away at a slope of 0.6: where the ground drops, a rim holds;
-    /// - a **cap** lowers it to the bowl inside the shore (`L + 1` at the
-    ///   shore, `depth` below `L` at the centre), then opens out as a cone
-    ///   steepening until it clears any mountain: a cirque where the lake
-    ///   is cut into a slope;
-    /// - no rock, caves or terraces in the bowl.
-    ///
-    /// [`raw_shape`]: Self::raw_shape
+    /// The shape of column `(x, z)`, in world samples.
     pub fn shape(&self, x: f32, z: f32) -> Shape {
-        let mut shape = self.shape_with_water(x, z);
-        // No entrance or ravine near water.
-        shape.entrance *= shape.dry;
-        shape.ravine.y *= shape.dry;
-        shape
-    }
-
-    fn shape_with_water(&self, x: f32, z: f32) -> Shape {
-        let p = Vec2::new(x, z);
-        let mut shape = self.raw_shape(x, z);
-        shape.water = SEA_LEVEL;
-        let lake = self.lake_near(p);
-        if let Some((lake, d)) = lake {
-            let (l, r) = (lake.level, lake.radius);
-            // A low mound along the rim, so it reads as a bank, not a ring.
-            let mound = 2.0 * smoothstep(1.1, 1.3, d) * smoothstep(LAKE_RIM + 0.15, LAKE_RIM - 0.05, d);
-            let dam = l + 1.0 + mound - (d - LAKE_RIM).max(0.0) * r * 0.6 - (d - LAKE_RIM - 0.5).max(0.0) * r * 4.0;
-            let bowl = l + 1.0 - (2.0 + lake.depth) * smoothstep(1.15, 0.45, d);
-            let steep = (d - LAKE_CONE).max(0.0) * r;
-            let cap = bowl + (d - 1.15).max(0.0) * r * 0.8 + steep * steep * 0.05;
-            shape.height = shape.height.max(dam).min(cap);
-            let bed = smoothstep(LAKE_RIM + 0.3, LAKE_RIM, d);
-            shape.rock *= 1.0 - bed;
-            let keep = smoothstep(LAKE_RIM + 0.2, LAKE_RIM + 0.8, d);
-            shape.cave *= keep;
-            shape.dry *= keep;
-            if d < LAKE_RIM {
-                shape.water = l;
-            }
-        }
-        // Rivers: their dams, then their caps (max and min over every
-        // segment near, so continuous). No dam inside a lake.
-        let Some(carve) = self.river_carve(p, lake.as_ref().map(|(l, _)| l)) else {
-            return shape;
-        };
-        let banks = lake.map_or(1.0, |(_, d)| smoothstep(LAKE_SHORE, LAKE_RIM + 0.1, d));
-        shape.height += (carve.dam - shape.height).max(0.0) * banks;
-        shape.height = shape.height.min(carve.cap);
-        shape.rock *= smoothstep(0.0, 4.0, carve.edge);
-        let keep = smoothstep(6.0, 20.0, carve.edge);
-        shape.cave *= keep;
-        shape.dry *= keep;
-        if let Some((lake, d)) = lake {
-            // The rim, as the lake's dam made it (and steeply less inside
-            // the shore, so the bowl is untouched): back, except where a
-            // river of its own goes through.
-            let r = lake.radius;
-            let rim = lake.level + 1.0 - (d - LAKE_RIM).max(0.0) * r * 0.6 - (d - LAKE_RIM - 0.5).max(0.0) * r * 4.0 - (1.15 - d).max(0.0) * r * 2.0;
-            shape.height = shape.height.max(rim.min(carve.through));
-        }
-        if lake.is_none_or(|(_, d)| d >= LAKE_RIM) {
-            if let Some((_, level)) = carve.water {
-                shape.water = level;
-            }
-        }
-        shape
-    }
-
-    /// The water level of column `(x, z)`: a highland lake's within its
-    /// rim, a river's in its channel, else [`SEA_LEVEL`]. Cheaper than
-    /// [`shape`](Self::shape).
-    pub fn water_level(&self, x: f32, z: f32) -> f32 {
-        let p = Vec2::new(x, z);
-        if let Some((lake, d)) = self.lake_near(p) {
-            if d < LAKE_RIM {
-                return lake.level;
-            }
-        }
-        match self.river_carve(p, None).and_then(|c| c.water) {
-            Some((_, level)) => level,
-            None => SEA_LEVEL,
-        }
-    }
-
-    /// [`water_level`](Self::water_level) for the columns from `min` to
-    /// `max` (exclusive), as a [`WaterLevels`].
-    ///
-    /// Only where the generator put water: a column whose generated ground
-    /// is [`DRY_MARGIN`] or more above its level is [`NO_WATER`], so a hole dug there below
-    /// the sea or a lake stays dry until water flows into it.
-    pub fn water_levels(&self, min: IVec2, max: IVec2) -> WaterLevels {
-        let size = (max - min).max(IVec2::ZERO);
-        let n = (size.x * size.y) as usize;
-        let mut levels = vec![0.0; n];
-        let mut flowing = vec![false; n];
-        // Rows split over threads: the height costs a shape per column.
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
-        let rows = (size.y as usize).div_ceil(threads).max(1);
-        let width = size.x.max(1) as usize;
-        std::thread::scope(|scope| {
-            for (k, (levels, flowing)) in levels.chunks_mut(width * rows).zip(flowing.chunks_mut(width * rows)).enumerate() {
-                scope.spawn(move || {
-                    for (j, (level, flows)) in levels.iter_mut().zip(flowing.iter_mut()).enumerate() {
-                        let c = (min + IVec2::new((j % width) as i32, (k * rows + j / width) as i32)).as_vec2();
-                        let l = self.water_level(c.x, c.y);
-                        // At the cell's centre, where the sim reads its
-                        // floor, and a cell clear: a shore column the
-                        // flood just reaches keeps the lake's level.
-                        if self.shape(c.x + 0.5, c.y + 0.5).height >= l + DRY_MARGIN {
-                            *level = NO_WATER;
-                        } else {
-                            *level = l;
-                            *flows = l != SEA_LEVEL;
-                        }
-                    }
-                });
-            }
-        });
-        WaterLevels { origin: min, size, levels, flowing, fallback: SEA_LEVEL }
-    }
-
-    /// The lake whose reach covers `p`, and `p`'s distance from its centre
-    /// in radii, shore lobes included. Lakes are kept far enough apart
-    /// that at most one reaches any point.
-    pub fn lake_near(&self, p: Vec2) -> Option<(Lake, f32)> {
-        let cell = (p / LAKE_CELL).floor().as_ivec2();
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let c = cell + IVec2::new(dx, dz);
-                // Cheap rejection before the cached lookup.
-                if (self.lake_candidate(c).0 - p).length() > lake_reach(LAKE_RADIUS.1 * LAKE_STRETCH) {
-                    continue;
-                }
-                let Some(lake) = self.lake_at(c) else { continue };
-                if (p - lake.centre).length() < lake.reach() {
-                    return Some((lake, lake.distance(p, self.seed)));
-                }
-            }
-        }
-        None
-    }
-
-    /// Lake cell `c`'s candidate: centre, and a priority (whether it is one
-    /// at all: at least [`LAKE_ODDS`]), from the cell's hash alone.
-    pub(super) fn lake_candidate(&self, c: IVec2) -> (Vec2, f32) {
-        let h = hash(self.seed ^ hash(c.x as u32 ^ hash(c.y as u32 ^ 0x9e37_79b9)));
-        let u = |k: u32| (hash(h ^ k) & 0xffff) as f32 / 65535.0;
-        let centre = (c.as_vec2() + Vec2::new(0.25 + 0.5 * u(1), 0.25 + 0.5 * u(2))) * LAKE_CELL;
-        (centre, u(3))
-    }
-
-    /// The highland lake in grid cell `c`, if it has one: a candidate
-    /// ([`lake_candidate`](Self::lake_candidate)) that no stronger one
-    /// nearby crowds out, on land well above the sea and away from the
-    /// window's start, in a site that a rim of modest height can close,
-    /// and inside one height band (bed to rim), so a window holds all of
-    /// it. Its level is the ground's at its centre.
-    pub fn lake_at(&self, c: IVec2) -> Option<Lake> {
-        if let Some(cached) = LAKES.with(|l| l.borrow().get(&(self.seed, c)).copied()) {
-            return cached;
-        }
-        let lake = self.place_lake(c);
-        LAKES.with(|l| {
-            let mut l = l.borrow_mut();
-            if l.len() > 4096 {
-                l.clear();
-            }
-            l.insert((self.seed, c), lake);
-        });
-        lake
-    }
-
-    fn place_lake(&self, c: IVec2) -> Option<Lake> {
-        let (centre, priority) = self.lake_candidate(c);
-        if priority < LAKE_ODDS {
-            return None;
-        }
-        // Crowded out: reaches must never overlap.
-        let apart = 2.0 * lake_reach(LAKE_RADIUS.1 * LAKE_STRETCH);
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let o = c + IVec2::new(dx, dz);
-                if o == c {
-                    continue;
-                }
-                let (other, p) = self.lake_candidate(o);
-                if p >= LAKE_ODDS && (other - centre).length() < apart && (p, o.to_array()) > (priority, c.to_array()) {
-                    return None;
-                }
-            }
-        }
-        if (centre - self.window_centre()).length() < 500.0 {
-            return None;
-        }
-        // Lake country (`docs/regions.md`): lakes gather in their own
-        // regions; elsewhere only one candidate in about seven keeps its
-        // lake, or every high plain carries the same evenly spaced dots.
-        // Around the start (within about 2 km) lakes stay as dense as they
-        // were: it is lake country, and its rivers start from them.
-        let start = smoothstep(2500.0, 1500.0, (centre - self.window_centre()).length());
-        let district = smoothstep(-0.1, 0.3, fbm2(centre.x / 5000.0, centre.y / 5000.0, 2, self.seed + 83)).max(start);
-        if (priority * 53.0).fract() > lerp(0.15, 1.0, district) {
-            return None;
-        }
-        let radius = LAKE_RADIUS.0 + (LAKE_RADIUS.1 - LAKE_RADIUS.0) * (priority - LAKE_ODDS) / (1.0 - LAKE_ODDS);
-        let depth = 4.0 + 6.0 * ((priority * 7.0).fract());
-        let turn = (priority * 13.0).fract() * std::f32::consts::PI;
-        let (axis, stretch) = (Vec2::from_angle(turn), 1.0 + (LAKE_STRETCH - 1.0) * (priority * 29.0).fract());
-        let at = |p: Vec2| self.raw_shape(p.x, p.y);
-        let middle = at(centre);
-        if middle.rock > 0.5 {
-            return None;
-        }
-        // The level a modest rim holds: at most 8 above the ground round
-        // the rim (wherever the lobes put it), 16 above it further out, and
-        // no higher than the middle (a lake cut into a slope is a cirque).
-        let mut level = middle.height;
-        for k in 0..16 {
-            let a = Vec2::from_angle(k as f32 / 16.0 * std::f32::consts::TAU);
-            let dir = (a.x * axis * stretch + a.y * axis.perp()) * radius;
-            for (reach, above) in [(LAKE_RIM - LAKE_LOBES, 8.0), (LAKE_RIM + LAKE_LOBES, 8.0), (LAKE_RIM + 0.7, 16.0)] {
-                level = level.min(at(centre + dir * reach).height + above);
-            }
-        }
-        let level = level.floor() + 0.3;
-        if level < SEA_LEVEL + 4.0 || middle.height - level > 30.0 {
-            return None;
-        }
-        // Bed to rim inside one band, with room above for the window's top.
-        let f = (level - depth - 4.0).rem_euclid(BAND);
-        if f + depth + 4.0 + 20.0 > BAND {
-            return None;
-        }
-        Some(Lake { centre, radius, level, depth, axis, stretch })
-    }
-
-    /// The shape of column `(x, z)` before the highland lakes.
-    pub fn raw_shape(&self, x: f32, z: f32) -> Shape {
         let s = self.seed;
         let p = Vec2::new(x, z);
         let warp = Vec2::new(fbm2(x / 420.0, z / 420.0, 3, s + 1), fbm2(x / 420.0 + 5.2, z / 420.0 + 1.3, 3, s + 2));
@@ -696,20 +322,14 @@ impl WorldGen {
         let range = smoothstep(0.55, 0.9, ridged2(q.x / 6000.0, q.y / 6000.0, 2, s + 73));
         let mesa_country = smoothstep(0.0, 0.2, fbm2(q.x / 4000.0, q.y / 4000.0, 2, s + 79));
 
-        // Land, 0 on the sea floor to 1 inland; the window is always inland.
-        // Continents and oceans tens of km across, with detailed coasts.
+        // Land, 0 on the lowlands to 1 inland; the window is always inland.
+        // Continents tens of km across, with ragged edges.
         let continent = fbm2(q.x / 9000.0, q.y / 9000.0, 6, s + 3) + 0.1;
         let land = smoothstep(-0.12, 0.18, continent.max(0.6 * near));
         let calm = 0.45 + 0.55 * smoothstep(140.0, 420.0, from_window);
         let roughness = lerp(lerp(0.45, 1.7, wild), 1.0, near);
         let hills = calm * (8.0 * roughness * fbm2(q.x / 190.0, q.y / 190.0, 3, s + 4) + 2.5 * fbm2(q.x / 45.0, q.y / 45.0, 2, s + 5));
-        let base = lerp(SEA_LEVEL - 11.0, SEA_LEVEL + 7.0, land) + land * hills;
-
-        // The start lake, its shore pushed into lobes by noise.
-        let (lake, radius) = self.lake();
-        let d = (p - lake).length() / radius + 0.3 * fbm2(x / 45.0, z / 45.0, 2, s + 9);
-        let lakeness = smoothstep(1.0, 0.5, d);
-        let off_lake = smoothstep(0.95, 1.5, d);
+        let base = lerp(BASE_LEVEL - 11.0, BASE_LEVEL + 7.0, land) + land * hills;
 
         // Mountains: massifs that grow taller away from the window, terraced
         // where a regional mask says mesa; and the window's own smaller
@@ -728,15 +348,15 @@ impl WorldGen {
         let mesa = smoothstep(0.2, 0.26, fbm2(q.x / 700.0, q.y / 700.0, 2, s + 41)) * lerp(mesa_country, 1.0, near);
         let step = 4.5 + 3.5 * (0.5 + 0.5 * perlin2(q.x / 500.0, q.y / 500.0, s + 43));
         // Only real heights terrace: low swells stay smooth hills.
-        let massif = lerp(massif, self.terrace(massif, step, q), mesa * smoothstep(4.0, 14.0, massif)) * off_lake;
+        let massif = lerp(massif, self.terrace(massif, step, q), mesa * smoothstep(4.0, 14.0, massif));
         let local = around * smoothstep(0.05, 0.3, fbm2(x / 110.0 + 13.0, z / 110.0 - 7.0, 3, s + 31));
         let local = local * 34.0 * (0.3 + 0.8 * ridged2(x / 38.0, z / 38.0, 3, s + 37));
-        let local = self.terrace(local, 5.0, q) * off_lake;
+        let local = self.terrace(local, 5.0, q);
         // Great peaks: knife-edged crests of a sharper ridged noise, raised
         // where a range runs high and the massif noise agrees, far from the
         // start only. Added after the terraces: peaks aren't mesas.
         let far = smoothstep(1200.0, 2400.0, from_window);
-        let peak_mask = smoothstep(0.3, 0.8, range) * smoothstep(-0.25, 0.25, massif_noise) * land * far * off_lake;
+        let peak_mask = smoothstep(0.3, 0.8, range) * smoothstep(-0.25, 0.25, massif_noise) * land * far;
         let peaks = if peak_mask > 0.0 {
             // Broad bodies (a slow noise) with ridged crests on them: a
             // sharp ridged noise alone made a forest of needles.
@@ -751,7 +371,7 @@ impl WorldGen {
         // swell of their own; the land ramps up to them over a few hundred
         // units.
         // (Near the start, `far` is 0: skip the noises.)
-        let meadow = if far > 0.0 { smoothstep(0.25, 0.5, fbm2(q.x / 3500.0, q.y / 3500.0, 2, s + 167)) * (1.0 - range) * land * far * off_lake } else { 0.0 };
+        let meadow = if far > 0.0 { smoothstep(0.25, 0.5, fbm2(q.x / 3500.0, q.y / 3500.0, 2, s + 167)) * (1.0 - range) * land * far } else { 0.0 };
         let base = if meadow > 0.0 {
             let plateau = MEADOW.0 + (MEADOW.1 - MEADOW.0) * (0.5 + 0.5 * fbm2(q.x / 900.0, q.y / 900.0, 2, s + 169)) + hills;
             lerp(base, base.max(plateau), meadow)
@@ -766,7 +386,7 @@ impl WorldGen {
             let u = (q.x * 0.8 + q.y * 0.6) / 42.0 + 1.6 * fbm2(q.x / 260.0, q.y / 260.0, 2, s + 185);
             let crest = (0.5 + 0.5 * (u * std::f32::consts::TAU).sin()).powi(3);
             let tall = 3.0 + 6.0 * (0.5 + 0.5 * fbm2(q.x / 600.0, q.y / 600.0, 2, s + 187));
-            base + biome.desert * land * smoothstep(SEA_LEVEL + 1.0, SEA_LEVEL + 6.0, base) * crest * tall
+            base + biome.desert * land * smoothstep(BASE_LEVEL + 1.0, BASE_LEVEL + 6.0, base) * crest * tall
         } else {
             base
         };
@@ -774,7 +394,7 @@ impl WorldGen {
         // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let raised = base + mountain;
         let raised = if raised > 600.0 { 600.0 + 90.0 * ((raised - 600.0) / 90.0).tanh() } else { raised };
-        let height = lerp(raised, SEA_LEVEL - 6.0, lakeness);
+        let height = raised;
         // Kinds of mountain, by slow regions.
         let (frozen, stony) = if far > 0.0 {
             let frozen = far * smoothstep(0.15, 0.4, fbm2(q.x / 5000.0, q.y / 5000.0, 2, s + 171));
@@ -789,18 +409,15 @@ impl WorldGen {
             .max(smoothstep(0.5, 2.5, local))
             .max(smoothstep(rock_line - 6.0, rock_line + 6.0, height) * smoothstep(2.0, 8.0, mountain));
 
-        // Caves, kept out from under water.
-        let cave = 0.11
-            * smoothstep(0.15, 0.45, fbm2(q.x / 350.0, q.y / 350.0, 2, s + 61))
-            * smoothstep(SEA_LEVEL + 4.0, SEA_LEVEL + 10.0, height)
-            * (1.0 - lakeness);
+        // Caves.
+        let cave = 0.11 * smoothstep(0.15, 0.45, fbm2(q.x / 350.0, q.y / 350.0, 2, s + 61)) * smoothstep(BASE_LEVEL + 4.0, BASE_LEVEL + 10.0, height);
 
         // Deep caves, entrances and ravines: away from the start only, and
         // for ravines on land.
         let deep = smoothstep(300.0, 450.0, from_window);
         let entrance = deep
             * smoothstep(0.42, 0.58, fbm2(q.x / 260.0, q.y / 260.0, 2, s + 141))
-            * smoothstep(SEA_LEVEL + 10.0, SEA_LEVEL + 16.0, height);
+            * smoothstep(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height);
         let ravine = {
             let line = perlin2(q.x / 800.0, q.y / 800.0, s + 131).abs() * 800.0 / 1.6;
             let mask = deep * land * smoothstep(0.15, 0.4, fbm2(q.x / 3000.0, q.y / 3000.0, 2, s + 137));
@@ -808,9 +425,8 @@ impl WorldGen {
             let depth = 30.0 + 50.0 * (0.5 + 0.5 * perlin2(q.x / 500.0, q.y / 500.0, s + 143));
             Vec3::new(line, half, depth)
         };
-        let dry = 1.0 - lakeness;
 
-        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), water: SEA_LEVEL, continent, deep, dry, entrance, ravine, frozen, stony, biome }
+        Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), deep, entrance, ravine, frozen, stony, biome }
     }
 
     /// The climate at `p` (`docs/biomes.md`): heat and moisture from slow
@@ -862,10 +478,10 @@ impl WorldGen {
                 let slope = (gx * gx + gz * gz).sqrt();
                 // Facing the sun: the downhill direction is −∇h.
                 let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
-                // Tundra: snow down to the shore; deserts and savanna none.
+                // Tundra: snow down to the lowlands; deserts and savanna none.
                 let b = shape.biome;
                 let snow_line = SNOW_LINE + SNOW_WAVER * shape.patch + 45.0 * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
-                    - (SNOW_LINE - SEA_LEVEL) * smoothstep(0.35, 0.75, b.tundra + 0.15 * shape.patch)
+                    - (SNOW_LINE - BASE_LEVEL) * smoothstep(0.35, 0.75, b.tundra + 0.15 * shape.patch)
                     + 300.0 * (b.desert + b.savanna).min(1.0);
                 // High above the line snow lies on any ground: the shader
                 // bares steep faces by the mesh's own normal (smooth, unlike
@@ -875,10 +491,6 @@ impl WorldGen {
                     Material::Snow
                 } else if shape.rock > 0.5 || slope > 1.25 {
                     Material::Stone
-                } else if shape.height < shape.water - GRAVEL_DEPTH + 1.5 * shape.patch {
-                    Material::Gravel
-                } else if shape.height < shape.water + 1.2 + 0.8 * shape.patch {
-                    Material::Sand
                 } else if b.desert + 0.2 * shape.patch > 0.5 {
                     // The desert: sand, on slopes too.
                     Material::Sand
@@ -893,8 +505,7 @@ impl WorldGen {
                 any_caves |= shape.cave > 0.0;
                 any_deep |= shape.deep > 0.0;
                 ravine = ravine.max(if shape.ravine.y > 0.0 { shape.ravine.z } else { 0.0 });
-                let low = (0..9).filter(|&j| j != 4).map(|j| h(i + j % 3 - 1, k + j / 3 - 1)).fold(f32::MAX, f32::min);
-                columns.push(Column { shape, scale: 1.0 / (1.0 + slope * slope).sqrt(), top, low });
+                columns.push(Column { shape, scale: 1.0 / (1.0 + slope * slope).sqrt(), top });
             }
         }
         Columns {
@@ -1011,7 +622,7 @@ impl WorldGen {
     /// scanning the cavern field up it), hanging from its ceiling, rising
     /// from its floor, or both meeting as a column. A function of the cell
     /// alone, cached per thread. They only ever add rock, so where the scan
-    /// differs from the full carve (tunnels, the sea band) one is at worst
+    /// differs from the full carve (tunnels) one is at worst
     /// buried.
     pub fn formations(&self, cell: IVec2) -> std::sync::Arc<[Formation]> {
         if let Some(f) = FORMS.with(|f| f.borrow().get(&(self.seed, cell)).cloned()) {
@@ -1040,7 +651,7 @@ impl WorldGen {
         if shape.deep <= 0.0 {
             return Vec::new();
         }
-        let column = Column { shape, scale: 1.0, top: Material::Stone, low: shape.height };
+        let column = Column { shape, scale: 1.0, top: Material::Stone };
         let top = (shape.height - CAVERN_COVER).floor() as i32;
         let mut out = Vec::new();
         let mut run: Option<i32> = None;
@@ -1117,15 +728,9 @@ impl WorldGen {
     }
 
     /// How much deep caves and ravines may carve at height `y` of a column,
-    /// 0 to 1: never near water at its height (`docs/caves-and-mountains.md`).
+    /// 0 to 1 (`docs/caves-and-mountains.md`).
     fn deep_allowed(column: &Column, y: f32) -> f32 {
-        let shape = &column.shape;
-        // Near a lake or river, only 30 under the ground: below any bed.
-        let water = shape.dry.max(smoothstep(shape.height - 30.0, shape.height - 40.0, y));
-        // The sea's band, where any column round is low enough to be sea.
-        let band = smoothstep(SEA_LEVEL - SEA_BAND.0 - 10.0, SEA_LEVEL - SEA_BAND.0, y) * smoothstep(SEA_LEVEL + SEA_BAND.1 + 4.0, SEA_LEVEL + SEA_BAND.1, y);
-        let sea = 1.0 - band * smoothstep(SEA_LEVEL + 8.0, SEA_LEVEL + 4.0, column.low);
-        shape.deep * water * sea * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
+        column.shape.deep * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
     }
 
     /// Carves the deep caves and ravines into `distance` at `p` (`depth`
@@ -1232,25 +837,6 @@ impl WorldGen {
             }
         });
     }
-
-    /// The highest stone column inside the window (away from its edge and
-    /// well under its top): where the spring goes. Returns the cell just
-    /// above the surface.
-    pub fn spring_cell(&self, terrain: &Terrain) -> UVec3 {
-        let [nx, ny, nz] = terrain.dims();
-        let ceiling = ny as f32 - 14.0;
-        let mut best = (f32::MIN, UVec3::ZERO);
-        let margin = 20;
-        for z in (margin..nz - margin).step_by(2) {
-            for x in (margin..nx - margin).step_by(2) {
-                let c = self.shape(x as f32, z as f32);
-                if c.rock > 0.5 && c.height < ceiling && c.height > best.0 {
-                    best = (c.height, UVec3::new(x as u32, c.height.ceil() as u32 + 1, z as u32));
-                }
-            }
-        }
-        best.1
-    }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1267,7 +853,7 @@ mod tests {
     use super::*;
 
     /// Nothing the generator makes reaches below `GROUND_FLOOR`: sampled
-    /// over 80 km (oceans, ranges) and around the start (lakes, rivers), every surface
+    /// over 80 km (lowlands, ranges) and around the start, every surface
     /// is above it, and a block under it is solid rock.
     #[test]
     fn no_surface_lies_below_the_ground_floor() {
@@ -1280,12 +866,10 @@ mod tests {
             rng ^= rng << 5;
             (rng as f32 / u32::MAX as f32) * 80_000.0 - 40_000.0
         };
-        // Far and wide, the shape before lakes and rivers (which carve only
-        // down to their water, above the sea; tracing rivers everywhere
-        // would take minutes); near the start, all of it.
+        // Far and wide, and near the start closer together.
         for _ in 0..40_000 {
             let (x, z) = (next(), next());
-            lowest = lowest.min(g.raw_shape(x, z).height);
+            lowest = lowest.min(g.shape(x, z).height);
         }
         for z in (-300..300).step_by(7) {
             for x in (-300..300).step_by(7) {
@@ -1294,7 +878,7 @@ mod tests {
         }
         assert!(lowest > GROUND_FLOOR + 1.0, "ground at {lowest}");
         const { assert!(CAVE_FLOOR > GROUND_FLOOR && DEEP_FLOOR > GROUND_FLOOR) };
-        // Around the start (lake, river, caves): a block just under the floor
+        // Around the start (caves): a block just under the floor
         // is all solid.
         let columns = g.columns(IVec2::new(-60, -60), 1, [64, 64]);
         assert!(columns.bounds().min > GROUND_FLOOR + 1.0);
@@ -1368,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_is_inland_with_a_lake_and_a_spring() {
+    fn the_window_is_inland() {
         let gen = WorldGen::default();
         let w = gen.window;
         // The border is dry land.
@@ -1376,15 +960,9 @@ mod tests {
             let f = t as f32 / 100.0;
             for p in [Vec2::new(f * w.x, 0.0), Vec2::new(f * w.x, w.y), Vec2::new(0.0, f * w.y), Vec2::new(w.x, f * w.y)] {
                 let h = gen.shape(p.x, p.y).height;
-                assert!(h > SEA_LEVEL + 2.0, "border at {p} is {h}");
+                assert!(h > BASE_LEVEL + 2.0, "border at {p} is {h}");
             }
         }
-        let (lake, _) = gen.lake();
-        assert!(gen.shape(lake.x, lake.y).height < SEA_LEVEL - 3.0);
-        let mut terrain = Terrain::new(WINDOW_CHUNKS);
-        gen.generate(&mut terrain);
-        let spring = gen.spring_cell(&terrain);
-        assert!(spring.y > 30, "spring at {spring}");
     }
 
     #[test]
@@ -1427,17 +1005,14 @@ mod tests {
         }
     }
 
-    /// Every lake in the 24 × 24 cells around the start: a bowl under
-    /// its level, closed by a rim at least a sample above it, the ground
-    /// continuous across the cut, and the water level the bowl's.
-    /// A land column well away from the start, water and ravines, high
+    /// A land column well away from the start and ravines, high
     /// enough for deep caves under it.
     fn far_land(gen: &WorldGen, from: Vec2) -> Vec2 {
         (0..400)
             .map(|i| from + Vec2::new((i % 20) as f32, (i / 20) as f32) * 97.0)
             .find(|p| {
                 let s = gen.shape(p.x, p.y);
-                s.deep == 1.0 && s.dry == 1.0 && s.height > SEA_LEVEL + 30.0 && s.height < 200.0 && s.ravine.y == 0.0
+                s.deep == 1.0 && s.height > BASE_LEVEL + 30.0 && s.height < 200.0 && s.ravine.y == 0.0
             })
             .expect("no far land")
     }
@@ -1484,78 +1059,6 @@ mod tests {
         assert!(caverns > 50);
     }
 
-    /// No open sample below the ground beside water, from 6 under its bed
-    /// to its level: a cave or ravine there would drain it.
-    fn assert_dry_beside_water(gen: &WorldGen, origin: IVec2, n: usize) -> usize {
-        let columns = gen.columns(origin, 1, [n, n]);
-        let wet: Vec<bool> = columns.columns.iter().map(|c| c.shape.water > c.shape.height).collect();
-        let lo = columns.columns.iter().filter(|c| c.shape.water > c.shape.height).map(|c| c.shape.height).fold(f32::MAX, f32::min);
-        let hi = columns.columns.iter().filter(|c| c.shape.water > c.shape.height).map(|c| c.shape.water).fold(f32::MIN, f32::max);
-        if lo > hi {
-            return 0;
-        }
-        let y0 = (lo - 8.0).floor() as i32;
-        let ny = (hi + 2.0 - y0 as f32).ceil() as usize;
-        let block = gen.fill(&columns, y0, ny);
-        let mut checked = 0;
-        for k in 2..n - 2 {
-            for i in 2..n - 2 {
-                if !wet[i + n * k] {
-                    continue;
-                }
-                let (bed, water) = (columns.columns[i + n * k].shape.height, columns.columns[i + n * k].shape.water);
-                for dk in -2i32..=2 {
-                    for di in -2i32..=2 {
-                        let (a, b) = ((i as i32 + di) as usize, (k as i32 + dk) as usize);
-                        let c = &columns.columns[a + n * b];
-                        for j in 0..ny {
-                            let y = (y0 + j as i32) as f32;
-                            if y < bed - 6.0 || y > water + 1.0 || y > c.shape.height - 4.0 {
-                                continue;
-                            }
-                            checked += 1;
-                            assert!(block[a + n * (j + ny * b)].is_solid(), "open at {} y {y} beside water at {water}", origin + IVec2::new(a as i32, b as i32));
-                        }
-                    }
-                }
-            }
-        }
-        checked
-    }
-
-    #[test]
-    fn caves_keep_away_from_water() {
-        let gen = WorldGen::default();
-        // Highland lakes (and their rivers) far from the start.
-        let mut checked = 0;
-        let mut lakes = 0;
-        'lakes: for cz in -8..8 {
-            for cx in -8..8 {
-                let Some(lake) = gen.lake_at(IVec2::new(cx, cz)) else { continue };
-                if gen.shape(lake.centre.x, lake.centre.y).deep < 1.0 {
-                    continue;
-                }
-                let n = (lake.reach() * 2.0).min(200.0) as usize;
-                checked += assert_dry_beside_water(&gen, lake.centre.as_ivec2() - n as i32 / 2, n);
-                lakes += 1;
-                if lakes == 3 {
-                    break 'lakes;
-                }
-            }
-        }
-        // A coast: walk out from the start until the sea.
-        let coast = (0..4000)
-            .map(|i| Vec2::new(122.0, 122.0) + Vec2::new(1.0, 0.6) * (i as f32 * 8.0))
-            .find(|p| {
-                let s = gen.shape(p.x, p.y);
-                s.deep == 1.0 && s.height < SEA_LEVEL - 2.0
-            })
-            .expect("no sea");
-        checked += assert_dry_beside_water(&gen, coast.as_ivec2() - 60, 120);
-        println!("{lakes} lakes and a coast at {coast}: {checked} samples beside water");
-        assert!(lakes >= 2 && checked > 10_000);
-    }
-
     #[test]
     fn caves_open_at_entrances_and_ravines() {
         let gen = WorldGen::default();
@@ -1586,117 +1089,6 @@ mod tests {
         assert!(entrances > 5 && ravines > 5);
     }
 
-    #[test]
-    fn lakes_hold_their_water() {
-        let gen = WorldGen::default();
-        let mut lakes = Vec::new();
-        for cz in -12..12 {
-            for cx in -12..12 {
-                lakes.extend(gen.lake_at(IVec2::new(cx, cz)));
-            }
-        }
-        assert!(lakes.len() >= 10, "only {} lakes", lakes.len());
-        for (i, lake) in lakes.iter().enumerate() {
-            assert!(lake.level > SEA_LEVEL + 3.0);
-            assert!(gen.shape(lake.centre.x, lake.centre.y).height < lake.level - 3.0, "{lake:?} has no bowl");
-            // Reaches never overlap.
-            for other in &lakes[i + 1..] {
-                assert!((other.centre - lake.centre).length() > lake.reach() + other.reach());
-            }
-            let n = (lake.reach() / 2.0) as i32;
-            let mut wet = 0;
-            for k in -n..=n {
-                for j in -n..=n {
-                    let p = lake.centre + Vec2::new(j as f32, k as f32) * 2.0;
-                    let (s, d) = (gen.shape(p.x, p.y), lake.distance(p, gen.seed));
-                    assert_eq!(gen.water_level(p.x, p.y), s.water);
-                    // The outlet (or a river ending here) cuts the rim.
-                    if gen.river_carve(p, Some(lake)).is_some_and(|c| c.through < lake.level + 1.0) {
-                        continue;
-                    }
-                    if d < LAKE_RIM {
-                        assert_eq!(s.water, lake.level);
-                    }
-                    if (LAKE_SHORE..LAKE_RIM).contains(&d) {
-                        assert!(s.height >= lake.level + 1.0 - 1e-3, "rim at {p} is {} under {lake:?}", s.height);
-                    }
-                    if s.height < lake.level && d < LAKE_RIM {
-                        assert!(d < LAKE_SHORE, "water at {p} (d {d}) outside the shore");
-                        wet += 1;
-                    }
-                    // Continuous: no steeper a quarter step on than the
-                    // ground before the lake (whose terraces have risers) or a
-                    // cirque wall (the cone, up to 10 per sample).
-                    let q = gen.shape(p.x + 0.25, p.y).height;
-                    let raw = (gen.raw_shape(p.x + 0.25, p.y).height - gen.raw_shape(p.x, p.y).height).abs();
-                    assert!((q - s.height).abs() < raw + 2.5, "a step from {} to {q} at {p}", s.height);
-                }
-            }
-            assert!(wet > 200, "{lake:?} holds only {wet} wet points");
-        }
-    }
-
-    /// Rivers near the start: levels never rise; the channel holds water
-    /// between banks over it; the ground stays continuous; most reach the
-    /// sea or a lake; the index holds what tracing gives.
-    #[test]
-    fn rivers_run_down_between_their_banks() {
-        let gen = WorldGen::default();
-        let rivers = gen.rivers_over(Vec2::splat(-1500.0), Vec2::splat(1700.0), 0.0);
-        assert!(rivers.len() >= 4, "only {} rivers", rivers.len());
-        let mut ended = 0;
-        for river in &rivers {
-            let c = (river.head / LAKE_CELL).floor().as_ivec2();
-            assert_eq!(gen.river_from(c).as_deref(), Some(&**river));
-            let pts = &river.points;
-            for w in pts.windows(2) {
-                assert!(w[1].level <= w[0].level, "a river rises: {:?} -> {:?}", w[0], w[1]);
-                assert!(w[1].level >= SEA_LEVEL);
-            }
-            let last = pts.last().unwrap();
-            let into_lake = gen.lake_near(last.p).is_some_and(|(l, d)| d < LAKE_RIM && l.centre != river.head);
-            if last.level <= SEA_LEVEL + 0.01 || into_lake {
-                ended += 1;
-            }
-            // Across the channel at every 5th point, away from other water.
-            for (k, q) in pts.iter().enumerate().step_by(5) {
-                let next = pts[(k + 1).min(pts.len() - 1)].p - pts[k.saturating_sub(1)].p;
-                let side = next.normalize_or_zero().perp();
-                let alone = |p: Vec2| {
-                    gen.river_hits(p).iter().flatten().filter(|h| h.distance < h.width + 12.0).count() == 1
-                        && gen.lake_near(p).is_none_or(|(_, d)| d > LAKE_RIM + 0.3)
-                        && gen.shape(p.x, p.y).height > SEA_LEVEL + 1.0
-                };
-                if !alone(q.p) || !alone(q.p + side * q.width * 1.3) || !alone(q.p - side * q.width * 1.3) {
-                    continue;
-                }
-                let mid = gen.shape(q.p.x, q.p.y);
-                assert!(mid.height < q.level - 0.3, "no water at {:?}: ground {}", q, mid.height);
-                assert_eq!(Some(mid.water), gen.river_carve(q.p, None).and_then(|c| c.water).map(|w| w.1));
-                for bank in [q.p + side * q.width * 1.3, q.p - side * q.width * 1.3] {
-                    let h = gen.shape(bank.x, bank.y).height;
-                    let hit = gen.river_hits(bank)[0].unwrap();
-                    // In a bend, the bank can be another stretch's channel,
-                    // or another (lower) stretch's cut: a shortcut.
-                    let carve = gen.river_carve(bank, None).unwrap();
-                    if hit.distance < hit.width * 1.2 || carve.cap < hit.cap() - 1e-3 {
-                        continue;
-                    }
-                    assert!(h >= hit.level - 1e-3, "bank at {bank} ({h}) under the river's {}", hit.level);
-                }
-                // Continuous across it, no steeper than the raw ground's
-                // own risers or the cut's walls.
-                for t in -40..40 {
-                    let p = q.p + side * t as f32;
-                    let a = gen.shape(p.x, p.y).height;
-                    let b = gen.shape(p.x + 0.25, p.y).height;
-                    let raw = (gen.raw_shape(p.x + 0.25, p.y).height - gen.raw_shape(p.x, p.y).height).abs();
-                    assert!((a - b).abs() < raw + 3.0, "a step from {a} to {b} at {p}");
-                }
-            }
-        }
-        assert!(ended * 2 >= rivers.len(), "only {ended} of {} rivers reach the sea or a lake", rivers.len());
-    }
 }
 
 #[cfg(test)]
@@ -1706,7 +1098,7 @@ mod material_tests {
     /// `docs/cave-lod.md`: a block [`Bounds::buried`] says lies under the
     /// surface is rock before caves at every sample (its rock noise
     /// included), so only a cave or a ravine opens there, and the cave walk
-    /// can find it. Over hills, a ravine country, mountains and the sea.
+    /// can find it. Over hills, a ravine country and mountains.
     #[test]
     fn a_buried_block_is_rock_but_for_caves() {
         let gen = WorldGen::default();
@@ -1822,7 +1214,7 @@ mod mountain_tests {
         for k in -100..100 {
             for i in -100..100 {
                 let p = Vec2::new(i as f32 * 200.0 + 37.0, k as f32 * 200.0 - 11.0);
-                let s = gen.raw_shape(p.x, p.y);
+                let s = gen.shape(p.x, p.y);
                 n += 1;
                 if s.height > top {
                     (top, highest) = (s.height, p);
@@ -1834,7 +1226,7 @@ mod mountain_tests {
         // The crest near the highest sample, finely.
         for k in -60..=60 {
             for i in -60..=60 {
-                top = top.max(gen.raw_shape(highest.x + i as f32 * 4.0, highest.y + k as f32 * 4.0).height);
+                top = top.max(gen.shape(highest.x + i as f32 * 4.0, highest.y + k as f32 * 4.0).height);
             }
         }
         eprintln!("top {top} near {highest}, over 450: {over_450}, meadow-high soil {meadows} of {n}");

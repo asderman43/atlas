@@ -1,6 +1,6 @@
 # A playable character
 
-Agreed 2026-12-04: a third-person character that walks, jumps and swims
+Agreed 2026-12-04: a third-person character that walks and jumps
 in the editable window, colliding with the terrain's own meshes.
 
 ## Collision: the meshes
@@ -19,8 +19,8 @@ character is always inside the window, whose surroundings are level 0.
 
 A capsule, radius 0.4, 1.8 tall (cells are a metre). Kinematic:
 
-- **Input.** WASD relative to the camera's yaw, Shift runs, Space jumps
-  (and swims up). Acceleration on the ground, less in the air.
+- **Input.** WASD relative to the camera's yaw, Shift runs, Space jumps.
+  Acceleration on the ground, less in the air.
 - **Move.** Gravity, then the velocity in substeps of at most a quarter
   radius, so it can't tunnel through a thin wall.
 - **Resolve.** Four rounds of push-out: the capsule's segment against each
@@ -31,9 +31,6 @@ A capsule, radius 0.4, 1.8 tall (cells are a metre). Kinematic:
 - **Ground.** A contact whose normal is steeper than 50° from up is
   ground: grounded, gravity's push cancelled, jumping allowed. Steeper is
   a wall: the body slides.
-- **Water.** Where the water field is wet at the chest
-  (`WaterField::value_at`), gravity mostly gives way to buoyancy and drag,
-  Space swims up, and the body floats with its head out.
 - **Safety.** No collider loaded under it (startup, far away): it waits in
   place. Fallen out of the world: back on the ground at its position.
 
@@ -46,7 +43,7 @@ loaded, the start) teleports the character there, onto the ground. Tab
 toggles the free camera (the old behaviour) and back. Scripted runs
 (`BEVY_VERSE_VIEW`, `BEVY_VERSE_FLY`) start in the free camera.
 
-Dig, build and pour still act at the mouse cursor.
+Dig and build still act at the mouse cursor.
 
 ## Not now
 

@@ -1,8 +1,8 @@
 # Rendering
 
 > **Superseded (2026-12-03).** Written for the flying-edges extractor, which
-> has been replaced by dual marching cubes and meshed column water. See
-> [dual-contouring-and-water.md](dual-contouring-and-water.md) and the README.
+> has been replaced by dual marching cubes. See
+> [dual-contouring.md](dual-contouring.md) and the README.
 > Kept for its reasoning; its file and line references are stale.
 
 *Design. Only section 1 describes code that exists. Written 2026-10-14. Every

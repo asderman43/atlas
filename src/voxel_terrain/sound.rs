@@ -1,7 +1,7 @@
 //! Sound (`docs/sound.md`): every sound made procedurally, no files. One
 //! endless mono source, [`Synth`], mixes the ambience layers (rain, wind,
 //! birds by day, crickets by night, drips in caves) at levels the game sets
-//! through atomics, and plays one-shots (steps, digging, building, splashes,
+//! through atomics, and plays one-shots (steps, digging, building,
 //! torches, felling) queued by [`Sfx::play`]. Levels are eased in the synth,
 //! so the game can set them once a frame without clicks.
 //!
@@ -24,7 +24,6 @@ use crate::voxel_terrain::{
     isosurface::{Material, ISO},
     player::Player,
     render::{cave::Underground, daylight::DayCycle, weather::Weather, MainCamera},
-    water::render::WaterField,
     world::terrain::Terrain,
 };
 
@@ -36,7 +35,7 @@ const MASTER: f32 = 0.55;
 /// Distance walked per step.
 const STRIDE: f32 = 1.7;
 /// The fewest seconds between two of a held action's sounds (digging,
-/// building, pouring).
+/// building).
 const HELD_GAP: f32 = 0.22;
 
 /// The ambience layers, in [`Shared::levels`].
@@ -47,10 +46,8 @@ pub enum Layer {
     Birds,
     Crickets,
     Drips,
-    /// Not a sound: how far the ear is under water (muffles everything).
-    Under,
 }
-const LAYERS: usize = 6;
+const LAYERS: usize = 5;
 
 /// What a step sounds like.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,11 +73,8 @@ impl Ground {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shot {
     Step(Ground),
-    Stroke,
-    Splash,
     Dig,
     Build,
-    Pour,
     Torch,
     Fell,
     /// An animal's call, at a loudness (by distance).
@@ -94,15 +88,12 @@ impl Shot {
     fn slot(self) -> usize {
         match self {
             Shot::Step(_) => 0,
-            Shot::Stroke => 1,
-            Shot::Splash => 2,
-            Shot::Dig => 3,
-            Shot::Build => 4,
-            Shot::Pour => 5,
-            Shot::Torch => 6,
-            Shot::Fell => 7,
-            Shot::Call(..) => 8,
-            Shot::Thunder(..) => 9,
+            Shot::Dig => 1,
+            Shot::Build => 2,
+            Shot::Torch => 3,
+            Shot::Fell => 4,
+            Shot::Call(..) => 5,
+            Shot::Thunder(..) => 6,
         }
     }
 }
@@ -130,7 +121,7 @@ impl Shared {
 pub struct Sfx {
     pub shared: Arc<Shared>,
     /// When each kind of shot last played (game time), for [`Sfx::held`].
-    last: [f32; 10],
+    last: [f32; 7],
 }
 
 impl Sfx {
@@ -328,25 +319,8 @@ fn shot_voice(shot: Shot, rng: &mut Rng) -> Voice {
             }
             v
         }
-        Shot::Stroke => {
-            let mut v = Voice::hit(0.25, 400.0, 250.0, 0.05, 1.4, 0.3, 0.3);
-            v.bright = true;
-            v.bump = true;
-            v
-        }
-        Shot::Splash => {
-            let mut v = Voice::hit(0.55, 300.0, 120.0, 0.1, 2.0, 0.4, 0.5);
-            v.bright = true;
-            v
-        }
         Shot::Dig => Voice::hit(0.16, 95.0 * k, 45.0, 0.9, 1.0, 0.08, 0.55),
         Shot::Build => Voice::hit(0.11, 150.0 * k, 95.0, 0.8, 0.6, 0.15, 0.5),
-        Shot::Pour => {
-            let mut v = Voice::hit(0.3, 600.0, 500.0, 0.0, 1.5, 0.35, 0.25);
-            v.bright = true;
-            v.bump = true;
-            v
-        }
         Shot::Torch => {
             let mut v = Voice::hit(0.22, 80.0, 60.0, 0.2, 1.6, 0.2, 0.45);
             v.bump = true;
@@ -413,8 +387,6 @@ pub struct Synth {
     // Crickets: two, each a chirp of pulses every so often.
     cricket: [(f32, f32, f32); 2],
     master: f32,
-    /// The output low-passed, for under water.
-    muffled: f32,
 }
 
 impl Synth {
@@ -434,7 +406,6 @@ impl Synth {
             // (time to the next chirp, pitch, phase)
             cricket: [(0.3, 4400.0, 0.0), (0.7, 4900.0, 0.0)],
             master: 0.0,
-            muffled: 0.0,
         }
     }
 
@@ -539,10 +510,6 @@ impl Synth {
             None => false,
         });
 
-        // Under water: only the low end gets through.
-        let under = self.levels[Layer::Under as usize];
-        self.muffled += (out - self.muffled) * 0.06;
-        let out = out + (self.muffled * 1.3 - out) * under;
         (out * self.master).tanh()
     }
 }
@@ -579,7 +546,7 @@ impl Plugin for SoundPlugin {
         let shared = Arc::new(Shared::default());
         shared.muted.store(!sound_on(), Ordering::Relaxed);
         app.add_audio_source::<Ambience>()
-            .insert_resource(Sfx { shared, last: [f32::MIN; 10] })
+            .insert_resource(Sfx { shared, last: [f32::MIN; 7] })
             .init_resource::<Steps>()
             .add_systems(Startup, start_sound)
             .add_systems(Update, (toggle_sound, set_ambience, footsteps, animal_calls, thunder).run_if(crate::voxel_terrain::demo::world_ready));
@@ -618,7 +585,6 @@ fn set_ambience(
     cycle: Res<DayCycle>,
     under: Res<Underground>,
     cameras: Query<&GlobalTransform, MainCamera>,
-    (field, terrain): (Option<Res<WaterField>>, Option<Res<Terrain>>),
 ) {
     let Ok(eye) = cameras.single() else { return };
     let y = eye.translation().y;
@@ -634,14 +600,6 @@ fn set_ambience(
     s.set(Layer::Birds, day * calm * outside * (1.0 - weather.snow) * (1.0 - smooth(200.0, 450.0, y)));
     s.set(Layer::Crickets, night * calm * outside * (1.0 - weather.snow) * (1.0 - smooth(150.0, 350.0, y)));
     s.set(Layer::Drips, under.eye);
-    let wet = match (&field, &terrain) {
-        (Some(f), Some(t)) => {
-            let local = eye.translation() - t.origin().as_vec3();
-            local.cmpge(Vec3::ZERO).all() && local.cmplt(f.dims().as_vec3()).all() && f.value_at(local) > 0.0
-        }
-        _ => false,
-    };
-    s.set(Layer::Under, if wet { 1.0 } else { 0.0 });
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -649,31 +607,25 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Distance walked or swum since the last step, and whether it swam.
+/// Distance walked since the last step.
 #[derive(Resource, Default)]
 struct Steps {
     walked: f32,
-    swimming: bool,
 }
 
 fn footsteps(time: Res<Time>, mut steps: ResMut<Steps>, sfx: Res<Sfx>, terrain: Res<Terrain>, players: Query<&Player>) {
     let Ok(p) = players.single() else { return };
     let dt = time.delta_secs().min(0.1);
-    if p.swimming && !steps.swimming && p.velocity.y < -2.0 {
-        sfx.play(Shot::Splash);
-    }
-    steps.swimming = p.swimming;
     let speed = p.velocity.xz().length();
-    if !(p.grounded || p.swimming) || speed < 0.5 {
+    if !p.grounded || speed < 0.5 {
         // A step as soon as it moves again.
         steps.walked = STRIDE * 0.7;
         return;
     }
     steps.walked += speed * dt;
-    let stride = if p.swimming { STRIDE * 1.4 } else { STRIDE };
-    if steps.walked >= stride {
-        steps.walked -= stride;
-        sfx.play(if p.swimming { Shot::Stroke } else { Shot::Step(Ground::of(underfoot(&terrain, p.feet))) });
+    if steps.walked >= STRIDE {
+        steps.walked -= STRIDE;
+        sfx.play(Shot::Step(Ground::of(underfoot(&terrain, p.feet))));
     }
 }
 
@@ -752,16 +704,15 @@ mod tests {
     fn every_layer_and_shot_sounds_and_stays_in_range() {
         let shared = Arc::new(Shared::default());
         for (i, layer) in [Layer::Rain, Layer::Wind, Layer::Birds, Layer::Crickets, Layer::Drips].into_iter().enumerate() {
-            // (Under is a filter, not a sound.)
             let shared = Arc::new(Shared::default());
             shared.set(layer, 1.0);
             let mut synth = Synth::new(shared);
             let (peak, rms) = run(&mut synth, 6.0);
             assert!(peak <= 1.0 && rms > 1e-4, "layer {i}: peak {peak} rms {rms}");
         }
-        let sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 10] };
+        let sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 7] };
         let mut synth = Synth::new(shared);
-        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Stroke, Shot::Splash, Shot::Dig, Shot::Build, Shot::Pour, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0), Shot::Call(Kind::Chicken, 1.0), Shot::Thunder(0.2, 1.0)] {
+        for shot in [Shot::Step(Ground::Soft), Shot::Step(Ground::Hard), Shot::Step(Ground::Crunch), Shot::Step(Ground::Snow), Shot::Dig, Shot::Build, Shot::Torch, Shot::Fell, Shot::Call(Kind::Cow, 1.0), Shot::Call(Kind::Sheep, 1.0), Shot::Call(Kind::Pig, 1.0), Shot::Call(Kind::Chicken, 1.0), Shot::Thunder(0.2, 1.0)] {
             sfx.play(shot);
             let (peak, _) = run(&mut synth, 4.5);
             assert!(peak > 0.01 && peak <= 1.0, "{shot:?}: peak {peak}");
@@ -771,24 +722,11 @@ mod tests {
     }
 
     #[test]
-    fn under_water_muffles() {
-        let loud = |under: f32| {
-            let shared = Arc::new(Shared::default());
-            shared.set(Layer::Rain, 1.0);
-            shared.set(Layer::Under, under);
-            let mut synth = Synth::new(shared);
-            run(&mut synth, 3.0).1
-        };
-        let (dry, wet) = (loud(0.0), loud(1.0));
-        assert!(wet < dry * 0.6, "rain hiss {dry} under water {wet}");
-    }
-
-    #[test]
     fn muted_is_silent_and_held_actions_are_throttled() {
         let shared = Arc::new(Shared::default());
         shared.set(Layer::Rain, 1.0);
         shared.muted.store(true, Ordering::Relaxed);
-        let mut sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 10] };
+        let mut sfx = Sfx { shared: shared.clone(), last: [f32::MIN; 7] };
         sfx.play(Shot::Dig);
         assert!(shared.queue.lock().unwrap().is_empty());
         let mut synth = Synth::new(shared.clone());

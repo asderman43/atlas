@@ -1,4 +1,4 @@
-//! Timing harness for the mesher and the water simulation.
+//! Timing harness for the mesher, the generator, LOD and culling.
 //!
 //! ```bash
 //! cargo run --release --example isosurface_bench
@@ -13,24 +13,15 @@ use std::time::{Duration, Instant};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use bevy::{
-    math::{IVec2, IVec3, UVec3, Vec2, Vec3},
+    math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashSet,
 };
 use bevy_verse::voxel_terrain::{
     demo::{build_window, WORLD_CHUNKS},
     isosurface::{dual, gpu::GpuMesher, test_maps, Material, MeshOptions, VoxelBuffer},
-    water::{
-        cells::WaterCells,
-        gpu::GpuWaterSim,
-        far::{self, FarWater},
-        parked::{window_levels, world_ground, ParkedWater},
-        render::WaterField,
-        volume::{region_dims, WaterBricks},
-        sim::{Source, WaterSim, FULL},
-    },
     world::{
         edits::{EditStore, Overlay},
-        generator::{WorldGen, SEA_LEVEL},
+        generator::WorldGen,
         lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window},
         occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree},
         terrain::{Terrain, CHUNK},
@@ -103,10 +94,10 @@ fn main() {
     let start = Instant::now();
     generator.generate(&mut terrain);
     let first = start.elapsed();
-    // Again, with the river index and lake caches built.
+    // Again, warm.
     let start = Instant::now();
     generator.generate(&mut terrain);
-    println!("generate world {:?} samples: {:.2?} (first, with the river index: {first:.2?})", terrain.dims(), start.elapsed());
+    println!("generate world {:?} samples: {:.2?} (first: {first:.2?})", terrain.dims(), start.elapsed());
     for c in [UVec3::new(0, 0, 0), UVec3::new(1, 0, 2)] {
         let buffer = terrain.chunk_buffer(c);
         mesh_row(&format!("world chunk {c}"), &buffer, &MeshOptions::chunk(CHUNK, dual::SNAP), gpu);
@@ -180,113 +171,15 @@ fn main() {
 
     culling(&generator, window);
 
-    // Moving the window: everything `follow_camera_with_window` does on the
-    // CPU, two chunks over (park, generate, edits, rooms, unpark/flood,
-    // cells, field, bricks).
+    // Moving the window: what `follow_camera_with_window` builds on the
+    // async pool, two chunks over (generate, edits).
     let edits = EditStore::default();
-    let mut parked = ParkedWater::default();
-    let (t0, g0) = build_window(&generator, &edits, &mut parked, IVec3::ZERO);
     let mut at = IVec3::ZERO;
     let (mean, best, _) = time(4, || {
-        parked.park(&g0, t0.origin(), &window_levels(&generator, &g0, t0.origin()));
         at.x += 2;
-        let (t, g) = build_window(&generator, &edits, &mut parked, at);
-        let field = WaterField::build(&WaterCells::from_sim(&g));
-        let bricks = WaterBricks::build(&field);
-        (t.chunks(), bricks)
+        build_window(&generator, &edits, at).chunks()
     });
-    println!("window move (terrain, water, field, bricks): mean {mean:.2?}, best {best:.2?}");
-
-    println!("-- water --");
-    let start = Instant::now();
-    let mut grid = WaterSim::for_terrain(&terrain);
-    println!("rooms for {} cells: {:.2?}", grid.dims(), start.elapsed());
-    let max = grid.dims() - UVec3::ONE;
-    grid.flood_below(SEA_LEVEL, UVec3::new(1, 0, 1), UVec3::new(max.x - 1, max.y, max.z - 1));
-    grid.sources.push(Source { cell: generator.spring_cell(&terrain), rate: FULL / 3 });
-    let mut worst = Duration::ZERO;
-    let start = Instant::now();
-    let ticks = 400;
-    for _ in 0..ticks {
-        let t = Instant::now();
-        grid.step();
-        worst = worst.max(t.elapsed());
-    }
-    println!(
-        "{ticks} ticks: mean {:.2?}, worst {:.2?}, {} active at the end",
-        start.elapsed() / ticks,
-        worst,
-        grid.active_count()
-    );
-    if let Some(mut gpu_water) = GpuWaterSim::headless() {
-        let mut g = grid.clone();
-        let mut worst = Duration::ZERO;
-        let start = Instant::now();
-        for _ in 0..ticks {
-            let t = Instant::now();
-            gpu_water.step(&mut g);
-            worst = worst.max(t.elapsed());
-        }
-        println!("{ticks} ticks on the GPU (every room, with readback): mean {:.2?}, worst {:.2?}", start.elapsed() / ticks, worst);
-    }
-    let start = Instant::now();
-    let cells = WaterCells::from_sim(&grid);
-    let field = WaterField::build(&cells);
-    println!("voxelise + field for the whole world: {:.2?}", start.elapsed());
-    // The water is sphere-traced; what the CPU builds is which bricks hold
-    // surface and their boxes per region.
-    let (mean, best, bricks) = time(5, || WaterBricks::build(&field));
-    println!("brick flags for the whole world: mean {mean:.2?}, best {best:.2?}");
-    let rd = region_dims(field.dims());
-    let regions: Vec<UVec3> = (0..rd.z).flat_map(|z| (0..rd.y).flat_map(move |y| (0..rd.x).map(move |x| UVec3::new(x, y, z)))).collect();
-    let (mean, best, boxes) = time(20, || regions.iter().filter(|&&r| bricks.region_mesh(r).is_some()).count());
-    println!("brick boxes for all {} regions ({boxes} with surface): mean {mean:.2?}, best {best:.2?}", regions.len());
-
-    println!("-- far water --");
-    // A hundred ponds poured over a square kilometre outside any window,
-    // ticked as the app does (5 Hz), the ground cached across ticks.
-    let gen = WorldGen::default();
-    let edits = EditStore::default();
-    let cache = std::cell::RefCell::new(bevy::platform::collections::HashMap::<IVec2, far::Ground>::default());
-    let ground = |k: IVec2| *cache.borrow_mut().entry(k).or_insert_with(|| world_ground(&gen, &edits, k));
-    let mut water = FarWater::default();
-    for i in 0..100 {
-        let at = IVec2::new(2000 + (i % 10) * 100, 2000 + (i / 10) * 100);
-        water.add(far::coarse(at), 200 * far::CELL, &ground);
-    }
-    let border = Default::default();
-    let mut worst = Duration::ZERO;
-    let (mut total, mut stepped) = (Duration::ZERO, 0);
-    for t in 0..300 {
-        let start = Instant::now();
-        let tick = water.tick(&ground, &|_| false, &border);
-        let took = start.elapsed();
-        // The first ticks fill the ground cache.
-        if t >= 10 {
-            total += took;
-            worst = worst.max(took);
-            stepped += tick.stepped;
-        }
-    }
-    println!(
-        "300 ticks, 100 ponds: mean {:.2?}, worst {:.2?}, {} columns stepped a tick, {} stored at the end, {:.0} cells absorbed",
-        total / 290,
-        worst,
-        stepped / 290,
-        water.len(),
-        water.absorbed as f64 / far::CELL as f64 * 16.0
-    );
-    // Drained lakes (for their sheets) over 20 000 parked columns round
-    // lakes near the start: run when the parked water changes.
-    let mut parked = ParkedWater::default();
-    let lakes: Vec<_> = (-4..4).flat_map(|z| (-4..4).map(move |x| IVec2::new(x, z))).filter_map(|c| gen.lake_at(c)).collect();
-    for i in 0..20_000 {
-        let lake = &lakes[i % lakes.len()];
-        let c = lake.centre.floor().as_ivec2() + IVec2::new((i / lakes.len()) as i32 % 40 - 20, (i / lakes.len() / 40) as i32 - 20);
-        parked.insert(IVec3::new(c.x, 0, c.y), vec![(0, FULL, [0.0; 4])]);
-    }
-    let (mean, best, n) = time(5, || parked.drained_lakes(&gen).len());
-    println!("drained lakes over 20 000 parked columns: mean {mean:.2?}, best {best:.2?}, {n} coarse columns");
+    println!("window move (terrain): mean {mean:.2?}, best {best:.2?}");
 }
 
 static VERTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

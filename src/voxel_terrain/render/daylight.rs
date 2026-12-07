@@ -1,18 +1,16 @@
 //! Day and night (`docs/day-night.md`): the sun crosses the sky in
 //! [`DAY_SECS`], the moon takes its place below the horizon, and the light,
-//! the ambient, the terrain's hemisphere fill, the fog, the sky and the
-//! water follow. Screenshot runs hold the time still (`BEVY_VERSE_TIME`
+//! the ambient, the terrain's hemisphere fill, the fog and the sky
+//! follow. Screenshot runs hold the time still (`BEVY_VERSE_TIME`
 //! picks it), so runs compare; N held runs it sixty times as fast.
 
 use crate::voxel_terrain::{
     render::{
-        cave::{DayFog, WaterFogMaterials},
-        sea::{SeaMaterial, SeaMaterials},
+        cave::DayFog,
         sky::{Sky, SkyMaterial},
         terrain_material::TerrainMaterial,
     },
     stream::TerrainLod,
-    water::render::WaterMaterial,
 };
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -147,9 +145,6 @@ pub fn light_at(t: f32, rain: f32) -> Light {
 #[derive(Component)]
 pub struct Sun;
 
-/// The water and sea materials the light is handed to.
-type WaterLights<'w> = (Res<'w, WaterFogMaterials>, ResMut<'w, Assets<WaterMaterial>>, Option<Res<'w, SeaMaterials>>, ResMut<'w, Assets<SeaMaterial>>);
-
 /// How strong the rainbow is with the rain at `rain` heading to `target`
 /// (where `falls` of it is rain, not snow or nothing): only while it clears,
 /// strongest as the last of it falls.
@@ -176,7 +171,6 @@ pub fn run_day(
     mut skies: ResMut<Assets<SkyMaterial>>,
     lod: Option<Res<TerrainLod>>,
     mut terrain: ResMut<Assets<TerrainMaterial>>,
-    (waters, mut water, sea, mut seas): WaterLights,
 ) {
     let speed = if keys.pressed(KeyCode::KeyN) { FAST } else { 1.0 };
     if cycle.running || keys.pressed(KeyCode::KeyN) {
@@ -238,20 +232,6 @@ pub fn run_day(
     }
     if let Some(m) = lod.and_then(|l| terrain.get_mut(&l.material)) {
         m.extension.fill = light.fill;
-    }
-    // The water's brightness rides in its sun's w.
-    let water_sun = light.dir.extend(0.12 + 0.88 * light.day);
-    for h in &waters.0 {
-        if let Some(m) = water.get_mut(h) {
-            m.uniform.sun = water_sun;
-        }
-    }
-    if let Some(sea) = sea {
-        for h in [&sea.sea, &sea.lakes] {
-            if let Some(m) = seas.get_mut(h) {
-                m.uniform.sun = water_sun;
-            }
-        }
     }
 }
 

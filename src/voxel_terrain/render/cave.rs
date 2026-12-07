@@ -2,21 +2,15 @@
 //! distance fog closes in and turns near black, and the character carries
 //! a lantern.
 //!
-//! "Underground" is the water sim's notion, the one cave water is shaded
-//! by: a point is under rock when its room in its column is not the
-//! column's top room (open to the sky). Both fade in and out over about a
-//! second, so walking into a cave mouth doesn't switch the light.
+//! A point is under rock when the window has rock above it in its column.
+//! Both fade in and out over about a second, so walking into a cave mouth
+//! doesn't switch the light.
 
 use crate::voxel_terrain::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
 use crate::voxel_terrain::{
     player::{PlayMode, Player},
-    render::sea::{SeaMaterial, SeaMaterials},
-    water::{
-        render::WaterMaterial,
-        sim::{WaterSim, FULL},
-    },
     stream::TerrainLod,
     world::{generator::WorldGen, terrain::Terrain},
 };
@@ -30,31 +24,23 @@ pub const LANTERN: (f32, f32, Color) = (1_500_000.0, 32.0, Color::srgb(1.0, 0.78
 /// How fast "underground" fades in or out, per second.
 const FADE: f32 = 1.2;
 
-/// Whether world point `p` is under rock: in a room of its column that is
-/// not open to the sky. `origin`: the window's sample 0 in the world.
-/// `None` outside the window.
-pub fn under_rock(sim: &WaterSim, origin: Vec3, p: Vec3) -> Option<bool> {
-    let local = p - origin;
-    let dims = sim.dims();
-    if local.cmplt(Vec3::ZERO).any() || local.x >= dims.x as f32 || local.z >= dims.z as f32 {
+/// Whether world point `p` is under rock: a solid sample over it in its
+/// column, up to the window's top. `None` outside the window.
+pub fn under_rock(terrain: &Terrain, p: Vec3) -> Option<bool> {
+    let local = (p - terrain.origin().as_vec3()).floor().as_ivec3();
+    let [nx, ny, nz] = terrain.dims().map(|d| d as i32);
+    if local.cmplt(IVec3::ZERO).any() || local.x >= nx || local.z >= nz {
         return None;
     }
-    let h = (local.y * FULL as f32) as u32;
-    if h >= dims.y * FULL {
-        return Some(false);
-    }
-    let column = sim.column(local.x as u32, local.z as u32);
-    // In rock (the eye pressed into a wall): as the room under it.
-    let room = column.room_at(h).or_else(|| column.rooms.iter().rposition(|r| r.lo <= h))?;
-    Some(column.rooms[room].hi < dims.y * FULL)
+    Some((local.y + 1..ny).any(|y| terrain.solid(IVec3::new(local.x, y, local.z))))
 }
 
 /// How enclosed world point `p` is, 0 to 1: the share of points round it
 /// (a 5×5 grid 3 units apart, at its height) that are under rock, so a
 /// small arch or overhang barely counts and a tunnel fully. `None` outside
 /// the window, where `beyond` answers instead.
-pub fn enclosure(sim: &WaterSim, origin: Vec3, p: Vec3, beyond: impl Fn(Vec3) -> Option<bool>) -> Option<f32> {
-    let at = |q: Vec3| under_rock(sim, origin, q).or_else(|| beyond(q));
+pub fn enclosure(terrain: &Terrain, p: Vec3, beyond: impl Fn(Vec3) -> Option<bool>) -> Option<f32> {
+    let at = |q: Vec3| under_rock(terrain, q).or_else(|| beyond(q));
     at(p)?;
     let (mut under, mut all) = (0, 0);
     for dz in -2..=2 {
@@ -83,7 +69,7 @@ pub struct Underground {
     pub lantern: f32,
     fog: Option<(Color, f32, f32)>,
     /// The last enclosures worked out, and where: they are recomputed only
-    /// when their point moves (each is 25 room lookups, or generator
+    /// when their point moves (each is 25 column scans, or generator
     /// columns outside the window).
     targets: [Option<(Vec3, Option<f32>)>; 2],
 }
@@ -116,7 +102,6 @@ pub fn fog_at(day: (Color, f32, f32), t: f32) -> (Color, f32, f32) {
 pub fn cave_light(
     day: Res<DayFog>,
     time: Res<Time>,
-    sim: Res<WaterSim>,
     terrain: Res<Terrain>,
     lod: Option<Res<TerrainLod>>,
     mode: Res<PlayMode>,
@@ -124,10 +109,6 @@ pub fn cave_light(
     mut cameras: Query<(&GlobalTransform, &mut DistanceFog), MainCamera>,
     players: Query<&Player>,
     mut lanterns: Query<(&mut Transform, &mut PointLight), With<Lantern>>,
-    regions: Res<WaterFogMaterials>,
-    mut water: ResMut<Assets<WaterMaterial>>,
-    sea: Option<Res<SeaMaterials>>,
-    mut seas: ResMut<Assets<SeaMaterial>>,
 ) {
     let Ok((eye, mut fog)) = cameras.single_mut() else { return };
     let eye = eye.translation();
@@ -140,12 +121,11 @@ pub fn cave_light(
         let Some(t) = target else { return };
         *v += (t - *v).clamp(-step, step);
     };
-    let origin = terrain.origin().as_vec3();
     let beyond = |q: Vec3| lod.as_ref().map(|l| under_ground(&l.gen, q));
     let mut target = |k: usize, p: Vec3| match under.targets[k] {
         Some((at, t)) if at.distance_squared(p) < 0.25 => t,
         _ => {
-            let t = enclosure(&sim, origin, p, beyond);
+            let t = enclosure(&terrain, p, beyond);
             under.targets[k] = Some((p, t));
             t
         }
@@ -167,24 +147,6 @@ pub fn cave_light(
     under.fog = Some(want);
     fog.color = want.0;
     fog.falloff = FogFalloff::Linear { start: want.1, end: want.2 };
-    let c = want.0.to_linear();
-    let (colour, range) = (Vec4::new(c.red, c.green, c.blue, 1.0), Vec4::new(want.1, want.2, 0.0, 0.0));
-    for h in &regions.0 {
-        if let Some(m) = water.get_mut(h) {
-            m.uniform.fog_colour = colour;
-            m.uniform.fog.x = range.x;
-            m.uniform.fog.y = range.y;
-        }
-    }
-    if let Some(sea) = sea {
-        for h in [&sea.sea, &sea.lakes] {
-            if let Some(m) = seas.get_mut(h) {
-                m.uniform.fog_colour = colour;
-                m.uniform.fog.x = range.x;
-                m.uniform.fog.y = range.y;
-            }
-        }
-    }
 }
 
 /// The daylight fog the cave fog blends from, and how much it is day (1)
@@ -192,42 +154,42 @@ pub fn cave_light(
 #[derive(Resource)]
 pub struct DayFog(pub (Color, f32, f32), pub f32);
 
-/// The water materials whose fog follows the camera's.
-#[derive(Resource, Default)]
-pub struct WaterFogMaterials(pub Vec<Handle<WaterMaterial>>);
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A 40×8×40 sim, ground at y 1, with a rock roof (y 3..5) over
-    /// x < 20: a cave there, open sky elsewhere.
-    fn half_roofed() -> WaterSim {
-        let mut sim = WaterSim::new(UVec3::new(40, 8, 40));
-        for z in 0..40 {
-            for x in 0..40 {
+    /// A one-chunk window at world chunk (1, 0, 1), ground at y 0, with a
+    /// rock roof (y 3..5) over x < 20: a cave there, open sky elsewhere.
+    fn half_roofed() -> Terrain {
+        use crate::voxel_terrain::isosurface::{Material, Sample};
+        let mut terrain = Terrain::new_at(UVec3::ONE, IVec3::new(1, 0, 1));
+        let [nx, _, nz] = terrain.dims();
+        let rock = Sample::new(255, Material::Stone);
+        for z in 0..nz {
+            for x in 0..nx {
+                terrain.set(x, 0, z, rock);
                 if x < 20 {
-                    sim.set_rooms(x, z, &[(FULL, 3 * FULL), (5 * FULL, 8 * FULL)]);
-                } else {
-                    sim.set_rooms(x, z, &[(FULL, 8 * FULL)]);
+                    for y in 3..5 {
+                        terrain.set(x, y, z, rock);
+                    }
                 }
             }
         }
-        sim
+        terrain
     }
 
     #[test]
     fn under_the_roof_is_underground_and_beyond_it_open() {
-        let sim = half_roofed();
-        let o = Vec3::new(100.0, 0.0, 100.0);
-        assert_eq!(under_rock(&sim, o, o + Vec3::new(5.0, 2.0, 20.0)), Some(true));
-        assert_eq!(under_rock(&sim, o, o + Vec3::new(5.0, 6.0, 20.0)), Some(false), "on the roof");
-        assert_eq!(under_rock(&sim, o, o + Vec3::new(30.0, 2.0, 20.0)), Some(false));
-        assert_eq!(under_rock(&sim, o, Vec3::ZERO), None, "outside the window");
+        let terrain = half_roofed();
+        let o = terrain.origin().as_vec3();
+        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 2.0, 20.0)), Some(true));
+        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 6.0, 20.0)), Some(false), "on the roof");
+        assert_eq!(under_rock(&terrain, o + Vec3::new(30.0, 2.0, 20.0)), Some(false));
+        assert_eq!(under_rock(&terrain, Vec3::ZERO), None, "outside the window");
         // Deep in: enclosed; at the roof's edge, partly.
         let none = |_| None;
-        assert_eq!(enclosure(&sim, o, o + Vec3::new(5.0, 2.0, 20.0), none), Some(1.0));
-        let edge = enclosure(&sim, o, o + Vec3::new(20.5, 2.0, 20.0), none).unwrap();
+        assert_eq!(enclosure(&terrain, o + Vec3::new(5.0, 2.0, 20.0), none), Some(1.0));
+        let edge = enclosure(&terrain, o + Vec3::new(20.5, 2.0, 20.0), none).unwrap();
         assert!(edge > 0.2 && edge < 0.8, "{edge}");
     }
 

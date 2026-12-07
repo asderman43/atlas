@@ -124,8 +124,8 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
 /// neighbours meet exactly; but a coarser chunk below a finer one ends
 /// further short than the finer one starts, and leaves a gap of half a fine
 /// cell. Curtains close it only underneath: from above, a line shows
-/// whatever is between the surface and the curtain (the sea sheet, on a
-/// shore). The flange closes it at the surface, under the finer neighbour.
+/// whatever is between the surface and the curtain (sky, or the ground
+/// beyond). The flange closes it at the surface, under the finer neighbour.
 fn flange(p: Vec3, n: Vec3, axis: usize, plane: f32) -> Option<Vec3> {
     // The axis's direction along the surface.
     let mut d = -n * n[axis];

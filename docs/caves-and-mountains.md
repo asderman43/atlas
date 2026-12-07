@@ -19,15 +19,15 @@ Today:
 ## 1. A deeper world
 
 - The bottom of the generated world goes from y = 4 to **y = −124**
-  (`GROUND_FLOOR`), with the sea level unchanged. That is about 140 units
-  of rock under the sea floor, and 160–550 under land. The LOD root row
+  (`GROUND_FLOOR`). That is about 140 units of rock under the lowest
+  ground, and 160–550 under the rest. The LOD root row
   under y = 2 (built this week) already reaches down to −3838.
 - `below_ground` and the bounds cache's "known solid" rule move with it.
   Nodes under the surface are no longer known solid without generating
   them, because caves can be anywhere. That costs build time, not draw
   time: the cave walk hides them from the surface.
 - The window still follows the camera down in height bands of 120, so
-  editing, water and the character work in caves as they do on the
+  editing and the character work in caves as they do on the
   surface.
 - Save `VERSION` is bumped: old saves lie over a different generator.
 
@@ -52,17 +52,13 @@ carves it, written as ramps like everything else
   3 units under the ground, as now.
 - **Ravines.** A narrow canyon along a ridged 2D noise line, 5–15 wide and
   30–80 deep, its walls carved down through the caves it meets.
-- **Water stays out.** No cave or ravine comes within 6 units of a sea bed,
-  lake bed or river channel, so the sea can't drain into the ground.
-  Caves are **dry**: you asked that holes below the sea not fill on their
-  own, and Minecraft's aquifers (local water levels underground) would do
-  exactly that. Water you pour runs into them through the sim as now.
-  Generated underground lakes, with their own levels, could come later.
+- **Low ground.** Shallow caves fade out over ground less than 4–10 units
+  above `BASE_LEVEL`, entrances less than 10–16, and ravines keep to land.
 - **At distance.** Caverns and ravines show at LOD steps up to 4: they are
   big enough to see from afar. Tunnels and crawlways show at steps 1–2, as
   now.
 - **Round the start.** The `near` blend keeps the start valley's caves as
-  they are, so its lake, river and water tests don't move.
+  they are, so its tests don't move.
 
 ## 3. Darkness and light
 
@@ -76,7 +72,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     cells, so an entrance glows and fades inward.
   - The value goes into a vertex attribute. `terrain.wgsl` scales the sun,
     ambient and hemisphere fill by it.
-  - Water and far nodes (coarse levels) read it the same way.
+  - Far nodes (coarse levels) read it the same way.
   - The mirror in `dual.wgsl` gets the same pass, and the parity tests
     cover it.
 - **A light on the character:** a warm point light at the shoulder (a
@@ -101,22 +97,12 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     alone, because its shadows already darken caves.
   - Light doesn't cross node edges, so a cave mouth within 15 samples of
     one lights only its own side. That seam hasn't shown in practice.
-- **Water** uses the sim's rooms rather than the light, so the field needs
-  no light pass of its own. A cell is "sky" when it is in its column's top
-  room (`WaterCells::is_sky`). The field writes it as a material:
-  `STILL_DARK`/`FALLING_DARK` against `STILL`/`FALLING`
-  (`render::near_sky`).
-  - Rock takes the light of the open cells round it, because the shore
-    overlap carries the surface into the rock.
-  - Beyond the window's sides and top counts as lit; below its floor, as
-    dark.
-  - The texture is `Rgba8Unorm` (density, falling, lit), and `water.wgsl`
-    darkens the colour by the lit channel.
 - **The lantern** (`render/cave.rs`): a warm point light (no shadows, 24
   units) at the character's head, or at the camera in the free view.
   - It scales with how enclosed that point is (`enclosure`): the share of
-    a 5×5 grid round it, 3 units apart, that is under rock by the same
-    room test. A tunnel gets the full light; a small arch or overhang
+    a 5×5 grid round it, 3 units apart, that is under rock: a solid sample
+    in the window's terrain column above the point (outside the window,
+    more than 4 under the generated ground). A tunnel gets the full light; a small arch or overhang
     barely any.
   - It eases in and out over about a second.
   - **Torches** (`render/torches.rs`): Q at the cursor leaves one (a
@@ -127,8 +113,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     show their flame. Digging takes the torches in the brush box. Saved in
     the save file (v12).
 - **Cave fog:** with the same enclosure at the eye, the camera's distance
-  fog blends toward near black and 6–90 units (distances in log space),
-  and so do the water and sea materials' fog, which must match it.
+  fog blends toward near black and 6–90 units (distances in log space).
   Daylight screenshots are unchanged.
 
 ## 4. More materials: deep stone, snow, gravel, moss, dripstone
@@ -144,7 +129,7 @@ changes together:
 - **Deep stone.** A darker, denser rock below y ≈ 0. It blends into stone
   over 8 units with a dithered boundary, so there is no flat line.
 - **Snow.** On mountain slopes under 35° above the snow line (section 5).
-- **Gravel.** Cave floors and ravine bottoms, and sea beds below 6.
+- **Gravel.** Cave floors and ravine bottoms.
 - **Moss.** Patches on cavern floors and walls where a slow noise allows,
   for a few green caverns.
 - **Dripstone.** The formations' material (below).
@@ -153,7 +138,7 @@ changes together:
     and columns where one meets the other);
   - each is placed by a hash of an 8-unit cell (still pure: a cell holds at
     most one), with its height from the hash;
-  - they are part of the density, so the mesher, collision and water all
+  - they are part of the density, so the mesher and collision both
     see them.
 
 ### As built (phase 3)
@@ -173,8 +158,7 @@ changes together:
 - **Dripstone isn't a material:** four plus five would be nine.
   Formations are rock, so stone or deep stone.
 - **Generator.**
-  - Snow tops gentle columns over 300 ± 30. Gravel beds lie 6 or more
-    under their water (sea and lakes alike).
+  - Snow tops gentle columns over 300 ± 30.
   - Stone turns to deep stone under y −10, dithered per sample over ±8.
   - A cave-wall sample (carved, solid, within two steps of the wall, well
     under the surface layers) is gravel on a floor (open above), or moss
@@ -193,12 +177,9 @@ changes together:
   - Formation rock keeps the layer material (no gravel cap).
   - Level 0 only, as the caverns are.
 - **The window goes deeper.** Band −1 (−120..0) holds `DEEP_FLOOR`, so the
-  window, and with it colliders, edits and water, follows the character
+  window, and with it colliders and edits, follows the character
   into the deep caves. Before this, a character in a cavern below −60
   fell through.
-  - Only rooms that reach the window's top flood
-    (`WaterSim::open_above`), or a sealed cave under the sea would fill.
-  - The sea sheet is holed only when the window spans the sea level.
   - Placing the character waits up to 2 s for ground under its focus
     before looking from high above, or it landed on the surface over the
     cave.
@@ -272,8 +253,8 @@ face (it is a function of world position).
 ## Order and cost
 
 1. **Deeper world + cave kinds + entrances + ravines.** This is the
-   generator and its tests: a cave reaches the surface somewhere, no cave
-   comes near water, start parity holds, the ground floor holds. Plus the
+   generator and its tests: a cave reaches the surface somewhere, start
+   parity holds, the ground floor holds. Plus the
    save bump.
 2. **Darkness:** sky light baked per vertex, the lantern, cave fog.
 3. **8 materials:** deep stone, snow, gravel, moss, dripstone; the
@@ -293,5 +274,4 @@ between.
 
 ## Not in this
 
-Underground lakes and lava; ores and mining drops; mobs; biomes' plants and
-trees; animated water drips.
+Lava; ores and mining drops; mobs; biomes' plants and trees.

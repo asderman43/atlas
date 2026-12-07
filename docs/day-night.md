@@ -23,8 +23,6 @@ still so runs compare; `BEVY_VERSE_TIME=t` picks it (and overrides a save).
 - **Sky** (`sky.wgsl`): horizon = fog, the zenith darkens; `sun.w` = night
   shows twinkling stars and draws the disc as the moon; `zenith.w` = dusk
   warms the clouds. At night the clouds go dark (3 % lit).
-- **Water**: the plain colour is lit by `sun.w` (water and sea uniforms,
-  0.12 at night), or it would glow.
 - **Lantern**: lit at night anywhere (70 %), as well as underground.
   Torches matter at night.
 

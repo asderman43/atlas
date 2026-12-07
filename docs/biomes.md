@@ -13,9 +13,9 @@ smooth weights:
 
 | biome   | weight                                  | ground, trees, grass |
 |---------|-----------------------------------------|----------------------|
-| desert  | hot (heat 0.56→0.66) × dry (moist 0.49→0.39) | sand top, dunes (crests 42 apart, 3–9 tall) above the shore, lone cacti, snow line +300 |
+| desert  | hot (heat 0.56→0.66) × dry (moist 0.49→0.39) | sand top, dunes (crests 42 apart, 3–9 tall) above the low ground, lone cacti, snow line +300 |
 | savanna | heat 0.60→0.68, less desert             | straw grass, tall dry tufts, acacias, few flowers, snow line +300 |
-| tundra  | heat 0.36→0.27                          | snow line dropped toward the sea (patchy), sparse conifers and snags, blue-grey grass |
+| tundra  | heat 0.36→0.27                          | snow line dropped toward `BASE_LEVEL`, the lowlands' base (patchy), sparse conifers and snags, blue-grey grass |
 | lush    | moist 0.6→0.7, temperate only           | dense broadleaf forest, deep green grass |
 | plains  | moist 0.42→0.33, temperate only         | open light-green grass, many flowers, lone trees |
 

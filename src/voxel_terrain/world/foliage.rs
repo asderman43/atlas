@@ -4,7 +4,7 @@
 //!
 //! One candidate per [`CELL`]-unit cell, jittered. A forest field decides
 //! which stand, from climate and terrain, as real forests do: a slow
-//! moisture field, wetter near lakes, rivers and the sea; thinning toward
+//! moisture field; thinning toward
 //! the tree line and on steep or rocky ground; clearings cut by a second,
 //! faster field. Its edge is a short ramp, so forests have edges rather
 //! than fading out, and meadows keep a few lone trees.
@@ -41,7 +41,7 @@ pub enum Kind {
     Broadleaf,
     /// Stacked cones: slopes and high ground.
     Conifer,
-    /// Pale thin trunks: shores.
+    /// Pale thin trunks.
     Birch,
     /// Bare and dead: rare, high and exposed.
     Snag,
@@ -143,15 +143,14 @@ fn cell_hash(cell: IVec2, seed: u32, salt: u32) -> u32 {
 }
 
 /// The forest field at `p`, 0 (no forest) to 1 (closed forest), and the
-/// share of conifers there. `height` is the ground's, `above` its height
-/// over the water level, `slope` its gradient (rise per unit).
-pub fn forest(seed: u32, p: Vec2, height: f32, above: f32, slope: f32, rock: f32) -> (f32, f32) {
-    // Moisture: slow, and wetter within a walk of water.
+/// share of conifers there. `height` is the ground's, `slope` its
+/// gradient (rise per unit).
+pub fn forest(seed: u32, p: Vec2, height: f32, slope: f32, rock: f32) -> (f32, f32) {
+    // Moisture: slow.
     let wet = 0.5 + 0.55 * fbm2(p.x / 900.0, p.y / 900.0, 3, seed + 401);
-    let shore = 0.15 * smoothstep(12.0, 3.0, above);
     // Altitude: up to the tree line.
     let high = smoothstep(TREE_LINE.0, TREE_LINE.1, height);
-    let moisture = wet + shore - 0.6 * high;
+    let moisture = wet - 0.6 * high;
     // Clearings, a few hundred units across.
     let clear = smoothstep(-0.5, -0.32, perlin2(p.x / 150.0, p.y / 150.0, seed + 409));
     let ground = smoothstep(0.75, 0.4, slope) * (1.0 - smoothstep(0.1, 0.4, rock));
@@ -240,17 +239,13 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             if (root_y - shape.height).abs() > 1.5 + step as f32 {
                 continue;
             }
-            let above = root_y - shape.water;
-            if above < 1.0 {
-                continue;
-            }
             let b = shape.biome;
             match ground {
                 Material::Sand if b.desert < 0.5 => continue,
                 Material::Snow if b.tundra < 0.5 => continue,
                 _ => {}
             }
-            let (density, conifer) = forest(seed, p, root_y, above, slope, shape.rock);
+            let (density, conifer) = forest(seed, p, root_y, slope, shape.rock);
             let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
             let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
             // Biomes (`docs/biomes.md`): plains and savanna open up, wet
@@ -278,7 +273,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
                 Kind::Bush
             } else if k < 0.03 + 0.12 * high {
                 Kind::Snag
-            } else if k < 0.6 * smoothstep(7.0, 2.5, above) {
+            } else if k < 0.15 {
                 Kind::Birch
             } else if unit(hash(h ^ 0x1234)) < conifer {
                 Kind::Conifer
@@ -328,7 +323,7 @@ pub struct Tuft {
 }
 
 /// The grass tufts of level-0 node `key` (buffer `buffer`, generator +
-/// edits): on grass ground above the water, the denser where the ground
+/// edits): on grass ground, the denser where the ground
 /// is flatter, with a few flowers. Near the camera only (the window and
 /// the ring round it).
 pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
@@ -341,8 +336,8 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
     let seed = gen.seed;
     // The ground's top per buffer column, once.
     let tops: Vec<Option<(f32, Material)>> = (0..n * n).map(|j| column_top(buffer, j % n, j / n)).collect();
-    // The water level per 6-unit block (the generator is slow per tuft).
-    let mut water: bevy::platform::collections::HashMap<IVec2, (f32, Biome)> = Default::default();
+    // The biome per 6-unit block (the generator is slow per tuft).
+    let mut biomes: bevy::platform::collections::HashMap<IVec2, Biome> = Default::default();
     let mut tufts = Vec::new();
     let (c0, c1) = ((min.xz().as_vec2() / TUFT).floor().as_ivec2(), (max.xz().as_vec2() / TUFT).ceil().as_ivec2());
     for cz in c0.y..c1.y {
@@ -376,13 +371,7 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
                 continue;
             }
             let block = (p / CELL as f32).floor().as_ivec2();
-            let (level, b) = *water.entry(block).or_insert_with(|| {
-                let c = (block.as_vec2() + 0.5) * CELL as f32;
-                (gen.water_level(c.x, c.y), gen.climate(c).biome())
-            });
-            if y < level + 0.4 {
-                continue;
-            }
+            let b = *biomes.entry(block).or_insert_with(|| gen.climate((block.as_vec2() + 0.5) * CELL as f32).biome());
             let k = unit(hash(h ^ 0x5151));
             // Plains are full of flowers; the savanna has none.
             let flower = (k < (0.035 + 0.14 * b.plains) * (1.0 - b.savanna)).then(|| (hash(h ^ 0x6161) % 4) as u8);
@@ -526,7 +515,6 @@ mod tests {
                 let (lo, hi) = (key.min().as_vec3(), key.max().as_vec3());
                 assert!(t.root.cmpge(lo).all() && t.root.cmplt(hi).all(), "{t:?} outside {key:?}");
                 let shape = gen.shape(t.root.x, t.root.z);
-                assert!(t.root.y > shape.water + 1.0, "{t:?} in the water");
                 assert!((t.root.y - shape.height).abs() < 2.5, "{t:?} not on the generator's ground ({})", shape.height);
             }
         }
@@ -568,7 +556,7 @@ mod tests {
     fn forests_thin_toward_the_tree_line_and_on_steep_ground() {
         let p = Vec2::new(1234.0, -567.0);
         let seed = 7;
-        let wet = |h: f32, slope: f32| (0..200).map(|i| forest(seed, p + Vec2::new(i as f32 * 37.0, 0.0), h, 30.0, slope, 0.0).0).sum::<f32>();
+        let wet = |h: f32, slope: f32| (0..200).map(|i| forest(seed, p + Vec2::new(i as f32 * 37.0, 0.0), h, slope, 0.0).0).sum::<f32>();
         assert!(wet(40.0, 0.1) > wet(130.0, 0.1));
         assert_eq!(wet(170.0, 0.1), 0.0);
         assert!(wet(40.0, 0.1) > wet(40.0, 0.6));
@@ -576,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_grass_above_the_water() {
+    fn grass_grows_in_its_node() {
         let gen = WorldGen::default();
         let edits = EditStore::default();
         let mut total = 0;
@@ -586,7 +574,6 @@ mod tests {
             for t in grass(&gen, key, &b) {
                 total += 1;
                 assert!(t.root.cmpge(key.min().as_vec3()).all() && t.root.cmplt(key.max().as_vec3()).all());
-                assert!(t.root.y > gen.water_level(t.root.x, t.root.z) - 0.5, "{t:?} under water");
             }
         }
         assert!(total > 10_000, "{total} tufts round the start");

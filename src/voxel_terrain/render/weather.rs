@@ -7,7 +7,7 @@
 use crate::voxel_terrain::{
     render::{cave::Underground, MainCamera},
     stream::TerrainLod,
-    world::generator::{SEA_LEVEL, SNOW_LINE},
+    world::generator::{BASE_LEVEL, SNOW_LINE},
 };
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
@@ -45,7 +45,7 @@ pub struct Weather {
     /// Snow lying on open ground and on trees: settles while it snows over
     /// a minute, melts over four, above `line`.
     pub cover: f32,
-    /// The snow line here (`SNOW_LINE`, lowered toward the sea in tundra),
+    /// The snow line here (`SNOW_LINE`, lowered toward the lowlands in tundra),
     /// less a margin: where the shaders lay the cover.
     pub line: f32,
     /// Lightning: the flash now (1 at a strike, fading in a fraction of a
@@ -204,9 +204,9 @@ pub fn run_weather(
         weather.looked = now;
         if let Some(lod) = lod.as_ref() {
             let biome = lod.gen.climate(eye.xz()).biome();
-            let snow_line = SNOW_LINE - (SNOW_LINE - SEA_LEVEL) * ((biome.tundra - 0.35) / 0.4).clamp(0.0, 1.0);
+            let snow_line = SNOW_LINE - (SNOW_LINE - BASE_LEVEL) * ((biome.tundra - 0.35) / 0.4).clamp(0.0, 1.0);
             weather.snow = if eye.y > snow_line - 20.0 || biome.tundra > 0.5 { 1.0 } else { 0.0 };
-            weather.line = if biome.tundra > 0.5 { SEA_LEVEL - 20.0 } else { snow_line - 20.0 };
+            weather.line = if biome.tundra > 0.5 { BASE_LEVEL - 20.0 } else { snow_line - 20.0 };
             weather.falls = 1.0 - biome.desert.min(1.0);
         }
     }

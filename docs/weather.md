@@ -58,7 +58,7 @@ to 0.35, walls half as much as floors. `BEVY_VERSE_WEATHER=rain` starts wet.
 
 `Weather::cover` settles toward the snow falling (shown × snow × falls) over
 about a minute and melts over four; `Weather::line` is the snow line at the
-eye less 20 (sea level less 20 in tundra). `run_weather` hands both to the
+eye less 20 (`BASE_LEVEL` less 20 in tundra). `run_weather` hands both to the
 terrain (`weather.y`, `weather.z`) and the trees (`wind.z`, `wind.w`), only
 when they change. Above the line, `terrain.wgsl` lays `SNOW_COVER` on open
 ground facing up (normal y 0.5–0.8), in patches (two noise octaves) that grow

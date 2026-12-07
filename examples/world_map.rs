@@ -1,6 +1,6 @@
 //! A top-down shaded map of the generated world, for tuning the generator
 //! without the renderer: `cargo run --release --example world_map -- out.ppm
-//! [size] [step]`. The window is outlined in red; the sea is blue.
+//! [size] [step]`. The window is outlined in red.
 
 use bevy::math::{IVec2, Vec2};
 use bevy_verse::voxel_terrain::world::generator::WorldGen;
@@ -26,7 +26,7 @@ fn main() {
         hi = hi.max(s.height);
     }
     eprintln!("heights {lo:.1}..{hi:.1}");
-    let land: Vec<_> = shapes.iter().filter(|s| s.height >= s.water).collect();
+    let land: Vec<_> = shapes.iter().collect();
     let share = |f: &dyn Fn(&bevy_verse::voxel_terrain::world::generator::Biome) -> f32| land.iter().filter(|s| f(&s.biome) > 0.5).count() as f32 / land.len().max(1) as f32 * 100.0;
     eprintln!(
         "land biomes: desert {:.0}%, savanna {:.0}%, tundra {:.0}%, lush {:.0}%, plains {:.0}%",
@@ -42,7 +42,7 @@ fn main() {
         let near = (0..size * size)
             .filter(|&i| {
                 let (s, b) = (&shapes[i], &shapes[i].biome);
-                s.height >= s.water + 2.0 && s.rock < 0.5 && [b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn][j] > 0.9
+                s.rock < 0.5 && [b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn][j] > 0.9
             })
             .map(|i| origin + IVec2::new((i % size) as i32, (i / size) as i32) * step)
             .min_by_key(|p| (p.as_vec2() - centre).length() as i32);
@@ -54,7 +54,7 @@ fn main() {
     let bad = (0..size * size)
         .filter(|&i| {
             let (s, b) = (&shapes[i], &shapes[i].biome);
-            s.rock > 0.6 && s.height > s.water + 20.0 && b.desert + 0.5 * b.savanna > 0.8
+            s.rock > 0.6 && b.desert + 0.5 * b.savanna > 0.8
         })
         .map(|i| origin + IVec2::new((i % size) as i32, (i / size) as i32) * step)
         .min_by_key(|p| (p.as_vec2() - centre).length() as i32);
@@ -79,14 +79,9 @@ fn main() {
             && (p.x < step || p.y < step || p.x as f32 >= gen.window.x - step as f32 || p.y as f32 >= gen.window.y - step as f32);
         let c: [f32; 3] = if edge {
             [255.0, 0.0, 0.0]
-        } else if s.height < s.water {
-            let d = ((s.water - s.height) / 20.0).min(1.0);
-            [40.0 - 20.0 * d, 120.0 - 50.0 * d, 170.0 - 40.0 * d]
         } else if s.rock > 0.5 {
             let v = 120.0 + 60.0 * ((s.height - 60.0) / 300.0).clamp(0.0, 1.0);
             [v * shade, v * shade, (v + 6.0) * shade]
-        } else if s.height < s.water + 1.2 {
-            [214.0 * shade, 196.0 * shade, 140.0 * shade]
         } else {
             // Biomes: desert sand, tundra snow, savanna straw, lush deep
             // green, plains pale green, over the temperate green.
@@ -103,25 +98,23 @@ fn main() {
         f.write_all(&c.map(|v| v.clamp(0.0, 255.0) as u8)).unwrap();
     }
     // Regional variety: the map cut into tiles of about 4 km, each tile's
-    // water, rock and mean height; a world with regions varies between
+    // rock and mean height; a world with regions varies between
     // tiles, one stamped with the same mix everywhere doesn't.
     let tile = (4000 / step).max(1) as usize;
     let n = size / tile;
     if n >= 2 {
-        let (mut water, mut rock, mut height) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut rock, mut height) = (Vec::new(), Vec::new());
         for tz in 0..n {
             for tx in 0..n {
-                let (mut w, mut r, mut h, mut c) = (0.0, 0.0, 0.0, 0.0);
+                let (mut r, mut h, mut c) = (0.0, 0.0, 0.0);
                 for z in tz * tile..(tz + 1) * tile {
                     for x in tx * tile..(tx + 1) * tile {
                         let s = shapes[x + size * z];
-                        w += (s.height < s.water) as u8 as f32;
-                        r += (s.rock > 0.5 && s.height >= s.water) as u8 as f32;
+                        r += (s.rock > 0.5) as u8 as f32;
                         h += s.height;
                         c += 1.0;
                     }
                 }
-                water.push(w / c);
                 rock.push(r / c);
                 height.push(h / c);
             }
@@ -130,7 +123,7 @@ fn main() {
             let m = v.iter().sum::<f32>() / v.len() as f32;
             (m, (v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len() as f32).sqrt())
         };
-        let ((wm, ws), (rm, rs), (hm, hs)) = (spread(&water), spread(&rock), spread(&height));
-        eprintln!("{n}×{n} tiles of {} units: water {wm:.2} ± {ws:.2}, rock {rm:.2} ± {rs:.2}, mean height {hm:.1} ± {hs:.1}", tile as i32 * step);
+        let ((rm, rs), (hm, hs)) = (spread(&rock), spread(&height));
+        eprintln!("{n}×{n} tiles of {} units: rock {rm:.2} ± {rs:.2}, mean height {hm:.1} ± {hs:.1}", tile as i32 * step);
     }
 }

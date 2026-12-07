@@ -179,14 +179,12 @@ impl Window {
     /// Up and down it moves between bands as tall as itself (origin y a
     /// multiple of its height in chunks, never below the band holding
     /// [`DEEP_FLOOR`], where the deepest caves end), once the focus is
-    /// [`BAND_MARGIN`] past its band: bands never overlap, so the water
-    /// parked for one ([`ParkedWater`](crate::voxel_terrain::water::parked::ParkedWater))
-    /// is never half covered by another. With `surface`, the height of the
-    /// ground (or water) over the focus's column, a focus in the band
-    /// holding that surface takes it without the margin: climbing out of a
-    /// hole dug just under a band's floor, the river and banks round it are
-    /// the window's again, not left to the parked water's sheets. (Going
-    /// down still waits for the margin, so the band can't flicker.)
+    /// [`BAND_MARGIN`] past its band: bands never overlap. With `surface`,
+    /// the height of the ground over the focus's column, a focus in the
+    /// band holding that surface takes it without the margin: climbing out
+    /// of a hole dug just under a band's floor, the ground round it is the
+    /// window's again at once. (Going down still waits for the margin, so
+    /// the band can't flicker.)
     pub fn follow(self, focus: Vec3, surface: Option<f32>) -> Option<Window> {
         let mut origin = self.origin;
         if (focus.xz() - self.centre()).abs().max_element() > FOLLOW {
@@ -799,7 +797,7 @@ mod tests {
 
     /// In the band holding the surface over it, the focus takes that band
     /// at once: a hole dug just under the band's floor doesn't keep the
-    /// window below the ground (and the river) round it.
+    /// window below the ground round it.
     #[test]
     fn the_window_takes_the_surface_band_at_once() {
         let c = WINDOW.centre();

@@ -1,16 +1,14 @@
 //! Animals (`docs/animals.md`): sheep, cows and pigs wander the grassland
 //! round the camera's focus, Minecraft's passive mobs. They spawn on grass
-//! in the window, walk and graze, turn back at cliffs and water, shy away
-//! from the character, and go when left far behind. Ground and water come
-//! from the window's samples ([`Terrain::raycast`], [`WaterField`]), so
-//! edits count at once. Off in screenshot runs (they would differ run to
+//! in the window, walk and graze, turn back at cliffs, shy away from the
+//! character, and go when left far behind. Ground comes from the window's
+//! samples ([`Terrain::raycast`]), so edits count at once. Off in screenshot runs (they would differ run to
 //! run) unless `BEVY_VERSE_ANIMALS=1`.
 
 use crate::voxel_terrain::{
     isosurface::Material,
     player::{PlayMode, Player},
     stream::TerrainLod,
-    water::render::WaterField,
     world::terrain::Terrain,
 };
 use bevy::{
@@ -228,10 +226,6 @@ fn ground(terrain: &Terrain, p: Vec3, depth: f32) -> Option<(f32, Material)> {
     Some((hit.y + o.y, terrain.get(s.x as usize, s.y as usize, s.z as usize).material()))
 }
 
-fn wet(field: &WaterField, terrain: &Terrain, p: Vec3) -> bool {
-    field.value_at(p - terrain.origin().as_vec3()) > 0.0
-}
-
 /// Spawns animals on grass round the focus while the herd is short.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_animals(
@@ -239,7 +233,6 @@ pub fn spawn_animals(
     time: Res<Time>,
     mut herd: ResMut<Herd>,
     terrain: Res<Terrain>,
-    field: Res<WaterField>,
     lod: Res<TerrainLod>,
     animals: Query<(Entity, &Animal)>,
     focus: Query<&PanOrbitCamera>,
@@ -264,12 +257,12 @@ pub fn spawn_animals(
     if biome.desert > 0.3 || biome.tundra > 0.6 {
         return;
     }
-    // Grass in the open, out of the water, from above the generated
+    // Grass in the open, from above the generated
     // surface (caves under it don't count).
     let top = lod.gen.shape(at.x, at.y).height + 12.0;
     let Some((y, material)) = ground(&terrain, Vec3::new(at.x, top, at.y), 40.0) else { return };
     let feet = Vec3::new(at.x, y, at.y);
-    if material != Material::Grass || wet(&field, &terrain, feet + Vec3::Y * 0.3) {
+    if material != Material::Grass {
         return;
     }
     // Plains and savanna favour cattle and sheep; woods, pigs.
@@ -308,7 +301,6 @@ pub fn move_animals(
     time: Res<Time>,
     mut herd: ResMut<Herd>,
     terrain: Res<Terrain>,
-    field: Res<WaterField>,
     mode: Res<PlayMode>,
     players: Query<&Player>,
     mut animals: Query<(&mut Animal, &mut Transform, &Children)>,
@@ -345,10 +337,10 @@ pub fn move_animals(
             let next = a.feet + dir * a.kind.speed() * hurry * dt;
             // A step it can take: no steeper than 40° up (a frame's step is
             // tiny, so a height limit alone let them climb cliffs), at
-            // most three down, not into water.
+            // most three down.
             let run = (next - a.feet).length();
             let ok = ground(&terrain, next + Vec3::Y * 1.2, 4.5)
-                .filter(|&(y, _)| y - a.feet.y < run * 0.84 + 0.02 && !wet(&field, &terrain, Vec3::new(next.x, y + 0.3, next.z)));
+                .filter(|&(y, _)| y - a.feet.y < run * 0.84 + 0.02);
             match ok {
                 Some((y, _)) => {
                     a.feet = Vec3::new(next.x, y, next.z);

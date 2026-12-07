@@ -8,7 +8,6 @@ use crate::voxel_terrain::{
     isosurface::{Material as Mat, ISO},
     render::{cave::Underground, daylight::DayCycle, weather::Weather, MainCamera},
     stream::TerrainLod,
-    water::render::WaterField,
     world::terrain::Terrain,
 };
 use bevy::{
@@ -137,7 +136,7 @@ pub fn spawn_fireflies(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>,
 }
 
 /// A spot for a fly over grass at world column `xz`, or `None`.
-fn spot(terrain: &Terrain, field: &WaterField, xz: Vec2, eye_y: f32) -> Option<Vec3> {
+fn spot(terrain: &Terrain, xz: Vec2, eye_y: f32) -> Option<Vec3> {
     let o = terrain.origin().as_vec3();
     let dims = terrain.dims();
     let top = dims[1] as f32 - 1.0;
@@ -149,7 +148,7 @@ fn spot(terrain: &Terrain, field: &WaterField, xz: Vec2, eye_y: f32) -> Option<V
     // Grass on top: the solid sample just under the hit.
     let below = (hit - Vec3::Y * 0.5).round().as_ivec3();
     let grass = [IVec3::ZERO, IVec3::NEG_Y].iter().any(|d| terrain.get_i(below + *d).is_some_and(|s| s.density() > ISO && s.material() == Mat::Grass));
-    if !grass || field.value_at(hit + Vec3::Y * 0.5) > 0.0 {
+    if !grass {
         return None;
     }
     Some(hit + o)
@@ -165,12 +164,11 @@ pub fn run_fireflies(
     under: Res<Underground>,
     lod: Option<Res<TerrainLod>>,
     terrain: Option<Res<Terrain>>,
-    field: Option<Res<WaterField>>,
     camera: Query<&GlobalTransform, MainCamera>,
     flies: Query<&MeshMaterial3d<FireflyMaterial>, With<Fireflies>>,
     mut materials: ResMut<Assets<FireflyMaterial>>,
 ) {
-    let (Some(terrain), Some(field)) = (terrain, field) else { return };
+    let Some(terrain) = terrain else { return };
     let Ok(eye) = camera.single().map(|t| t.translation()) else { return };
     let now = time.elapsed_secs();
     if now - swarm.looked >= 1.0 {
@@ -202,7 +200,7 @@ pub fn run_fireflies(
             let xz = eye.xz() + Vec2::from_angle(angle) * r;
             let lift = 0.5 + 1.4 * swarm.random();
             let seed = swarm.random();
-            let new = spot(&terrain, &field, xz, eye.y).map_or(Vec4::new(0.0, 0.0, 0.0, -1.0), |p| (p + Vec3::Y * lift).extend(seed));
+            let new = spot(&terrain, xz, eye.y).map_or(Vec4::new(0.0, 0.0, 0.0, -1.0), |p| (p + Vec3::Y * lift).extend(seed));
             if new != a {
                 swarm.anchors[i] = new;
                 moved = true;

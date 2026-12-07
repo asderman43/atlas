@@ -21,7 +21,7 @@ pub enum Material {
     /// Dark, dense rock deep down (`docs/caves-and-mountains.md` §4).
     DeepStone = 5,
     Snow = 6,
-    /// Cave floors, ravine bottoms, sea beds.
+    /// Cave floors, ravine bottoms.
     Gravel = 7,
     /// Green patches in caverns.
     Moss = 8,

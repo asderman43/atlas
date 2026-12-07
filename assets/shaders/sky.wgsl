@@ -3,7 +3,7 @@
 // A three-stop gradient (horizon haze that matches the distance fog, a
 // mid blue, a deep zenith), a hard-edged sun disc with a soft halo, and
 // slow cumulus clouds posterised into two shades with a darker underside,
-// for the toon look the terrain and water have.
+// for the toon look the terrain has.
 
 #import bevy_pbr::{
     forward_io::VertexOutput,

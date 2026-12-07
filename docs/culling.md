@@ -5,16 +5,15 @@ a flag for comparison). Two bugs came first; they are fixed (below).
 
 ## The two bugs (fixed)
 
-- **Chunks and water vanishing at some angles.** Bevy computes an entity's
-  `Aabb` only when it has none. Edits, rebuilds and growing water regions
+- **Chunks vanishing at some angles.** Bevy computes an entity's
+  `Aabb` only when it has none. Edits and rebuilds
   swapped `Mesh3d` on an existing entity and kept the *old* box, so frustum
   culling dropped a mesh that had outgrown it as soon as the stale box left
   the view. Fix: `stream::replace_mesh` inserts the new mesh's box with the
-  mesh (or removes it for an empty one). It is used for terrain installs and
-  water regions.
+  mesh (or removes it for an empty one). It is used for terrain installs.
 - **Nothing below y = 2 beyond the window.** LOD roots existed only at y
-  index 0, which owns cells from y = 2 up, so a pit dug, or a cave or sea
-  floor generated, under y = 2 showed only inside the window. Fix: a second
+  index 0, which owns cells from y = 2 up, so a pit dug, or a cave floor
+  generated, under y = 2 showed only inside the window. Fix: a second
   root row at y index −1. Nothing is generated below `GROUND_FLOOR` (4),
   which a test checks over 80 km, so a node owning nothing above it is
   solid rock with no surface: `lod::below_ground` skips it unbuilt. The
@@ -63,8 +62,7 @@ adapted to our LOD nodes.
   - Sky nodes the `BoundsCache` knows are empty connect everything, with no
     fill. Solid nodes (below the ground, or with no open cell) connect
     nothing.
-  - Edits recompute it with the remesh. Water does not block (it is not in
-    the buffer).
+  - Edits recompute it with the remesh.
 - **Per frame** (or whenever the camera crosses a node or the view turns
   far enough), a breadth-first walk starts at the node holding the camera:
   - The walk leaves a node through face G only if G is connected to the
@@ -184,7 +182,7 @@ anyway.
 - **Measured** (`isosurface_bench -- culling`, demo HUD): cave walk 0.7 ms,
   horizon 1.2–2.2 ms. It hides 16–31% of 2.9 M triangles near the ground,
   95% from a sealed cave, nothing from 300 up. The frame gains 3–4% here
-  (12.6 → 12.1 ms by the start lake): the GPU isn't triangle-bound.
+  (12.6 → 12.1 ms near the start): the GPU isn't triangle-bound.
   Option A (`BEVY_VERSE_GPU_CULL=1`) renders the same but costs 0.2–0.6 ms.
 - **Open spaces (2026-12-04, with the caves).** Face-pair links hid almost
   nothing once caves filled the ground: a cave shares its 60-cell node with

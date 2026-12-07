@@ -121,8 +121,7 @@ struct PatchVertex {
 /// fraction of the way from `from`. Only meaningful when exactly one side is
 /// solid; then it is strictly inside (0, 1).
 ///
-/// Linear, to [`CROSSING`]. The water simulation reads terrain floors through
-/// this too, so the two can never disagree about where the ground is.
+/// Linear, to [`CROSSING`].
 pub fn crossing_t(from: u8, to: u8) -> f32 {
     (CROSSING - from as f32) / (to as f32 - from as f32)
 }
