@@ -135,7 +135,12 @@ fn field(p: vec3<f32>) -> vec3<f32> {
     var t = textureSampleLevel(field_texture, field_sampler, uv, 0.0);
     // The blend from the previous field, while it runs: a branch on
     // uniforms only, so the still water (most of the time) fetches once.
-    let f = clamp((globals.time - water.blend.x) * water.blend.y, 0.0, 1.0);
+    // globals.time wraps every hour: a blend started before the wrap.
+    var since = globals.time - water.blend.x;
+    if (since < 0.0) {
+        since += 3600.0;
+    }
+    let f = clamp(since * water.blend.y, 0.0, 1.0);
     if (f < 1.0) {
         t = mix(textureSampleLevel(previous_texture, field_sampler, uv, 0.0), t, f);
     }
@@ -406,6 +411,11 @@ fn fragment(in: VertexOut) -> FragmentOut {
     if (water.mode.x == HIT) {
         return hit_out(t_hit, under, cam + dir * t_hit);
     }
+    // The boxes reach past the field (bricks round up: 248 for 243 cells),
+    // where the clamped sampler runs the edge column's surface on flat.
+    if (past_edge(cam, dir, t_hit)) {
+        discard;
+    }
     return shade(in.position, cam, dir, t_hit, t_scene, under);
 }
 
@@ -437,6 +447,21 @@ fn onto_surface(cam: vec3<f32>, dir: vec3<f32>, t: f32) -> vec2<f32> {
         return vec2(t, abs(s0));
     }
     return vec2(tr, abs(sr));
+}
+
+// Whether the surface at `t` on the ray is past the window's water: where
+// the sea sheet starts (its hole is the window's samples, one past the
+// field's cells), the sheet draws; it is drawn after the water and would
+// blend over it a second time. At the sea's level that edge is where the ray
+// meets the sheet's plane (the traced surface sits a little off it).
+fn past_edge(cam: vec3<f32>, dir: vec3<f32>, t: f32) -> bool {
+    let p = cam + dir * t;
+    var edge = p.xz;
+    if (abs(p.y - water.mode.y) < 1.0 && abs(dir.y) > 1e-4) {
+        edge = cam.xz + dir.xz * ((water.mode.y - cam.y) / dir.y);
+    }
+    let lp = edge - water.origin.xz;
+    return any(lp > water.dims.xz + 1.0) || any(lp < vec2(0.0));
 }
 
 // The main view's pixel `frag` from the water camera's: its surface,
@@ -503,18 +528,7 @@ fn composite(frag: vec4<f32>) -> FragmentOut {
     if (t_hit < 0.0) {
         discard;
     }
-    // Where the sea sheet starts (its hole is the window's samples, one
-    // past the field's cells), the sheet draws: it is drawn after this pass
-    // and would blend over the water a second time.
-    // At the sea's level that edge is where the ray meets the sheet's plane
-    // (the traced surface sits a little off it).
-    let p = cam + dir * t_hit;
-    var edge = p.xz;
-    if (abs(p.y - water.mode.y) < 1.0 && abs(dir.y) > 1e-4) {
-        edge = cam.xz + dir.xz * ((water.mode.y - cam.y) / dir.y);
-    }
-    let lp = edge - water.origin.xz;
-    if (any(lp > water.dims.xz + 1.0) || any(lp < vec2(0.0))) {
+    if (past_edge(cam, dir, t_hit)) {
         discard;
     }
     let t_scene = scene_distance(frag, dir);

@@ -567,13 +567,21 @@ fn hit_image(size: UVec2) -> Image {
 }
 
 /// Keeps the water camera's target at 1 / [`WATER_SCALE`] of the window.
-fn size_water_target(windows: Query<&Window, With<bevy::window::PrimaryWindow>>, water: Res<WaterRegions>, mut images: ResMut<Assets<Image>>) {
+fn size_water_target(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    water: Res<WaterRegions>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+) {
     let Ok(window) = windows.single() else { return };
     let want = UVec2::new(window.physical_width().div_ceil(WATER_SCALE), window.physical_height().div_ceil(WATER_SCALE)).max(UVec2::ONE);
     if images.get(&water.hit_image).is_some_and(|i| i.size() != want) {
         if let Some(image) = images.get_mut(&water.hit_image) {
             *image = hit_image(want);
         }
+        // A material's bind group is rebuilt only when the material
+        // changes: without this the composite keeps reading the old texture.
+        materials.get_mut(&water.composite);
     }
 }
 
@@ -2788,7 +2796,8 @@ fn keep_camera_off_waterline(
     let Ok((mut transform, projection)) = camera.single_mut() else { return };
     let margin = waterline_margin(projection);
     // The field as drawn this frame: the same blend as the shader's.
-    let f = (time.elapsed_secs_wrapped() - water.blend_start) / BLEND_SECS;
+    // The clock wraps every hour (as the shader's does).
+    let f = (time.elapsed_secs_wrapped() - water.blend_start).rem_euclid(3600.0) / BLEND_SECS;
     for _ in 0..2 {
         let s = field.value_between(transform.translation - terrain.origin().as_vec3(), f);
         if s.abs() >= margin {
