@@ -4,9 +4,13 @@
 //! `water::mesh`, seen by its own camera into an offscreen image. Water
 //! textures are streaks along the flow, so stills show which way it moves.
 //!
-//! cargo run --release --example water_cells [-- out_dir]
+//! cargo run --release --example water_cells                  # a window: look round each scene
+//! cargo run --release --example water_cells -- --headless [out_dir]
+//! cargo run --release --example water_cells -- bench
 //!
-//! Writes `<out_dir>/<scene>.png` and `<out_dir>/sheet.png` (all of them).
+//! In the window: Left/Right (or 1-9, 0, -, =) pick the scene; drag to orbit
+//! (left), pan (right), scroll to zoom; Space pauses the flow; Esc quits.
+//! Headless writes `<out_dir>/<scene>.png` and `<out_dir>/sheet.png`.
 
 use bevy::{
     app::{AppExit, ScheduleRunnerPlugin},
@@ -27,6 +31,7 @@ use bevy::{
     window::ExitCondition,
     winit::WinitPlugin,
 };
+use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_verse::voxel_terrain::{
     isosurface::{density_from_distance, flying_edges, Material, Sample, VoxelBuffer},
     water::{
@@ -238,10 +243,22 @@ fn bench() {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("bench") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("bench") {
         return bench();
     }
-    let out = std::env::args().nth(1).unwrap_or_else(|| "/tmp/claude-1000/s/515559327372/scratchpad/water".into());
+    if args.iter().any(|a| a == "--headless") {
+        let out = args.iter().find(|a| *a != "--headless").cloned().unwrap_or_else(|| "/tmp/claude-1000/s/515559327372/scratchpad/water".into());
+        return headless(out);
+    }
+    windowed();
+}
+
+/// Whether the run renders to images (and exits) or into a window.
+#[derive(Resource, Clone, Copy, PartialEq)]
+struct Headless(bool);
+
+fn headless(out: String) {
     std::fs::create_dir_all(&out).unwrap();
     let ready = Ready::default();
     let mut app = App::new();
@@ -253,12 +270,120 @@ fn main() {
                 .disable::<WinitPlugin>(),
         )
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
+        .insert_resource(Headless(true))
         .insert_resource(Shots { targets: vec![], taken: false, out, done: default() })
         .insert_resource(ready.clone())
         .add_systems(Startup, setup)
         .add_systems(Update, capture);
     app.sub_app_mut(RenderApp).insert_resource(ready).add_systems(Render, count_ready.in_set(RenderSet::Cleanup));
     app.run();
+}
+
+fn windowed() {
+    App::new()
+        .insert_resource(ClearColor(Color::srgb(0.62, 0.75, 0.9)))
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window { title: "water cells".into(), ..default() }),
+            ..default()
+        }))
+        .add_plugins(PanOrbitCameraPlugin)
+        .insert_resource(Headless(false))
+        .insert_resource(Shots { targets: vec![], taken: false, out: String::new(), done: default() })
+        .insert_resource(Viewer::default())
+        .add_systems(Startup, setup)
+        .add_systems(Update, (pick_scene, flow_water))
+        .run();
+}
+
+/// The window's scenes: their views, which is shown, the flow's clock.
+#[derive(Resource, Default)]
+struct Viewer {
+    views: Vec<(&'static str, Vec3, Vec3)>,
+    current: usize,
+    /// Set to show `current` (a new camera on its layer).
+    dirty: bool,
+    water: Handle<StandardMaterial>,
+    paused: bool,
+    clock: f32,
+}
+
+#[derive(Component)]
+struct ViewCamera;
+
+#[derive(Component)]
+struct Hud;
+
+fn pick_scene(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut viewer: ResMut<Viewer>,
+    cameras: Query<Entity, With<ViewCamera>>,
+    mut hud: Query<&mut Text, With<Hud>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    let n = viewer.views.len();
+    if n == 0 {
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        viewer.paused = !viewer.paused;
+    }
+    let mut pick = None;
+    if keys.just_pressed(KeyCode::ArrowRight) {
+        pick = Some((viewer.current + 1) % n);
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        pick = Some((viewer.current + n - 1) % n);
+    }
+    let digits = [
+        KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6,
+        KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9, KeyCode::Digit0, KeyCode::Minus, KeyCode::Equal,
+    ];
+    for (i, k) in digits.iter().enumerate() {
+        if keys.just_pressed(*k) && i < n {
+            pick = Some(i);
+        }
+    }
+    if let Some(i) = pick {
+        viewer.current = i;
+        viewer.dirty = true;
+    }
+    if !viewer.dirty {
+        return;
+    }
+    viewer.dirty = false;
+    for e in &cameras {
+        commands.entity(e).despawn();
+    }
+    let (name, eye, focus) = viewer.views[viewer.current];
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_translation(eye).looking_at(focus, Vec3::Y),
+        PanOrbitCamera { focus, ..default() },
+        RenderLayers::layer(viewer.current + 1),
+        ViewCamera,
+    ));
+    for mut text in &mut hud {
+        text.0 = format!(
+            "{}/{n}  {name}\n←/→ or 1-9 0 - = scene · drag orbit · right-drag pan · scroll zoom · Space pause flow · Esc quit",
+            viewer.current + 1
+        );
+    }
+}
+
+/// Scrolls the water texture along v, which runs with the flow (down on
+/// falls): the 2004 way, one transform for all the water.
+fn flow_water(time: Res<Time>, mut viewer: ResMut<Viewer>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    if !viewer.paused {
+        viewer.clock += time.delta_secs();
+    }
+    let clock = viewer.clock;
+    if let Some(m) = materials.get_mut(&viewer.water) {
+        m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, -clock * 0.6));
+    }
 }
 
 fn terrain_mesh(g: &VoxelBuffer) -> Mesh {
@@ -350,6 +475,8 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut shots: ResMut<Shots>,
+    headless: Res<Headless>,
+    viewer: Option<ResMut<Viewer>>,
 ) {
     let ground_material = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
     let water_material = materials.add(StandardMaterial {
@@ -363,6 +490,7 @@ fn setup(
         ..default()
     });
     let all = scenes();
+    let mut views = vec![];
     let mut layers = vec![];
     for (i, scene) in all.iter().enumerate() {
         let layer = RenderLayers::layer(i + 1);
@@ -392,10 +520,14 @@ fn setup(
                 info!("{c} {w:?}");
             }
         }
+        views.push((scene.name, scene.eye, scene.focus));
         info!("{}: {} wet cells, settled in {ticks} ticks, {tris} water triangles", scene.name, sim.wet().count());
         commands.spawn((Mesh3d(meshes.add(terrain_mesh(&scene.ground))), MeshMaterial3d(ground_material.clone()), layer.clone()));
         for (m, tint) in parts {
             commands.spawn((Mesh3d(meshes.add(water_bevy_mesh(&m, tint))), MeshMaterial3d(water_material.clone()), NotShadowCaster, layer.clone()));
+        }
+        if !headless.0 {
+            continue;
         }
         let mut image = Image::new_fill(
             Extent3d { width: W, height: H, depth_or_array_layers: 1 },
@@ -421,6 +553,17 @@ fn setup(
         Transform::from_xyz(-10.0, 30.0, 20.0).looking_at(Vec3::new(16.0, 0.0, 16.0), Vec3::Y),
         every,
     ));
+    if let Some(mut viewer) = viewer {
+        viewer.views = views;
+        viewer.water = water_material.clone();
+        viewer.dirty = true;
+        commands.spawn((
+            Text::new(""),
+            TextFont { font_size: 16.0, ..default() },
+            Node { position_type: PositionType::Absolute, left: Val::Px(10.0), top: Val::Px(8.0), ..default() },
+            Hud,
+        ));
+    }
     commands.insert_resource(AmbientLight { color: Color::srgb(0.8, 0.85, 1.0), brightness: 400.0, ..default() });
 }
 
