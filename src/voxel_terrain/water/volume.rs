@@ -118,19 +118,22 @@ pub struct WaterVolume {
     /// The field before the last update.
     pub previous: Handle<Image>,
     pending: Vec<Upload>,
-    /// Copy `image` into `previous` before the pending writes.
+    /// Bring `previous` up to `image` before the pending writes.
     copy: bool,
+    /// The whole texture: `previous` is new ([`Self::copy_next_frame`]).
+    full: bool,
 }
 
 impl WaterVolume {
     pub fn new(image: Handle<Image>, previous: Handle<Image>) -> Self {
-        WaterVolume { image, previous, pending: Vec::new(), copy: false }
+        WaterVolume { image, previous, pending: Vec::new(), copy: false, full: false }
     }
 
     /// Copies the current texture into the previous one on the GPU this
     /// frame, with nothing else written.
     pub fn copy_next_frame(&mut self) {
         self.copy = true;
+        self.full = true;
     }
 
     /// Queues the samples `changed` (flat indices) for upload: one box per
@@ -168,6 +171,11 @@ struct RenderWaterVolume {
     previous: AssetId<Image>,
     pending: Vec<Upload>,
     copy: bool,
+    full: bool,
+    /// The boxes the last writes went to: there only does `previous`
+    /// differ from the texture, so only they are copied before the next
+    /// writes (the whole field is 29 MB, at up to 10 updates a second).
+    last: Vec<(UVec3, UVec3)>,
 }
 
 /// Sets up the texture writes.
@@ -186,12 +194,17 @@ impl Plugin for WaterVolumePlugin {
 
 fn extract_uploads(main: Extract<Option<Res<WaterVolume>>>, mut render: ResMut<RenderWaterVolume>) {
     let Some(volume) = main.as_ref() else { return };
+    if render.image != volume.image.id() || render.previous != volume.previous.id() {
+        // New textures: the boxes written before were to the old ones.
+        render.last.clear();
+    }
     render.image = volume.image.id();
     render.previous = volume.previous.id();
     // `Extract` is read-only: the main world clears its queue after the
     // frame (`clear_uploads`); here they are only copied.
     render.pending.extend(volume.pending.iter().cloned());
     render.copy |= volume.copy;
+    render.full |= volume.full;
 }
 
 /// Main world, at the start of a frame: the writes queued last frame went
@@ -199,6 +212,7 @@ fn extract_uploads(main: Extract<Option<Res<WaterVolume>>>, mut render: ResMut<R
 pub fn clear_uploads(mut volume: ResMut<WaterVolume>) {
     volume.pending.clear();
     volume.copy = false;
+    volume.full = false;
 }
 
 fn write_uploads(mut volume: ResMut<RenderWaterVolume>, images: Res<RenderAssets<GpuImage>>, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
@@ -212,10 +226,24 @@ fn write_uploads(mut volume: ResMut<RenderWaterVolume>, images: Res<RenderAssets
         // Submitted now, so it runs before the writes below, which wgpu
         // applies at the start of the next submit.
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("water field to previous") });
-        encoder.copy_texture_to_texture(gpu.texture.as_image_copy(), previous.texture.as_image_copy(), gpu.size);
+        if std::mem::take(&mut volume.full) {
+            encoder.copy_texture_to_texture(gpu.texture.as_image_copy(), previous.texture.as_image_copy(), gpu.size);
+        } else {
+            for &(origin, size) in &volume.last {
+                let origin = Origin3d { x: origin.x, y: origin.y, z: origin.z };
+                encoder.copy_texture_to_texture(
+                    TexelCopyTextureInfo { texture: &gpu.texture, mip_level: 0, origin, aspect: TextureAspect::All },
+                    TexelCopyTextureInfo { texture: &previous.texture, mip_level: 0, origin, aspect: TextureAspect::All },
+                    Extent3d { width: size.x, height: size.y, depth_or_array_layers: size.z },
+                );
+            }
+        }
         queue.submit([encoder.finish()]);
+        volume.last.clear();
     }
+    let volume = &mut *volume;
     for u in volume.pending.drain(..) {
+        volume.last.push((u.origin, u.size));
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &gpu.texture,
