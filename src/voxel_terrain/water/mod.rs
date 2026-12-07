@@ -1,9 +1,12 @@
-//! Water (branch water-in-world): moving water as a film on the terrain's
-//! own faces (`docs/moving-water.md`). `sim`: Minecraft-like sources and
-//! flowing water on the terrain's empty samples; `film`: the mesh;
-//! `render`: its texture and UVs; `world`: in the game (F pour, G take).
+//! Water (`docs/volume-water.md`): finite still water (`still`, 8 levels a
+//! sample, Terraria-style) whose trickles are springs of infinite rivers
+//! (`rivers`, Minecraft's rules from `sim`, each sample keeping its
+//! parent); drawn as a volume by marching cubes (`volume`) with the
+//! material in `render`; `world`: in the game (F pours, G drains).
 
-pub mod film;
 pub mod render;
+pub mod rivers;
 pub mod sim;
+pub mod still;
+pub mod volume;
 pub mod world;

@@ -1,8 +1,8 @@
-//! Renders the meshed water in every configuration, headless, to PNGs: each
-//! scene is a small buffer of ground, a few sources settled by the sim
-//! (`water::sim`), the terrain meshed by flying edges and the water by
-//! `water::film`, seen by its own camera into an offscreen image. Water
-//! textures are streaks along the flow, so stills show which way it moves.
+//! Renders the water in every configuration, headless, to PNGs: each scene
+//! is a small buffer of ground, a few springs and some poured still water
+//! settled (`water::still`, `water::rivers`), the terrain meshed by flying
+//! edges and the water as a volume (`water::volume`), seen by its own camera
+//! into an offscreen image (`docs/volume-water.md`).
 //!
 //! cargo run --release --example water_cells                  # a window: look round each scene
 //! cargo run --release --example water_cells -- --headless [out_dir]
@@ -34,9 +34,10 @@ use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_verse::voxel_terrain::{
     isosurface::{density_from_distance, flying_edges, Material, Sample, VoxelBuffer},
     water::{
-        film::{mesh as water_mesh, FilmMesh as WaterMesh},
-        render::{water_bevy_mesh, water_material, WaterMaterial},
-        sim::{Ground, WaterSim},
+        render::{water_material, WaterMaterial},
+        rivers::{step, Rivers},
+        still::{Changes, Land, Spring, StillWater},
+        volume::{drawn, WaterGrid},
     },
 };
 use std::sync::{
@@ -53,12 +54,71 @@ const PRE_ROLL: u32 = 3;
 struct Scene {
     name: &'static str,
     ground: VoxelBuffer,
-    /// Sources: (x, z), on the lowest open cell; or a full cell.
+    /// Springs: (x, z), on the lowest open cell; or a full cell.
     sources: Vec<IVec3>,
     eye: Vec3,
     focus: Vec3,
-    /// Mesh the water in two halves split at this x, tinted apart.
-    seam: Option<i32>,
+    /// Still water poured: where (as `sources`) and how many levels.
+    pours: Vec<(IVec3, u32)>,
+}
+
+/// A scene's buffer as land for the water, in its own samples.
+struct BufLand<'a>(&'a VoxelBuffer);
+
+impl Land for BufLand<'_> {
+    fn inside(&self, c: IVec3) -> bool {
+        c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(self.0.size() as i32)).all()
+    }
+    fn solid(&self, c: IVec3) -> bool {
+        !self.inside(c) || self.0.get(c.x as usize, c.y as usize, c.z as usize).is_solid()
+    }
+}
+
+/// The lowest open sample of column (x, z) over ground.
+fn on_ground(g: &VoxelBuffer, x: i32, z: i32) -> IVec3 {
+    let land = BufLand(g);
+    (1..g.size() as i32 - 1).map(|y| IVec3::new(x, y, z)).find(|&c| land.open(c) && !land.open(c - IVec3::Y)).expect("no ground")
+}
+
+/// Springs at `springs`, still water poured (8 levels a tick, as F does),
+/// run until nothing moves: the still water, the rivers and the ticks.
+fn settle(g: &VoxelBuffer, springs: &[IVec3], pours: &[(IVec3, u32)], max: usize) -> (StillWater, Rivers, usize) {
+    let land = BufLand(g);
+    let n = g.size() as u32;
+    let mut still = StillWater::new();
+    let mut rivers = Rivers::new(UVec3::splat(n), IVec3::ZERO, 7);
+    let placed: Vec<Spring> = springs.iter().map(|&c| Spring { outlet: c, from: c, strength: u32::MAX / 2 }).collect();
+    rivers.set_springs(&land, &still, placed.iter());
+    let mut left = pours.to_vec();
+    let mut ticks = 0;
+    while ticks < max {
+        ticks += 1;
+        let mut changes = Changes::default();
+        for (c, l) in &mut left {
+            if *l > 0 {
+                *l -= still.pour(&land, *c, (*l).min(8) as u8, &mut changes) as u32;
+            }
+        }
+        let (_, _) = step(&mut still, &mut rivers, &land, &placed, changes);
+        let moved = rivers.busy();
+        if left.iter().all(|l| l.1 == 0) && !still.busy() && !moved {
+            break;
+        }
+    }
+    rivers.grow_trees(&land, &still);
+    (still, rivers, ticks)
+}
+
+/// The water's mesh over a scene's buffer (one chunk).
+fn water_mesh(g: &VoxelBuffer, still: &StillWater, rivers: &Rivers) -> Option<Mesh> {
+    let mut grid = WaterGrid::new(g);
+    let cells: Vec<IVec3> = still.wet().map(|(c, _)| c).chain(rivers.wet().map(|(c, _)| c)).collect();
+    for c in cells {
+        let (v, f) = drawn(still, rivers, c);
+        grid.set(c, v, f);
+    }
+    let land = BufLand(g);
+    grid.mesh(g, UVec3::ZERO, |c| rivers.flow(&land, still, c))
 }
 
 fn height(f: impl Fn(f32, f32) -> f32) -> VoxelBuffer {
@@ -75,25 +135,22 @@ fn field(f: impl Fn(Vec3) -> f32) -> VoxelBuffer {
 }
 
 /// The lowest open cell of column (x, z) whose cell below is closed.
-fn on_ground(sim: &WaterSim, g: &VoxelBuffer, x: i32, z: i32) -> IVec3 {
-    (1..N as i32 - 1).map(|y| IVec3::new(x, y, z)).find(|&c| sim.open(g, c) && !sim.open(g, c - IVec3::Y)).expect("no ground")
-}
 
 fn scenes() -> Vec<Scene> {
     let col = |x, z| IVec3::new(x, -1, z);
     let view = |eye: [f32; 3], focus: [f32; 3]| (Vec3::from(eye), Vec3::from(focus));
     let mut s = Vec::new();
-    let mut add = |name, ground, sources, (eye, focus): (Vec3, Vec3), seam| s.push(Scene { name, ground, sources, eye, focus, seam });
-    add("cliff_fall", height(|x, _| if x < 16.0 { 18.5 } else { 4.5 }), vec![col(8, 16)], view([30.0, 22.0, 34.0], [15.0, 10.0, 16.0]), None);
-    add("small_step", height(|x, _| if x < 16.0 { 7.5 } else { 6.5 }), vec![col(12, 16)], view([24.0, 16.0, 30.0], [15.0, 6.0, 16.0]), None);
-    add("gentle_slope", height(|x, _| 14.5 - x * 0.22), vec![col(4, 16)], view([26.0, 20.0, 32.0], [14.0, 9.0, 16.0]), None);
-    add("steep_slope", height(|x, _| 22.5 - x * 0.75), vec![col(3, 16)], view([28.0, 24.0, 32.0], [14.0, 10.0, 16.0]), None);
+    let mut add = |name, ground, sources, (eye, focus): (Vec3, Vec3), pours| s.push(Scene { name, ground, sources, eye, focus, pours });
+    add("cliff_fall", height(|x, _| if x < 16.0 { 18.5 } else { 4.5 }), vec![col(8, 16)], view([30.0, 22.0, 34.0], [15.0, 10.0, 16.0]), vec![]);
+    add("small_step", height(|x, _| if x < 16.0 { 7.5 } else { 6.5 }), vec![col(12, 16)], view([24.0, 16.0, 30.0], [15.0, 6.0, 16.0]), vec![]);
+    add("gentle_slope", height(|x, _| 14.5 - x * 0.22), vec![col(4, 16)], view([26.0, 20.0, 32.0], [14.0, 9.0, 16.0]), vec![]);
+    add("steep_slope", height(|x, _| 22.5 - x * 0.75), vec![col(3, 16)], view([28.0, 24.0, 32.0], [14.0, 10.0, 16.0]), vec![]);
     add(
         "slope_into_cliff",
         height(|x, _| if x < 18.0 { 20.5 - x * 0.35 } else { 4.5 }),
         vec![col(3, 16)],
         view([32.0, 22.0, 32.0], [16.0, 10.0, 16.0]),
-        None,
+        vec![],
     );
     // A basin walled on two sides, the source in its corner.
     add(
@@ -101,7 +158,7 @@ fn scenes() -> Vec<Scene> {
         height(|x, z| if x < 8.0 || z < 8.0 { 14.5 } else { 5.5 }),
         vec![col(9, 9)],
         view([26.0, 16.0, 26.0], [11.0, 5.0, 11.0]),
-        None,
+        vec![],
     );
     // A channel down a hillside into a round pool.
     add(
@@ -114,7 +171,7 @@ fn scenes() -> Vec<Scene> {
         }),
         vec![col(3, 16)],
         view([30.0, 22.0, 34.0], [16.0, 7.0, 16.0]),
-        None,
+        vec![(col(22, 16), 400)],
     );
     // Flat land falling slowly, a 2-cell trench cut along it.
     add(
@@ -125,14 +182,14 @@ fn scenes() -> Vec<Scene> {
         }),
         vec![col(3, 16)],
         view([16.0, 17.0, 26.0], [12.0, 9.0, 16.0]),
-        None,
+        vec![],
     );
     add(
         "side_by_side_falls",
         height(|x, _| if x < 16.0 { 18.5 } else { 4.5 }),
         vec![col(10, 9), col(10, 15), col(10, 21)],
         view([32.0, 20.0, 30.0], [15.0, 10.0, 15.0]),
-        None,
+        vec![],
     );
     // A cave: a roof over a bowl, walls round three sides, open toward
     // the camera; the pool on its floor.
@@ -144,9 +201,9 @@ fn scenes() -> Vec<Scene> {
             let walls = (5.0 - p.x).max(p.x - 27.0).max(4.0 - p.z);
             floor.max(roof).max(walls)
         }),
-        vec![col(16, 14), col(13, 12)],
+        vec![],
         view([16.0, 11.0, 31.0], [16.0, 7.0, 12.0]),
-        None,
+        vec![(col(16, 14), 500)],
     );
     // A shelf of rock over the ground the water runs out under.
     add(
@@ -159,14 +216,30 @@ fn scenes() -> Vec<Scene> {
         }),
         vec![col(10, 16)],
         view([31.0, 8.5, 26.0], [14.0, 6.0, 16.0]),
-        None,
+        vec![],
     );
+    // Still water poured into a bowl: a pool, flat.
     add(
-        "chunk_seam",
+        "bowl_pool",
         height(|x, z| 5.5 + ((x - 16.0).powi(2) + (z - 16.0).powi(2)) * 0.03),
-        vec![col(16, 16)],
+        vec![],
         view([22.0, 16.0, 30.0], [16.0, 5.0, 16.0]),
-        Some(16),
+        vec![(col(16, 16), 600)],
+    );
+    // A crater on a hilltop with a notch in its rim: the pool poured into
+    // it trickles out of the notch, a spring, and its river runs down.
+    add(
+        "hilltop_spring",
+        height(|x, z| {
+            let r = ((x - 9.0).powi(2) + (z - 16.0).powi(2)).sqrt();
+            let hill = 20.5 - (x - 15.0).clamp(0.0, 4.0) * 2.5 - (x - 19.0).max(0.0) * 0.4;
+            let crater = if r < 5.0 { 17.5 + r * 0.2 } else { hill };
+            let notch = (z - 16.0).abs() < 0.6 && x > 12.0 && x < 20.0;
+            if notch { crater.min(18.6) } else { crater }
+        }),
+        vec![],
+        view([32.0, 26.0, 34.0], [15.0, 12.0, 16.0]),
+        vec![(col(9, 16), 900)],
     );
     s
 }
@@ -192,7 +265,7 @@ struct Shots {
 }
 
 /// Speed and memory on a whole chunk (64³) of rolling ground with many
-/// sources: `-- bench`.
+/// springs and some pools: `-- bench`.
 fn bench() {
     use std::time::Instant;
     let n = 64;
@@ -201,45 +274,20 @@ fn bench() {
         let h = 20.0 + (x * 0.11).sin() * 6.0 + (z * 0.07).cos() * 7.0 + (x * 0.31 + z * 0.23).sin() * 2.0;
         Sample::new(density_from_distance(h - y as f32), Material::Grass)
     });
-    let mut sim = WaterSim::new(g.extent(), 7);
-    let mut placed = 0;
-    for i in 0..40 {
-        let (x, z) = (4 + (i * 37) % 56, 4 + (i * 53) % 56);
-        if let Some(c) = (1..n as i32 - 1).map(|y| IVec3::new(x, y, z)).find(|&c| sim.open(&g, c) && !sim.open(&g, c - IVec3::Y)) {
-            placed += sim.add_source(&g, c) as usize;
-        }
-    }
+    let springs: Vec<IVec3> = (0..40).map(|i| on_ground(&g, 4 + (i * 37) % 56, 4 + (i * 53) % 56)).collect();
+    let pours: Vec<(IVec3, u32)> = (0..10).map(|i| (on_ground(&g, 6 + (i * 29) % 52, 6 + (i * 41) % 52), 200)).collect();
     let t = Instant::now();
-    let ticks = sim.settle(&g, 10_000);
-    let settle = t.elapsed();
-    let wet = sim.wet().count();
+    let (still, rivers, ticks) = settle(&g, &springs, &pours, 20_000);
+    let settle_time = t.elapsed();
     let t = Instant::now();
-    let m = water_mesh(&sim, &g, IVec3::ZERO, sim.cells().as_ivec3());
+    let m = water_mesh(&g, &still, &rivers);
     let mesh_time = t.elapsed();
-    // One source removed: the ticks until it has receded.
-    let c = sim.wet().find(|(_, w)| *w == bevy_verse::voxel_terrain::water::sim::Water::Source).unwrap().0;
-    sim.remove_source(c);
-    let t = Instant::now();
-    let mut changed = 0;
-    let mut steps = 0;
-    while sim.active_count() > 0 {
-        changed += sim.tick(&g).len();
-        steps += 1;
-    }
-    let recede = t.elapsed();
-    // Remeshing one changed cell's neighbourhood (3³ cells).
-    let t = Instant::now();
-    let reps = 1000;
-    for _ in 0..reps {
-        std::hint::black_box(water_mesh(&sim, &g, c - IVec3::ONE, c + IVec3::splat(2)));
-    }
-    let local = t.elapsed() / reps;
-    println!("chunk 64³: {placed} sources, {wet} wet cells");
-    println!("  settle: {ticks} ticks in {:.2} ms ({:.1} µs a tick)", settle.as_secs_f64() * 1e3, settle.as_secs_f64() * 1e6 / ticks.max(1) as f64);
-    println!("  mesh whole chunk: {:.2} ms, {} triangles, {} vertices, {} KB", mesh_time.as_secs_f64() * 1e3, m.triangles(), m.positions.len(), (m.positions.len() * 44 + m.indices.len() * 4) / 1024);
-    println!("  remove a source: recedes in {steps} ticks, {changed} cell changes, {:.2} ms", recede.as_secs_f64() * 1e3);
-    println!("  remesh round one cell (3³): {:.1} µs", local.as_secs_f64() * 1e6);
-    println!("  sim memory: {} KB ({:.1} B a wet cell)", sim.memory() / 1024, sim.memory() as f64 / wet.max(1) as f64);
+    let (tris, verts) = m.as_ref().map_or((0, 0), |m| (m.indices().map_or(0, |i| i.len() / 3), m.count_vertices()));
+    println!("chunk 64³: {} springs, {} pours of 200 levels", springs.len(), pours.len());
+    println!("  settle: {ticks} ticks in {:.2} ms ({:.1} µs a tick)", settle_time.as_secs_f64() * 1e3, settle_time.as_secs_f64() * 1e6 / ticks.max(1) as f64);
+    println!("  still: {} samples, {} levels; rivers: {} samples", still.wet().count(), still.total(), rivers.wet().count());
+    println!("  mesh the chunk: {:.2} ms, {tris} triangles, {verts} vertices", mesh_time.as_secs_f64() * 1e3);
+    println!("  memory: still {} KB, rivers {} KB", still.memory() / 1024, rivers.memory() / 1024);
 }
 
 fn main() {
@@ -421,28 +469,32 @@ fn setup(
     for (i, scene) in all.iter().enumerate() {
         let layer = RenderLayers::layer(i + 1);
         layers.push(i + 1);
-        let mut sim = WaterSim::new(scene.ground.extent(), 7);
-        for &s in &scene.sources {
-            let c = if s.y < 0 { on_ground(&sim, &scene.ground, s.x, s.z) } else { s };
-            assert!(sim.add_source(&scene.ground, c), "{}: no source at {c}", scene.name);
-        }
-        let ticks = sim.settle(&scene.ground, 1000);
-        let (min, max) = (IVec3::ZERO, sim.cells().as_ivec3());
-        let parts: Vec<WaterMesh> = match scene.seam {
-            None => vec![water_mesh(&sim, &scene.ground, min, max)],
-            Some(x) => vec![water_mesh(&sim, &scene.ground, min, IVec3::new(x, max.y, max.z)), water_mesh(&sim, &scene.ground, IVec3::new(x, 0, 0), max)],
-        };
-        let tris: usize = parts.iter().map(|p| p.triangles()).sum();
+        let at = |s: IVec3| if s.y < 0 { on_ground(&scene.ground, s.x, s.z) } else { s };
+        let springs: Vec<IVec3> = scene.sources.iter().map(|&s| at(s)).collect();
+        let pours: Vec<(IVec3, u32)> = scene.pours.iter().map(|&(s, l)| (at(s), l)).collect();
+        let (still, rivers, ticks) = settle(&scene.ground, &springs, &pours, 6000);
+        let mesh = water_mesh(&scene.ground, &still, &rivers);
+        let tris = mesh.as_ref().map_or(0, |m| m.indices().map_or(0, |i| i.len() / 3));
         if std::env::var("WATER_CELLS_DUMP").is_ok_and(|v| v == scene.name) {
-            for (c, w) in sim.wet() {
-                info!("{c} {w:?}");
+            for (c, a) in still.wet() {
+                info!("still {c} {a}");
+            }
+            for (c, w) in rivers.wet() {
+                info!("river {c} {w:?} parent {:?}", rivers.parent(c));
             }
         }
         views.push((scene.name, scene.eye, scene.focus));
-        info!("{}: {} wet cells, settled in {ticks} ticks, {tris} water triangles", scene.name, sim.wet().count());
+        info!(
+            "{}: {} still samples ({} levels), {} river samples, {} springs, settled in {ticks} ticks, {tris} water triangles",
+            scene.name,
+            still.wet().count(),
+            still.total(),
+            rivers.wet().count(),
+            still.springs().count()
+        );
         commands.spawn((Mesh3d(meshes.add(terrain_mesh(&scene.ground))), MeshMaterial3d(ground_material.clone()), layer.clone()));
-        for m in parts {
-            commands.spawn((Mesh3d(meshes.add(water_bevy_mesh(&m, Vec3::ZERO))), MeshMaterial3d(water_material.clone()), NotShadowCaster, layer.clone()));
+        if let Some(m) = mesh {
+            commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(water_material.clone()), NotShadowCaster, layer.clone()));
         }
         if !headless.0 {
             continue;

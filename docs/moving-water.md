@@ -1,5 +1,10 @@
 # Moving water as a film on the terrain's faces
 
+> **Superseded (2026-12-07)** by `docs/volume-water.md`: still water with
+> levels and rivers from its springs, drawn as a marching-cubes volume. The
+> film mesher (`water/film.rs`) is gone. `water/sim.rs` lives on as the
+> rivers' rules.
+
 > **Status (2026-12-07): agreed with the recommended answers to Q1–Q7 and built** on branch
 > `water-in-world`: `water/sim.rs` (samples, 6-connected), `water/film.rs` (R1–R7),
 > `water/world.rs` (F/G in the game, whole-window mesh each update). Not yet: saves (Q7, sources

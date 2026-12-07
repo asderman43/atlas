@@ -1502,7 +1502,7 @@ fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   F water (G takes it)   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   F pour water (hold; G drains)   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
         build.0,
         if lod.culling { "on" } else { "off" },
         ((6.0 + cycle.t * 24.0) as u32) % 24,

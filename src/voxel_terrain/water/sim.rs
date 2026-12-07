@@ -92,6 +92,11 @@ pub trait Ground {
     fn solid(&self, x: u32, y: u32, z: u32) -> bool {
         self.density(x, y, z) > ISO
     }
+    /// Water over this sample neither falls nor spreads: it ends there (a
+    /// river reaching still water, `docs/volume-water.md`).
+    fn absorbs(&self, _x: u32, _y: u32, _z: u32) -> bool {
+        false
+    }
 }
 
 impl Ground for VoxelBuffer {
@@ -225,7 +230,18 @@ impl WaterSim {
     /// goes (sources too), and the water around recomputes.
     pub fn ground_changed(&mut self, ground: &impl Ground, min: IVec3, max: IVec3) {
         let reach = IVec3::new(SEEK as i32 + 1, 1, SEEK as i32 + 1);
-        self.dirs.retain(|c, _| c.cmplt(min - reach).any() || c.cmpgt(max + reach).any());
+        let (lo, hi) = (min - reach, max + reach);
+        if ((hi - lo + 1).element_product() as usize) < self.dirs.len() {
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        self.dirs.remove(&IVec3::new(x, y, z));
+                    }
+                }
+            }
+        } else {
+            self.dirs.retain(|c, _| c.cmplt(lo).any() || c.cmpgt(hi).any());
+        }
         for z in min.z - 1..=max.z + 1 {
             for y in min.y - 1..=max.y + 1 {
                 for x in min.x - 1..=max.x + 1 {
@@ -269,7 +285,24 @@ impl WaterSim {
     /// is closed, or holds a source).
     fn spreads(&self, ground: &impl Ground, c: IVec3) -> bool {
         let below = c - IVec3::Y;
+        if self.inside(below) && ground.absorbs(below.x as u32, below.y as u32, below.z as u32) {
+            return false;
+        }
         !self.open(ground, below) || self.get(below) == Water::Source
+    }
+
+    /// Whether water at `p` feeds water at its neighbour `c`: falls into it
+    /// (`c` below), or spreads to it one level down.
+    pub fn feeds(&mut self, ground: &impl Ground, p: IVec3, c: IVec3) -> bool {
+        let (wp, wc) = (self.get(p), self.get(c));
+        if !wp.is_wet() || !wc.is_wet() || wc == Water::Source {
+            return false;
+        }
+        if c == p - IVec3::Y {
+            return true;
+        }
+        let Some(k) = SIDES.iter().position(|&d| p + d == c) else { return false };
+        self.spreads(ground, p) && self.spread_dirs(ground, p) & (1 << k) != 0 && wc.level(self.full) + 1 == wp.level(self.full)
     }
 
     /// The sides water in `c` spreads to: open neighbours, only those
@@ -393,6 +426,23 @@ impl WaterSim {
                 (*b * BRICK + IVec3::new(i % BRICK, i / BRICK % BRICK, i / (BRICK * BRICK)), Water::unpack(*v))
             })
         })
+    }
+
+    /// Whether any water may be within `SEEK + 2` cells of `c` (sideways;
+    /// 2 up and down): its bricks there hold some.
+    pub fn near_water(&self, c: IVec3) -> bool {
+        let r = IVec3::new(SEEK as i32 + 2, 2, SEEK as i32 + 2);
+        let (lo, hi) = ((c - r).div_euclid(IVec3::splat(BRICK)), (c + r).div_euclid(IVec3::splat(BRICK)));
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    if self.bricks.contains_key(&IVec3::new(x, y, z)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Bytes the water takes (bricks and caches).
