@@ -18,7 +18,7 @@ use bevy::{
 };
 use bevy_verse::voxel_terrain::{
     demo::{build_window, WORLD_CHUNKS},
-    isosurface::{dual, gpu::GpuMesher, test_maps, Material, MeshOptions, VoxelBuffer},
+    isosurface::{dual, flying_edges, gpu::GpuMesher, test_maps, Material, MeshOptions, Mesher, VoxelBuffer},
     world::{
         edits::{EditStore, Overlay},
         generator::WorldGen,
@@ -51,6 +51,17 @@ fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions, gpu: Option
         s.triangle_count(),
         s.vertex_count()
     );
+    if buffer.size() <= flying_edges::MAX_SIZE {
+        let (mean, best, s) = time(20, || flying_edges::mesh(buffer, options));
+        println!(
+            "{:<28}        mean {:>8.2?}  best {:>8.2?}  {:>7} tris  {:>7} verts",
+            "  flying edges",
+            mean,
+            best,
+            s.triangle_count(),
+            s.vertex_count()
+        );
+    }
     if let Some(gpu) = gpu.filter(|g| g.size() == buffer.size()) {
         let (mean, best, s) = time(20, || gpu.mesh(buffer, options));
         match s {
@@ -110,9 +121,10 @@ fn main() {
         .collect();
     let buffers: Vec<VoxelBuffer> = chunks.iter().map(|&c| terrain.chunk_buffer(c)).collect();
     let options = MeshOptions::chunk(CHUNK, dual::SNAP);
+    let mesher = Mesher::default();
     let (mean, _, _) = time(5, || {
         std::thread::scope(|s| {
-            let handles: Vec<_> = buffers.iter().map(|b| s.spawn(|| dual::mesh(b, &options))).collect();
+            let handles: Vec<_> = buffers.iter().map(|b| s.spawn(|| mesher.mesh(b, &options))).collect();
             handles.into_iter().map(|h| h.join().unwrap().triangle_count()).sum::<usize>()
         })
     });
@@ -143,8 +155,8 @@ fn main() {
         ("level 2, deep caves", NodeKey { level: 2, index: IVec3::new(6, -1, 5) }),
     ] {
         let (mean, _, buffer) = time(5, || node_buffer(key, &generator, &Overlay::default(), &BoundsCache::default()));
-        let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111, dual::SNAP)).map_or(0, |s| s.triangle_count());
-        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111, dual::SNAP)));
+        let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111, Mesher::default())).map_or(0, |s| s.triangle_count());
+        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111, Mesher::default())));
         println!("{name:<28} generate {mean:>8.2?}  mesh + skirts {mesh:>8.2?}  {tris:>7} tris");
     }
     let camera = Vec3::new(-400.0, 60.0, 500.0);
@@ -161,7 +173,7 @@ fn main() {
                 .iter()
                 .map(|&k| {
                     let (generator, cache) = (&generator, &cache);
-                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b, 0b11_1111, dual::SNAP)).map_or(0, |s| s.triangle_count()))
+                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b, 0b11_1111, Mesher::default())).map_or(0, |s| s.triangle_count()))
                 })
                 .collect();
             jobs.into_iter().map(|h| h.join().unwrap()).sum::<usize>()
@@ -208,7 +220,7 @@ fn culling(generator: &WorldGen, window: Window) {
                     let (generator, cache) = (generator, &cache);
                     scope.spawn(move || match node_buffer(k, generator, &Overlay::default(), cache) {
                         Some(b) => {
-                            let surface = node_surface(&b, 0b11_1111, dual::SNAP).unwrap_or_default();
+                            let surface = node_surface(&b, 0b11_1111, Mesher::default()).unwrap_or_default();
                             VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
                             if !surface.is_empty() {
                                 let mesh = bevy_verse::voxel_terrain::render::terrain_material::terrain_mesh(surface.clone(), |_| 1.0);

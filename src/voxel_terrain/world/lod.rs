@@ -19,9 +19,9 @@ use super::{
     terrain::{CHUNK, STRIDE},
 };
 use crate::voxel_terrain::isosurface::{
-    dual::{self, MeshOptions, APRON},
+    dual::APRON,
     skirt::{add_skirts, ALL_FACES},
-    Surface, VoxelBuffer,
+    Mesher, Surface, VoxelBuffer,
 };
 
 /// Levels `0..LEVELS`; the top level's nodes are 3840 samples across.
@@ -376,8 +376,8 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
 }
 
 /// Meshes a node's buffer and hangs its skirts; `None` if nothing shows.
-pub fn node_surface(buffer: &VoxelBuffer, faces: u8, snap: u32) -> Option<Surface> {
-    let mut surface = dual::mesh(buffer, &MeshOptions::chunk(CHUNK, snap));
+pub fn node_surface(buffer: &VoxelBuffer, faces: u8, mesher: Mesher) -> Option<Surface> {
+    let mut surface = mesher.mesh_chunk(buffer);
     add_skirts(&mut surface, buffer, faces);
     (!surface.is_empty()).then_some(surface)
 }
@@ -610,7 +610,7 @@ mod tests {
             }
             let o = k.sample_origin();
             let Some(buffer) = node_buffer(*k, &gen, &edits.overlay(o, o + CHUNK as i32 * k.step()), &cache) else { continue };
-            let Some(surface) = node_surface(&buffer, window.skirt_faces(*k), crate::voxel_terrain::isosurface::dual::SNAP) else { continue };
+            let Some(surface) = node_surface(&buffer, window.skirt_faces(*k), Mesher::default()) else { continue };
             levels.insert(k.level);
             let t = k.transform();
             for tri in surface.indices.as_chunks::<3>().0 {

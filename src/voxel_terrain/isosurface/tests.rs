@@ -374,3 +374,117 @@ fn the_diagonal_pair_is_two_shapes() {
 }
 
 
+
+/// Flying edges (`flying_edges.rs`): marching cubes, so manifold where the
+/// case table's face rule is consistent, as it is here.
+mod flying_edges {
+    use super::*;
+    use crate::voxel_terrain::isosurface::{flying_edges, Mesher};
+
+    fn fe(buffer: &VoxelBuffer) -> Surface {
+        flying_edges::mesh(buffer, &MeshOptions::default())
+    }
+
+    #[test]
+    fn closed_shapes_are_watertight() {
+        for material in [Material::Grass, Material::Stone] {
+            assert_watertight(&fe(&test_maps::sphere(16, 5.3, material)), "sphere");
+            assert_watertight(&fe(&test_maps::box_sdf(16, 4.3, material)), "box");
+            assert_watertight(&fe(&test_maps::tilted_box(20, 5.2, material)), "tilted box");
+        }
+        assert_watertight(&fe(&with_air_border(test_maps::hills(24, Material::Grass))), "hills");
+        assert_closed(&fe(&test_maps::diagonal_pair()), "diagonal pair", false);
+        for seed in 0..8 {
+            let field = with_air_border(test_maps::pseudo_random(12, seed));
+            assert_closed(&fe(&field), &format!("random {seed}"), false);
+        }
+    }
+
+    #[test]
+    fn triangles_and_normals_face_away_from_the_solid() {
+        let c = Vec3::splat(15.0 / 2.0);
+        for material in [Material::Grass, Material::Stone] {
+            let sphere = fe(&test_maps::sphere(16, 5.3, material));
+            assert!(!sphere.is_empty());
+            for (centroid, n) in face_normals(&sphere) {
+                assert!(n.dot(centroid - c) > 0.0, "{material:?} sphere: inward face at {centroid}");
+            }
+            for (p, n) in sphere.positions.iter().zip(&sphere.normals) {
+                assert!(n.dot(*p - c) > 0.0, "{material:?}: inward normal at {p}");
+            }
+            for (centroid, n) in face_normals(&fe(&test_maps::hills(24, material))) {
+                assert!(n.y > 0.0, "{material:?} hills: downward face at {centroid}");
+            }
+        }
+    }
+
+    #[test]
+    fn vertices_lie_on_grid_edges() {
+        let s = fe(&test_maps::sphere(16, 5.3, Material::Grass));
+        for p in &s.positions {
+            let whole = p.to_array().iter().filter(|c| c.fract() == 0.0).count();
+            assert!(whole >= 2, "{p} is not on a grid edge");
+        }
+    }
+
+    #[test]
+    fn stone_is_flat_shaded_and_grass_smooth() {
+        let stone = fe(&test_maps::sphere(16, 5.3, Material::Stone));
+        let grass = fe(&test_maps::sphere(16, 5.3, Material::Grass));
+        // Flat: three vertices of its own per triangle.
+        assert_eq!(stone.vertex_count(), stone.indices.len());
+        assert!(grass.vertex_count() * 3 < grass.indices.len());
+    }
+
+    #[test]
+    fn uniform_fields_are_empty() {
+        assert!(fe(&test_maps::filled(8, Sample::AIR)).is_empty());
+        assert!(fe(&test_maps::filled(8, Sample::new(255, Material::Stone))).is_empty());
+        assert!(fe(&VoxelBuffer::new(1)).is_empty());
+    }
+
+    /// A 2×2×2 grid of chunk buffers meshes as the whole field does: the
+    /// same triangles, vertex positions to 1/1024 of a cell (chunk-local
+    /// positions plus their offset can differ in the last bit).
+    #[test]
+    fn chunks_mesh_seamlessly() {
+        let chunk = 20usize;
+        let stride = dual::chunk_stride(chunk);
+        let n = 2 * stride + 2 * dual::APRON;
+        let noise = test_maps::pseudo_random(n, 11);
+        let mut whole = test_maps::hills(n, Material::Grass);
+        for (i, s) in whole.samples_mut().iter_mut().enumerate() {
+            if noise.samples()[i].material() == Material::Stone {
+                *s = Sample::new(s.density(), Material::Stone);
+            }
+        }
+        let quantised = |s: &Surface, o: Vec3| -> Vec<[[i32; 3]; 3]> {
+            let mut out: Vec<_> = s
+                .triangles()
+                .map(|t| {
+                    let k = t.map(|p| ((p + o) * 1024.0).round().as_ivec3().to_array());
+                    let m = (0..3).min_by_key(|&i| k[i]).unwrap();
+                    [k[m], k[(m + 1) % 3], k[(m + 2) % 3]]
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let reference = flying_edges::mesh(&whole, &MeshOptions { snap: 0, owned: Some([2..n - 2, 2..n - 2, 2..n - 2]) });
+        let want = quantised(&reference, Vec3::ZERO);
+        let mut got = Vec::new();
+        for cz in 0..2 {
+            for cy in 0..2 {
+                for cx in 0..2 {
+                    let o = [cx * stride, cy * stride, cz * stride];
+                    let buffer = VoxelBuffer::from_fn(chunk, |x, y, z| whole.get(o[0] + x, o[1] + y, o[2] + z));
+                    let s = Mesher::FlyingEdges.mesh_chunk(&buffer);
+                    got.extend(quantised(&s, Vec3::new(o[0] as f32, o[1] as f32, o[2] as f32)));
+                }
+            }
+        }
+        got.sort();
+        assert!(!want.is_empty());
+        assert_eq!(got, want, "chunked mesh differs from the whole");
+    }
+}

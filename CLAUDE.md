@@ -2,12 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Bevy 0.16 voxel-terrain prototype: dual marching cubes terrain with per-material sharpness and grid snapping (on the CPU or as a compute shader), and height-blended anti-tiled textures. An editable window follows the camera through a generated world streamed around it at LOD; edits persist wherever they were made. `README.md` documents the algorithms, numbers and tests. Read its "How it works" and "Notes & gotchas" before changing the mesher. `docs/dual-contouring.md` and `docs/world-and-lod.md` hold the design and the reasoning behind it.
+Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edges way (dual marching cubes with per-material sharpness and grid snapping, on the CPU or as a compute shader, a key away), and height-blended anti-tiled textures. An editable window follows the camera through a generated world streamed around it at LOD; edits persist wherever they were made. `README.md` documents the algorithms, numbers and tests. Read its "How it works" and "Notes & gotchas" before changing the mesher. `docs/dual-contouring.md` and `docs/world-and-lod.md` hold the design and the reasoning behind it.
 
 ## Commands
 
 ```bash
-cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), Q torch, T snap, C culling, N fast time, M sound, F1 debug view)
+cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), Q torch, G mesher (flying edges / dual), T snap (dual only), C culling, N fast time, M sound, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests
@@ -23,7 +23,8 @@ BEVY_VERSE_FLY=60,25[,vy] ...                    # camera and focus glide (units
 BEVY_VERSE_FRAMES=30 BEVY_VERSE_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 BEVY_VERSE_SAVE=/tmp/w.bvs / BEVY_VERSE_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set
-BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 T C E R Q N M Tab W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
+BEVY_VERSE_MESHER=dual ...                       # start with dual marching cubes instead of flying edges (G toggles)
+BEVY_VERSE_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 G T C E R Q N M Tab W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
 BEVY_VERSE_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 BEVY_VERSE_PLAY=1 ...                            # play the character in a scripted run (VIEW/FLY otherwise start in the free camera); VIEW's eye must be above its focus
 BEVY_VERSE_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
@@ -41,7 +42,9 @@ BEVY_VERSE_SOUND=1 / 0 ...                       # procedural sound on in a scri
 
 ## Architecture
 
-- **`isosurface/`: the mesher.** It is pure, with no ECS. `dual::mesh(buffer, options)` returns a `Surface`: positions, normals, material weights (written into the colour attribute) and indices. `IsosurfacePlugin` and its queue are a thin wrapper around it.
+- **`isosurface/`: the mesher.** It is pure, with no ECS. `Mesher` (`TerrainSettings::mesher`, G) picks one; `Mesher::mesh(buffer, options)` / `mesh_chunk(buffer)` return a `Surface`: positions, normals, material weights (written into the colour attribute) and indices. `IsosurfacePlugin` and its queue are a thin wrapper around it.
+  - **Flying edges** (default, `flying_edges.rs`, 2026-12-07 user's request): marching cubes from `TRIANGLE_TABLE`, cut cells found per x-row from `u64` solid bitmasks (buffers ≤ 64 a side), one welded vertex per cut edge at `crossing_t` with the interpolated gradient normal, one-hot material of the solid end; sharp materials flat-shaded where all three corners are sharp; no snapping. Owned range = cell bases; meshes end exactly on chunk faces (skirt flanges shrink to their 0.05 lip). About 4× faster than DC on the CPU at the same triangle count. Not mirrored on the GPU.
+  - **Dual** (`dual.rs`, the rest of this bullet):
   - **Patches.** `tables::PATCHES` is derived at compile time from the MC triangle table. It gives one vertex per surface sheet per cell, so the table's ambiguity rule is the mesher's.
   - **Placement.** Crossings come from `crossing_t`. Normals are the central-difference gradient at the edge's empty sample. A smooth patch takes the mass point; a sharp one takes the `qef.rs` solve. The vertex is then clamped and snapped to the ¼ lattice offset by ⅛ (`SNAP`).
   - **Quads.** One per cut edge, wound toward empty. The diagonal is chosen after snapping.

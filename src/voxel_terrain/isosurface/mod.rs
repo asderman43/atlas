@@ -10,10 +10,14 @@
 //!
 //! # Meshing
 //!
-//! [`dual::mesh`] is dual marching cubes. Each cell places one vertex per
-//! surface patch: at the mass point of the edge crossings for smooth
-//! materials, at the QEF minimiser for sharp ones. Vertices are then snapped
-//! to a quarter-cell lattice. See [`dual`] for the details.
+//! Two meshers, picked by [`Mesher`]:
+//! - [`flying_edges::mesh`] (the default) is marching cubes walked the
+//!   flying-edges way: one vertex per cut grid edge, triangles from the
+//!   case table. See [`flying_edges`].
+//! - [`dual::mesh`] is dual marching cubes. Each cell places one vertex per
+//!   surface patch: at the mass point of the edge crossings for smooth
+//!   materials, at the QEF minimiser for sharp ones. Vertices are then
+//!   snapped to a quarter-cell lattice. See [`dual`].
 //!
 //! # Using it
 //!
@@ -30,6 +34,7 @@ use bevy::{
 
 pub mod buffer;
 pub mod dual;
+pub mod flying_edges;
 pub mod gpu;
 pub mod material;
 pub mod qef;
@@ -43,6 +48,34 @@ mod tests;
 pub use buffer::{Sample, VoxelBuffer};
 pub use dual::MeshOptions;
 pub use material::{Material, CHANNELS};
+
+/// Which mesher turns terrain buffers into surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mesher {
+    /// Marching cubes, flying edges ([`flying_edges`]): vertices on grid
+    /// edges, no snapping.
+    #[default]
+    FlyingEdges,
+    /// Dual marching cubes ([`dual`]), vertices snapped to `snap` slots per
+    /// cell per axis (0: off).
+    Dual { snap: u32 },
+}
+
+impl Mesher {
+    /// Meshes `buffer` with `options` (their `snap` replaced by this
+    /// mesher's).
+    pub fn mesh(self, buffer: &VoxelBuffer, options: &MeshOptions) -> Surface {
+        match self {
+            Mesher::FlyingEdges => flying_edges::mesh(buffer, options),
+            Mesher::Dual { snap } => dual::mesh(buffer, &MeshOptions { snap, ..options.clone() }),
+        }
+    }
+
+    /// Meshes a chunk buffer: the cells it owns ([`MeshOptions::chunk`]).
+    pub fn mesh_chunk(self, buffer: &VoxelBuffer) -> Surface {
+        self.mesh(buffer, &MeshOptions::chunk(buffer.size(), 0))
+    }
+}
 
 /// Per-material blend weights, one per [`Material::channel`].
 pub type Weights = [f32; CHANNELS];
@@ -74,6 +107,7 @@ pub fn density_from_distance(d: f32) -> u8 {
 pub struct ExtractionJob {
     pub buffer: VoxelBuffer,
     pub options: MeshOptions,
+    pub mesher: Mesher,
 }
 
 /// Identifies a queued job. Handed out by [`IsosurfaceQueue::push`].
@@ -185,7 +219,7 @@ impl Surface {
 
 /// Meshes a job. Pure: no ECS, no globals.
 pub fn extract(job: &ExtractionJob) -> Surface {
-    dual::mesh(&job.buffer, &job.options)
+    job.mesher.mesh(&job.buffer, &job.options)
 }
 
 /// The extraction step, so consumers can order collection after it.

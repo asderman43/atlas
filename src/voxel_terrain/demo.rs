@@ -37,7 +37,7 @@ use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPoo
 use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraSystemSet};
 
 use super::{
-    isosurface::{density_from_distance, dual, Material, Sample, CHANNELS, S_MAX},
+    isosurface::{density_from_distance, dual, Material, Mesher, Sample, CHANNELS, S_MAX},
     render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sky::{follow_camera, spawn_sky, SkyMaterial},
@@ -360,6 +360,7 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "F6" => KeyCode::F6,
                 "F9" => KeyCode::F9,
                 "T" => KeyCode::KeyT,
+                "G" => KeyCode::KeyG,
                 "C" => KeyCode::KeyC,
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
@@ -441,13 +442,22 @@ struct DirtyChunks(HashSet<NodeKey>);
 /// Runtime terrain options.
 #[derive(Resource, Debug)]
 pub struct TerrainSettings {
-    /// Snap slots per cell per axis, 0 for off: [`MeshOptions::snap`].
+    /// Dual marching cubes instead of flying edges (G; `BEVY_VERSE_MESHER=dual`).
+    pub dual: bool,
+    /// Dual marching cubes' snap slots per cell per axis, 0 for off (T).
     pub snap: u32,
 }
 
 impl Default for TerrainSettings {
     fn default() -> Self {
-        TerrainSettings { snap: dual::SNAP }
+        TerrainSettings { dual: std::env::var("BEVY_VERSE_MESHER").is_ok_and(|m| m == "dual"), snap: dual::SNAP }
+    }
+}
+
+impl TerrainSettings {
+    /// The mesher these settings pick.
+    pub fn mesher(&self) -> Mesher {
+        if self.dual { Mesher::Dual { snap: self.snap } } else { Mesher::FlyingEdges }
     }
 }
 
@@ -668,6 +678,7 @@ fn finish_loading(
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut tree_materials: ResMut<Assets<crate::voxel_terrain::render::trees::TreeMaterial>>,
     mut card_materials: ResMut<Assets<crate::voxel_terrain::render::impostors::CardMaterial>>,
+    settings: Res<TerrainSettings>,
 ) {
     use std::sync::atomic::Ordering::Relaxed;
     let dots = ".".repeat(1 + (time.elapsed_secs() * 2.0) as usize % 3);
@@ -750,7 +761,7 @@ fn finish_loading(
         lod.card_extents = Some(atlas.extents);
         info!("tree cards baked in {:.1?}", started.elapsed());
     }
-    lod.start_all(&terrain, &edits, eye, dual::SNAP);
+    lod.start_all(&terrain, &edits, eye, settings.mesher());
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((
         Camera3d::default(),
@@ -1204,16 +1215,23 @@ fn edit(
     }
 }
 
-/// T: next snap setting; remeshes every chunk.
+/// T: next snap setting (dual marching cubes only); G: flying edges or
+/// dual marching cubes. Either remeshes every chunk.
 fn cycle_snap(
     keys: Res<ButtonInput<KeyCode>>,
     mut settings: ResMut<TerrainSettings>,
     mut lod: ResMut<TerrainLod>,
     mut dirty: ResMut<DirtyChunks>,
 ) {
+    let before = settings.mesher();
     if keys.just_pressed(KeyCode::KeyT) {
         let at = SNAP_CYCLE.iter().position(|&s| s == settings.snap).unwrap_or(0);
         settings.snap = SNAP_CYCLE[(at + 1) % SNAP_CYCLE.len()];
+    }
+    if keys.just_pressed(KeyCode::KeyG) {
+        settings.dual = !settings.dual;
+    }
+    if settings.mesher() != before {
         // The window now; everything else rebuilds in the background.
         let origin = lod.window.origin;
         for z in 0..WORLD_CHUNKS.z {
@@ -1521,7 +1539,7 @@ fn remesh_dirty_chunks(
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
-    lod.remesh(&terrain, &edits, dirty.0.drain(), settings.snap);
+    lod.remesh(&terrain, &edits, dirty.0.drain(), settings.mesher());
 }
 
 type HudExtras<'w, 's> = (
@@ -1551,12 +1569,13 @@ fn hud(
         return;
     }
     *next = time.elapsed_secs() + 0.25;
-    let snap = match settings.snap {
-        0 => "off".to_string(),
-        n => format!("1/{n}"),
+    let (mesher, snap) = match (settings.dual, settings.snap) {
+        (false, _) => ("flying edges", "dual only".to_string()),
+        (true, 0) => ("dual", "off".to_string()),
+        (true, n) => ("dual", format!("1/{n}")),
     };
     let mut controls = format!(
-        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   T snap ({snap})   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   G mesher ({mesher})   T snap ({snap})   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         build.0,
         if lod.culling { "on" } else { "off" },
@@ -1692,7 +1711,7 @@ fn debug_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::{MeshOptions, S_MAX};
+    use crate::voxel_terrain::isosurface::S_MAX;
 
     /// The cursor reaches past the window: the height-field march finds the
     /// ground far away, skipping the window's box, and the patch built
@@ -1740,7 +1759,7 @@ mod tests {
         let chunks = terrain.chunks_containing(min, max);
         assert!(chunks.len() >= 2, "{chunks:?}");
         for c in &chunks {
-            assert!(!dual::mesh(&terrain.chunk_buffer(*c), &MeshOptions::chunk(crate::voxel_terrain::world::terrain::CHUNK, dual::SNAP)).is_empty());
+            assert!(!Mesher::default().mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
         }
         assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
     }
