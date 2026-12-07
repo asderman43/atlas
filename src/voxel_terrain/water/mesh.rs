@@ -580,8 +580,18 @@ pub fn mesh(sim: &WaterSim, ground: &impl Ground, min: IVec3, max: IVec3) -> Wat
     out
 }
 
-/// Cells whose surface didn't close (counted by [`mesh_cell`] callers in
-/// tests).
+/// Just the surface of cell `c` at corner heights `h` (absolute), clipped
+/// by the terrain: for looking at one cell. False if the cut didn't close.
+pub fn cell_surface(ground: &impl Ground, c: IVec3, h: Heights, flow: Vec3, out: &mut WaterMesh) -> bool {
+    let Some(polys) = surface_polygons(&Cell::read(ground, c), &h) else { return false };
+    for p in polys {
+        out.polygon(&p, flow, Some(Vec3::Y));
+    }
+    true
+}
+
+/// Meshes wet cell `c` into `out`: its surface (unless water covers it) and
+/// curtains toward dry open cells. False if the surface's cut didn't close.
 pub fn mesh_cell(sim: &WaterSim, ground: &impl Ground, c: IVec3, out: &mut WaterMesh) -> bool {
     let cell = Cell::read(ground, c);
     let covered = sim.get(c + IVec3::Y).is_wet();

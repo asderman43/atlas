@@ -14,6 +14,7 @@ cargo test                                       # all tests
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test --lib voxel_terrain::world::lod      # one module's tests
 cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- culling` / `-- foliage` run that part alone
+cargo run --release --example water_cell    # one cell, every configuration (wet/dry corner columns, rock columns, air, ledge, ramp, tilted): ←/→ case, ↑/↓ level, Space sweeps it; `-- --headless [dir]` writes dir/cases.png and dir/levels.png
 cargo run --release --example water_cells   # a window on the meshed water in every configuration (falls, slopes, pools, cave, overhang, seam): ←/→ or 1-9 0 - = scene, orbit camera, Space pauses the scrolling; `-- --headless [dir]` renders them to dir/*.png + dir/sheet.png and exits; `-- bench` times sim and mesher on a 64³ chunk
 cargo run --release --example image_diff -- a.png b.png 8 50-1280   # pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
