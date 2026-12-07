@@ -7,8 +7,8 @@ facets, for a handheld-era look (Ocarina of Time 3D near, Breath of the
 Wild vastness far). Around an editable valley the
 generated world reaches the horizon: chunks **stream in at coarser LOD
 steps** with distance, to mountains a few hundred units high. Terrain
-textures are height-blended and anti-tiled. Water is being rebuilt and is
-not in the game yet.
+textures are height-blended and anti-tiled. There is no water yet
+(`docs/water-plan.md`).
 
 > **Status: playable tech demo.** A dense 4×2×4-chunk editable window
 > that follows the camera through a streamed, generated world with LOD.
@@ -823,10 +823,8 @@ Done:
 - Edits remesh off the main thread: digging never waits for a mesh.
 
 Not done:
-- Water: being rebuilt. `bevy-verse.cfg` (read at start-up, `config.rs`)
-  already holds its settings, `water_spread = 7` (cells flowing water runs
-  from its source, 1–15) and `water_hz = 20` (updates per second, 1–60), but
-  there is no water in the game yet.
+- Water: none. It was removed on 2026-12-07 (the last version is at tag
+  `volume-water-removed`); `docs/water-plan.md` is the new plan.
 
 ---
 

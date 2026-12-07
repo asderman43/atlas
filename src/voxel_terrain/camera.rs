@@ -1,6 +1,6 @@
 //! The noclip camera: WASD flies along the view, Space up, Ctrl down, Shift
 //! fast, the wheel sets the speed. A click locks the mouse to look around
-//! (E/R/Q/F then aim at the crosshair); Esc frees it. It goes through
+//! (E/R/Q then aim at the crosshair); Esc frees it. It goes through
 //! anything. The window follows the camera itself.
 
 use crate::voxel_terrain::render::MainCamera;

@@ -29,8 +29,7 @@
 //! stone) are emitted per triangle with its face normal where all three
 //! corners are flat, so rock reads as facets and grass stays smooth. A
 //! vertex only ever moves along its edge, so where it lies is a pure
-//! function of the edge's two samples: the water mesh relies on that to
-//! meet the terrain exactly.
+//! function of the edge's two samples.
 //!
 //! # Chunks
 //!

@@ -80,14 +80,12 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             MaterialPlugin::<crate::voxel_terrain::render::fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             crate::voxel_terrain::render::torches::TorchPlugin,
-            crate::voxel_terrain::water::world::WorldWaterPlugin,
             // A scripted view (BEVY_VERSE_VIEW) ignores input, so the shot
             // is the one asked for.
             NoclipPlugin { enabled: view_override().is_none() },
         ))
         .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
         .init_resource::<DirtyChunks>()
-        .insert_resource(crate::voxel_terrain::config::Config::load())
         .init_resource::<SaveStatus>()
         // BEVY_VERSE_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: std::env::var("BEVY_VERSE_DEBUG").is_ok().then_some(KeyCode::F1) })
@@ -121,15 +119,6 @@ impl Plugin for VoxelWorldPlugin {
             follow_camera
                 .run_if(world_ready)
                 .before(TransformSystem::TransformPropagate),
-        )
-        .add_systems(
-            Update,
-            (crate::voxel_terrain::water::world::pour_water, crate::voxel_terrain::water::world::run_water)
-                .chain()
-                .after(edit)
-                .before(hud)
-                .run_if(world_ready)
-                .run_if(resource_exists::<crate::voxel_terrain::water::world::WorldWater>),
         )
         .add_systems(
             Update,
@@ -363,8 +352,6 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
                 "Q" => KeyCode::KeyQ,
-                "F" => KeyCode::KeyF,
-                "G" => KeyCode::KeyG,
                 "N" => KeyCode::KeyN,
                 "M" => KeyCode::KeyM,
                 "Tab" => KeyCode::Tab,
@@ -1086,11 +1073,7 @@ fn place_torch(
 /// E dig, R build, where the cursor points: in the window, or beyond it (a
 /// [`FarPatch`]: edits are recorded and remeshed as edits beside the window
 /// are).
-type EditExtras<'w, 's> = (
-    ResMut<'w, Torches>,
-    Res<'w, BuildMaterial>,
-    EventWriter<'w, crate::voxel_terrain::water::world::GroundEdited>,
-);
+type EditExtras<'w> = (ResMut<'w, Torches>, Res<'w, BuildMaterial>);
 
 #[allow(clippy::too_many_arguments)]
 fn edit(
@@ -1104,7 +1087,7 @@ fn edit(
     mut moving: ResMut<WindowMove>,
     mut lod: ResMut<TerrainLod>,
     mut patch: ResMut<FarPatch>,
-    (mut torches, build, mut ground_edited): EditExtras,
+    (mut torches, build): EditExtras,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1172,7 +1155,6 @@ fn edit(
     };
     dirty.0.extend(NodeKey::level_zero_reading(min, max));
     lod.edited(min, max);
-    ground_edited.write(crate::voxel_terrain::water::world::GroundEdited { min, max });
     // Torches go with the ground dug from under them (respawned only if one did).
     if dig && torches.bypass_change_detection().take_in(min.as_vec3() - 0.5, max.as_vec3() + 0.5) {
         torches.set_changed();
@@ -1429,7 +1411,7 @@ fn follow_camera_with_window(
     let Some(mut job) = pending.0.take() else {
         let Ok(transform) = camera.single() else { return };
         // The noclip camera flies high: the window keeps to the ground under
-        // it (it holds what can be edited and where water runs), and follows
+        // it (it holds what can be edited), and follows
         // the eye down only underground.
         let eye = transform.translation;
         let shape = lod.gen.shape(eye.x, eye.z);
@@ -1502,7 +1484,7 @@ fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   F pour water (hold; G drains)   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
         build.0,
         if lod.culling { "on" } else { "off" },
         ((6.0 + cycle.t * 24.0) as u32) % 24,
