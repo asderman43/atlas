@@ -82,6 +82,7 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             crate::voxel_terrain::render::torches::TorchPlugin,
             crate::voxel_terrain::sound::SoundPlugin,
+            crate::voxel_terrain::water::world::WorldWaterPlugin,
             // Scripted runs (a fixed view, a fly-through) keep the free camera.
             // BEVY_VERSE_PLAY plays the character in them too.
             PlayerPlugin {
@@ -125,6 +126,15 @@ impl Plugin for VoxelWorldPlugin {
                 .chain()
                 .run_if(world_ready)
                 .before(TransformSystem::TransformPropagate),
+        )
+        .add_systems(
+            Update,
+            (crate::voxel_terrain::water::world::pour_water, crate::voxel_terrain::water::world::run_water)
+                .chain()
+                .after(edit)
+                .before(hud)
+                .run_if(world_ready)
+                .run_if(resource_exists::<crate::voxel_terrain::water::world::WorldWater>),
         )
         .add_systems(
             Update,
@@ -362,6 +372,8 @@ fn scripted_keys() -> Option<ScriptedKeys> {
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
                 "Q" => KeyCode::KeyQ,
+                "F" => KeyCode::KeyF,
+                "G" => KeyCode::KeyG,
                 "N" => KeyCode::KeyN,
                 "M" => KeyCode::KeyM,
                 "Tab" => KeyCode::Tab,
@@ -776,7 +788,7 @@ fn finish_loading(
 }
 
 /// The cursor's ray, in world space: origin and direction.
-fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
+pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
     let window = windows.single().ok()?;
     // Scripted runs aim at the middle of the screen.
     let centre = || std::env::var_os("BEVY_VERSE_PRESS").map(|_| Vec2::new(window.width(), window.height()) / 2.0);
@@ -1089,6 +1101,7 @@ type EditExtras<'w, 's> = (
     Res<'w, BuildMaterial>,
     Query<'w, 's, &'static crate::voxel_terrain::player::Player>,
     ResMut<'w, Sfx>,
+    EventWriter<'w, crate::voxel_terrain::water::world::GroundEdited>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -1103,7 +1116,7 @@ fn edit(
     mut moving: ResMut<WindowMove>,
     mut lod: ResMut<TerrainLod>,
     mut patch: ResMut<FarPatch>,
-    (mut torches, build, players, mut sfx): EditExtras,
+    (mut torches, build, players, mut sfx, mut ground_edited): EditExtras,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -1177,6 +1190,7 @@ fn edit(
     };
     dirty.0.extend(NodeKey::level_zero_reading(min, max));
     lod.edited(min, max);
+    ground_edited.write(crate::voxel_terrain::water::world::GroundEdited { min, max });
     // Torches go with the ground dug from under them (respawned only if one did).
     if dig && torches.bypass_change_detection().take_in(min.as_vec3() - 0.5, max.as_vec3() + 0.5) {
         torches.set_changed();
@@ -1509,7 +1523,7 @@ fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD move  Space jump  Shift run  Tab {}   E dig   R build ({:?}, 1-8)   Q torch   F water (G takes it)   C culling ({})   N time ({:02}:{:02})   M sound ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         if play.on { "free camera" } else { "character" },
         build.0,
         if lod.culling { "on" } else { "off" },

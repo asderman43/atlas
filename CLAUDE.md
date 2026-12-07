@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edge
 ## Commands
 
 ```bash
-cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), Q torch, C culling, N fast time, M sound, F1 debug view)
+cargo run                                        # demo world (WASD/Space/Shift character, Tab free camera, E dig/fell, R build (1-8 pick its material), Q torch, F pour water / G take a source (branch water-in-world), C culling, N fast time, M sound, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests
