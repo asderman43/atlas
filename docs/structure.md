@@ -2,9 +2,11 @@
 
 > **Status (2026-12-09): built** as below, with the user's choices: a
 > workspace of crates, and no `sim` crate (water's simulation goes in
-> `atlas-world`, see "Water"). Steps 1–4 are done. Still open:
-> `DevConfig`, `AppState` and named system sets. They change scheduling,
-> so they come separately, each checked by screenshots.
+> `atlas-world`, see "Water"). All steps are done: config read once
+> (`dev/config.rs`), `AppState`, the `Step` sets, shaders in folders
+> (`terrain/`, `foliage/`, `sky/`). The unused `storage_buffer.wgsl` is gone.
+> Each step was checked against a screenshot of the old build. The last
+> one was pixel-identical.
 
 ## Where we are
 

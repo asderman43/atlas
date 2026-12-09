@@ -48,11 +48,11 @@ pub struct FireflyMaterial {
 
 impl Material for FireflyMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/fireflies.wgsl".into()
+        "shaders/sky/fireflies.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/fireflies.wgsl".into()
+        "shaders/sky/fireflies.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {

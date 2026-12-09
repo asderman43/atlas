@@ -443,19 +443,19 @@ pub struct TreeExtension {
 
 impl MaterialExtension for TreeExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/trees.wgsl".into()
+        "shaders/foliage/trees.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/trees.wgsl".into()
+        "shaders/foliage/trees.wgsl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/trees.wgsl".into()
+        "shaders/foliage/trees.wgsl".into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
-        "shaders/trees.wgsl".into()
+        "shaders/foliage/trees.wgsl".into()
     }
 
     /// Every pass reads the packed vertex with the shader's own vertex

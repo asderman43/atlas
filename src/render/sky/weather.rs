@@ -100,11 +100,11 @@ pub struct PrecipMaterial {
 
 impl Material for PrecipMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/precip.wgsl".into()
+        "shaders/sky/precip.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/precip.wgsl".into()
+        "shaders/sky/precip.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {

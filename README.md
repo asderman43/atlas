@@ -184,11 +184,12 @@ crates/                         engine-free: bevy_math/bevy_platform only, tests
 src/                            atlas: the game (Bevy)
   main.rs                       DefaultPlugins + AtlasPlugin + FPS overlay
   app.rs                        AtlasPlugin: every resource and system, wired in order
-  loading.rs                    start-up: the world built on the async pool, then put in place; WorldReady
+  loading.rs                    start-up: the world built on the async pool, then put in place; AppState::Playing
   persist.rs                    save and load systems, slots, F5/F6/F9
   ui.rs                         HUD, menus, debug page
-  dev.rs                        scripted runs (ATLAS_*): screenshots, views, keys, glides, digs
-  profile.rs                    --features profile: slow-update logging
+  dev/                          scripted runs: screenshots, views, keys, glides, digs
+    config.rs                   every ATLAS_* variable, read once
+    profile.rs                  --features profile: slow-update logging
   terrain/
     stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, culls, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
@@ -202,10 +203,10 @@ src/                            atlas: the game (Bevy)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     sky/                        dome.rs (the sky), daylight.rs (day cycle), weather.rs (rain, snow, lightning), fireflies.rs
     light/                      cave.rs (lantern, cave fog), torches.rs
-assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
-assets/shaders/sky.wgsl         the sky
-assets/shaders/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
-assets/shaders/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
+assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
+assets/shaders/sky/sky.wgsl         the sky
+assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
+assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM

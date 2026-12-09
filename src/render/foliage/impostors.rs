@@ -358,19 +358,19 @@ pub struct CardExtension {
 
 impl MaterialExtension for CardExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/cards.wgsl".into()
+        "shaders/foliage/cards.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/cards.wgsl".into()
+        "shaders/foliage/cards.wgsl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/cards.wgsl".into()
+        "shaders/foliage/cards.wgsl".into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
-        "shaders/cards.wgsl".into()
+        "shaders/foliage/cards.wgsl".into()
     }
 
     /// Every pass reads the card vertex with the shader's own vertex stage;

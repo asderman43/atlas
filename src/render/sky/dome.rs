@@ -40,7 +40,7 @@ pub struct SkyMaterial {
 
 impl Material for SkyMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/sky.wgsl".into()
+        "shaders/sky/sky.wgsl".into()
     }
 
     fn specialize(

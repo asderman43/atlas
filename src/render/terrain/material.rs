@@ -114,11 +114,11 @@ pub struct TerrainExtension {
 
 impl MaterialExtension for TerrainExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/terrain.wgsl".into()
+        "shaders/terrain/terrain.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/terrain.wgsl".into()
+        "shaders/terrain/terrain.wgsl".into()
     }
 
     /// The main pass reads the packed attributes ([`terrain_mesh`]); the
