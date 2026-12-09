@@ -1,5 +1,6 @@
 //! Start-up: the world built on the async pool behind a progress line,
-//! then put in place; [`WorldReady`] gates every system touching it.
+//! then put in place; then [`AppState::Playing`](crate::app::AppState),
+//! with [`WorldReady`] saying since when.
 
 use crate::app::FAR;
 use crate::app::FOG;
@@ -80,12 +81,6 @@ pub(crate) struct World0 {
 #[derive(Resource, Clone, Copy)]
 pub struct WorldReady {
     pub at: f32,
-}
-
-/// Whether the startup world is in place: every system that touches the
-/// world waits for it.
-pub fn world_ready(ready: Option<Res<WorldReady>>) -> bool {
-    ready.is_some()
 }
 
 #[derive(Component)]
@@ -182,6 +177,7 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_loading(
     mut commands: Commands,
+    mut next: ResMut<NextState<crate::app::AppState>>,
     loading: Option<ResMut<Loading>>,
     time: Res<Time>,
     mut screen: Query<(Entity, Option<&mut Text>), With<LoadingScreen>>,
@@ -217,6 +213,7 @@ pub(crate) fn finish_loading(
             commands.entity(e).despawn();
         }
         commands.insert_resource(WorldReady { at: time.elapsed_secs() });
+        next.set(crate::app::AppState::Playing);
         return;
     }
     let Some(mut loading) = loading else { return };
@@ -234,7 +231,7 @@ pub(crate) fn finish_loading(
     }
     let World0 { terrain, textures, mut lod, chunk_saves, edits, torches, eye, focus, time } = world;
     // The saved time of day, unless ATLAS_TIME asks for another.
-    if let (Some(t), Err(_)) = (time, std::env::var("ATLAS_TIME")) {
+    if let (Some(t), None) = (time, crate::dev::config::config().time) {
         let mut cycle = day_cycle();
         cycle.t = t;
         commands.insert_resource(cycle);
@@ -266,7 +263,7 @@ pub(crate) fn finish_loading(
     lod.tree_material = tree_materials.add(crate::render::foliage::trees::tree_material());
     // Far trees as cards (`docs/far-trees.md`); ATLAS_NO_CARDS keeps
     // one shape per tree, to compare.
-    if std::env::var_os("ATLAS_NO_CARDS").is_none() {
+    if !crate::dev::config::config().no_cards {
         use crate::render::foliage::{impostors, trees::tree_fade};
         let started = std::time::Instant::now();
         let atlas = impostors::bake();
@@ -292,7 +289,7 @@ pub(crate) fn finish_loading(
     ));
     // Bevy's own GPU occlusion culling (experimental), to compare against
     // ours: `docs/culling.md` option A.
-    if std::env::var("ATLAS_GPU_CULL").is_ok() {
+    if crate::dev::config::config().gpu_cull {
         camera.insert(OcclusionCulling);
     }
     commands.spawn((

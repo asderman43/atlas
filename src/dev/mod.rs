@@ -7,6 +7,12 @@ use crate::render::MainCamera;
 
 use bevy::prelude::*;
 
+pub mod config;
+#[cfg(feature = "profile")]
+pub mod profile;
+
+use config::config;
+
 use crate::terrain::stream::TerrainLod;
 
 #[derive(Resource)]
@@ -38,7 +44,7 @@ pub(crate) fn screenshot_and_exit(
     lod: Res<TerrainLod>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-    let count: u32 = std::env::var("ATLAS_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let count = config().frames;
     shot.frames += 1;
     match shot.taken {
         None if time.elapsed_secs() - ready.at > shot_delay() && shot.frames > 30 => {
@@ -101,8 +107,7 @@ pub(crate) struct Fly {
 }
 
 pub(crate) fn fly_velocity() -> Option<Vec3> {
-    let v: Vec<f32> = std::env::var("ATLAS_FLY").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))
+    config().fly
 }
 
 pub(crate) fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<&mut Transform, MainCamera>) {
@@ -128,13 +133,12 @@ pub(crate) fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<&mu
 
 /// Camera and focus motion per captured frame: `ATLAS_MOVE`.
 pub(crate) fn move_per_frame() -> Option<(Vec3, Vec3)> {
-    let v: Vec<f32> = std::env::var("ATLAS_MOVE").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
+    config().move_per_frame
 }
 
 /// Seconds before the screenshot: `ATLAS_SCREENSHOT_SECS`, default 6.
 pub(crate) fn shot_delay() -> f32 {
-    std::env::var("ATLAS_SCREENSHOT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0)
+    config().screenshot_secs
 }
 
 /// The clock: from [`sky::daylight::START`](crate::render::sky::daylight::START)
@@ -142,8 +146,7 @@ pub(crate) fn shot_delay() -> f32 {
 /// still in screenshot runs, so they compare.
 pub(crate) fn day_cycle() -> crate::render::sky::daylight::DayCycle {
     use crate::render::sky::daylight::{DayCycle, START};
-    let t = std::env::var("ATLAS_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
-    DayCycle::new(t, std::env::var("ATLAS_SCREENSHOT").is_err())
+    DayCycle::new(config().time.unwrap_or(START), !config().scripted())
 }
 
 /// The weather: `ATLAS_WEATHER=rain` (or a strength 0..1) holds it,
@@ -152,32 +155,32 @@ pub(crate) fn day_cycle() -> crate::render::sky::daylight::DayCycle {
 /// screenshot runs hold it clear; otherwise spells come and go.
 pub(crate) fn weather() -> crate::render::sky::weather::Weather {
     use crate::render::sky::weather::Weather;
-    if std::env::var("ATLAS_WEATHER").ok().as_deref() == Some("storm") {
+    let asked = config().weather.as_deref();
+    if asked == Some("storm") {
         // Pouring, with lightning (the spells go on, so nothing is held).
         let mut w = Weather::new(None);
         w.rain = 1.0;
         w.target = 1.0;
         return w;
     }
-    if std::env::var("ATLAS_WEATHER").ok().as_deref() == Some("clearing") {
+    if asked == Some("clearing") {
         // A shower just clearing (rainbow by day), then the spells as usual.
         let mut w = Weather::new(None);
         w.rain = 0.3;
         return w;
     }
-    let held = match std::env::var("ATLAS_WEATHER").ok().as_deref() {
+    let held = match asked {
         Some("rain") => Some(1.0),
         Some("clear") => Some(0.0),
         Some(v) => v.parse().ok(),
-        None => std::env::var("ATLAS_SCREENSHOT").is_ok().then_some(0.0),
+        None => config().scripted().then_some(0.0),
     };
     Weather::new(held)
 }
 
 /// The camera from `ATLAS_VIEW`, if set: position and focus.
 pub(crate) fn view_override() -> Option<(Vec3, Vec3)> {
-    let v: Vec<f32> = std::env::var("ATLAS_VIEW").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-    (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
+    config().view
 }
 
 /// Scripted key presses, from `ATLAS_PRESS`: `key@seconds` (pressed
@@ -193,7 +196,7 @@ pub(crate) struct ScriptedKeys {
 }
 
 pub(crate) fn scripted_keys() -> Option<ScriptedKeys> {
-    let v = std::env::var("ATLAS_PRESS").ok()?;
+    let v = config().press.as_deref()?;
     let script = v
         .split(',')
         .filter_map(|k| {
@@ -268,13 +271,7 @@ pub(crate) fn press_scripted_keys(time: Res<Time>, ready: Res<WorldReady>, mut s
 /// Spheres to dig before starting, from `ATLAS_DIG`: `x,y,z,r` each,
 /// separated by `;`.
 pub(crate) fn dig_override() -> Vec<(Vec3, f32)> {
-    let Ok(spec) = std::env::var("ATLAS_DIG") else { return Vec::new() };
-    spec.split(';')
-        .filter_map(|part| {
-            let v: Vec<f32> = part.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-            (v.len() == 4).then(|| (Vec3::new(v[0], v[1], v[2]), v[3]))
-        })
-        .collect()
+    config().dig.clone()
 }
 
 /// C: culling hidden terrain on or off (`docs/culling.md`), to compare.

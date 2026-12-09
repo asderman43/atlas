@@ -16,7 +16,7 @@ pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &Gl
     let cursor = if crate::play::camera::mouse_locked(window) {
         centre
     } else {
-        window.cursor_position().or_else(|| std::env::var_os("ATLAS_PRESS").map(|_| centre))?
+        window.cursor_position().or_else(|| crate::dev::config::config().press.as_ref().map(|_| centre))?
     };
     let (camera, transform) = cameras.single().ok()?;
     let ray = camera.viewport_to_world(transform, cursor).ok()?;

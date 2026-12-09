@@ -30,7 +30,7 @@ impl Default for SaveSlot {
 /// `saves/world.bvs`) for slot 1, the same name with `-2`, `-3`, ... for
 /// the others. Start-up loads slot 1.
 pub(crate) fn save_path(slot: u8) -> std::path::PathBuf {
-    let base: std::path::PathBuf = std::env::var("ATLAS_SAVE").map_or_else(|_| "saves/world.bvs".into(), Into::into);
+    let base: std::path::PathBuf = crate::dev::config::config().save.clone().unwrap_or_else(|| "saves/world.bvs".into());
     if slot <= 1 {
         return base;
     }
@@ -43,13 +43,13 @@ pub(crate) fn save_path(slot: u8) -> std::path::PathBuf {
 /// runs (screenshots) unless `ATLAS_SAVE` names a file: they see the
 /// generated world.
 pub(crate) fn saves_enabled() -> bool {
-    !scripted_without_save() && std::env::var("ATLAS_FRESH").is_err()
+    !scripted_without_save() && !crate::dev::config::config().fresh
 }
 
 /// A screenshot run with no `ATLAS_SAVE`: its slots are the user's
 /// real files, so F5/F9 there (scripted presses) must not touch them.
 pub(crate) fn scripted_without_save() -> bool {
-    std::env::var("ATLAS_SCREENSHOT").is_ok() && std::env::var("ATLAS_SAVE").is_err()
+    crate::dev::config::config().scripted() && crate::dev::config::config().save.is_none()
 }
 
 /// The last save's outcome, shown in the HUD for a few seconds.

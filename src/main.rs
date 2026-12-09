@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
     window::PresentMode,
 };
-use atlas::app::AtlasPlugin;
+use atlas::{app::AtlasPlugin, dev::config::config};
 
 /// mimalloc instead of the system allocator: it keeps freed memory for reuse,
 /// so a chunk's new mesh lands on pages that are already mapped.
@@ -15,13 +15,11 @@ use atlas::app::AtlasPlugin;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(feature = "profile")]
-mod profile;
 
 /// Logging; with `--features profile`, also the slow-update layer.
 fn log_plugin() -> bevy::log::LogPlugin {
     #[cfg(feature = "profile")]
-    return bevy::log::LogPlugin { custom_layer: profile::layer, ..default() };
+    return bevy::log::LogPlugin { custom_layer: atlas::dev::profile::layer, ..default() };
     #[cfg(not(feature = "profile"))]
     bevy::log::LogPlugin::default()
 }
@@ -30,7 +28,7 @@ fn main() {
     // ATLAS_NOVSYNC: present without waiting for the display, so the
     // FPS counter measures the frame's cost even when the compositor holds
     // frames back (a blanked or hidden screen).
-    let present_mode = if std::env::var("ATLAS_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
+    let present_mode = if config().novsync { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     let mut app = App::new();
     app.add_plugins((
             DefaultPlugins
@@ -52,7 +50,7 @@ fn main() {
         ));
     // ATLAS_GPU_TIMES: time each render pass on the GPU (screenshot
     // runs log the times at the shot). After the render plugin.
-    if std::env::var("ATLAS_GPU_TIMES").is_ok() {
+    if config().gpu_times {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.run();

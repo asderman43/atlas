@@ -191,12 +191,8 @@ fn leg_mesh(kind: Kind) -> Mesh {
 }
 
 pub fn setup_herd(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let screenshot = std::env::var("ATLAS_SCREENSHOT").is_ok();
-    let on = match std::env::var("ATLAS_ANIMALS").ok().as_deref() {
-        Some("0") => false,
-        Some(_) => true,
-        None => !screenshot,
-    };
+    let config = crate::dev::config::config();
+    let on = config.animals.unwrap_or(!config.scripted());
     commands.insert_resource(Herd {
         on,
         bodies: Kind::ALL.iter().map(|&k| meshes.add(body_mesh(k))).collect(),

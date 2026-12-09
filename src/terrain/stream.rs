@@ -240,7 +240,7 @@ impl TerrainLod {
             cull_dirty: true,
             cull_task: None,
             cull_stats: CullStats::default(),
-            caves_on_demand: std::env::var_os("ATLAS_ALL_CAVES").is_none(),
+            caves_on_demand: !crate::dev::config::config().all_caves,
             hot: HashMap::default(),
             frontier: HashSet::default(),
             cold: HashSet::default(),

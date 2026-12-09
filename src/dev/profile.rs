@@ -118,6 +118,6 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Profile {
 
 /// For [`LogPlugin::custom_layer`](bevy::log::LogPlugin::custom_layer).
 pub fn layer(_: &mut App) -> Option<BoxedLayer> {
-    let ms = std::env::var("ATLAS_PROFILE_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(25.0);
+    let ms = crate::dev::config::config().profile_ms;
     Some(Box::new(Profile { slow: Duration::from_secs_f64(ms / 1000.0) }))
 }

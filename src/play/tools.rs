@@ -81,7 +81,7 @@ pub(crate) fn show_brush(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Ok((mut at, mut shown, material)) = brush.single_mut() else { return };
-    let hit = (std::env::var_os("ATLAS_SCREENSHOT").is_none())
+    let hit = (!crate::dev::config::config().scripted())
         .then(|| cursor_ray(&windows, &cameras))
         .flatten()
         .and_then(|(origin, dir)| {
