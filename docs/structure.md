@@ -1,4 +1,10 @@
-# Project structure (proposal, 2026-12-09, not agreed yet)
+# Project structure
+
+> **Status (2026-12-09): built** as below, with the user's choices: a
+> workspace of crates, and no `sim` crate (water's simulation goes in
+> `atlas-world`, see "Water"). Steps 1–4 are done. Still open:
+> `DevConfig`, `AppState` and named system sets. They change scheduling,
+> so they come separately, each checked by screenshots.
 
 ## Where we are
 
@@ -89,8 +95,24 @@ Moves only, no behaviour change, one commit per step. Each step must pass `cargo
 3. `demo.rs` and `stream.rs` split into the game modules; `DevConfig`, `AppState`, system sets.
 4. Shaders regrouped; docs and `CLAUDE.md` updated.
 
-## Questions
+## Water
 
-1. Workspace of crates (recommended), or the same layout as plain folders in one crate (simpler, but no Bevy-free tests and no enforced layering)?
-2. Crate names: `atlas-voxel`, `atlas-mesh`, `atlas-world`, `atlas-sim`, and `atlas` for the game?
-3. Should `sim/` exist now, empty, or only once water is designed?
+Water depends on the terrain, and the terrain never on water:
+
+| Layer | Water's part |
+|---|---|
+| `atlas-voxel` | Nothing of water itself. It holds the one rule both need: where the ground lies between samples (`crossing_t`, `ISO`, `APRON`). The terrain mesher puts its vertices there; water's floors and ceilings must be found with the same function, so they meet the drawn ground to the float. |
+| `atlas-world` | `water/`: columns and their layers (open spans, floor to ceiling, found from the window's samples), the depths, the pipe simulation (double-buffered, one step per tick), springs. Pure and tested like the generator. It reads terrain through the window's samples, never writes them. |
+| `atlas-mesh` | `water/`: the sheet mesher (a grid per chunk layer) and fall ribbons, from columns and flows. |
+| game | `water/` plugin: steps the sim in `FixedUpdate`; listens for terrain changes; uploads height textures. `render/water/` holds the material and `water.wgsl`. Saving goes through `persist`. |
+
+### Keeping water joined to the solid terrain
+
+That is the hard part, and it is four rules:
+
+1. **One definition of ground.** Floors come from `crossing_t` on the vertical edges of the same samples the mesher reads. A test checks that floors match the terrain mesh's vertices to 1/1024 of a unit.
+2. **One way for terrain to change.** Every change already goes through `Terrain::set` + `EditStore::record` (brush, loads, window moves). Those calls also report the changed box (a `TerrainChanged` event in the game). Water re-finds the layers of those columns at once, from the samples. Water in what became rock moves up into the layer above, or is lost if there is none. A new opening simply gets flow next tick.
+3. **Samples, not meshes.** Water reads the window's samples the moment they change. Terrain meshes are rebuilt a few frames later, on the pool. Water must never wait for, or read, a terrain mesh.
+4. **No shared voxel decision.** Water is not stored in the terrain's `Sample` and isn't meshed by the terrain's marching cubes. The shoreline is where the water's sheet goes under the ground, decided by the depth buffer. That is what removed the bumps and bulges of the four earlier attempts (`docs/water-plan.md` §1).
+
+Outside the window water is frozen, kept in world coordinates like the edits, and drawn as it was.

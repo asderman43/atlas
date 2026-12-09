@@ -1,6 +1,6 @@
 # Flying-edges terrain and textures
 
-*The terrain mesher since 2026-12-07 (`src/voxel_terrain/isosurface/flying_edges.rs`).
+*The terrain mesher since 2026-12-07 (`crates/mesh/src/flying_edges.rs`).
 It replaced dual marching cubes, which this file described from 2026-12-03
 (as `dual-contouring.md`); see "History" at the end.*
 
@@ -69,7 +69,7 @@ blended into mud.
 - **Anti-tiling (patches).** Offsets alone (Quilez's technique 3, the first
   attempt) still repeated: the same 32×32 picture, only shifted. Now:
   - Four variants per material: the array has `MATERIALS × VARIANTS`
-    layers (`render/textures.rs`).
+    layers (`render/terrain/textures.rs`).
   - The ground is cut into patches `PATCH` = 0.8 repeats across (1.3 left a correlation peak at one repeat in mid-range views). Their
     borders are warped by a slow noise and jagged per texel, so no straight
     seam lines up.

@@ -7,7 +7,7 @@
 Lengyel's transition tables can be fed our case index unchanged, as long as
 their triangle winding is reversed.
 
-Checked 2026-10-01 against `src/voxel_terrain/isosurface/tables.rs` and
+Checked 2026-10-01 against `crates/mesh/src/tables.rs` and
 Lengyel's reference tables (`Transvoxel.cpp`, from
 <https://github.com/EricLengyel/Transvoxel>).
 

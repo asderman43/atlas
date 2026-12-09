@@ -82,7 +82,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
 ### As built (phase 2)
 
 - **Sky light** (`world/light.rs`): a breadth-first pass over each node's
-  buffer, after meshing, in `stream.rs` `build_mesh`. Open samples under
+  buffer, after meshing, in `terrain/stream.rs` `build_mesh`. Open samples under
   open sky get `FULL` = 15; light falls by 1 per sample through open
   samples. A node with ground above it (`BoundsCache::lowest_ground`) starts
   dark. Each vertex takes the trilinear mix of its cell's open corners
@@ -94,7 +94,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     alone, because its shadows already darken caves.
   - Light doesn't cross node edges, so a cave mouth within 15 samples of
     one lights only its own side. That seam hasn't shown in practice.
-- **The lantern** (`render/cave.rs`): a warm point light (no shadows, 24
+- **The lantern** (`render/light/cave.rs`): a warm point light (no shadows, 24
   units) at the character's head, or at the camera in the free view.
   - It scales with how enclosed that point is (`enclosure`): the share of
     a 5×5 grid round it, 3 units apart, that is under rock: a solid sample
@@ -102,7 +102,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     more than 4 under the generated ground). A tunnel gets the full light; a small arch or overhang
     barely any.
   - It eases in and out over about a second.
-  - **Torches** (`render/torches.rs`): Q at the cursor leaves one (a
+  - **Torches** (`render/light/torches.rs`): Q at the cursor leaves one (a
     stick and a glowing flame, its foot a quarter unit out of the ground
     toward the camera) or takes back the one within 1.5 units. Each has
     the lantern's colour, 22 units of reach and a slight flicker of its

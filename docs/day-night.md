@@ -2,7 +2,7 @@
 
 Built 2026-12-06 (the user's goal: "more fun, more Minecraft").
 
-`render/daylight.rs`. `DayCycle.t` runs 0..1 over `DAY_SECS` (1200 s, as
+`render/sky/daylight.rs`. `DayCycle.t` runs 0..1 over `DAY_SECS` (1200 s, as
 in Minecraft): 0 sunrise, ¼ noon, ½ sunset, ¾ midnight. The HUD shows it as
 a clock (0 = 06:00). **N** held runs it 60× as fast. The world starts at
 `START` (0.12, mid-morning, within 18° of the old fixed sun, with the same

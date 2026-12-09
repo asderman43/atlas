@@ -9,7 +9,7 @@ The Generator produces procedural world data: given the seed, a chunk position
 and a LOD, it fills that chunk's samples. It holds no world state and never
 writes to storage itself; it returns data, and Chunks stores it. No generator
 exists in the code today. The only fields are the hand-made test volumes in
-`src/voxel_terrain/isosurface/test_maps.rs`, and `Cargo.toml` has no noise
+`crates/mesh/src/test_maps.rs`, and `Cargo.toml` has no noise
 crate. This doc proposes a contract and lists the open choices: output format,
 whether it writes the apron, the occupancy ramp and how it scales with LOD,
 noise crates, range analysis to skip uniform chunks, world bounds, running on

@@ -32,7 +32,7 @@ mixed forest.
 - **Foliage** (`foliage.rs`): density and kinds by biome (`Kind::Cactus`,
   `Kind::Acacia`). `Tree.dry` and `Tuft.dry` fade canopies and tufts toward
   straw in `trees.rs`. Impostor atlases bake every kind (7).
-- **Grass colour** (`render/climate.rs`, `terrain.wgsl`): the terrain shader
+- **Grass colour** (`render/terrain/climate.rs`, `terrain.wgsl`): the terrain shader
   can't call the generator, so a 512² RGBA8 climate map at 16 units a texel
   (8 km) is baked on the async pool around the camera, and baked again
   once the camera is 1500 from its centre. `TerrainExtension::climate`

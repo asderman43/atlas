@@ -23,8 +23,8 @@ Nothing of this system exists. The pieces it would sit on:
 
 | fact | where |
 |---|---|
-| The IE takes an `i8` buffer and an isolevel per job; solid is `> isolevel`. | `src/voxel_terrain/isosurface/mod.rs:133-138`, `:274-284` |
-| `VoxelBuffer` has `get` / `set` by `(x, y, z)` and a flat `index`. | `src/voxel_terrain/isosurface/buffer.rs:62-74` |
+| The IE takes an `i8` buffer and an isolevel per job; solid is `> isolevel`. | `crates/mesh/mod.rs:133-138`, `:274-284` |
+| `VoxelBuffer` has `get` / `set` by `(x, y, z)` and a flat `index`. | `crates/voxel/src/buffer.rs:62-74` |
 | `Terrain` maps `(i32, i32, i32)` to `Grid<u8>` and has a point `get`. It is not wired in: `VoxelTerrainPlugin::build` is commented out. | `src/voxel_terrain/terrain.rs:9-39`, `src/voxel_terrain/mod.rs:17-21` |
 | `pos_div_size` splits a global position into chunk and local coordinates. | `src/voxel_terrain/terrain.rs:41-59` |
 | `VoxelMap` has an `i8` `get` / `set` by local position. Unused. | `src/voxel_terrain/voxel.rs:3-29` |
@@ -235,7 +235,7 @@ turn it into a voxel position:
 | **R3. Both** | R1 near the player, R2 for long range or when no collider exists | as above | Two code paths to test. |
 
 With `interpolate: false` the mesh places vertices at edge midpoints
-(`src/voxel_terrain/isosurface/mod.rs:305-308`), so a trilinear root is even
+(`crates/mesh/mod.rs:305-308`), so a trilinear root is even
 further from the rendered surface. R2 then needs the cell-triangle step to be
 exact.
 
@@ -264,7 +264,7 @@ Interaction depends on colliders only through R1. Who builds them is open
   `src/collision/collider/parry/mod.rs:881`, `:1205`). The first can be fed
   from a `Surface` directly, before `into_mesh` moves its buffers.
 - `trimesh_from_mesh` needs the mesh's CPU copy. Today `into_mesh` keeps one
-  (`src/voxel_terrain/isosurface/mod.rs:244`); see RND-3 in
+  (`crates/mesh/mod.rs:244`); see RND-3 in
   [`rendering.md`](rendering.md).
 - Flying edges output is welded, so a trimesh from it is about 6x smaller than
   from marching cubes output (README, Performance).

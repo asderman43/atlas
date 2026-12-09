@@ -26,16 +26,16 @@ claims were checked against the 0.16.1 sources in `~/.cargo/registry`.
 
 | fact | where |
 |---|---|
-| `Surface` holds `positions: Vec<Vec3>`, `normals: Vec<Vec3>`, `indices: Vec<u32>`. Positions are buffer-local: cell `(x, y, z)` starts at `vec3(x, y, z)`, one unit per cell. | `src/voxel_terrain/isosurface/mod.rs:217-221`, `flying_edges.rs:288`, `marching_cubes.rs:133` |
-| `Surface::into_mesh` moves the three buffers into a `TriangleList` mesh, `Indices::U32`, with `RenderAssetUsages::MAIN_WORLD \| RENDER_WORLD`, so a CPU copy stays in `Assets<Mesh>`. Nothing is recomputed. | `src/voxel_terrain/isosurface/mod.rs:241-249` |
+| `Surface` holds `positions: Vec<Vec3>`, `normals: Vec<Vec3>`, `indices: Vec<u32>`. Positions are buffer-local: cell `(x, y, z)` starts at `vec3(x, y, z)`, one unit per cell. | `crates/mesh/mod.rs:217-221`, `flying_edges.rs:288`, `marching_cubes.rs:133` |
+| `Surface::into_mesh` moves the three buffers into a `TriangleList` mesh, `Indices::U32`, with `RenderAssetUsages::MAIN_WORLD \| RENDER_WORLD`, so a CPU copy stays in `Assets<Mesh>`. Nothing is recomputed. | `crates/mesh/mod.rs:241-249` |
 | `into_mesh` costs 0.001–0.002 ms on every bench field. | README, Performance |
-| The demo collects results `.after(ExtractSet)` and spawns `Mesh3d`, `MeshMaterial3d<StandardMaterial>` and a `Transform` per result. It adds a **new** material for each entity. It sets no `Aabb`. | `src/voxel_terrain/isosurface/debug.rs:28`, `:73-80` |
-| Sample gizmos (bounds, axes, a sphere per sample) are one retained `GizmoAsset`. | `src/voxel_terrain/isosurface/debug.rs:86-119` |
+| The demo collects results `.after(ExtractSet)` and spawns `Mesh3d`, `MeshMaterial3d<StandardMaterial>` and a `Transform` per result. It adds a **new** material for each entity. It sets no `Aabb`. | `crates/mesh/debug.rs:28`, `:73-80` |
+| Sample gizmos (bounds, axes, a sphere per sample) are one retained `GizmoAsset`. | `crates/mesh/debug.rs:86-119` |
 | The camera is a `PanOrbitCamera` with a `Transform`; `bevy_panorbit_camera` 0.26 requires `Camera3d`, so that is added implicitly. | `src/prototype.rs:13-16` |
 | Lighting is one `AmbientLight` (brightness 1000). There is no directional or point light, so there are no shadows today. | `src/prototype.rs:18-21` |
 | An FPS overlay is on, green, font size 42. | `src/main.rs:30-46` |
 | mimalloc is the global allocator; it halves MC time on dense noise because new meshes land on mapped pages. | `src/main.rs:14-20`, README, Performance |
-| `voxel_terrain/render/` and `voxel_terrain/chunk/` are empty directories. | `src/voxel_terrain/` |
+| `render/` and `voxel_terrain/chunk/` are empty directories. | `src/voxel_terrain/` |
 
 Nothing else in this document exists.
 

@@ -158,39 +158,50 @@ window outlined in red: for tuning the generator without the renderer.
 ## Project layout
 
 ```
-src/
-  main.rs                       app: DefaultPlugins + VoxelWorldPlugin + camera + FPS
-  voxel_terrain/
-    demo.rs                     the demo: setup, edits, the window following the camera, HUD
-    stream.rs                   TerrainLod: streams LOD chunks around the camera, remeshes edits, holds colliders
-    player.rs                   the playable character: capsule, walking, jumping, camera follow
-    isosurface/                 the mesher (pure, no ECS)
-      mod.rs                    Sample constants (S_MAX, ISO, CROSSING, RAMP), Surface, queue/plugin
-      buffer.rs                 Sample (u16: density | material << 8), VoxelBuffer
-      material.rs               Material ids, blend channels, which are flat-shaded
-      flying_edges.rs           the mesher: marching cubes over u64 row bitmasks, welded edge vertices; APRON, crossing_t
-      skirt.rs                  skirts on open chunk edges, to close LOD cracks
-      tables.rs                 corner/edge layout, MC triangle table
-      test_maps.rs, tests.rs    fields and tests
-    world/
-      terrain.rs                Terrain: the dense window grid at a chunk origin, chunk buffers, raycast
-      edits.rs                  EditStore: every edited sample in the world, in 16³ bricks
-      generator.rs              WorldGen: pure world-position generator, any LOD step
-      lod.rs                    LOD nodes, selection, swap rule, node buffers, bounds cache
-      occlusion.rs              culling from chunk data: face connectivity, cave walk, occluder horizon
-      noise.rs                  gradient noise 2D/3D, fbm, ridged multifractal
-      collide.rs                TriCollider: a level-0 mesh's triangles, gridded; capsule push-out
-      save.rs                   SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
-      foliage.rs                where trees grow: a pure function of position (forest field, jittered cells)
-      regions.rs                chunk saves: whole chunks, zlib, Minecraft-style region files
-      light.rs                  sky light per node buffer (Minecraft-like spread), baked per vertex
-    render/
-      terrain_material.rs       ExtendedMaterial<StandardMaterial, TerrainExtension>
-      textures.rs               procedural 32×32 pixel-art texture array (8 materials × 4 variants), height in alpha
-      sky.rs                    the sky dome
-      trees.rs                  a node's trees as one packed mesh, by level; the tree material
-      impostors.rs              far trees as cards: the atlas bake, card meshes, the card material
-      cave.rs                   underground: the lantern and the cave fog, by how enclosed the eye is
+Cargo.toml                      workspace + the game; `cargo test` covers every crate
+crates/                         engine-free: bevy_math/bevy_platform only, tests build without Bevy
+  voxel/                        atlas-voxel: the samples and their rules
+    lib.rs                      S_MAX, ISO, CROSSING, RAMP, density_from_distance, APRON, chunk_stride, crossing_t, sample_gradient
+    buffer.rs                   Sample (u16: density | material << 8), VoxelBuffer
+    material.rs                 Material ids, blend channels, which are flat-shaded
+  mesh/                         atlas-mesh: the mesher
+    lib.rs                      Surface
+    flying_edges.rs             marching cubes over u64 row bitmasks, welded edge vertices
+    skirt.rs                    skirts on open chunk edges, to close LOD cracks
+    tables.rs                   corner/edge layout, MC triangle table
+    test_maps.rs, tests.rs      fields and tests
+  world/                        atlas-world: the world without the engine
+    terrain.rs                  Terrain: the dense window grid at a chunk origin, chunk buffers, raycast, brush
+    edits.rs                    EditStore: every edited sample in the world, in 16³ bricks
+    generator.rs                WorldGen: pure world-position generator, any LOD step
+    noise.rs                    gradient noise 2D/3D, fbm, ridged multifractal
+    lod.rs                      LOD nodes, selection, swap rule, node buffers, bounds cache
+    occlusion.rs                culling from chunk data: face connectivity, cave walk, occluder horizon
+    light.rs                    sky light per node buffer (Minecraft-like spread), baked per vertex
+    foliage.rs                  where trees, grass and mushrooms grow: pure functions of position
+    regions.rs                  chunk saves: whole chunks, zlib, Minecraft-style region files
+    save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
+src/                            atlas: the game (Bevy)
+  main.rs                       DefaultPlugins + AtlasPlugin + FPS overlay
+  app.rs                        AtlasPlugin: every resource and system, wired in order
+  loading.rs                    start-up: the world built on the async pool, then put in place; WorldReady
+  persist.rs                    save and load systems, slots, F5/F6/F9
+  ui.rs                         HUD, menus, debug page
+  dev.rs                        scripted runs (ATLAS_*): screenshots, views, keys, glides, digs
+  profile.rs                    --features profile: slow-update logging
+  terrain/
+    stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, culls, remeshes edits, fells trees
+    window.rs                   the editable window following the camera; remeshing what edits touch
+  play/
+    camera.rs                   the noclip camera
+    cursor.rs                   where the cursor points: window raycast, far height-field march + patch
+    tools.rs                    dig, build, torches, the brush preview
+    animals.rs                  sheep, cows, pigs, chickens
+  render/
+    terrain/                    material.rs (ExtendedMaterial, packed vertices), textures.rs (pixel-art array), climate.rs (climate map)
+    foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
+    sky/                        dome.rs (the sky), daylight.rs (day cycle), weather.rs (rain, snow, lightning), fireflies.rs
+    light/                      cave.rs (lantern, cave fog), torches.rs
 assets/shaders/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
 assets/shaders/sky.wgsl         the sky
 assets/shaders/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
@@ -316,7 +327,7 @@ window is filled by the same function, and
     solid sample, up to a step down, would band the hills in dirt along the
     contours.
 
-### LOD and streaming (`world/lod.rs`, `stream.rs`)
+### LOD and streaming (`world/lod.rs`, `terrain/stream.rs`)
 
 - **Nodes.** A node at level `L` is the usual 64³ buffer sampled every
   `2^L` samples: `60·2^L` per side.
@@ -355,7 +366,7 @@ window is filled by the same function, and
     wanted node overlapping it is built, and a built node stays hidden until
     no old node overlapping it remains.
   - Coarse nodes (level 3 and up) cast no shadows.
-- **Seams between levels: skirts** (`isosurface/skirt.rs`).
+- **Seams between levels: skirts** (`mesh/skirt.rs`).
   - A mesh's open edges are found by position, since flat-shaded corners
     are duplicated.
   - Each gets two-sided curtains into the rock: one down the negative
@@ -392,7 +403,7 @@ window is filled by the same function, and
   the batch is built. One batch is in flight at a time; while digging, the
   next takes everything dug meanwhile.
 
-### Culling (`world/occlusion.rs`, `stream.rs`)
+### Culling (`world/occlusion.rs`, `terrain/stream.rs`)
 
 Drawn nodes the camera can't see are hidden, from the chunks' own data
 (`docs/culling.md`):
@@ -433,7 +444,7 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   Caves that no entrance joins to the eye's space are never built.
   `ATLAS_ALL_CAVES=1` builds everything, to compare; screenshots match.
 
-### The moving window (`demo.rs`, `world/edits.rs`)
+### The moving window (`terrain/window.rs`, `world/edits.rs`)
 
 - **When.** Once the camera's focus is more than 90 units (1.5 chunks) from
   the window's centre on either axis, the window moves by whole chunks to
@@ -484,7 +495,7 @@ the edits are replaced at once, the window is rebuilt at the save's
 origin in the background as a move is, and every terrain node rebuilds
 over the loaded edits.
 
-### Trees (`world/foliage.rs`, `render/trees.rs`, `trees.wgsl`)
+### Trees (`world/foliage.rs`, `render/foliage/trees.rs`, `trees.wgsl`)
 
 Where trees grow is a pure function of position, like the generator, so
 every LOD node, rebuild and reload agrees, and nothing is stored but the
@@ -517,7 +528,7 @@ trees felled.
   - Full shapes (icosahedron blobs, 7-sided cones, 6-sided trunks) to
     level 1;
   - octahedra and 5-sided cones to level 3;
-  - impostor cards from level 4 (`render/impostors.rs`, `cards.wgsl`):
+  - impostor cards from level 4 (`render/foliage/impostors.rs`, `cards.wgsl`):
     one upright billboard per tree, turned to the camera, from an atlas
     baked at load on the CPU (about 40 ms: 5 kinds × 8 directions, albedo
     and a card-space normal, mips that keep alpha coverage). The two
@@ -562,7 +573,7 @@ trees felled.
   and the depth prepass alike. The sun's shadow pass, an orthographic
   view, keeps every leaf.
 
-### The cursor (`demo.rs`)
+### The cursor (`play/cursor.rs`)
 
 The cursor ray hits the window's terrain, or anything beyond it up to 1500
 units, whichever is nearer. Beyond the window, a march over the
@@ -639,7 +650,7 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
 - adds a **hemisphere fill** (sky blue from above, warm ground bounce from
   below) after Bevy's PBR lighting, so shadowed sides aren't flat grey.
 
-### Caves after dark (`world/light.rs`, `render/cave.rs`)
+### Caves after dark (`world/light.rs`, `render/light/cave.rs`)
 
 - **Sky light**, after Minecraft's. Each node's buffer gets a breadth-first
   pass: open samples under open sky are 15, and light drops one per sample
@@ -654,13 +665,13 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
   the fog to near black at 6–90 units. The same measure at the character's
   head lights a warm lantern. Both ease over about a second, so a small
   overhang barely counts.
-- **Torches** (`render/torches.rs`): Q leaves one at the cursor (or takes
+- **Torches** (`render/light/torches.rs`): Q leaves one at the cursor (or takes
   back the one there): a stick, a glowing flame and the lantern's light,
   flickering. Only the 24 nearest the camera within 160 units are lit,
   since clustered lighting copes with dozens of point lights, not
   hundreds. Digging takes the torches in the brush; saves keep them.
 
-### Sky (`render/sky.rs`, `sky.wgsl`)
+### Sky (`render/sky/dome.rs`, `sky.wgsl`)
 
 A dome that follows the camera: a horizon-to-zenith gradient whose horizon
 is the fog colour, a hard sun disc with a halo, and toon clouds (one fbm

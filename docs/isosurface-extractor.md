@@ -6,7 +6,7 @@
 > [flying-edges.md](flying-edges.md) and the README.
 > Kept for its reasoning; its file and line references are stale.
 
-*As built on 2026-10-14, from `src/voxel_terrain/isosurface/`. Everything under
+*As built on 2026-10-14, from `crates/mesh/`. Everything under
 [Planned changes](#planned-changes) is an open decision; nothing there is implemented.*
 
 ## Summary
@@ -42,7 +42,7 @@ convenience only.
 
 ## 2. Public API
 
-All paths are relative to `src/voxel_terrain/isosurface/`.
+All paths are relative to `crates/mesh/`.
 
 ```rust
 pub const MAX_SIZE: usize = 64;                                           // mod.rs:88

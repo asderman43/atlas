@@ -2,7 +2,7 @@
 
 Built 2026-12-06 (the user's goal: "more fun, more Minecraft").
 
-`render/weather.rs` `Weather`: spells of rain come and go on real time.
+`render/sky/weather.rs` `Weather`: spells of rain come and go on real time.
 Clear spells last 5–12 minutes, rain 2–5 minutes at strength 0.6–1, and
 the first rain comes 4–8 minutes in. A spell eases in and out at 0.08 a
 second. What falls depends on where the camera is:
@@ -32,7 +32,7 @@ dims the sun disc. A clear sky is exactly the light it was before.
 
 ## Fireflies
 
-`render/fireflies.rs` + `fireflies.wgsl`, built 2026-12-06. On calm nights in
+`render/sky/fireflies.rs` + `fireflies.wgsl`, built 2026-12-06. On calm nights in
 temperate land (savanna at half; none in deserts, tundra, rain or caves), 128
 flies blink over the grass within 30 units of the camera. The CPU keeps one
 anchor per fly: a raycast down the window's samples at a random column round

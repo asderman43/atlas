@@ -2,7 +2,7 @@
 
 Built 2026-12-06 (the user's goal: "more fun, more Minecraft").
 
-`animals.rs`: sheep, cows, pigs and chickens. Each is a blocky mesh (body
+`play/animals.rs`: sheep, cows, pigs and chickens. Each is a blocky mesh (body
 and head boxes with vertex colours on one `StandardMaterial`) with leg
 children that swing from the hip while it walks: four, or a chicken's two
 thin ones (`Kind::hips`). A chicken's head sits up over the front of its

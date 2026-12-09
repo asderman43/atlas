@@ -6,7 +6,7 @@ of `docs/foliage.md`.
 
 ## Where things stand
 
-- Trees are merged into one mesh per LOD node (`render/trees.rs`). The detail
+- Trees are merged into one mesh per LOD node (`render/foliage/trees.rs`). The detail
   depends on the node's level:
 
   | Level | Detail | Trees per node | Triangles per node |
@@ -127,7 +127,7 @@ starting step 2.
 
 ### Crossfade
 
-- **Tag.** `stream.rs` `fade_tag`: a `MeshTag` holding the fade's start in
+- **Tag.** `terrain/stream.rs` `fade_tag`: a `MeshTag` holding the fade's start in
   ms of `globals.time` (which wraps at 3600 s) plus 1, with bit 31 set when
   fading out. Tag 0 means no fade. Both `trees.wgsl` and `cards.wgsl` read
   it with `get_tag`. `fade()` gives how far along the fade is, and `faded()`
@@ -144,7 +144,7 @@ starting step 2.
 
 ### Cards
 
-- **Atlas** (`render/impostors.rs`). Each kind's level 2–3 shape (the
+- **Atlas** (`render/foliage/impostors.rs`). Each kind's level 2–3 shape (the
   shapes `trees.rs` builds) goes through a small CPU rasteriser, from 8
   azimuths:
   - `TILE` 64 px per view, 4×4 supersampled;

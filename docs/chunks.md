@@ -66,7 +66,7 @@ volume.
 | `GridPlugin` | `voxels/mod.rs:9-15` | `build` is `todo!()` | No. Adding it would panic at startup. |
 | `voxels/debug::init` | `voxels/debug/mod.rs:8-49` | a gizmo sphere per sample of every `Terrain` chunk | Possibly, as a debug view. Its solid test is `value > 0` (`:25`), which hard-codes isolevel 0. It also draws a stray cuboid at the origin (`:16`). |
 | `VoxelTerrainDebugPlugin` | `debug/mod.rs:8-19` | runs `voxels/debug::init` at startup | Not added anywhere. `init` takes `Res<Terrain>` (`voxels/debug/mod.rs:11`), and the only insert is commented out (`mod.rs:20`), so adding the plugin alone would fail on the missing resource. The `Debug` struct (`:10-12`) is unused. |
-| `XYZ` iterator | `utils/util.rs:1-27` | x-fastest `(x, y, z)` over a cube | Yes. Used by `isosurface/debug.rs:101` and `scan.rs:460`. |
+| `XYZ` iterator | `utils/util.rs:1-27` | x-fastest `(x, y, z)` over a cube | Yes. Used by `mesh/debug.rs:101` and `scan.rs:460`. |
 | `position_from_index` | `utils/util.rs:29-31` | corner index to `(x, y, z)` bits | Yes. Matches the corner convention. Unused. |
 | `octree.rs`, `picking.rs` | | empty files | No content. |
 
@@ -74,14 +74,14 @@ volume.
 
 Three containers overlap:
 
-- `VoxelBuffer` (`isosurface/buffer.rs:13-16`): `Vec<i8>`, the IE's input.
+- `VoxelBuffer` (`mesh/buffer.rs:13-16`): `Vec<i8>`, the IE's input.
 - `Grid<u8>` inside `Terrain` (`terrain.rs:11`).
 - `VoxelMap` (`voxel.rs:5`): `Vec<i8>`.
 
 All three use the same X-major index `x + y·size + z·size²`
 (`buffer.rs:62-64`, `grid.rs:13-15`, `voxel.rs:17`). So the layouts agree;
 only the element types differ. The IE's isolevel is `i8` too
-(`isosurface/mod.rs:135`). Whatever value type CH-3 picks, only one of these
+(`voxel/lib.rs:135`). Whatever value type CH-3 picks, only one of these
 containers should survive.
 
 ### The `pos_div_size` bug
@@ -209,7 +209,7 @@ a world height limit (GEN-6) decide the real number. With a padded block
 (5.2 option a) at 35³, a dense chunk grows to about 84 KiB (+31%).
 
 `Surface::into_mesh` keeps a CPU copy of every mesh
-(`RenderAssetUsages::MAIN_WORLD | RENDER_WORLD`, `isosurface/mod.rs:244`). That
+(`RenderAssetUsages::MAIN_WORLD | RENDER_WORLD`, `voxel/lib.rs:244`). That
 is a Render decision, but it counts against the same budget.
 
 ---
@@ -218,7 +218,7 @@ is a Render decision, but it counts against the same budget.
 
 ### 5.1 The seam bug
 
-`sample_gradient` (`isosurface/mod.rs:360-379`) uses central differences inside
+`sample_gradient` (`voxel/lib.rs:360-379`) uses central differences inside
 the buffer and one-sided differences on its faces (`:369-376`). Two chunks that
 share a face both have a vertex on that face, at the same position. But each
 computes its normal with a one-sided difference that looks into its own chunk
@@ -347,7 +347,7 @@ Options for the mesh epoch:
 
 Recommended: the first, since edits already compute the affected neighbours.
 
-The IE today returns only a `JobId` (`isosurface/mod.rs:142-143`, `:177-182`).
+The IE today returns only a `JobId` (`voxel/lib.rs:142-143`, `:177-182`).
 Chunk, LOD and epoch can either be added to `ExtractionJob` /
 `ExtractionResult`, or Chunks can keep `HashMap<JobId, (Entity, epoch)>` and
 leave the IE untouched (IE decision).
@@ -360,7 +360,7 @@ leave the IE untouched (IE decision).
 max 4 threads, and generation and meshing would share it; `TaskPoolOptions`
 changes this. Poll a task with `block_on(future::poll_once(&mut task))` after
 checking `is_finished()`. Today's IE runs synchronously inside `Update`
-(`drain_extraction_queue`, `isosurface/mod.rs:407-425`) with one shared
+(`drain_extraction_queue`, `voxel/lib.rs:407-425`) with one shared
 `ExtractionScratch` resource (`:440`), so running it on tasks needs one scratch
 per worker (thread-local or a returned pool). One chunk per worker beats
 splitting one extraction across threads.

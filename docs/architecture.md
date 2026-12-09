@@ -12,7 +12,7 @@ proposal or an open decision. Written 2026-10-14 against commit `bee05ac`.*
 ## Summary
 
 The project is a Bevy 0.16 voxel-terrain prototype. Today it has one working
-system, the **isosurface extractor (IE)** in `src/voxel_terrain/isosurface/`,
+system, the **isosurface extractor (IE)** in `crates/mesh/`,
 plus a demo scene that meshes one hard-coded volume, and a few unwired storage
 stubs. The planned world splits into five systems: **IE**, **Chunks**,
 **Generator**, **Interaction** and **Render**. A sixth input, the **Viewer**,
@@ -79,13 +79,13 @@ flowchart LR
 
 What exists today:
 
-- **IE**: `IsosurfacePlugin` (`src/voxel_terrain/isosurface/mod.rs:432`)
+- **IE**: `IsosurfacePlugin` (`crates/mesh/mod.rs:432`)
   registers the queue, the results and the scratch pool, and runs
   `drain_extraction_queue` in `Update` inside `ExtractSet` (`mod.rs:441`).
 - **Viewer**: a `PanOrbitCamera` spawned at startup (`src/prototype.rs:13`).
   Nothing reads it.
 - **Render (demo only)**: `spawn_extracted_surfaces`
-  (`src/voxel_terrain/isosurface/debug.rs:47`) drains results and spawns one
+  (`crates/mesh/debug.rs:47`) drains results and spawns one
   `Mesh3d` + `StandardMaterial` entity per surface, ordered `.after(ExtractSet)`
   (`debug.rs:28`). There is no chunk-aware rendering.
 - **Stubs**: `Terrain` (`src/voxel_terrain/terrain.rs:10`), `VoxelMap`
@@ -158,9 +158,9 @@ That is a proposal for [chunks.md](chunks.md#decisions).
 | schedule | system | source |
 |---|---|---|
 | `Startup` | `prototype::init` (camera, ambient light) | `src/prototype.rs:8` |
-| `Startup` | `queue_demo_surfaces`, `draw_sample_gizmos` | `isosurface/debug.rs:25` |
-| `Update` | `drain_extraction_queue` in `ExtractSet` | `isosurface/mod.rs:441` |
-| `Update` | `spawn_extracted_surfaces`, `.after(ExtractSet)` | `isosurface/debug.rs:28` |
+| `Startup` | `queue_demo_surfaces`, `draw_sample_gizmos` | `mesh/debug.rs:25` |
+| `Update` | `drain_extraction_queue` in `ExtractSet` | `voxel/lib.rs:441` |
+| `Update` | `spawn_extracted_surfaces`, `.after(ExtractSet)` | `mesh/debug.rs:28` |
 
 The demo queues two jobs at startup, so the extraction runs once, in the first
 `Update`.
@@ -235,7 +235,7 @@ belong to; "–" means none.
 | `src/voxel_terrain/voxels/grid/grid.rs` | 154 | generic cubic `Grid<T>`: `get`, `get_mut`, `get_cell` (8 corners, same bit order as the IE), `get_edge_x` (one X row); 3 tests | Chunks (stub) |
 | `src/voxel_terrain/voxels/octree.rs` | 1 | empty (one blank line) | Render or Chunks (LOD), undecided |
 
-### 5.3 `src/voxel_terrain/isosurface/` (the IE)
+### 5.3 `crates/mesh/` (the IE)
 
 All of these belong to the IE. Details in
 [isosurface-extractor.md](isosurface-extractor.md).
