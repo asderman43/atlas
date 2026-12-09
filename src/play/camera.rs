@@ -3,7 +3,7 @@
 //! (E/R/Q then aim at the crosshair); Esc frees it. It goes through
 //! anything. The window follows the camera itself.
 
-use crate::voxel_terrain::render::MainCamera;
+use crate::render::MainCamera;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, PrimaryWindow};

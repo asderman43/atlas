@@ -6,11 +6,11 @@
 //! Both fade in and out over about a second, so walking into a cave mouth
 //! doesn't switch the light.
 
-use crate::voxel_terrain::render::MainCamera;
+use crate::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
 use atlas_world::{generator::WorldGen, terrain::Terrain};
-use crate::voxel_terrain::stream::TerrainLod;
+use crate::terrain::stream::TerrainLod;
 
 /// Fog in a cave: colour, start, end.
 pub const CAVE_FOG: (Color, f32, f32) = (Color::srgb(0.012, 0.016, 0.022), 6.0, 90.0);

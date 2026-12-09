@@ -3,7 +3,7 @@
 //! Its horizon is the distance fog's colour, so far terrain fades into it
 //! without a seam.
 
-use crate::voxel_terrain::render::MainCamera;
+use crate::render::MainCamera;
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
     prelude::*,

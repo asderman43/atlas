@@ -7,7 +7,7 @@
 
 use atlas_voxel::Material;
 use atlas_world::terrain::Terrain;
-use crate::voxel_terrain::stream::TerrainLod;
+use crate::terrain::stream::TerrainLod;
 use bevy::{
     prelude::*,
     render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
@@ -230,7 +230,7 @@ pub fn spawn_animals(
     terrain: Res<Terrain>,
     lod: Res<TerrainLod>,
     animals: Query<(Entity, &Animal)>,
-    focus: Query<&GlobalTransform, crate::voxel_terrain::render::MainCamera>,
+    focus: Query<&GlobalTransform, crate::render::MainCamera>,
 ) {
     let Ok(focus) = focus.single().map(|t| t.translation()) else { return };
     // Left far behind (or out of the window): gone.

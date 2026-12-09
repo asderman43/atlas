@@ -5,7 +5,7 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
-use crate::voxel_terrain::render::MainCamera;
+use crate::render::MainCamera;
 use std::collections::VecDeque;
 
 use bevy::{
@@ -19,10 +19,10 @@ use bevy::{
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, skirt::add_skirts, Surface};
 use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
-use super::render::{
-        terrain_material::{terrain_mesh, TerrainMaterial},
-        trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
-        impostors::{cards_mesh, CardMaterial, CARD_LEVEL, KINDS},
+use crate::render::{
+        terrain::material::{terrain_mesh, TerrainMaterial},
+        foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
+        foliage::impostors::{cards_mesh, CardMaterial, CARD_LEVEL, KINDS},
     };
 
 /// Nodes being built at once.

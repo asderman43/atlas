@@ -19,7 +19,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree}, terrain::{Terrain, CHUNK}};
-use atlas::voxel_terrain::demo::{build_window, WORLD_CHUNKS};
+use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     let mut out = f();
@@ -169,7 +169,7 @@ fn culling(generator: &WorldGen, window: Window) {
                             let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
                             VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
                             if !surface.is_empty() {
-                                let mesh = atlas::voxel_terrain::render::terrain_material::terrain_mesh(surface.clone(), |_| 1.0);
+                                let mesh = atlas::render::terrain::material::terrain_mesh(surface.clone(), |_| 1.0);
                                 PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
                                 BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
                             }
@@ -238,7 +238,7 @@ fn culling(generator: &WorldGen, window: Window) {
 /// Tree and grass placement and meshing per node, by level.
 fn foliage(gen: &WorldGen) {
     use atlas_world::foliage::{grass, place, Felled};
-    use atlas::voxel_terrain::render::trees::foliage_mesh;
+    use atlas::render::foliage::trees::foliage_mesh;
     println!("-- foliage --");
     for level in [0u8, 2, 4] {
         let keys: Vec<NodeKey> = (-2..2).flat_map(|z| (-2..2).map(move |x| NodeKey { level, index: IVec3::new(x, 0, z) })).collect();

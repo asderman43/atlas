@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
     window::PresentMode,
 };
-use atlas::voxel_terrain::demo::VoxelWorldPlugin;
+use atlas::app::AtlasPlugin;
 
 /// mimalloc instead of the system allocator: it keeps freed memory for reuse,
 /// so a chunk's new mesh lands on pages that are already mapped.
@@ -40,7 +40,7 @@ fn main() {
                 })
                 .set(log_plugin()),
             
-            VoxelWorldPlugin,
+            AtlasPlugin,
             FpsOverlayPlugin {
                 config: FpsOverlayConfig {
                     text_config: TextFont { font_size: 18.0, ..default() },

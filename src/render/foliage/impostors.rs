@@ -25,7 +25,7 @@ use bevy::{
     },
 };
 
-use super::trees::{add_tree, Builder, Detail};
+use crate::render::foliage::trees::{add_tree, Builder, Detail};
 use atlas_world::foliage::{Kind, Tree};
 
 /// Nodes at this level and coarser draw their trees as cards (where

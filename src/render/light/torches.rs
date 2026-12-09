@@ -7,7 +7,7 @@
 //! [`LIT_REACH`], shine; the rest show their flame alone. Clustered forward
 //! lighting copes with a few dozen point lights, not with hundreds.
 
-use crate::voxel_terrain::render::MainCamera;
+use crate::render::MainCamera;
 use bevy::{pbr::NotShadowCaster, prelude::*};
 
 /// Every torch, by the world point at its foot.

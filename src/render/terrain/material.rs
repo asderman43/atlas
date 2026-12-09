@@ -90,7 +90,7 @@ pub fn terrain_mesh(surface: Surface, light: impl Fn(Vec3) -> f32) -> Mesh {
 /// The extension half of [`TerrainMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct TerrainExtension {
-    /// The array from [`super::textures::terrain_textures`].
+    /// The array from [`crate::render::terrain::textures::terrain_textures`].
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
     pub textures: Handle<Image>,
@@ -98,7 +98,7 @@ pub struct TerrainExtension {
     /// origin, w: one over its extent (`render/climate.rs`).
     #[uniform(102)]
     pub params: Vec4,
-    /// Heat and moisture round the camera ([`super::climate::ClimateMap`]).
+    /// Heat and moisture round the camera ([`crate::render::terrain::climate::ClimateMap`]).
     #[texture(103)]
     #[sampler(104)]
     pub climate: Handle<Image>,

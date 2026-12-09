@@ -216,3 +216,33 @@ pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, materi
     }
     (min, max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_voxel::S_MAX;
+
+    /// Digging a pit remeshes the chunks it touches, and they still have
+    /// a surface.
+    #[test]
+    fn a_dug_pit_remeshes_its_chunks() {
+        let mut terrain = Terrain::new(UVec3::new(2, 1, 2));
+        let [nx, ny, nz] = terrain.dims();
+        // A flat floor at 10.4.
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    terrain.set(x, y, z, Sample::new(density_from_distance(10.4 - y as f32), Material::Grass));
+                }
+            }
+        }
+        // A pit across the seam between chunks.
+        let (min, max) = brush(&mut terrain, Vec3::new(60.0, 8.0, 30.0), 3.0, true, Material::Stone, S_MAX as f32);
+        let chunks = terrain.chunks_containing(min, max);
+        assert!(chunks.len() >= 2, "{chunks:?}");
+        for c in &chunks {
+            assert!(!atlas_mesh::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
+        }
+        assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
+    }
+}

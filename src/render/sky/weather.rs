@@ -5,7 +5,7 @@
 //! (`render/daylight.rs` reads [`Weather::rain`]).
 
 use atlas_world::generator::{BASE_LEVEL, SNOW_LINE};
-use crate::voxel_terrain::{render::{cave::Underground, MainCamera}, stream::TerrainLod};
+use crate::{render::{light::cave::Underground, MainCamera}, terrain::stream::TerrainLod};
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
     prelude::*,
@@ -174,12 +174,12 @@ pub fn run_weather(
     mut weather: ResMut<Weather>,
     lod: Option<Res<TerrainLod>>,
     under: Res<Underground>,
-    cycle: Res<super::daylight::DayCycle>,
+    cycle: Res<crate::render::sky::daylight::DayCycle>,
     camera: Query<&GlobalTransform, MainCamera>,
     precip: Query<&MeshMaterial3d<PrecipMaterial>, With<Precip>>,
     mut materials: ResMut<Assets<PrecipMaterial>>,
-    mut terrain: ResMut<Assets<super::terrain_material::TerrainMaterial>>,
-    mut trees: ResMut<Assets<super::trees::TreeMaterial>>,
+    mut terrain: ResMut<Assets<crate::render::terrain::material::TerrainMaterial>>,
+    mut trees: ResMut<Assets<crate::render::foliage::trees::TreeMaterial>>,
 ) {
     let now = time.elapsed_secs();
     if let Some(next) = weather.next {

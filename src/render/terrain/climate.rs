@@ -14,9 +14,9 @@ use bevy::{
     tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task},
 };
 
-use super::{terrain_material::TerrainMaterial, MainCamera};
+use crate::render::{terrain::material::TerrainMaterial, MainCamera};
 use atlas_world::generator::WorldGen;
-use crate::voxel_terrain::stream::TerrainLod;
+use crate::terrain::stream::TerrainLod;
 
 /// Texels per side.
 pub const SIZE: usize = 512;

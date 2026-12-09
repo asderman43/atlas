@@ -436,7 +436,7 @@ pub struct TreeExtension {
     /// x: the wind's strength (0 holds still: screenshot runs, so two runs
     /// compare pixel for pixel); y: seconds a level change's crossfade
     /// takes ([`tree_fade`]); z: snow lying, w: the snow line it lies above
-    /// (`weather::run_weather`).
+    /// (`sky::weather::run_weather`).
     #[uniform(101)]
     pub wind: Vec4,
 }

@@ -4,13 +4,13 @@
 //! follow. Screenshot runs hold the time still (`ATLAS_TIME`
 //! picks it), so runs compare; N held runs it sixty times as fast.
 
-use crate::voxel_terrain::{
+use crate::{
     render::{
-        cave::DayFog,
-        sky::{Sky, SkyMaterial},
-        terrain_material::TerrainMaterial,
+        light::cave::DayFog,
+        sky::dome::{Sky, SkyMaterial},
+        terrain::material::TerrainMaterial,
     },
-    stream::TerrainLod,
+    terrain::stream::TerrainLod,
 };
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -163,7 +163,7 @@ pub fn run_day(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut cycle: ResMut<DayCycle>,
-    weather: Option<Res<super::weather::Weather>>,
+    weather: Option<Res<crate::render::sky::weather::Weather>>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut ambient: ResMut<AmbientLight>,
     mut day_fog: ResMut<DayFog>,

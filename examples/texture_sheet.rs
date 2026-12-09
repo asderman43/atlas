@@ -5,7 +5,7 @@
 //! cargo run --release --example texture_sheet -- sheet.ppm
 //! ```
 
-use atlas::voxel_terrain::render::textures::{terrain_textures, LAYERS, SIZE, VARIANTS};
+use atlas::render::terrain::textures::{terrain_textures, LAYERS, SIZE, VARIANTS};
 
 fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| "sheet.ppm".into());
