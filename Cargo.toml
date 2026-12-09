@@ -3,11 +3,29 @@ name = "atlas"
 version = "0.1.0"
 edition = "2021"
 
-[dependencies]
+[workspace]
+members = ["crates/*"]
+# `cargo test` / `cargo build` at the root cover every crate.
+default-members = [".", "crates/*"]
+
+# Shared by the crates: the pure ones take Bevy's math and collections only,
+# so their tests build without the engine.
+[workspace.dependencies]
 bevy = { version = "0.16.0", features = ["bevy_dev_tools"] }
-mimalloc = "0.1.52"
-# Chunk saves: zlib, as Minecraft's region files.
+bevy_math = "0.16.1"
+bevy_platform = "0.16.1"
+bevy_ecs = "0.16.1"
 flate2 = "1"
+atlas-voxel = { path = "crates/voxel" }
+atlas-mesh = { path = "crates/mesh" }
+atlas-world = { path = "crates/world", features = ["ecs"] }
+
+[dependencies]
+bevy = { workspace = true }
+mimalloc = "0.1.52"
+atlas-voxel = { workspace = true }
+atlas-mesh = { workspace = true }
+atlas-world = { workspace = true }
 
 [features]
 dev = ["bevy/dynamic_linking"]

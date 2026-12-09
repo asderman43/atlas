@@ -1,0 +1,56 @@
+//! Isosurface extraction: turns a buffer of voxel samples into a mesh.
+//!
+//! [`flying_edges::mesh`] is marching cubes walked the flying-edges way:
+//! one vertex per cut grid edge, triangles from the case table. See
+//! [`flying_edges`]. Pure: no ECS, no globals. The samples and their rules
+//! live in `atlas_voxel`.
+
+use bevy_math::Vec3;
+
+use atlas_voxel::Weights;
+
+pub mod flying_edges;
+pub mod skirt;
+pub mod tables;
+pub mod test_maps;
+
+#[cfg(test)]
+mod tests;
+
+pub use flying_edges::MeshOptions;
+
+/// An extracted surface as raw mesh data.
+///
+/// `normals` and `weights` run parallel to `positions`. `weights` are the
+/// per-material blend weights, one channel per [`Material::channel`], summing
+/// to 1 (`terrain_mesh` packs them into two attributes).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Surface {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub weights: Vec<Weights>,
+    pub indices: Vec<u32>,
+}
+
+impl Surface {
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    /// The three corners of each triangle.
+    pub fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|i| self.positions[i as usize]))
+    }
+}

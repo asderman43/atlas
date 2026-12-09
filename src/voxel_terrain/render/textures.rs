@@ -18,12 +18,12 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
 
-use crate::voxel_terrain::world::noise::hash;
+use atlas_world::noise::hash;
 
 /// Texels per side.
 pub const SIZE: u32 = 32;
 
-/// Materials, in [`Material::channel`](crate::voxel_terrain::isosurface::Material::channel)
+/// Materials, in [`Material::channel`](atlas_voxel::Material::channel)
 /// order.
 pub const MATERIALS: u32 = 8;
 

@@ -23,10 +23,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use bevy::{
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy_math::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 
 use super::{
@@ -34,7 +32,7 @@ use super::{
     generator::WorldGen,
     terrain::{Terrain, STRIDE},
 };
-use crate::voxel_terrain::isosurface::{flying_edges::APRON, Sample};
+use atlas_voxel::{APRON, Sample};
 
 const MAGIC: &[u8; 4] = b"BVRG";
 const VERSION: u32 = 1;
@@ -213,7 +211,8 @@ fn write_region(path: &Path, chunks: HashMap<IVec3, Vec<u8>>) -> Result<(), Stri
 
 /// Which chunks a save must hold, and which of them each slot already has
 /// as they are now.
-#[derive(Resource, Default, Debug)]
+#[cfg_attr(feature = "ecs", derive(bevy_ecs::prelude::Resource))]
+#[derive(Default, Debug)]
 pub struct ChunkSaves {
     /// Every chunk the window has held.
     pub visited: HashSet<IVec3>,
@@ -251,7 +250,7 @@ impl ChunkSaves {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::{Material, S_MAX};
+    use atlas_voxel::{Material, S_MAX};
 
     #[test]
     fn chunks_round_trip_and_compress() {

@@ -18,14 +18,15 @@
 
 use std::sync::Arc;
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashSet;
 
 use super::{
     generator::{Biome, WorldGen},
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
-use crate::voxel_terrain::isosurface::{flying_edges::crossing_t, Material, VoxelBuffer};
+use atlas_voxel::{crossing_t, Material, VoxelBuffer};
 
 /// Candidate cell size, in world units.
 pub const CELL: i32 = 6;
@@ -337,7 +338,7 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
     // The ground's top per buffer column, once.
     let tops: Vec<Option<(f32, Material)>> = (0..n * n).map(|j| column_top(buffer, j % n, j / n)).collect();
     // The biome per 6-unit block (the generator is slow per tuft).
-    let mut biomes: bevy::platform::collections::HashMap<IVec2, Biome> = Default::default();
+    let mut biomes: bevy_platform::collections::HashMap<IVec2, Biome> = Default::default();
     let mut tufts = Vec::new();
     let (c0, c1) = ((min.xz().as_vec2() / TUFT).floor().as_ivec2(), (max.xz().as_vec2() / TUFT).ceil().as_ivec2());
     for cz in c0.y..c1.y {
@@ -406,7 +407,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
     let n = buffer.size();
     let seed = gen.seed;
     // The generated surface per 6-unit block.
-    let mut ground: bevy::platform::collections::HashMap<IVec2, f32> = Default::default();
+    let mut ground: bevy_platform::collections::HashMap<IVec2, f32> = Default::default();
     let mut found = Vec::new();
     let (c0, c1) = ((min.xz().as_vec2() / SHROOM).floor().as_ivec2(), (max.xz().as_vec2() / SHROOM).ceil().as_ivec2());
     for cz in c0.y..c1.y {
@@ -482,7 +483,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::world::{edits::EditStore, lod::node_buffer, lod::BoundsCache};
+    use crate::{edits::EditStore, lod::node_buffer, lod::BoundsCache};
 
     fn trees_of(gen: &WorldGen, key: NodeKey, felled: &Felled) -> Vec<Tree> {
         let edits = EditStore::default();

@@ -1,6 +1,6 @@
 //! Hand-made fields for the demo and the tests. Density `> ISO` is solid.
 
-use super::{density_from_distance, Material, Sample, VoxelBuffer, ISO, S_MAX};
+use atlas_voxel::{density_from_distance, Material, Sample, VoxelBuffer, ISO, S_MAX};
 
 /// A field from a signed distance function (positive inside, in samples).
 pub fn from_sdf(size: usize, material: Material, sdf: impl Fn(Vec3f) -> f32) -> VoxelBuffer {

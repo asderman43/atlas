@@ -26,7 +26,7 @@ use bevy::{
 };
 
 use super::trees::{add_tree, Builder, Detail};
-use crate::voxel_terrain::world::foliage::{Kind, Tree};
+use atlas_world::foliage::{Kind, Tree};
 
 /// Nodes at this level and coarser draw their trees as cards (where
 /// `trees.rs` drew one shape per tree).

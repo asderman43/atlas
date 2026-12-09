@@ -6,9 +6,12 @@
 //! disagree by up to a cell of the coarser one; skirts of [`SKIRT_CELLS`]
 //! (twice that where the coarser neighbour is one level up) cover that.
 
-use bevy::{math::Vec3, platform::collections::HashMap};
+use bevy_math::{IVec3, Vec3};
+use bevy_platform::collections::HashMap;
 
-use super::{flying_edges::APRON, Surface, VoxelBuffer};
+use atlas_voxel::{VoxelBuffer, APRON};
+
+use crate::Surface;
 
 /// Skirt length, in the chunk's own cells: enough for a neighbour one
 /// level coarser, whose surface strays up to two of these cells.
@@ -157,7 +160,7 @@ fn trim(buffer: &VoxelBuffer, p: Vec3, offset: Vec3) -> Vec3 {
     let mut t = 1.0;
     while t < len {
         let q = (p + d * t).round().as_ivec3();
-        let inside = q.cmpge(bevy::math::IVec3::ZERO).all() && q.cmplt(bevy::math::IVec3::splat(n)).all();
+        let inside = q.cmpge(IVec3::ZERO).all() && q.cmplt(IVec3::splat(n)).all();
         if inside && !buffer.get(q.x as usize, q.y as usize, q.z as usize).is_solid() {
             return d * (t - 0.5).max(0.75);
         }
@@ -189,11 +192,8 @@ fn hang(n: Vec3, axis: usize) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::{
-        density_from_distance,
-        flying_edges,
-        Material, Sample, VoxelBuffer,
-    };
+    use crate::flying_edges;
+    use atlas_voxel::{density_from_distance, Material, Sample};
 
     fn slope_chunk() -> (Surface, VoxelBuffer) {
         let size = 20;

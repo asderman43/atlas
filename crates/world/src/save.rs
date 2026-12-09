@@ -18,10 +18,8 @@
 
 use std::path::Path;
 
-use bevy::{
-    math::{IVec2, IVec3, UVec3, Vec3},
-    platform::collections::HashSet,
-};
+use bevy_math::{IVec2, IVec3, UVec3, Vec3};
+use bevy_platform::collections::HashSet;
 
 use super::{
     edits::EditStore,
@@ -194,10 +192,11 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::{
-        demo::brush,
-        isosurface::{Material, S_MAX},
-        world::{generator::WINDOW_CHUNKS, terrain::Terrain},
+    use atlas_voxel::{Material, S_MAX};
+
+    use crate::{
+        generator::WINDOW_CHUNKS,
+        terrain::{brush, Terrain},
     };
 
     struct World {
@@ -236,7 +235,7 @@ mod tests {
     /// The window's chunks saved whole, as the demo does, in a fresh
     /// directory.
     fn save_chunks(w: &World, name: &str) -> Regions {
-        use crate::voxel_terrain::world::regions::{encode, owned_of};
+        use crate::regions::{encode, owned_of};
         let regions = Regions { dir: std::env::temp_dir().join(format!("atlas-{name}-{}", std::process::id())) };
         let d = WINDOW_CHUNKS;
         let chunks = (0..d.x * d.y * d.z).map(|i| UVec3::new(i % d.x, i / d.x % d.y, i / (d.x * d.y))).map(|c| (c.as_ivec3() + w.terrain.origin_chunk(), encode(&owned_of(&w.terrain, c)))).collect();

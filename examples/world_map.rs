@@ -3,7 +3,7 @@
 //! [size] [step]`. The window is outlined in red.
 
 use bevy::math::{IVec2, Vec2};
-use atlas::voxel_terrain::world::generator::WorldGen;
+use atlas_world::generator::WorldGen;
 use std::io::Write;
 
 fn main() {
@@ -27,7 +27,7 @@ fn main() {
     }
     eprintln!("heights {lo:.1}..{hi:.1}");
     let land: Vec<_> = shapes.iter().collect();
-    let share = |f: &dyn Fn(&atlas::voxel_terrain::world::generator::Biome) -> f32| land.iter().filter(|s| f(&s.biome) > 0.5).count() as f32 / land.len().max(1) as f32 * 100.0;
+    let share = |f: &dyn Fn(&atlas_world::generator::Biome) -> f32| land.iter().filter(|s| f(&s.biome) > 0.5).count() as f32 / land.len().max(1) as f32 * 100.0;
     eprintln!(
         "land biomes: desert {:.0}%, savanna {:.0}%, tundra {:.0}%, lush {:.0}%, plains {:.0}%",
         share(&|b| b.desert),

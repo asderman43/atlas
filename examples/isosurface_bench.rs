@@ -16,17 +16,10 @@ use bevy::{
     math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashSet,
 };
-use atlas::voxel_terrain::{
-    demo::{build_window, WORLD_CHUNKS},
-    isosurface::{flying_edges, test_maps, Material, MeshOptions, VoxelBuffer},
-    world::{
-        edits::{EditStore, Overlay},
-        generator::WorldGen,
-        lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window},
-        occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree},
-        terrain::{Terrain, CHUNK},
-    },
-};
+use atlas_voxel::{Material, VoxelBuffer};
+use atlas_mesh::{flying_edges, test_maps, MeshOptions};
+use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree}, terrain::{Terrain, CHUNK}};
+use atlas::voxel_terrain::demo::{build_window, WORLD_CHUNKS};
 
 fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     let mut out = f();
@@ -201,7 +194,7 @@ fn culling(generator: &WorldGen, window: Window) {
         println!("  meshes: {} k vertices ({} MB at 40 B, 32-bit indices {} MB) -> packed {} k vertices, {} MB with indices", v / 1000, (v * 40) >> 20, (tris_total * 12) >> 20, pv / 1000, bytes >> 20);
         let spaces: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
         let most = data.values().map(|d| d.occlusion.spaces.len()).max().unwrap_or(0);
-        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas::voxel_terrain::world::occlusion::Space>()) >> 20);
+        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas_world::occlusion::Space>()) >> 20);
         let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
         let tree = Tree { split: &s.split, leaves: &leaves };
         // The walk starts in the eye's open space (from its node's buffer).
@@ -244,10 +237,8 @@ fn culling(generator: &WorldGen, window: Window) {
 
 /// Tree and grass placement and meshing per node, by level.
 fn foliage(gen: &WorldGen) {
-    use atlas::voxel_terrain::{
-        render::trees::foliage_mesh,
-        world::foliage::{grass, place, Felled},
-    };
+    use atlas_world::foliage::{grass, place, Felled};
+    use atlas::voxel_terrain::render::trees::foliage_mesh;
     println!("-- foliage --");
     for level in [0u8, 2, 4] {
         let keys: Vec<NodeKey> = (-2..2).flat_map(|z| (-2..2).map(move |x| NodeKey { level, index: IVec3::new(x, 0, z) })).collect();

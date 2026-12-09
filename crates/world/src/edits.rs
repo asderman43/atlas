@@ -8,10 +8,11 @@
 
 use std::sync::Arc;
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashMap;
 
 use super::terrain::Terrain;
-use crate::voxel_terrain::isosurface::{density_from_distance, Sample, CROSSING, RAMP, S_MAX};
+use atlas_voxel::{density_from_distance, Sample, CROSSING, RAMP, S_MAX};
 
 /// Brick edge, in samples.
 pub const BRICK: i32 = 16;
@@ -26,12 +27,13 @@ fn split(p: IVec3) -> (IVec3, usize) {
 }
 
 /// Every edited sample in the world.
-#[derive(Resource, Clone, Default, Debug)]
+#[cfg_attr(feature = "ecs", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Default, Debug)]
 pub struct EditStore {
     bricks: HashMap<IVec3, Brick>,
     /// Chunks edited since [`Self::take_changed`] last asked (for the
     /// chunk saves: `regions.rs`).
-    changed: bevy::platform::collections::HashSet<IVec3>,
+    changed: bevy_platform::collections::HashSet<IVec3>,
 }
 
 impl EditStore {
@@ -48,13 +50,13 @@ impl EditStore {
     }
 
     /// The chunks edited since the last call.
-    pub fn take_changed(&mut self) -> bevy::platform::collections::HashSet<IVec3> {
+    pub fn take_changed(&mut self) -> bevy_platform::collections::HashSet<IVec3> {
         std::mem::take(&mut self.changed)
     }
 
     /// Every chunk holding an edit.
-    pub fn chunks(&self) -> bevy::platform::collections::HashSet<IVec3> {
-        let mut out = bevy::platform::collections::HashSet::default();
+    pub fn chunks(&self) -> bevy_platform::collections::HashSet<IVec3> {
+        let mut out = bevy_platform::collections::HashSet::default();
         for b in self.bricks.keys() {
             let (lo, hi) = (super::regions::chunk_of(*b * BRICK), super::regions::chunk_of(*b * BRICK + BRICK - 1));
             for z in lo.z..=hi.z {
@@ -179,7 +181,7 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::Material;
+    use atlas_voxel::Material;
 
     #[test]
     fn edits_land_where_they_were_made() {

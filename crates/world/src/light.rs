@@ -10,9 +10,9 @@
 
 use std::collections::VecDeque;
 
-use bevy::prelude::*;
+use bevy_math::prelude::*;
 
-use crate::voxel_terrain::isosurface::VoxelBuffer;
+use atlas_voxel::VoxelBuffer;
 
 /// Full sky light; a level less per sample it spreads.
 pub const FULL: u8 = 15;
@@ -108,7 +108,7 @@ pub fn light_at(light: &[u8], buffer: &VoxelBuffer, p: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::{Material, Sample};
+    use atlas_voxel::{Material, Sample};
 
     /// A slab of rock from y 10 to 20 with a hole at x, z 8..10, over open
     /// space.

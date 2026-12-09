@@ -19,13 +19,14 @@
 
 use std::cell::RefCell;
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashMap;
 
 use super::{
     noise::{fbm2, hash, perlin2, perlin3, ridged2},
     terrain::{Terrain, STRIDE},
 };
-use crate::voxel_terrain::isosurface::{density_from_distance, flying_edges::APRON, Material, Sample};
+use atlas_voxel::{density_from_distance, APRON, Material, Sample};
 
 /// The lowlands' height, in samples: the continent's low ground bottoms
 /// out 11 under it, inland ground starts 7 over it.
@@ -1204,7 +1205,7 @@ mod material_tests {
 #[cfg(test)]
 mod mountain_tests {
     use super::*;
-    use crate::voxel_terrain::world::lod::WORLD_TOP;
+    use crate::lod::WORLD_TOP;
 
     #[test]
     fn great_peaks_rise_high_but_under_the_world_top() {

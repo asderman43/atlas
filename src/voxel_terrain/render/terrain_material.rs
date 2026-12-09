@@ -21,7 +21,7 @@ use bevy::{
     },
 };
 
-use crate::voxel_terrain::isosurface::Surface;
+use atlas_mesh::Surface;
 
 /// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light
 /// (`world/light.rs`) as 1–127, negative for a flat vertex (its triangles

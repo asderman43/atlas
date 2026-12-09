@@ -9,7 +9,7 @@
 //! [`TRIANGLE_TABLE`]'s ambiguity rule: empty corners are kept apart, solid
 //! joins diagonally (`docs/transvoxel-face-ambiguity.md`).
 
-use bevy::math::{prelude::Vec3, vec3};
+use bevy_math::{vec3, Vec3};
 
 pub const VERTEX_POSITIONS: [Vec3; 8] = [
     vec3(0.0, 0.0, 0.0), //0

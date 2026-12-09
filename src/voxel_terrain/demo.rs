@@ -35,28 +35,17 @@ use bevy::{
 };
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, ComputeTaskPool, Task};
 
-use super::{
-    isosurface::{density_from_distance, Material, Sample, CHANNELS, S_MAX},
-    render::{
+use atlas_voxel::{Material, CHANNELS, S_MAX};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{NodeKey, Window as LodWindow}, regions::{chunk_samples, encode, owned_of, ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::{brush, Terrain, STRIDE}};
+use super::{render::{
         terrain_material::{terrain_material, TerrainMaterial},
         sky::{follow_camera, spawn_sky, SkyMaterial},
         textures::terrain_textures,
         torches::{Torches, TAKE_REACH},
-    },
-    camera::{NoclipCamera, NoclipPlugin},
-    stream::{cull_terrain, stream_terrain, TerrainLod, CULLED_LAYER},
-    world::{
-        edits::EditStore,
-        generator::WorldGen,
-        lod::{NodeKey, Window as LodWindow},
-        regions::{chunk_samples, encode, owned_of, ChunkSaves, Regions},
-        save::{Loaded, SaveGame},
-        terrain::{Terrain, STRIDE},
-    },
-};
+    }, camera::{NoclipCamera, NoclipPlugin}, stream::{cull_terrain, stream_terrain, TerrainLod, CULLED_LAYER}};
 
 /// Chunks in the dense window: editable, always full detail.
-pub const WORLD_CHUNKS: UVec3 = crate::voxel_terrain::world::generator::WINDOW_CHUNKS;
+pub const WORLD_CHUNKS: UVec3 = atlas_world::generator::WINDOW_CHUNKS;
 
 /// Direction towards the sun.
 const SUN: Vec3 = Vec3::new(-0.55, 0.62, 0.55);
@@ -901,54 +890,6 @@ fn cursor_hit(
     }
 }
 
-/// Applies a sphere brush: `dig` carves, otherwise fills with `material`.
-///
-/// Each sample moves toward the sphere's density by at most `strength`
-/// density units, scaled by a falloff from 1 at the centre to 0 a ramp
-/// beyond the radius. Called every frame with `rate × dt`, the surface grows
-/// or shrinks smoothly instead of in stamps; [`S_MAX`](crate::voxel_terrain::isosurface::S_MAX) stamps at once.
-/// Returns the sample box it touched.
-pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, material: Material, strength: f32) -> (IVec3, IVec3) {
-    let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
-    let reach = radius + 2.0;
-    let min = (centre - Vec3::splat(reach)).floor().as_ivec3().max(IVec3::ZERO);
-    let max = (centre + Vec3::splat(reach)).ceil().as_ivec3().min(dims - IVec3::ONE);
-    for z in min.z..=max.z {
-        for y in min.y..=max.y {
-            for x in min.x..=max.x {
-                let p = IVec3::new(x, y, z);
-                let r = (p.as_vec3() - centre).length();
-                let falloff = 1.0 - (r / reach).clamp(0.0, 1.0).powi(2);
-                let step = (strength * falloff).round() as i32;
-                if step <= 0 {
-                    continue;
-                }
-                let inside = radius - r;
-                let old = terrain.get(x as usize, y as usize, z as usize);
-                let d = old.density() as i32;
-                let new = if dig {
-                    let target = density_from_distance(-inside) as i32;
-                    if target >= d {
-                        continue;
-                    }
-                    old.with_density((d - step).max(target) as u8)
-                } else {
-                    let target = density_from_distance(inside) as i32;
-                    if target <= d {
-                        continue;
-                    }
-                    let n = (d + step).min(target) as u8;
-                    // Building over air lays the chosen material; growing
-                    // into existing ground keeps its own.
-                    if old.is_solid() { old.with_density(n) } else { Sample::new(n, material) }
-                };
-                terrain.set(x as usize, y as usize, z as usize, new);
-            }
-        }
-    }
-    (min, max)
-}
-
 /// How far past the brush radius building stops short of the camera and
 /// the character's capsule axis.
 const BUILD_CLEARANCE: f32 = 1.5;
@@ -1618,7 +1559,7 @@ fn debug_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::isosurface::S_MAX;
+    use atlas_voxel::{density_from_distance, Sample, S_MAX};
 
     /// The cursor reaches past the window: the height-field march finds the
     /// ground far away, skipping the window's box, and the patch built
@@ -1666,7 +1607,7 @@ mod tests {
         let chunks = terrain.chunks_containing(min, max);
         assert!(chunks.len() >= 2, "{chunks:?}");
         for c in &chunks {
-            assert!(!crate::voxel_terrain::isosurface::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
+            assert!(!atlas_mesh::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
         }
         assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
     }

@@ -15,7 +15,8 @@ use bevy::{
 };
 
 use super::{terrain_material::TerrainMaterial, MainCamera};
-use crate::voxel_terrain::{stream::TerrainLod, world::generator::WorldGen};
+use atlas_world::generator::WorldGen;
+use crate::voxel_terrain::stream::TerrainLod;
 
 /// Texels per side.
 pub const SIZE: usize = 512;

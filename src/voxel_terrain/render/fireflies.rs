@@ -4,12 +4,9 @@
 //! `fireflies.wgsl` as a uniform array; the shader drifts, blinks and glows
 //! them. An anchor that falls behind is moved ahead, a few a frame.
 
-use crate::voxel_terrain::{
-    isosurface::{Material as Mat, ISO},
-    render::{cave::Underground, daylight::DayCycle, weather::Weather, MainCamera},
-    stream::TerrainLod,
-    world::terrain::Terrain,
-};
+use atlas_voxel::{Material as Mat, ISO};
+use atlas_world::terrain::Terrain;
+use crate::voxel_terrain::{render::{cave::Underground, daylight::DayCycle, weather::Weather, MainCamera}, stream::TerrainLod};
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
     prelude::*,

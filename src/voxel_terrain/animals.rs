@@ -5,11 +5,9 @@
 //! samples ([`Terrain::raycast`]), so edits count at once. Off in screenshot runs (they would differ run to
 //! run) unless `ATLAS_ANIMALS=1`.
 
-use crate::voxel_terrain::{
-    isosurface::Material,
-    stream::TerrainLod,
-    world::terrain::Terrain,
-};
+use atlas_voxel::Material;
+use atlas_world::terrain::Terrain;
+use crate::voxel_terrain::stream::TerrainLod;
 use bevy::{
     prelude::*,
     render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},

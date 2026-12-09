@@ -16,23 +16,14 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
-use super::{
-    isosurface::{flying_edges, skirt::add_skirts, Surface, VoxelBuffer},
-    render::{
+use atlas_voxel::VoxelBuffer;
+use atlas_mesh::{flying_edges, skirt::add_skirts, Surface};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
+use super::render::{
         terrain_material::{terrain_mesh, TerrainMaterial},
         trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
         impostors::{cards_mesh, CardMaterial, CARD_LEVEL, KINDS},
-    },
-    world::{
-        generator::WorldGen,
-        edits::{EditStore, Overlay},
-        foliage::{grass, mushrooms, place, Felled, Tree as Plant},
-        light::{light_at, sky_light},
-        lod::{node_buffer, select, swap, BoundsCache, NodeKey, Resident, Window, HOT_SECS},
-        occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE},
-        terrain::{Terrain, CHUNK},
-    },
-};
+    };
 
 /// Nodes being built at once.
 const IN_FLIGHT: usize = 16;
@@ -57,6 +48,19 @@ fn fade_tag(time: &Time, out: bool) -> MeshTag {
 /// shadows the valley in sight.
 pub const CULLED_LAYER: usize = 1;
 
+
+/// What is drawn for a node: built nodes have a mesh entity unless empty.
+#[derive(Clone, Copy, Debug)]
+pub struct Resident {
+    pub entity: Option<Entity>,
+    /// Whether the entity is visible (see [`swap`]).
+    pub shown: bool,
+}
+
+/// Where a node's mesh, built in buffer-local cells, goes.
+pub fn node_transform(key: NodeKey) -> Transform {
+    Transform::from_translation(key.sample_origin().as_vec3()).with_scale(Vec3::splat(key.step() as f32))
+}
 
 /// The node a terrain entity draws: a parent (shown or hidden by the swap)
 /// whose children are its mesh's parts, one per open space it has enough
@@ -359,7 +363,7 @@ impl TerrainLod {
                     continue;
                 }
                 let h = tree.height();
-                let crown = if tree.kind == crate::voxel_terrain::world::foliage::Kind::Bush { 0.0 } else { 0.45 * h };
+                let crown = if tree.kind == atlas_world::foliage::Kind::Bush { 0.0 } else { 0.45 * h };
                 let pieces = [(tree.trunk() + 0.3, tree.root.y - 1.0, tree.root.y + crown), (0.3 * h, tree.root.y + crown, tree.root.y + h)];
                 for (r, y0, y1) in pieces {
                     if let Some(t) = ray_cylinder(origin, dir, tree.root.xz(), r, y0, y1) {
@@ -488,7 +492,7 @@ impl TerrainLod {
                         .spawn((
                             Name::new(format!("Terrain L{} {}", key.level, key.index)),
                             Chunk(key),
-                            key.transform(),
+                            node_transform(key),
                             if shown { Visibility::Inherited } else { Visibility::Hidden },
                         ))
                         .id()
@@ -822,7 +826,7 @@ pub fn stream_terrain(
             if part.tree && was_shown {
                 // Its trees stay a moment on their own, fading out while the
                 // new node's fade in.
-                commands.entity(part.entity).remove::<ChildOf>().insert((key.transform(), fade_tag(&time, true)));
+                commands.entity(part.entity).remove::<ChildOf>().insert((node_transform(key), fade_tag(&time, true)));
                 // Still fading in (shown less than a fade ago): that entry
                 // would end by tagging it opaque, mid fade-out.
                 lod.fading.retain(|(f, ..)| *f != part.entity);

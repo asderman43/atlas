@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy_math::prelude::*;
 
-use super::{flying_edges, test_maps, Material, MeshOptions, Sample, Surface, VoxelBuffer};
+use atlas_voxel::{chunk_stride, Material, Sample, VoxelBuffer};
+
+use crate::{flying_edges, test_maps, MeshOptions, Surface};
 
 fn mesh(buffer: &VoxelBuffer) -> Surface {
     flying_edges::mesh(buffer, &MeshOptions::default())
@@ -126,8 +128,8 @@ fn uniform_fields_are_empty() {
 #[test]
 fn chunks_mesh_seamlessly() {
     let chunk = 20usize;
-    let stride = flying_edges::chunk_stride(chunk);
-    let n = 2 * stride + 2 * flying_edges::APRON;
+    let stride = chunk_stride(chunk);
+    let n = 2 * stride + 2 * atlas_voxel::APRON;
     let noise = test_maps::pseudo_random(n, 11);
     let mut whole = test_maps::hills(n, Material::Grass);
     for (i, s) in whole.samples_mut().iter_mut().enumerate() {

@@ -1,11 +1,8 @@
 //! The world's voxel samples, and how they are cut into chunk buffers.
 
-use bevy::prelude::*;
+use bevy_math::prelude::*;
 
-use crate::voxel_terrain::isosurface::{
-    flying_edges::{chunk_stride, APRON},
-    Sample, VoxelBuffer, CROSSING, ISO,
-};
+use atlas_voxel::{chunk_stride, density_from_distance, Material, Sample, VoxelBuffer, APRON, CROSSING, ISO};
 
 /// Samples per axis of a chunk buffer, apron included.
 pub const CHUNK: usize = 64;
@@ -20,7 +17,8 @@ pub const STRIDE: usize = chunk_stride(CHUNK);
 /// world sample [`origin`](Self::origin) (a whole number of chunks). Its
 /// methods take window-local coordinates: local chunk `c` meshes the buffer
 /// starting at local sample `c * STRIDE`. One world unit per sample.
-#[derive(Resource, Clone, Debug)]
+#[cfg_attr(feature = "ecs", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Debug)]
 pub struct Terrain {
     chunks: UVec3,
     origin_chunk: IVec3,
@@ -169,4 +167,52 @@ impl Terrain {
     pub fn solid(&self, p: IVec3) -> bool {
         self.get_i(p).is_some_and(|s| s.density() > ISO)
     }
+}
+
+/// Applies a sphere brush: `dig` carves, otherwise fills with `material`.
+///
+/// Each sample moves toward the sphere's density by at most `strength`
+/// density units, scaled by a falloff from 1 at the centre to 0 a ramp
+/// beyond the radius. Called every frame with `rate × dt`, the surface grows
+/// or shrinks smoothly instead of in stamps; [`S_MAX`](atlas_voxel::S_MAX) stamps at once.
+/// Returns the sample box it touched.
+pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, material: Material, strength: f32) -> (IVec3, IVec3) {
+    let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
+    let reach = radius + 2.0;
+    let min = (centre - Vec3::splat(reach)).floor().as_ivec3().max(IVec3::ZERO);
+    let max = (centre + Vec3::splat(reach)).ceil().as_ivec3().min(dims - IVec3::ONE);
+    for z in min.z..=max.z {
+        for y in min.y..=max.y {
+            for x in min.x..=max.x {
+                let p = IVec3::new(x, y, z);
+                let r = (p.as_vec3() - centre).length();
+                let falloff = 1.0 - (r / reach).clamp(0.0, 1.0).powi(2);
+                let step = (strength * falloff).round() as i32;
+                if step <= 0 {
+                    continue;
+                }
+                let inside = radius - r;
+                let old = terrain.get(x as usize, y as usize, z as usize);
+                let d = old.density() as i32;
+                let new = if dig {
+                    let target = density_from_distance(-inside) as i32;
+                    if target >= d {
+                        continue;
+                    }
+                    old.with_density((d - step).max(target) as u8)
+                } else {
+                    let target = density_from_distance(inside) as i32;
+                    if target <= d {
+                        continue;
+                    }
+                    let n = (d + step).min(target) as u8;
+                    // Building over air lays the chosen material; growing
+                    // into existing ground keeps its own.
+                    if old.is_solid() { old.with_density(n) } else { Sample::new(n, material) }
+                };
+                terrain.set(x as usize, y as usize, z as usize, new);
+            }
+        }
+    }
+    (min, max)
 }

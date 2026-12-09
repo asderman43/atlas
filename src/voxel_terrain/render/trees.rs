@@ -19,7 +19,7 @@ use bevy::{
     },
 };
 
-use crate::voxel_terrain::world::{
+use atlas_world::{
     foliage::{thinning, Kind, Tree, Tuft},
     lod::NodeKey,
 };

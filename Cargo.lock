@@ -260,10 +260,40 @@ dependencies = [
 name = "atlas"
 version = "0.1.0"
 dependencies = [
+ "atlas-mesh",
+ "atlas-voxel",
+ "atlas-world",
  "bevy",
  "bevy_panorbit_camera",
- "flate2",
  "mimalloc",
+]
+
+[[package]]
+name = "atlas-mesh"
+version = "0.1.0"
+dependencies = [
+ "atlas-voxel",
+ "bevy_math",
+ "bevy_platform",
+]
+
+[[package]]
+name = "atlas-voxel"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
+name = "atlas-world"
+version = "0.1.0"
+dependencies = [
+ "atlas-mesh",
+ "atlas-voxel",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_platform",
+ "flate2",
 ]
 
 [[package]]

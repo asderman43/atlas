@@ -6,10 +6,8 @@
 //! `L = 0` the layout is the dense window's chunk layout. See
 //! `docs/world-and-lod.md`.
 
-use bevy::{
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy_math::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 
 use std::sync::{Arc, Mutex};
 
@@ -18,11 +16,12 @@ use super::{
     generator::{Bounds, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
     terrain::{CHUNK, STRIDE},
 };
-use crate::voxel_terrain::isosurface::{
-    flying_edges::{self, APRON},
+use atlas_mesh::{
+    flying_edges,
     skirt::{add_skirts, ALL_FACES},
-    Surface, VoxelBuffer,
+    Surface,
 };
+use atlas_voxel::{VoxelBuffer, APRON};
 
 /// Levels `0..LEVELS`; the top level's nodes are 3840 samples across.
 pub const LEVELS: u8 = 7;
@@ -80,9 +79,10 @@ impl NodeKey {
         self.min() - APRON as i32 * self.step()
     }
 
-    /// Where the node's mesh, built in buffer-local cells, goes.
-    pub fn transform(self) -> Transform {
-        Transform::from_translation(self.sample_origin().as_vec3()).with_scale(Vec3::splat(self.step() as f32))
+    /// A point of the node's mesh, built in buffer-local cells, in the world:
+    /// moved to [`sample_origin`](Self::sample_origin), scaled by the step.
+    pub fn to_world(self, local: Vec3) -> Vec3 {
+        self.sample_origin().as_vec3() + local * self.step() as f32
     }
 
     pub fn children(self) -> [NodeKey; 8] {
@@ -382,14 +382,6 @@ pub fn node_surface(buffer: &VoxelBuffer, faces: u8) -> Option<Surface> {
     (!surface.is_empty()).then_some(surface)
 }
 
-/// What is drawn for a node: built nodes have a mesh entity unless empty.
-#[derive(Clone, Copy, Debug)]
-pub struct Resident {
-    pub entity: Option<Entity>,
-    /// Whether the entity is visible (see [`swap`]).
-    pub shown: bool,
-}
-
 /// The swap rule, so the view never has holes or doubled terrain:
 ///
 /// - an old node (no longer wanted) is retired once every wanted node
@@ -398,7 +390,7 @@ pub struct Resident {
 ///
 /// Returns the old nodes to retire, and for each wanted built node whether
 /// it shows.
-pub fn swap(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, Resident>) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
+pub fn swap<R>(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, R>) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
     let old: Vec<NodeKey> = resident.keys().filter(|k| !wanted.contains(*k)).copied().collect();
     let retire: Vec<NodeKey> = old
         .iter()
@@ -417,10 +409,9 @@ pub fn swap(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, Resident>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::{
-        isosurface::Sample,
-        world::{edits::EditStore, generator::WINDOW_CHUNKS, terrain::Terrain},
-    };
+    use atlas_voxel::Sample;
+
+    use crate::{edits::EditStore, generator::WINDOW_CHUNKS, terrain::Terrain};
 
     const WINDOW: Window = Window { chunks: WINDOW_CHUNKS, origin: IVec3::ZERO };
 
@@ -612,9 +603,8 @@ mod tests {
             let Some(buffer) = node_buffer(*k, &gen, &edits.overlay(o, o + CHUNK as i32 * k.step()), &cache) else { continue };
             let Some(surface) = node_surface(&buffer, window.skirt_faces(*k)) else { continue };
             levels.insert(k.level);
-            let t = k.transform();
             for tri in surface.indices.as_chunks::<3>().0 {
-                tris.push(tri.map(|i| t.transform_point(surface.positions[i as usize])));
+                tris.push(tri.map(|i| k.to_world(surface.positions[i as usize])));
             }
         }
         assert!(levels.len() > 1, "the seam joins levels {levels:?}");
@@ -673,12 +663,12 @@ mod tests {
     fn swaps_never_leave_a_hole_or_a_double() {
         let parent = NodeKey { level: 2, index: IVec3::new(5, 0, 5) };
         let kids: HashSet<NodeKey> = parent.children().into_iter().collect();
-        let mut resident: HashMap<NodeKey, Resident> = HashMap::default();
-        resident.insert(parent, Resident { entity: None, shown: false });
+        let mut resident: HashMap<NodeKey, ()> = HashMap::default();
+        resident.insert(parent, ());
         // Splitting: the parent stays until every child is built.
         let mut built = 0;
         for k in &kids {
-            resident.insert(*k, Resident { entity: None, shown: false });
+            resident.insert(*k, ());
             built += 1;
             let (retire, shown) = swap(&kids, &resident);
             if built < 8 {
@@ -695,7 +685,7 @@ mod tests {
         let wanted: HashSet<NodeKey> = [parent].into_iter().collect();
         let (retire, _) = swap(&wanted, &resident);
         assert!(retire.is_empty());
-        resident.insert(parent, Resident { entity: None, shown: false });
+        resident.insert(parent, ());
         let (retire, shown) = swap(&wanted, &resident);
         assert_eq!(retire.len(), 8);
         assert_eq!(shown, vec![(parent, true)]);
@@ -744,7 +734,7 @@ mod tests {
         for z in -5..=5 {
             for y in -5..=5 {
                 for x in -5..=5 {
-                    edits.set(centre + IVec3::new(x, y, z), Sample::new(255, crate::voxel_terrain::isosurface::Material::Stone));
+                    edits.set(centre + IVec3::new(x, y, z), Sample::new(255, atlas_voxel::Material::Stone));
                 }
             }
         }

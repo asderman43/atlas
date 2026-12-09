@@ -9,10 +9,8 @@
 use crate::voxel_terrain::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
-use crate::voxel_terrain::{
-    stream::TerrainLod,
-    world::{generator::WorldGen, terrain::Terrain},
-};
+use atlas_world::{generator::WorldGen, terrain::Terrain};
+use crate::voxel_terrain::stream::TerrainLod;
 
 /// Fog in a cave: colour, start, end.
 pub const CAVE_FOG: (Color, f32, f32) = (Color::srgb(0.012, 0.016, 0.022), 6.0, 90.0);
@@ -155,7 +153,7 @@ mod tests {
     /// A one-chunk window at world chunk (1, 0, 1), ground at y 0, with a
     /// rock roof (y 3..5) over x < 20: a cave there, open sky elsewhere.
     fn half_roofed() -> Terrain {
-        use crate::voxel_terrain::isosurface::{Material, Sample};
+        use atlas_voxel::{Material, Sample};
         let mut terrain = Terrain::new_at(UVec3::ONE, IVec3::new(1, 0, 1));
         let [nx, _, nz] = terrain.dims();
         let rock = Sample::new(255, Material::Stone);

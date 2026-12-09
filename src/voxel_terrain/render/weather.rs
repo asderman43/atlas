@@ -4,11 +4,8 @@
 //! also dims the light, greys and closes the fog and covers the sky
 //! (`render/daylight.rs` reads [`Weather::rain`]).
 
-use crate::voxel_terrain::{
-    render::{cave::Underground, MainCamera},
-    stream::TerrainLod,
-    world::generator::{BASE_LEVEL, SNOW_LINE},
-};
+use atlas_world::generator::{BASE_LEVEL, SNOW_LINE};
+use crate::voxel_terrain::{render::{cave::Underground, MainCamera}, stream::TerrainLod};
 use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
     prelude::*,

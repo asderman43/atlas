@@ -20,17 +20,16 @@
 
 use std::sync::Arc;
 
-use bevy::{
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy_math::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 
 use super::{
     generator::GROUND_FLOOR,
     lod::{NodeKey, LEVELS},
     terrain::STRIDE,
 };
-use crate::voxel_terrain::isosurface::{flying_edges::APRON, Surface, VoxelBuffer, ISO};
+use atlas_voxel::{VoxelBuffer, APRON, ISO};
+use atlas_mesh::Surface;
 
 /// Faces, in order: −x, +x, −y, +y, −z, +z.
 const FACES: usize = 6;
@@ -795,10 +794,9 @@ fn deep(key: NodeKey, tree: &Tree, data: &HashMap<NodeKey, CullData>, memo: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voxel_terrain::{
-        isosurface::{Material, Sample},
-        world::terrain::CHUNK,
-    };
+    use atlas_voxel::{Material, Sample};
+
+    use crate::terrain::CHUNK;
 
     const ROCK: Sample = Sample::new(255, Material::Stone);
 

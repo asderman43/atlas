@@ -43,23 +43,16 @@
 
 use std::ops::Range;
 
-use bevy::prelude::*;
+use bevy_math::Vec3;
 
-use super::{
+use atlas_voxel::{Sample, VoxelBuffer, Weights, CHANNELS, ISO};
+
+use crate::{
     tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE},
-    Sample, Surface, VoxelBuffer, Weights, CHANNELS, CROSSING, ISO,
+    Surface,
 };
 
-/// Samples a chunk buffer carries beyond the cells it owns, on each side:
-/// one for the far corner of its last cell, one more for the central
-/// differences there.
-pub const APRON: usize = 2;
-
-/// The sample stride between chunk buffers of `size` samples, so that their
-/// owned cells tile space exactly.
-pub const fn chunk_stride(size: usize) -> usize {
-    size - 2 * APRON
-}
+use atlas_voxel::{crossing_t, sample_gradient, APRON};
 
 /// How to mesh a buffer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,27 +69,6 @@ impl MeshOptions {
         let r = APRON..size - APRON;
         MeshOptions { owned: Some([r.clone(), r.clone(), r]) }
     }
-}
-
-/// Where the surface crosses an edge between densities `from` and `to`, as a
-/// fraction of the way from `from`. Only meaningful when exactly one side is
-/// solid; then it is strictly inside (0, 1).
-///
-/// Linear, to [`CROSSING`].
-pub fn crossing_t(from: u8, to: u8) -> f32 {
-    (CROSSING - from as f32) / (to as f32 - from as f32)
-}
-
-/// The density gradient at a sample: central differences inside the buffer,
-/// one-sided on its faces.
-pub fn sample_gradient(buffer: &VoxelBuffer, x: usize, y: usize, z: usize) -> Vec3 {
-    let n = buffer.size();
-    let d = |x: usize, y: usize, z: usize| buffer.get(x, y, z).density() as f32;
-    let along = |c: usize, at: &dyn Fn(usize) -> f32| {
-        let (lo, hi) = (c.saturating_sub(1), (c + 1).min(n - 1));
-        (at(hi) - at(lo)) / (hi - lo).max(1) as f32
-    };
-    Vec3::new(along(x, &|i| d(i, y, z)), along(y, &|i| d(x, i, z)), along(z, &|i| d(x, y, i)))
 }
 
 /// The case index of a cell: bit `i` set when corner `i` is empty.

@@ -1,0 +1,18 @@
+[package]
+name = "atlas-world"
+version = "0.1.0"
+edition = "2021"
+description = "The world without the engine: generator, the editable window, edits, LOD, culling, light, foliage placement, saves"
+
+[features]
+# Resource derives for the types the game keeps as resources.
+ecs = ["dep:bevy_ecs"]
+
+[dependencies]
+atlas-voxel = { workspace = true }
+atlas-mesh = { workspace = true }
+bevy_math = { workspace = true }
+bevy_platform = { workspace = true }
+bevy_ecs = { workspace = true, optional = true }
+# Chunk saves: zlib, as Minecraft's region files.
+flate2 = { workspace = true }

@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
     window::PresentMode,
 };
-use atlas::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePlugin};
+use atlas::voxel_terrain::demo::VoxelWorldPlugin;
 
 /// mimalloc instead of the system allocator: it keeps freed memory for reuse,
 /// so a chunk's new mesh lands on pages that are already mapped.
@@ -39,7 +39,7 @@ fn main() {
                     ..default()
                 })
                 .set(log_plugin()),
-            IsosurfacePlugin,
+            
             VoxelWorldPlugin,
             FpsOverlayPlugin {
                 config: FpsOverlayConfig {
