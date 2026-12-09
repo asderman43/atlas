@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn region_files_keep_other_chunks() {
-        let dir = std::env::temp_dir().join(format!("bevy-verse-regions-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("atlas-regions-{}", std::process::id()));
         let regions = Regions { dir: dir.clone() };
         let a = (IVec3::new(0, 0, 0), vec![1, 2, 3]);
         let b = (IVec3::new(1, -1, 0), vec![4, 5]);

@@ -34,7 +34,7 @@ pub struct Weather {
     pub rain: f32,
     pub target: f32,
     /// When the spell changes next (seconds of real time); `None`: held
-    /// (screenshot runs, `BEVY_VERSE_WEATHER`).
+    /// (screenshot runs, `ATLAS_WEATHER`).
     pub next: Option<f32>,
     /// Snow rather than rain, at the camera; 0 where it is too dry to fall.
     pub snow: f32,

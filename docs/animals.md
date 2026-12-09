@@ -26,4 +26,4 @@ body, with a beak, comb, wattle and a tail; it clucks a few times in a row.
   edits count at once. Trees don't stop them.
 
 Not saved. Off in screenshot runs, which would differ run to run;
-`BEVY_VERSE_ANIMALS=1` turns them on there, and `=0` off anywhere.
+`ATLAS_ANIMALS=1` turns them on there, and `=0` off anywhere.

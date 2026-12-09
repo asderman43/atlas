@@ -1,4 +1,4 @@
-# bevy-verse
+# atlas
 
 A Bevy 0.16 voxel terrain prototype in Rust, after Enshrouded's look in
 miniature: low-resolution voxels meshed by **marching cubes, walked the
@@ -46,13 +46,13 @@ Dependencies pinned in `Cargo.toml`:
 
 ### Windows — prebuilt binary
 
-A prebuilt `bevy-verse.exe` ships in the project root. **It predates the
+A prebuilt `atlas.exe` ships in the project root. **It predates the
 current world** and still shows the old October 2026 demo; rebuild it with
 `cargo build --release` to get the current world. Run it from a terminal opened **in the project root** rather
 than double-clicking, so the working directory is correct:
 
 ```powershell
-.\bevy-verse.exe
+.\atlas.exe
 ```
 
 The working directory matters because Bevy's `AssetServer` resolves assets
@@ -117,7 +117,7 @@ streamed around the camera.
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
 | **N** | hold: time runs 60× as fast (a day is 20 minutes; the HUD shows the clock) |
 | **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
-| **F1** | debug view: eye, focus and the `BEVY_VERSE_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `BEVY_VERSE_GPU_TIMES=1` (`BEVY_VERSE_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
+| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
@@ -126,26 +126,26 @@ streamed around the camera.
 
 Environment variables, for scripted captures:
 
-- `BEVY_VERSE_SCREENSHOT=out.png` saves a screenshot after
-  `BEVY_VERSE_SCREENSHOT_SECS` (default 6) seconds and exits.
-- `BEVY_VERSE_VIEW=x,y,z,fx,fy,fz` places the camera at `x,y,z` looking at
+- `ATLAS_SCREENSHOT=out.png` saves a screenshot after
+  `ATLAS_SCREENSHOT_SECS` (default 6) seconds and exits.
+- `ATLAS_VIEW=x,y,z,fx,fy,fz` places the camera at `x,y,z` looking at
   `fx,fy,fz`, and locks it there (mouse input is ignored).
-- `BEVY_VERSE_DIG=x,y,z,r;...` digs spheres anywhere in the world before it
+- `ATLAS_DIG=x,y,z,r;...` digs spheres anywhere in the world before it
   starts, to look at exposed ground.
-- `BEVY_VERSE_FLY=vx,vz`: the camera and its focus glide at this speed (units
+- `ATLAS_FLY=vx,vz`: the camera and its focus glide at this speed (units
   per second), so the window follows. Frame times are logged, and any frame
   over 50 ms is reported.
-- `BEVY_VERSE_FRAMES=n` with `BEVY_VERSE_MOVE=dx,dy,dz,fx,fy,fz`: saves `n`
+- `ATLAS_FRAMES=n` with `ATLAS_MOVE=dx,dy,dz,fx,fy,fz`: saves `n`
   consecutive frames (`out_000.png`, ...), moving the camera and its focus
   by the given amounts each frame. Used to check flicker, stepping and
   streaming.
-- `BEVY_VERSE_SAVE=path` saves slot 1 to and loads it from `path` instead
+- `ATLAS_SAVE=path` saves slot 1 to and loads it from `path` instead
   of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
-  `BEVY_VERSE_FRESH=1` neither loads nor saves. Screenshot runs ignore
-  saves unless `BEVY_VERSE_SAVE` is set.
-- `BEVY_VERSE_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F9, C, E, R, Q, N, M, Tab,
+  `ATLAS_FRESH=1` neither loads nor saves. Screenshot runs ignore
+  saves unless `ATLAS_SAVE` is set.
+- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F9, C, E, R, Q, N, M, Tab,
   W, A, S, D, Space, Shift, 1–8) at those seconds (`K@a-b` holds from a to b), to test saving and loading without a keyboard.
-- `BEVY_VERSE_NOVSYNC=1` presents without waiting for the display, so the
+- `ATLAS_NOVSYNC=1` presents without waiting for the display, so the
   FPS counter shows the frame's real cost even when the compositor holds
   frames back.
 
@@ -431,7 +431,7 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   it gets a solid stand-in. The surface comes first and the reachable caves
   after it, so terrain at start is ready in 3.5–3.7 s rather than 7–10.5 s.
   Caves that no entrance joins to the eye's space are never built.
-  `BEVY_VERSE_ALL_CAVES=1` builds everything, to compare; screenshots match.
+  `ATLAS_ALL_CAVES=1` builds everything, to compare; screenshots match.
 
 ### The moving window (`demo.rs`, `world/edits.rs`)
 
@@ -524,7 +524,7 @@ trees felled.
     nearest directions blend by the view's azimuth to the tree's turn,
     and the baked normal is lit by the same PBR as the meshes, so a far
     forest shades as soft masses instead of glittering facets.
-    `BEVY_VERSE_NO_CARDS=1` keeps the single shapes.
+    `ATLAS_NO_CARDS=1` keeps the single shapes.
   
   Past level 2 a node keeps every `2^(L−2)`th cell each way (at most 1600
   candidates), the same trees as nearer, drawn up to 3× wider so forests
@@ -533,7 +533,7 @@ trees felled.
   node's tree mesh is detached and kept 0.4 s while the new one fades in;
   a `MeshTag` per entity holds the fade's start and direction, and the two
   dither on complementary patterns, so each pixel shows one of them (in
-  every pass, shadows too). `BEVY_VERSE_TREE_FADE` sets the seconds.
+  every pass, shadows too). `ATLAS_TREE_FADE` sets the seconds.
 - **Memory:** vertices are shared and packed: position `Float32x3` plus
   sRGB colour `Unorm8x4`, 16 bytes. Flat faces get their normal from the
   position's derivatives, as the terrain's do. That is about 17 bytes a
@@ -695,20 +695,20 @@ The mesher is about 4× faster than the dual marching cubes it replaced
 The demo (release, RTX 3050 laptop, 120 Hz display, under X11:
 `WAYLAND_DISPLAY= cargo run --release`) runs at the display's rate. A
 window the compositor doesn't show (scripted runs under Wayland, or a blanked screen) is
-throttled to 1 fps; that is not the renderer. `BEVY_VERSE_NOVSYNC=1`
+throttled to 1 fps; that is not the renderer. `ATLAS_NOVSYNC=1`
 measures past it. With the streamed world the frame rate is unchanged:
 window-only and full LOD measured the same (59 vs 60 fps on a display
 held to 60).
 
 Culling saves little frame time on this GPU, where terrain triangles
 aren't the bottleneck: at the start, hiding 27% of the triangles takes
-the frame from 12.6 to 12.1 ms (`BEVY_VERSE_NOVSYNC`), in the valley at
+the frame from 12.6 to 12.1 ms (`ATLAS_NOVSYNC`), in the valley at
 (−400, 500) 5.2 to 5.0 ms. Bevy's experimental GPU occlusion culling
-(`BEVY_VERSE_GPU_CULL=1`) draws the same picture but made both frames
+(`ATLAS_GPU_CULL=1`) draws the same picture but made both frames
 slower (12.8, 5.7 ms), so it stays off.
 
 Where a wide view's frame goes (2026-12-05, 2560×1440, from 140 up over
-forest toward the lowlands, about 6 M triangles drawn; `BEVY_VERSE_GPU_TIMES=1`
+forest toward the lowlands, about 6 M triangles drawn; `ATLAS_GPU_TIMES=1`
 logs GPU time per pass at the shot). Times vary by up to a third from run
 to run on this laptop GPU, so these are the best of three:
 
@@ -721,7 +721,7 @@ to run on this laptop GPU, so these are the best of three:
 | sun shadows (cascades 2 and 3 most) | 2.1 ms |
 | depth prepass | 0.9 ms |
 
-2026-12-06, over rock (`BEVY_VERSE_VIEW=3200,200,1980,3260,120,2060`; the F1
+2026-12-06, over rock (`ATLAS_VIEW=3200,200,1980,3260,120,2060`; the F1
 page shows triangles per LOD level, in view and resident): the terrain
 shader now samples the stone scale the region favours first and skips the
 other where its weight is provably zero, and likewise skips any material

@@ -3,7 +3,7 @@
 //! in the window, walk and graze, turn back at cliffs, shy away from the
 //! character, and go when left far behind. Ground comes from the window's
 //! samples ([`Terrain::raycast`]), so edits count at once. Off in screenshot runs (they would differ run to
-//! run) unless `BEVY_VERSE_ANIMALS=1`.
+//! run) unless `ATLAS_ANIMALS=1`.
 
 use crate::voxel_terrain::{
     isosurface::Material,
@@ -193,8 +193,8 @@ fn leg_mesh(kind: Kind) -> Mesh {
 }
 
 pub fn setup_herd(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let screenshot = std::env::var("BEVY_VERSE_SCREENSHOT").is_ok();
-    let on = match std::env::var("BEVY_VERSE_ANIMALS").ok().as_deref() {
+    let screenshot = std::env::var("ATLAS_SCREENSHOT").is_ok();
+    let on = match std::env::var("ATLAS_ANIMALS").ok().as_deref() {
         Some("0") => false,
         Some(_) => true,
         None => !screenshot,

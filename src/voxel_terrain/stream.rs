@@ -167,7 +167,7 @@ pub struct TerrainLod {
     cull_task: Option<CullTask>,
     pub cull_stats: CullStats,
     /// Caves built only where the cave walk can reach (`docs/cave-lod.md`);
-    /// off (`BEVY_VERSE_ALL_CAVES`), every node is built.
+    /// off (`ATLAS_ALL_CAVES`), every node is built.
     pub caves_on_demand: bool,
     /// Level-0 nodes the cave walk came near, until when they stay built.
     hot: HashMap<NodeKey, std::time::Instant>,
@@ -236,7 +236,7 @@ impl TerrainLod {
             cull_dirty: true,
             cull_task: None,
             cull_stats: CullStats::default(),
-            caves_on_demand: std::env::var_os("BEVY_VERSE_ALL_CAVES").is_none(),
+            caves_on_demand: std::env::var_os("ATLAS_ALL_CAVES").is_none(),
             hot: HashMap::default(),
             frontier: HashSet::default(),
             cold: HashSet::default(),

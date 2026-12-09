@@ -10,7 +10,7 @@ second. What falls depends on where the camera is:
 - **Nothing** in deserts (the drops are scaled by `1 − desert`).
 - **Nothing** underground (scaled by `1 − Underground.eye`).
 
-Screenshot runs hold the weather clear. `BEVY_VERSE_WEATHER=rain|clear|0.7`
+Screenshot runs hold the weather clear. `ATLAS_WEATHER=rain|clear|0.7`
 holds it at that strength. The weather is not saved.
 
 **Drops** (`precip.wgsl`): one mesh of 7000 quads whose positions are
@@ -52,7 +52,7 @@ minute and dries over two; `run_weather` hands it to the terrain material
 (binding 106, `weather.x`, only when it changed by a hundredth).
 `terrain.wgsl` darkens what is open to the sky (vertex sky light near full:
 nothing under overhangs or in caves) by up to 30% and lowers its roughness
-to 0.35, walls half as much as floors. `BEVY_VERSE_WEATHER=rain` starts wet.
+to 0.35, walls half as much as floors. `ATLAS_WEATHER=rain` starts wet.
 
 ## Lying snow
 
@@ -64,7 +64,7 @@ when they change. Above the line, `terrain.wgsl` lays `SNOW_COVER` on open
 ground facing up (normal y 0.5–0.8), in patches (two noise octaves) that grow
 with the cover, rough and not wet; `trees.wgsl` frosts faces turned up (up
 to 65%), not the glowing mushrooms, and thins the grass out by dither (every
-pass) as the cover deepens. `BEVY_VERSE_WEATHER=1` somewhere cold starts
+pass) as the cover deepens. `ATLAS_WEATHER=1` somewhere cold starts
 snowed over. Far tree cards stay green.
 
 ## Thunderstorms

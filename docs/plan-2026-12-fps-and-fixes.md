@@ -1,13 +1,13 @@
 # Plan: frame rate and fixes (2026-12-06)
 
 Work list for a goal run. Each step: measure first (F1 page with
-`BEVY_VERSE_GPU_TIMES=1`, best of 3), change, measure again, screenshot
+`ATLAS_GPU_TIMES=1`, best of 3), change, measure again, screenshot
 before/after, tests + clippy, commit. Culling must stay conservative
 (`image_diff` on/off).
 
 ## Where the time goes (measured)
 
-View `BEVY_VERSE_VIEW=3200,200,1980,3260,120,2060` (the user's screenshot,
+View `ATLAS_VIEW=3200,200,1980,3260,120,2060` (the user's screenshot,
 window chunk [52, 32]), 2560×1440, no vsync:
 
 - frame 15.6 ms; `render_system` 13–15 ms of it, which is the wait for the
@@ -54,7 +54,7 @@ F7, F8, F10–F12 pages wait for the user's binds.
 Done:
 
 - F1 shows triangles and nodes per LOD level, in view and resident, and
-  GPU pass times with `BEVY_VERSE_GPU_TIMES=1`.
+  GPU pass times with `ATLAS_GPU_TIMES=1`.
 - Terrain shader: the stone scale and any material whose blend weight is
   provably zero aren't sampled (image identical within run-to-run noise):
   main opaque pass 6.9 → 4.3 ms over rock (interleaved runs).
@@ -71,7 +71,7 @@ Measured, not changed:
   GPU pass times.
 - The laptop's NVIDIA surface offers only Fifo and Immediate (no Mailbox).
   At 120 Hz with vsync, a frame over 8.3 ms waits for the next refresh:
-  the 70 fps seen is that. `BEVY_VERSE_NOVSYNC=1` (Immediate) runs uncapped;
+  the 70 fps seen is that. `ATLAS_NOVSYNC=1` (Immediate) runs uncapped;
   under GNOME's compositor it shouldn't tear.
 - Level 0 dominates the triangles: in the rocky canyon there 172 level-0
   nodes hold 9.3 M (54 k each; caves and cliffs), 5.4 M in view. Cutting

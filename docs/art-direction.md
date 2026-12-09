@@ -1,6 +1,6 @@
 # Art direction
 
-The target look for bevy-verse, in the user's words (2026-10-19):
+The target look for atlas, in the user's words (2026-10-19):
 
 > Ocarina of Time DS look: low-poly, colorful, good looking, but with an old feeling.
 

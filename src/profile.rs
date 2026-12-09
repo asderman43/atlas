@@ -1,5 +1,5 @@
 //! `--features profile`: a tracing layer that times Bevy's system spans and,
-//! after a main-app update slower than `BEVY_VERSE_PROFILE_MS` (default 25),
+//! after a main-app update slower than `ATLAS_PROFILE_MS` (default 25),
 //! logs the spans that took longest since the previous update, render world
 //! included. perf isn't available on this machine and the chrome tracer
 //! isn't vendored; this is enough to name a slow frame's culprit.
@@ -118,6 +118,6 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Profile {
 
 /// For [`LogPlugin::custom_layer`](bevy::log::LogPlugin::custom_layer).
 pub fn layer(_: &mut App) -> Option<BoxedLayer> {
-    let ms = std::env::var("BEVY_VERSE_PROFILE_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(25.0);
+    let ms = std::env::var("ATLAS_PROFILE_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(25.0);
     Some(Box::new(Profile { slow: Duration::from_secs_f64(ms / 1000.0) }))
 }

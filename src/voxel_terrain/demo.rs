@@ -7,10 +7,10 @@
 //! - Fly with the noclip camera (`camera.rs`): WASD, Space up, Ctrl down,
 //!   Shift fast, the wheel the speed; click to look with the mouse.
 //!
-//! `BEVY_VERSE_SCREENSHOT=out.png` saves a screenshot after a few seconds and
-//! exits (after `BEVY_VERSE_SCREENSHOT_SECS`, default 6);
-//! `BEVY_VERSE_VIEW=x,y,z,fx,fy,fz` sets the camera position and focus;
-//! `BEVY_VERSE_DIG=x,y,z,r;...` digs spheres into the world before it
+//! `ATLAS_SCREENSHOT=out.png` saves a screenshot after a few seconds and
+//! exits (after `ATLAS_SCREENSHOT_SECS`, default 6);
+//! `ATLAS_VIEW=x,y,z,fx,fy,fz` sets the camera position and focus;
+//! `ATLAS_DIG=x,y,z,r;...` digs spheres into the world before it
 //! starts, to look at exposed ground.
 //!
 //! The window (the editable box) follows the camera's focus
@@ -80,15 +80,15 @@ impl Plugin for VoxelWorldPlugin {
             MaterialPlugin::<crate::voxel_terrain::render::weather::PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             MaterialPlugin::<crate::voxel_terrain::render::fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             crate::voxel_terrain::render::torches::TorchPlugin,
-            // A scripted view (BEVY_VERSE_VIEW) ignores input, so the shot
+            // A scripted view (ATLAS_VIEW) ignores input, so the shot
             // is the one asked for.
             NoclipPlugin { enabled: view_override().is_none() },
         ))
         .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
         .init_resource::<DirtyChunks>()
         .init_resource::<SaveStatus>()
-        // BEVY_VERSE_DEBUG: start with the F1 page open (screenshot runs).
-        .insert_resource(Menus { open: std::env::var("BEVY_VERSE_DEBUG").is_ok().then_some(KeyCode::F1) })
+        // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
+        .insert_resource(Menus { open: std::env::var("ATLAS_DEBUG").is_ok().then_some(KeyCode::F1) })
         .add_systems(Update, toggle_menus)
         .add_systems(Update, crate::voxel_terrain::render::climate::follow_climate.run_if(world_ready).run_if(resource_exists::<crate::voxel_terrain::render::climate::ClimateMap>))
         .init_resource::<EditStore>()
@@ -147,7 +147,7 @@ impl Plugin for VoxelWorldPlugin {
             app.insert_resource(script)
                 .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(world_ready));
         }
-        if let Ok(path) = std::env::var("BEVY_VERSE_SCREENSHOT") {
+        if let Ok(path) = std::env::var("ATLAS_SCREENSHOT") {
             app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None, saved: Default::default() })
                 .add_systems(Update, screenshot_and_exit.run_if(world_ready));
         }
@@ -166,11 +166,11 @@ struct ScreenshotAfter {
 
 /// Lets the world settle for a few seconds, saves one screenshot, exits.
 ///
-/// With `BEVY_VERSE_FRAMES=n`, saves `n` consecutive frames instead
+/// With `ATLAS_FRAMES=n`, saves `n` consecutive frames instead
 /// (`path` with `_000`, `_001`, ... before the extension), to look for
-/// flicker and stepping; with `BEVY_VERSE_MOVE=dx,dy,dz,fx,fy,fz` the
+/// flicker and stepping; with `ATLAS_MOVE=dx,dy,dz,fx,fy,fz` the
 /// camera and its focus move that much per frame meanwhile (with
-/// `BEVY_VERSE_VIEW`, which keeps the mouse out of it).
+/// `ATLAS_VIEW`, which keeps the mouse out of it).
 #[allow(clippy::too_many_arguments)]
 fn screenshot_and_exit(
     mut commands: Commands,
@@ -183,7 +183,7 @@ fn screenshot_and_exit(
     lod: Res<TerrainLod>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-    let count: u32 = std::env::var("BEVY_VERSE_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let count: u32 = std::env::var("ATLAS_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
     shot.frames += 1;
     match shot.taken {
         None if time.elapsed_secs() - ready.at > shot_delay() && shot.frames > 30 => {
@@ -193,7 +193,7 @@ fn screenshot_and_exit(
             use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
             if let Some(ms) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()) {
                 info!("frame time at the shot: {ms:.2} ms (average of the last {} frames)", diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).map_or(0, |d| d.history_len()));
-                // With BEVY_VERSE_GPU_TIMES, each render pass's times.
+                // With ATLAS_GPU_TIMES, each render pass's times.
                 let mut passes: Vec<(String, f64)> = diagnostics.iter().filter(|d| d.path().as_str().starts_with("render/")).filter_map(|d| Some((d.path().as_str().to_string(), d.average()?))).collect();
                 passes.sort_by(|a, b| b.1.total_cmp(&a.1));
                 for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
@@ -234,7 +234,7 @@ fn screenshot_and_exit(
     }
 }
 
-/// `BEVY_VERSE_FLY=vx,vz[,vy]`: the camera and its focus glide at this
+/// `ATLAS_FLY=vx,vz[,vy]`: the camera and its focus glide at this
 /// speed (units per second), to watch the window follow (`vy` climbs, so it
 /// changes height bands); frame times are logged.
 #[derive(Resource)]
@@ -246,7 +246,7 @@ struct Fly {
 }
 
 fn fly_velocity() -> Option<Vec3> {
-    let v: Vec<f32> = std::env::var("BEVY_VERSE_FLY").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let v: Vec<f32> = std::env::var("ATLAS_FLY").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
     (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))
 }
 
@@ -271,61 +271,61 @@ fn fly(time: Res<Time>, mut state: ResMut<Fly>, mut camera: Query<&mut Transform
     }
 }
 
-/// Camera and focus motion per captured frame: `BEVY_VERSE_MOVE`.
+/// Camera and focus motion per captured frame: `ATLAS_MOVE`.
 fn move_per_frame() -> Option<(Vec3, Vec3)> {
-    let v: Vec<f32> = std::env::var("BEVY_VERSE_MOVE").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let v: Vec<f32> = std::env::var("ATLAS_MOVE").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
     (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
 }
 
-/// Seconds before the screenshot: `BEVY_VERSE_SCREENSHOT_SECS`, default 6.
+/// Seconds before the screenshot: `ATLAS_SCREENSHOT_SECS`, default 6.
 fn shot_delay() -> f32 {
-    std::env::var("BEVY_VERSE_SCREENSHOT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0)
+    std::env::var("ATLAS_SCREENSHOT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0)
 }
 
 /// The clock: from [`daylight::START`](crate::voxel_terrain::render::daylight::START)
-/// or `BEVY_VERSE_TIME` (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight);
+/// or `ATLAS_TIME` (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight);
 /// still in screenshot runs, so they compare.
 fn day_cycle() -> crate::voxel_terrain::render::daylight::DayCycle {
     use crate::voxel_terrain::render::daylight::{DayCycle, START};
-    let t = std::env::var("BEVY_VERSE_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
-    DayCycle::new(t, std::env::var("BEVY_VERSE_SCREENSHOT").is_err())
+    let t = std::env::var("ATLAS_TIME").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
+    DayCycle::new(t, std::env::var("ATLAS_SCREENSHOT").is_err())
 }
 
-/// The weather: `BEVY_VERSE_WEATHER=rain` (or a strength 0..1) holds it,
+/// The weather: `ATLAS_WEATHER=rain` (or a strength 0..1) holds it,
 /// `clearing` starts with a shower ending, `storm` with a downpour and
 /// lightning;
 /// screenshot runs hold it clear; otherwise spells come and go.
 fn weather() -> crate::voxel_terrain::render::weather::Weather {
     use crate::voxel_terrain::render::weather::Weather;
-    if std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() == Some("storm") {
+    if std::env::var("ATLAS_WEATHER").ok().as_deref() == Some("storm") {
         // Pouring, with lightning (the spells go on, so nothing is held).
         let mut w = Weather::new(None);
         w.rain = 1.0;
         w.target = 1.0;
         return w;
     }
-    if std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() == Some("clearing") {
+    if std::env::var("ATLAS_WEATHER").ok().as_deref() == Some("clearing") {
         // A shower just clearing (rainbow by day), then the spells as usual.
         let mut w = Weather::new(None);
         w.rain = 0.3;
         return w;
     }
-    let held = match std::env::var("BEVY_VERSE_WEATHER").ok().as_deref() {
+    let held = match std::env::var("ATLAS_WEATHER").ok().as_deref() {
         Some("rain") => Some(1.0),
         Some("clear") => Some(0.0),
         Some(v) => v.parse().ok(),
-        None => std::env::var("BEVY_VERSE_SCREENSHOT").is_ok().then_some(0.0),
+        None => std::env::var("ATLAS_SCREENSHOT").is_ok().then_some(0.0),
     };
     Weather::new(held)
 }
 
-/// The camera from `BEVY_VERSE_VIEW`, if set: position and focus.
+/// The camera from `ATLAS_VIEW`, if set: position and focus.
 fn view_override() -> Option<(Vec3, Vec3)> {
-    let v: Vec<f32> = std::env::var("BEVY_VERSE_VIEW").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let v: Vec<f32> = std::env::var("ATLAS_VIEW").ok()?.split(',').filter_map(|s| s.trim().parse().ok()).collect();
     (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
 }
 
-/// Scripted key presses, from `BEVY_VERSE_PRESS`: `key@seconds` (pressed
+/// Scripted key presses, from `ATLAS_PRESS`: `key@seconds` (pressed
 /// for one frame) or `key@from-to` (held), separated by `,` (keys F5, F6,
 /// F9, G, T, V, Tab, W, A, S, D, Space, Shift): for testing saves, loads
 /// and the character without a keyboard.
@@ -338,7 +338,7 @@ struct ScriptedKeys {
 }
 
 fn scripted_keys() -> Option<ScriptedKeys> {
-    let v = std::env::var("BEVY_VERSE_PRESS").ok()?;
+    let v = std::env::var("ATLAS_PRESS").ok()?;
     let script = v
         .split(',')
         .filter_map(|k| {
@@ -410,10 +410,10 @@ fn press_scripted_keys(time: Res<Time>, ready: Res<WorldReady>, mut script: ResM
     });
 }
 
-/// Spheres to dig before starting, from `BEVY_VERSE_DIG`: `x,y,z,r` each,
+/// Spheres to dig before starting, from `ATLAS_DIG`: `x,y,z,r` each,
 /// separated by `;`.
 fn dig_override() -> Vec<(Vec3, f32)> {
-    let Ok(spec) = std::env::var("BEVY_VERSE_DIG") else { return Vec::new() };
+    let Ok(spec) = std::env::var("ATLAS_DIG") else { return Vec::new() };
     spec.split(';')
         .filter_map(|part| {
             let v: Vec<f32> = part.split(',').filter_map(|s| s.trim().parse().ok()).collect();
@@ -680,8 +680,8 @@ fn finish_loading(
         }
     }
     let World0 { terrain, textures, mut lod, chunk_saves, edits, torches, eye, focus, time } = world;
-    // The saved time of day, unless BEVY_VERSE_TIME asks for another.
-    if let (Some(t), Err(_)) = (time, std::env::var("BEVY_VERSE_TIME")) {
+    // The saved time of day, unless ATLAS_TIME asks for another.
+    if let (Some(t), Err(_)) = (time, std::env::var("ATLAS_TIME")) {
         let mut cycle = day_cycle();
         cycle.t = t;
         commands.insert_resource(cycle);
@@ -711,9 +711,9 @@ fn finish_loading(
     commands.insert_resource(crate::voxel_terrain::render::climate::ClimateMap::new(climate.clone()));
     lod.material = terrain_materials.add(terrain_material(images.add(textures), climate));
     lod.tree_material = tree_materials.add(crate::voxel_terrain::render::trees::tree_material());
-    // Far trees as cards (`docs/far-trees.md`); BEVY_VERSE_NO_CARDS keeps
+    // Far trees as cards (`docs/far-trees.md`); ATLAS_NO_CARDS keeps
     // one shape per tree, to compare.
-    if std::env::var_os("BEVY_VERSE_NO_CARDS").is_none() {
+    if std::env::var_os("ATLAS_NO_CARDS").is_none() {
         use crate::voxel_terrain::render::{impostors, trees::tree_fade};
         let started = std::time::Instant::now();
         let atlas = impostors::bake();
@@ -739,7 +739,7 @@ fn finish_loading(
     ));
     // Bevy's own GPU occlusion culling (experimental), to compare against
     // ours: `docs/culling.md` option A.
-    if std::env::var("BEVY_VERSE_GPU_CULL").is_ok() {
+    if std::env::var("ATLAS_GPU_CULL").is_ok() {
         camera.insert(OcclusionCulling);
     }
     commands.spawn((
@@ -770,7 +770,7 @@ pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &Gl
     let cursor = if crate::voxel_terrain::camera::mouse_locked(window) {
         centre
     } else {
-        window.cursor_position().or_else(|| std::env::var_os("BEVY_VERSE_PRESS").map(|_| centre))?
+        window.cursor_position().or_else(|| std::env::var_os("ATLAS_PRESS").map(|_| centre))?
     };
     let (camera, transform) = cameras.single().ok()?;
     let ray = camera.viewport_to_world(transform, cursor).ok()?;
@@ -1009,7 +1009,7 @@ fn show_brush(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Ok((mut at, mut shown, material)) = brush.single_mut() else { return };
-    let hit = (std::env::var_os("BEVY_VERSE_SCREENSHOT").is_none())
+    let hit = (std::env::var_os("ATLAS_SCREENSHOT").is_none())
         .then(|| cursor_ray(&windows, &cameras))
         .flatten()
         .and_then(|(origin, dir)| {
@@ -1187,11 +1187,11 @@ impl Default for SaveSlot {
     }
 }
 
-/// Where slot `slot` is saved: `BEVY_VERSE_SAVE` (default
+/// Where slot `slot` is saved: `ATLAS_SAVE` (default
 /// `saves/world.bvs`) for slot 1, the same name with `-2`, `-3`, ... for
 /// the others. Start-up loads slot 1.
 fn save_path(slot: u8) -> std::path::PathBuf {
-    let base: std::path::PathBuf = std::env::var("BEVY_VERSE_SAVE").map_or_else(|_| "saves/world.bvs".into(), Into::into);
+    let base: std::path::PathBuf = std::env::var("ATLAS_SAVE").map_or_else(|_| "saves/world.bvs".into(), Into::into);
     if slot <= 1 {
         return base;
     }
@@ -1200,17 +1200,17 @@ fn save_path(slot: u8) -> std::path::PathBuf {
     base.with_file_name(format!("{stem}-{slot}.{ext}"))
 }
 
-/// `BEVY_VERSE_FRESH` neither loads nor autosaves, and neither do scripted
-/// runs (screenshots) unless `BEVY_VERSE_SAVE` names a file: they see the
+/// `ATLAS_FRESH` neither loads nor autosaves, and neither do scripted
+/// runs (screenshots) unless `ATLAS_SAVE` names a file: they see the
 /// generated world.
 fn saves_enabled() -> bool {
-    !scripted_without_save() && std::env::var("BEVY_VERSE_FRESH").is_err()
+    !scripted_without_save() && std::env::var("ATLAS_FRESH").is_err()
 }
 
-/// A screenshot run with no `BEVY_VERSE_SAVE`: its slots are the user's
+/// A screenshot run with no `ATLAS_SAVE`: its slots are the user's
 /// real files, so F5/F9 there (scripted presses) must not touch them.
 fn scripted_without_save() -> bool {
-    std::env::var("BEVY_VERSE_SCREENSHOT").is_ok() && std::env::var("BEVY_VERSE_SAVE").is_err()
+    std::env::var("ATLAS_SCREENSHOT").is_ok() && std::env::var("ATLAS_SAVE").is_err()
 }
 
 /// The last save's outcome, shown in the HUD for a few seconds.
@@ -1290,7 +1290,7 @@ fn save_on_key(
     mut status: ResMut<SaveStatus>,
 ) {
     if keys.just_pressed(KeyCode::F5) && scripted_without_save() {
-        status.message = "not saving: a scripted run without BEVY_VERSE_SAVE".into();
+        status.message = "not saving: a scripted run without ATLAS_SAVE".into();
         status.shown_until = time.elapsed_secs() + 4.0;
     } else if keys.just_pressed(KeyCode::F5) {
         status.message = save_world(&mut sources, slot.0);
@@ -1513,7 +1513,7 @@ fn hud(
     }
 }
 
-/// The F1 page: where the camera is and looks (as `BEVY_VERSE_VIEW` takes
+/// The F1 page: where the camera is and looks (as `ATLAS_VIEW` takes
 /// it, so a view can be taken again), frame times, and the world's counts.
 fn debug_page(
     lod: &TerrainLod,
@@ -1536,7 +1536,7 @@ fn debug_page(
         let _ = writeln!(out, "facing {} (yaw {:.0}, pitch {:.0})", facing(yaw), yaw, pitch);
         let _ = writeln!(
             out,
-            "BEVY_VERSE_VIEW={:.0},{:.0},{:.0},{:.0},{:.0},{:.0}",
+            "ATLAS_VIEW={:.0},{:.0},{:.0},{:.0},{:.0},{:.0}",
             eye.x, eye.y, eye.z, focus.x, focus.y, focus.z
         );
     }
@@ -1595,7 +1595,7 @@ fn debug_page(
         lod.window.origin.y * STRIDE as i32,
         (lod.window.origin.y + WORLD_CHUNKS.y as i32) * STRIDE as i32,
     );
-    // GPU pass times, when BEVY_VERSE_GPU_TIMES turned them on.
+    // GPU pass times, when ATLAS_GPU_TIMES turned them on.
     let mut passes: Vec<(String, f64)> = diagnostics
         .iter()
         .filter(|d| d.path().as_str().ends_with("elapsed_gpu"))
@@ -1603,7 +1603,7 @@ fn debug_page(
         .filter(|(_, ms)| *ms > 0.05)
         .collect();
     if passes.is_empty() {
-        out.push_str("GPU pass times: run with BEVY_VERSE_GPU_TIMES=1");
+        out.push_str("GPU pass times: run with ATLAS_GPU_TIMES=1");
     } else {
         passes.sort_by(|a, b| b.1.total_cmp(&a.1));
         let total: f64 = passes.iter().map(|p| p.1).sum();

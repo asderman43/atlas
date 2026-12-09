@@ -16,8 +16,8 @@ once, looped. The game talks to it through `Shared`:
 - **A queue of one-shots** (`Sfx::play`), drained by the synth with
   `try_lock` every 256 samples (never blocking the audio thread). `Sfx::held`
   throttles held actions to one sound per 0.22 s.
-- **Muted** (M; off in screenshot and fly runs unless `BEVY_VERSE_SOUND=1`,
-  `BEVY_VERSE_SOUND=0` anywhere). Muted, the queue takes nothing and the synth
+- **Muted** (M; off in screenshot and fly runs unless `ATLAS_SOUND=1`,
+  `ATLAS_SOUND=0` anywhere). Muted, the queue takes nothing and the synth
   outputs zero.
 
 ## Layers

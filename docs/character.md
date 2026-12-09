@@ -43,7 +43,7 @@ frame, so mouse orbit and zoom work as before, and the window follows the
 character, since it follows the focus. A focus moved from outside (a save
 loaded, the start) teleports the character there, onto the ground. Tab
 toggles the free camera (the old behaviour) and back. Scripted runs
-(`BEVY_VERSE_VIEW`, `BEVY_VERSE_FLY`) start in the free camera.
+(`ATLAS_VIEW`, `ATLAS_FLY`) start in the free camera.
 
 Dig and build still act at the mouse cursor.
 

@@ -110,7 +110,7 @@ of `docs/foliage.md`.
   - its box holds every turned card (the culling's `CullData::bounds` grows
     by the card radius).
 - **Crossfade:** in every frame of a fade, each pixel shows one of the two
-  dither patterns. Check with a frame sequence (`BEVY_VERSE_FRAMES`) on a
+  dither patterns. Check with a frame sequence (`ATLAS_FRAMES`) on a
   slow fly, comparing against fade-off frames.
 - **Screenshots** at the level 3 → 4 distance, before and after, by eye.
 
@@ -137,7 +137,7 @@ starting step 2.
   (`remove::<ChildOf>`, given the node's transform) and tagged to fade out.
   The new node's tree parts are tagged to fade in. `TerrainLod::fading`
   despawns the old trees, and resets the new ones' tag to 0, after
-  `tree_fade()` (0.4 s, or `BEVY_VERSE_TREE_FADE`). The terrain still swaps
+  `tree_fade()` (0.4 s, or `ATLAS_TREE_FADE`). The terrain still swaps
   at once.
 - Once the fades finish, screenshots are pixel-identical to those from
   before the change.
@@ -171,7 +171,7 @@ starting step 2.
   - The main pass lights the baked normal with Bevy's PBR, as the meshes
     are lit, and applies the tree's tint.
 - **Shadows.** Cards cast none: no tree past level 1 does.
-- `BEVY_VERSE_NO_CARDS=1` keeps the single shapes, to compare.
+- `ATLAS_NO_CARDS=1` keeps the single shapes, to compare.
 
 ### Results (2026-12-05, release, 2560×1440)
 
@@ -180,8 +180,8 @@ starting step 2.
   the level 3 → 4 band.
 - Tree triangles in two wide views: 1554 k instead of 1626 k, and 1377 k
   instead of 1445 k. As expected, the gain is the look, not the count.
-- Moving: flying at 120 units/s with a 4 s fade (`BEVY_VERSE_TREE_FADE=4`,
-  `BEVY_VERSE_FRAMES=3`), the swapping nodes' trees show the dither in place,
+- Moving: flying at 120 units/s with a 4 s fade (`ATLAS_TREE_FADE=4`,
+  `ATLAS_FRAMES=3`), the swapping nodes' trees show the dither in place,
   in consecutive frames, with no tree doubled or missing. No frame went over
   60 ms.
 - With `CARD_LEVEL` set to 1 for a close check, cards beside meshes were

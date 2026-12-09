@@ -62,7 +62,7 @@ Both tables number corners the same way (`x` = bit 0, `y` = bit 1, `z` = bit
 
 ## Results
 
-| | bevy-verse `TRIANGLE_TABLE` | Lengyel regular cells |
+| | atlas `TRIANGLE_TABLE` | Lengyel regular cells |
 |---|---|---|
 | Ambiguous (case, face) pairs | 192 | 192 |
 | Resolution | set corners separated in **all 192** | set corners separated in **all 192** |

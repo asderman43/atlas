@@ -1,5 +1,5 @@
 [package]
-name = "bevy-verse"
+name = "atlas"
 version = "0.1.0"
 edition = "2021"
 
@@ -17,7 +17,7 @@ raw-window-handle = "0.6"
 
 [features]
 dev = ["bevy/dynamic_linking"]
-# Logs the slowest systems of updates over BEVY_VERSE_PROFILE_MS (25) ms.
+# Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.
 profile = ["bevy/trace"]
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]

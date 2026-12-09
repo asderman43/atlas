@@ -16,7 +16,7 @@ use bevy::{
     math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashSet,
 };
-use bevy_verse::voxel_terrain::{
+use atlas::voxel_terrain::{
     demo::{build_window, WORLD_CHUNKS},
     isosurface::{flying_edges, test_maps, Material, MeshOptions, VoxelBuffer},
     world::{
@@ -176,7 +176,7 @@ fn culling(generator: &WorldGen, window: Window) {
                             let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
                             VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
                             if !surface.is_empty() {
-                                let mesh = bevy_verse::voxel_terrain::render::terrain_material::terrain_mesh(surface.clone(), |_| 1.0);
+                                let mesh = atlas::voxel_terrain::render::terrain_material::terrain_mesh(surface.clone(), |_| 1.0);
                                 PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
                                 BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
                             }
@@ -201,7 +201,7 @@ fn culling(generator: &WorldGen, window: Window) {
         println!("  meshes: {} k vertices ({} MB at 40 B, 32-bit indices {} MB) -> packed {} k vertices, {} MB with indices", v / 1000, (v * 40) >> 20, (tris_total * 12) >> 20, pv / 1000, bytes >> 20);
         let spaces: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
         let most = data.values().map(|d| d.occlusion.spaces.len()).max().unwrap_or(0);
-        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<bevy_verse::voxel_terrain::world::occlusion::Space>()) >> 20);
+        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas::voxel_terrain::world::occlusion::Space>()) >> 20);
         let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
         let tree = Tree { split: &s.split, leaves: &leaves };
         // The walk starts in the eye's open space (from its node's buffer).
@@ -244,7 +244,7 @@ fn culling(generator: &WorldGen, window: Window) {
 
 /// Tree and grass placement and meshing per node, by level.
 fn foliage(gen: &WorldGen) {
-    use bevy_verse::voxel_terrain::{
+    use atlas::voxel_terrain::{
         render::trees::foliage_mesh,
         world::foliage::{grass, place, Felled},
     };

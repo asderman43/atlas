@@ -1,7 +1,7 @@
 //! Day and night (`docs/day-night.md`): the sun crosses the sky in
 //! [`DAY_SECS`], the moon takes its place below the horizon, and the light,
 //! the ambient, the terrain's hemisphere fill, the fog and the sky
-//! follow. Screenshot runs hold the time still (`BEVY_VERSE_TIME`
+//! follow. Screenshot runs hold the time still (`ATLAS_TIME`
 //! picks it), so runs compare; N held runs it sixty times as fast.
 
 use crate::voxel_terrain::{

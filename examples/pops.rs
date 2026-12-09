@@ -1,4 +1,4 @@
-//! Finds pops in a run of frames (`BEVY_VERSE_FRAMES`): pixels that change
+//! Finds pops in a run of frames (`ATLAS_FRAMES`): pixels that change
 //! in one frame and change back in the next (something vanishing for a
 //! frame or a few), as against steady motion. Prints the worst frames.
 //!

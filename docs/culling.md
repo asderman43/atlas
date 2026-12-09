@@ -183,7 +183,7 @@ anyway.
   horizon 1.2–2.2 ms. It hides 16–31% of 2.9 M triangles near the ground,
   95% from a sealed cave, nothing from 300 up. The frame gains 3–4% here
   (12.6 → 12.1 ms near the start): the GPU isn't triangle-bound.
-  Option A (`BEVY_VERSE_GPU_CULL=1`) renders the same but costs 0.2–0.6 ms.
+  Option A (`ATLAS_GPU_CULL=1`) renders the same but costs 0.2–0.6 ms.
 - **Open spaces (2026-12-04, with the caves).** Face-pair links hid almost
   nothing once caves filled the ground: a cave shares its 60-cell node with
   the ground above it, which linked everything. Now each node keeps its

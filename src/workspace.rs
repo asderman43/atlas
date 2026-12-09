@@ -1,4 +1,4 @@
-//! Puts the window on a workspace: `BEVY_VERSE_WORKSPACE` (counted from 1,
+//! Puts the window on a workspace: `ATLAS_WORKSPACE` (counted from 1,
 //! default 1; `off` leaves it where the desktop opens it). X11 only (also
 //! Xwayland, as scripted runs with `WAYLAND_DISPLAY=` are): the window asks
 //! the window manager with an EWMH `_NET_WM_DESKTOP` message. A native
@@ -10,12 +10,12 @@ pub struct WorkspacePlugin;
 
 impl Plugin for WorkspacePlugin {
     fn build(&self, app: &mut App) {
-        let wanted = match std::env::var("BEVY_VERSE_WORKSPACE").as_deref() {
+        let wanted = match std::env::var("ATLAS_WORKSPACE").as_deref() {
             Ok("off") => return,
             Ok(n) => match n.trim().parse::<u32>() {
                 Ok(n) if n >= 1 => n,
                 _ => {
-                    warn!("BEVY_VERSE_WORKSPACE={n}: not a workspace number (1, 2, ...) or off");
+                    warn!("ATLAS_WORKSPACE={n}: not a workspace number (1, 2, ...) or off");
                     return;
                 }
             },

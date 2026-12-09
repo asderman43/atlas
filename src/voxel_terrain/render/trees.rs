@@ -489,9 +489,9 @@ impl MaterialExtension for TreeExtension {
 }
 
 /// Seconds a level change's tree crossfade takes (`docs/far-trees.md`):
-/// 0.4, or `BEVY_VERSE_TREE_FADE` (to watch one).
+/// 0.4, or `ATLAS_TREE_FADE` (to watch one).
 pub fn tree_fade() -> f32 {
-    std::env::var("BEVY_VERSE_TREE_FADE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4f32).max(0.01)
+    std::env::var("ATLAS_TREE_FADE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4f32).max(0.01)
 }
 
 pub fn tree_material() -> TreeMaterial {
@@ -506,7 +506,7 @@ pub fn tree_material() -> TreeMaterial {
             ..default()
         },
         extension: TreeExtension {
-            wind: Vec4::new(if std::env::var_os("BEVY_VERSE_SCREENSHOT").is_some() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
+            wind: Vec4::new(if std::env::var_os("ATLAS_SCREENSHOT").is_some() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
         },
     }
 }

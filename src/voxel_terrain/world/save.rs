@@ -122,7 +122,7 @@ impl SaveGame {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
         if r.take(4)? != MAGIC {
-            return Err("not a bevy-verse save".into());
+            return Err("not a atlas save".into());
         }
         let version = r.u32()?;
         if version != VERSION {
@@ -237,7 +237,7 @@ mod tests {
     /// directory.
     fn save_chunks(w: &World, name: &str) -> Regions {
         use crate::voxel_terrain::world::regions::{encode, owned_of};
-        let regions = Regions { dir: std::env::temp_dir().join(format!("bevy-verse-{name}-{}", std::process::id())) };
+        let regions = Regions { dir: std::env::temp_dir().join(format!("atlas-{name}-{}", std::process::id())) };
         let d = WINDOW_CHUNKS;
         let chunks = (0..d.x * d.y * d.z).map(|i| UVec3::new(i % d.x, i / d.x % d.y, i / (d.x * d.y))).map(|c| (c.as_ivec3() + w.terrain.origin_chunk(), encode(&owned_of(&w.terrain, c)))).collect();
         regions.write(chunks, true).unwrap();
@@ -280,14 +280,14 @@ mod tests {
         huge[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(SaveGame::from_bytes(&huge).is_err());
         let other = WorldGen { seed: 8, ..WorldGen::default() };
-        let none = Regions { dir: std::env::temp_dir().join("bevy-verse-no-regions") };
+        let none = Regions { dir: std::env::temp_dir().join("atlas-no-regions") };
         assert!(SaveGame::from_bytes(&bytes).unwrap().load(&other, WINDOW_CHUNKS, &none).is_err());
     }
 
     #[test]
     fn writing_is_atomic_and_reads_back() {
         let save = capture(&world());
-        let dir = std::env::temp_dir().join(format!("bevy-verse-save-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("atlas-save-test-{}", std::process::id()));
         let path = dir.join("world.bvs");
         save.write(&path).unwrap();
         assert!(!path.with_extension("tmp").exists());

@@ -210,7 +210,7 @@ belong to; "–" means none.
 
 | path | lines | what it is | system |
 |---|---|---|---|
-| `Cargo.toml` | 20 | crate `bevy-verse`; deps `bevy 0.16` (features `bevy_dev_tools`, `bevy_remote`), `bevy_panorbit_camera 0.26`, `mimalloc`, `avian3d` from git `main` (unused, and resolved against Bevy 0.17.2, see [interaction.md](interaction.md)); `dev` feature = dynamic linking; dev profile at opt-level 1, deps at 3 | – |
+| `Cargo.toml` | 20 | crate `atlas`; deps `bevy 0.16` (features `bevy_dev_tools`, `bevy_remote`), `bevy_panorbit_camera 0.26`, `mimalloc`, `avian3d` from git `main` (unused, and resolved against Bevy 0.17.2, see [interaction.md](interaction.md)); `dev` feature = dynamic linking; dev profile at opt-level 1, deps at 3 | – |
 | `Cargo.lock` | – | lockfile | – |
 | `.gitignore` | 2 | ignores `/target` and `CLAUDE.md` (but `CLAUDE.md` is tracked) | – |
 | `README.md` | 622 | algorithms, performance, tests, status, gotchas | – |

@@ -124,7 +124,7 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
 - **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
   cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
   warmed are marked stale and rebuilt in place.
-- `BEVY_VERSE_ALL_CAVES=1` builds every node, as before, for comparison. The
+- `ATLAS_ALL_CAVES=1` builds every node, as before, for comparison. The
   HUD shows "caves unbuilt".
 
 ### Results (2026-12-05, release, 2560×1440)

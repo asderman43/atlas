@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
     window::PresentMode,
 };
-use bevy_verse::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePlugin};
+use atlas::voxel_terrain::{demo::VoxelWorldPlugin, isosurface::IsosurfacePlugin};
 
 /// mimalloc instead of the system allocator: it keeps freed memory for reuse,
 /// so a chunk's new mesh lands on pages that are already mapped.
@@ -29,10 +29,10 @@ fn log_plugin() -> bevy::log::LogPlugin {
 }
 
 fn main() {
-    // BEVY_VERSE_NOVSYNC: present without waiting for the display, so the
+    // ATLAS_NOVSYNC: present without waiting for the display, so the
     // FPS counter measures the frame's cost even when the compositor holds
     // frames back (a blanked or hidden screen).
-    let present_mode = if std::env::var("BEVY_VERSE_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
+    let present_mode = if std::env::var("ATLAS_NOVSYNC").is_ok() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     let mut app = App::new();
     app.add_plugins((
             DefaultPlugins
@@ -54,9 +54,9 @@ fn main() {
         ));
     #[cfg(target_os = "linux")]
     app.add_plugins(workspace::WorkspacePlugin);
-    // BEVY_VERSE_GPU_TIMES: time each render pass on the GPU (screenshot
+    // ATLAS_GPU_TIMES: time each render pass on the GPU (screenshot
     // runs log the times at the shot). After the render plugin.
-    if std::env::var("BEVY_VERSE_GPU_TIMES").is_ok() {
+    if std::env::var("ATLAS_GPU_TIMES").is_ok() {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.run();

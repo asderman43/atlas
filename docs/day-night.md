@@ -7,7 +7,7 @@ in Minecraft): 0 sunrise, ¼ noon, ½ sunset, ¾ midnight. The HUD shows it as
 a clock (0 = 06:00). **N** held runs it 60× as fast. The world starts at
 `START` (0.12, mid-morning, within 18° of the old fixed sun, with the same
 ambient and fog). Saves keep the time (v13). Screenshot runs hold the time
-still so runs compare; `BEVY_VERSE_TIME=t` picks it (and overrides a save).
+still so runs compare; `ATLAS_TIME=t` picks it (and overrides a save).
 
 `light_at(t)` gives everything at once, and `run_day` hands it out:
 
@@ -40,6 +40,6 @@ set by `run_day` from `daylight::rainbow(rain, target, falls)`: only while a
 shower clears (target below the rain), strongest as the rain falls through
 0.15–0.3, none after snow, times the day; drawn 40–42.4° round the antisolar
 point, red outside, faded toward the horizon, under the clouds.
-`BEVY_VERSE_WEATHER=clearing` starts with a shower ending (rain 0.3), to see
-one: e.g. `BEVY_VERSE_TIME=0.06 BEVY_VERSE_WEATHER=clearing
-BEVY_VERSE_SCREENSHOT_SECS=1.5 BEVY_VERSE_VIEW=60,60,200,160,75,100`.
+`ATLAS_WEATHER=clearing` starts with a shower ending (rain 0.3), to see
+one: e.g. `ATLAS_TIME=0.06 ATLAS_WEATHER=clearing
+ATLAS_SCREENSHOT_SECS=1.5 ATLAS_VIEW=60,60,200,160,75,100`.
