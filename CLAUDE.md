@@ -31,7 +31,6 @@ ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
 ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
-ATLAS_WORKSPACE=2 / off ...                 # the window moves to GNOME workspace 1 by default (X11/Xwayland only: `src/workspace.rs`, EWMH _NET_WM_DESKTOP); the user works on another one
 ATLAS_ANIMALS=1 ...                         # animals in a screenshot run (off there by default: they'd differ run to run); 0 turns them off
 ATLAS_WEATHER=rain ...                      # hold the weather (rain, clear or a strength 0..1; clearing: a shower ending, rainbow by day; storm: unheld downpour with lightning); screenshot runs hold it clear
 ATLAS_TIME=0.75 ...                         # time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight); screenshot runs hold it still (default 0.12)

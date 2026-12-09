@@ -61,8 +61,7 @@ Done:
 - Shadows: 3 cascades to 450 instead of 4 to 700: 3.15 → 2.1 ms, no
   visible change (fog has taken over by 450).
 - Timed GPU passes over that view: 9.07 → 7.67 ms (best of 3 each).
-- The window opens on workspace 1, off the frame, retried until the window
-  manager has it.
+- The window opened on workspace 1 (removed 2026-12-09).
 
 Measured, not changed:
 

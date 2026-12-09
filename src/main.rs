@@ -17,8 +17,6 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(feature = "profile")]
 mod profile;
-#[cfg(target_os = "linux")]
-mod workspace;
 
 /// Logging; with `--features profile`, also the slow-update layer.
 fn log_plugin() -> bevy::log::LogPlugin {
@@ -52,8 +50,6 @@ fn main() {
                 },
             },
         ));
-    #[cfg(target_os = "linux")]
-    app.add_plugins(workspace::WorkspacePlugin);
     // ATLAS_GPU_TIMES: time each render pass on the GPU (screenshot
     // runs log the times at the shot). After the render plugin.
     if std::env::var("ATLAS_GPU_TIMES").is_ok() {

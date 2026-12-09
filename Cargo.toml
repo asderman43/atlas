@@ -9,12 +9,6 @@ mimalloc = "0.1.52"
 # Chunk saves: zlib, as Minecraft's region files.
 flate2 = "1"
 
-# Moves the window to a workspace on X11 (`src/workspace.rs`); winit's own
-# version, already in the tree.
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", default-features = false }
-raw-window-handle = "0.6"
-
 [features]
 dev = ["bevy/dynamic_linking"]
 # Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.

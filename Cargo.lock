@@ -264,8 +264,6 @@ dependencies = [
  "bevy_panorbit_camera",
  "flate2",
  "mimalloc",
- "raw-window-handle",
- "x11rb",
 ]
 
 [[package]]
