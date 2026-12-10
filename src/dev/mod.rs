@@ -118,23 +118,102 @@ impl FrameLog {
         let file = std::fs::File::create(path).map_err(|e| warn!("frame log {}: {e}", path.display())).ok()?;
         let mut out = std::io::BufWriter::new(file);
         use std::io::Write;
-        writeln!(out, "frame,t_s,frame_ms,building,playing").ok()?;
+        writeln!(
+            out,
+            "frame,t_s,frame_ms,building,playing,installed,installed_tris,retired,despawned,window_moved,queue,cull_changes,select_ms,install_ms,queue_ms,swap_ms,window_ms,top_systems,gpu_passes"
+        )
+        .ok()?;
         Some(FrameLog { out, frame: 0 })
     }
 }
 
-/// Logs each frame's real duration (not `Time`'s, which caps at 250 ms),
-/// with the node builds in flight and whether the world is playing yet.
-pub(crate) fn log_frames(time: Res<Time<Real>>, mut log: ResMut<FrameLog>, lod: Option<Res<crate::terrain::stream::TerrainLod>>, state: Res<State<crate::app::AppState>>) {
+/// Writes the frame that just ended, at the start of the next (`First`,
+/// after the clock): its real duration (not `Time`'s, which caps at
+/// 250 ms), the builds in flight, whether the world was playing, the
+/// streaming work it did ([`StreamStats`](crate::terrain::stream::StreamStats),
+/// taken), and with `--features profile` its slowest systems.
+pub(crate) fn log_frames(
+    time: Res<Time<Real>>,
+    mut log: ResMut<FrameLog>,
+    lod: Option<ResMut<crate::terrain::stream::TerrainLod>>,
+    state: Res<State<crate::app::AppState>>,
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+) {
     use std::io::Write;
     log.frame += 1;
-    let frame = log.frame;
-    let building = lod.map_or(0, |l| l.building());
+    if log.frame == 1 {
+        return;
+    }
+    let frame = log.frame - 1;
+    let (building, s) = match lod {
+        Some(mut lod) => (lod.building(), std::mem::take(&mut lod.stats)),
+        None => (0, Default::default()),
+    };
     let playing = *state.get() == crate::app::AppState::Playing;
-    let line = format!("{frame},{:.4},{:.3},{building},{}", time.elapsed_secs_f64(), time.delta_secs_f64() * 1000.0, playing as u8);
+    #[cfg(feature = "profile")]
+    let top = crate::dev::profile::last_top();
+    #[cfg(not(feature = "profile"))]
+    let top = String::new();
+    // With ATLAS_GPU_TIMES: the slowest render passes' latest GPU times
+    // (they arrive a few frames late).
+    let mut passes: Vec<(&str, f64)> = diagnostics
+        .iter()
+        .filter(|d| d.path().as_str().starts_with("render/") && d.path().as_str().ends_with("elapsed_gpu"))
+        .filter_map(|d| Some((d.path().as_str().trim_start_matches("render/").trim_end_matches("/elapsed_gpu"), d.value()?)))
+        .collect();
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let total: f64 = passes.iter().map(|p| p.1).sum();
+    let gpu = if passes.is_empty() { String::new() } else { format!("{total:.2} total; ") + &passes.iter().take(4).map(|(p, v)| format!("{v:.2} {p}")).collect::<Vec<_>>().join("; ") };
+    let line = format!(
+        "{frame},{:.4},{:.3},{building},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},\"{top}\",\"{gpu}\"",
+        time.elapsed_secs_f64() - time.delta_secs_f64(),
+        time.delta_secs_f64() * 1000.0,
+        playing as u8,
+        s.installed,
+        s.installed_triangles,
+        s.retired,
+        s.despawned,
+        s.window_moved as u8,
+        s.queue,
+        s.cull_changes,
+        s.select_ms,
+        s.install_ms,
+        s.queue_ms,
+        s.swap_ms,
+        s.window_ms,
+    );
     let _ = writeln!(log.out, "{line}");
     if frame.is_multiple_of(60) {
         let _ = log.out.flush();
+    }
+}
+
+/// Whether `ATLAS_EXP` holds `flag`.
+pub fn exp(flag: &str) -> bool {
+    config().exp.iter().any(|f| f == flag)
+}
+
+/// `ATLAS_FPS_CAP`: sleeps out the rest of a frame's share of a second.
+pub(crate) fn cap_frame_rate(mut last: Local<Option<std::time::Instant>>) {
+    let Some(cap) = config().fps_cap else { return };
+    let period = std::time::Duration::from_secs_f32(1.0 / cap);
+    if let Some(t) = *last {
+        let target = t + period;
+        let now = std::time::Instant::now();
+        if target > now {
+            std::thread::sleep(target - now);
+        }
+        // Late frames don't bank time for later ones.
+        *last = Some(target.max(now));
+    } else {
+        *last = Some(std::time::Instant::now());
+    }
+}
+
+/// Without a frame log, the streaming stats are dropped each frame.
+pub(crate) fn drop_stream_stats(lod: Option<ResMut<crate::terrain::stream::TerrainLod>>) {
+    if let Some(mut lod) = lod {
+        lod.stats = Default::default();
     }
 }
 

@@ -38,7 +38,10 @@ fn task_pools() -> TaskPoolOptions {
     let policy = |min_threads, max_threads, percent| Policy { min_threads, max_threads, percent, on_thread_spawn: None, on_thread_destroy: None };
     TaskPoolOptions {
         io: policy(1, 2, 0.1),
-        async_compute: policy(1, usize::MAX, 0.6),
+        async_compute: match config().async_threads {
+            Some(n) => policy(n, n, 1.0),
+            None => policy(1, usize::MAX, 0.6),
+        },
         compute: policy(2, usize::MAX, 1.0),
         ..default()
     }

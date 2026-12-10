@@ -147,7 +147,16 @@ impl MaterialExtension for TerrainExtension {
         if let Some(f) = descriptor.fragment.as_mut() {
             defs.push(&mut f.shader_defs);
         }
+        let flat = crate::dev::exp("flatterrain");
         for d in defs {
+            if flat {
+                d.push("EXP_FLAT".into());
+            }
+            for (flag, def) in [("nonoise", "EXP_NONOISE"), ("stone1", "EXP_STONE1"), ("tri1", "EXP_TRI1"), ("plaintap", "EXP_PLAINTAP")] {
+                if crate::dev::exp(flag) {
+                    d.push(def.into());
+                }
+            }
             d.push("VERTEX_UVS_A".into());
             d.push("VERTEX_COLORS".into());
             d.push("VERTEX_TANGENTS".into());

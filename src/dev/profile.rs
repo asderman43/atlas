@@ -37,6 +37,15 @@ struct Frame {
 
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
+/// The last main-app update's slowest systems (render world spans that ended
+/// meanwhile included), for `ATLAS_FRAME_LOG`.
+static LAST_TOP: Mutex<String> = Mutex::new(String::new());
+
+/// The slowest systems of the last update: `ms name` pairs, `;`-separated.
+pub fn last_top() -> String {
+    LAST_TOP.lock().unwrap().clone()
+}
+
 struct Name(String);
 
 impl Visit for Name {
@@ -92,6 +101,11 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Profile {
         *frame.spans.entry(t.label.clone()).or_default() += took;
         if t.label == "main app" {
             let spans = std::mem::take(&mut frame.spans);
+            {
+                let mut top: Vec<(&String, &Duration)> = spans.iter().filter(|(l, _)| l.starts_with("system")).collect();
+                top.sort_by_key(|e| std::cmp::Reverse(*e.1));
+                *LAST_TOP.lock().unwrap() = top.iter().take(5).map(|(l, d)| format!("{:.2} {}", d.as_secs_f64() * 1000.0, l.trim_start_matches("system: "))).collect::<Vec<_>>().join("; ");
+            }
             for (l, d) in &spans {
                 *frame.totals.entry(l.clone()).or_default() += *d;
             }

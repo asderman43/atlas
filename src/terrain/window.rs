@@ -80,6 +80,7 @@ pub(crate) fn follow_camera_with_window(
         lod.rebuild_all();
     }
     *terrain = build;
+    lod.stats.window_ms += t.elapsed().as_secs_f32() * 1000.0;
     info!("window moved to chunk {} (swap {:?})", job.window.origin, t.elapsed());
 }
 

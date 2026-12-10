@@ -195,10 +195,38 @@ pub struct TerrainLod {
     /// frame (chunks blinking out when moving fast). The entity, its mesh
     /// parts' meshes, and the frames left.
     doomed: Vec<(Entity, Vec<AssetId<Mesh>>, u32)>,
+    /// This frame's work so far ([`StreamStats`]).
+    pub stats: StreamStats,
 }
 
 /// Frames a replaced node or part stays drawn beside its replacement.
 const OVERLAP_FRAMES: u32 = 3;
+
+/// One frame's streaming work, for `ATLAS_FRAME_LOG` (`dev::log_frames`
+/// takes it each frame).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StreamStats {
+    /// Nodes put in place, and their parts' triangles.
+    pub installed: u32,
+    pub installed_triangles: u32,
+    /// Nodes swapped out, and entities despawned (replaced parts whose
+    /// overlap ran out, faded trees).
+    pub retired: u32,
+    pub despawned: u32,
+    /// The window moved ([`TerrainLod::set_window`]).
+    pub window_moved: bool,
+    /// Wanted nodes neither built nor building, when last counted.
+    pub queue: u32,
+    /// Parts the culling result changed (layer or visibility).
+    pub cull_changes: u32,
+    /// Main-thread time in `stream_terrain`: selecting, installing, queueing
+    /// (collect + sort + spawn), swapping; and the window swap.
+    pub select_ms: f32,
+    pub install_ms: f32,
+    pub queue_ms: f32,
+    pub swap_ms: f32,
+    pub window_ms: f32,
+}
 
 /// What the last culling pass did.
 #[derive(Clone, Copy, Debug, Default)]
@@ -248,6 +276,7 @@ impl TerrainLod {
             fading: Vec::new(),
             tree_fade: tree_fade(),
             doomed: Vec::new(),
+            stats: StreamStats::default(),
         }
     }
 
@@ -306,6 +335,7 @@ impl TerrainLod {
     pub fn set_window(&mut self, window: Window) {
         let (old, new) = (self.window, window);
         self.window = window;
+        self.stats.window_moved = true;
         let keys: Vec<NodeKey> = self.resident.keys().filter(|k| old.owns(**k) || new.owns(**k)).copied().collect();
         self.stale.extend(keys);
         self.urgent.extend(self.stale.iter().filter(|k| old.owns(**k) && !new.owns(**k)));
@@ -459,6 +489,8 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
         let Built { parts, cull, buried, trees_mesh, cards, trees } = built;
+        self.stats.installed += 1;
+        self.stats.installed_triangles += parts.iter().map(|p| p.3 as u32).sum::<u32>();
         self.stand_ins.remove(&key);
         if trees.is_empty() {
             self.trees.remove(&key);
@@ -517,7 +549,7 @@ impl TerrainLod {
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
-                if let Some((mesh, aabb, triangles)) = trees_mesh {
+                if let Some((mesh, aabb, triangles)) = trees_mesh.filter(|_| !crate::dev::exp("notrees")) {
                     let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                     if cards {
                         child.insert(MeshMaterial3d(self.card_material.clone()));
@@ -744,13 +776,17 @@ pub fn stream_terrain(
     let Ok(camera) = camera.single() else { return };
     let eye = camera.translation();
     let lod = &mut *lod;
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
+    let t_select = std::time::Instant::now();
     // Crossfades done: old trees go, new ones lose their tag.
     let secs = time.elapsed_secs();
+    let mut despawned = 0;
     lod.doomed.retain_mut(|(e, parts, frames)| {
         *frames = frames.saturating_sub(1);
         if *frames > 0 {
             return true;
         }
+        despawned += 1;
         for &m in parts.iter() {
             meshes.remove(m);
         }
@@ -763,6 +799,7 @@ pub fn stream_terrain(
             return true;
         }
         if goes {
+            despawned += 1;
             despawn(&mut commands, &mut meshes, &handles, e);
         } else {
             commands.entity(e).try_insert(MeshTag(0));
@@ -770,6 +807,7 @@ pub fn stream_terrain(
         false
     });
     lod.fading = fading;
+    lod.stats.despawned += despawned;
 
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
@@ -793,6 +831,7 @@ pub fn stream_terrain(
     let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !lod.cold.contains(*k)).copied().collect();
     lod.stale.extend(warmed);
 
+    lod.stats.select_ms += ms(t_select);
     // Finished builds go in, up to a budget a frame: installing makes the
     // meshes' assets and entities, and a burst of them was a 5–14 ms frame.
     // The rest wait, still finished, for the next frame.
@@ -806,7 +845,9 @@ pub fn stream_terrain(
         let built = block_on(task);
         lod.install(&mut commands, &mut meshes, &handles, key, built);
     }
+    lod.stats.install_ms += ms(started);
 
+    let t_queue = std::time::Instant::now();
     if lod.pending.len() < IN_FLIGHT {
         let todo: Vec<NodeKey> = lod
             .wanted
@@ -814,6 +855,7 @@ pub fn stream_terrain(
             .filter(|k| (!lod.resident.contains_key(*k) || lod.stale.contains(*k)) && !lod.pending.contains_key(*k))
             .copied()
             .collect();
+        lod.stats.queue = todo.len() as u32;
         // Known sky or bedrock needs no build.
         let (empty, mut todo): (Vec<NodeKey>, Vec<NodeKey>) =
             todo.into_iter().partition(|k| !lod.window.owns(*k) && lod.bounds.known_empty(*k) && edits_for(*k, &edits).is_empty());
@@ -839,7 +881,10 @@ pub fn stream_terrain(
         }
     }
 
+    lod.stats.queue_ms += ms(t_queue);
+    let t_swap = std::time::Instant::now();
     let (retire, shown) = swap(&lod.wanted, &lod.resident);
+    lod.stats.retired += retire.len() as u32;
     for key in retire {
         let was_shown = lod.resident.get(&key).is_some_and(|r| r.shown);
         // A shown node stays drawn a few frames (with its parts, which go
@@ -892,6 +937,7 @@ pub fn stream_terrain(
             }
         }
     }
+    lod.stats.swap_ms += ms(t_swap);
 }
 
 /// Main-thread time a frame for putting finished builds in place.
@@ -1068,6 +1114,7 @@ fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResu
             }
         }
     }
+    lod.stats.cull_changes += (hidden.symmetric_difference(&lod.culled).count() + dark.symmetric_difference(&lod.dark).count()) as u32;
     for &e in hidden.difference(&lod.culled) {
         commands.entity(e).try_insert(RenderLayers::layer(CULLED_LAYER));
     }

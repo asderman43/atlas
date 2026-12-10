@@ -96,11 +96,15 @@ fn hash(p: vec2<f32>) -> f32 {
 }
 
 fn noise(p: vec2<f32>) -> f32 {
+#ifdef EXP_NONOISE
+    return 0.5;
+#else
     let i = floor(p);
     let f = fract(p);
     // Quintic, so the lattice doesn't show as creases.
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+#endif
 }
 
 // Two rotated octaves, stretched to fill [0, 1].
@@ -165,6 +169,9 @@ fn orient(uv: vec2<f32>, o: u32) -> vec2<f32> {
 // of texels: 4 x 8 x 1024 combinations, picked by hashing the patch. (Quilez's
 // technique 3, which this replaced, had 8.)
 fn untiled(material: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+#ifdef EXP_PLAINTAP
+    return tap(material * VARIANTS, uv, gx, gy);
+#else
     let texel = floor(uv * TEXELS) / TEXELS;
     let warp = vec2(noise(texel * 0.8 + 3.1), noise(texel * 0.8 + 17.7)) - 0.5;
     let ti = vec2<i32>(floor(texel * TEXELS));
@@ -175,14 +182,21 @@ fn untiled(material: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f
     let o = (r >> 2u) & 7u;
     let offset = vec2(f32((r >> 5u) & 31u), f32((r >> 10u) & 31u)) / TEXELS;
     return tap(layer, orient(uv, o) + offset, orient(gx, o), orient(gy, o));
+#endif
 }
 
 // Triplanar: colour in rgb, height in a.
 fn triplanar(layer: i32, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
     var c = vec4(0.0);
+#ifdef EXP_TRI1
+    if (w.y >= w.x && w.y >= w.z) { c = untiled(layer, p.xz, dx.xz, dy.xz); }
+    else if (w.x >= w.z) { c = untiled(layer, vec2(p.z, -p.y), vec2(dx.z, -dx.y), vec2(dy.z, -dy.y)); }
+    else { c = untiled(layer, vec2(p.x, -p.y), vec2(dx.x, -dx.y), vec2(dy.x, -dy.y)); }
+#else
     if (w.x > 0.01) { c += w.x * untiled(layer, vec2(p.z, -p.y), vec2(dx.z, -dx.y), vec2(dy.z, -dy.y)); }
     if (w.y > 0.01) { c += w.y * untiled(layer, p.xz, dx.xz, dy.xz); }
     if (w.z > 0.01) { c += w.z * untiled(layer, vec2(p.x, -p.y), vec2(dx.x, -dx.y), vec2(dy.x, -dy.y)); }
+#endif
     return c;
 }
 
@@ -201,6 +215,10 @@ fn stone(layer: i32, world: vec3<f32>, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>
     var large = vec4(0.0);
     var hf = -10.0;
     var hl = -10.0;
+#ifdef EXP_STONE1
+    if (region < 0.5) { fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE); hf = 1.0; }
+    else { large = triplanar(layer, p * STONE_LARGE + 41.0, w, dx * STONE_LARGE, dy * STONE_LARGE); hl = 1.0; }
+#else
     if (region < 0.5) {
         fine = triplanar(layer, p * STONE_SCALE, w, dx * STONE_SCALE, dy * STONE_SCALE);
         hf = fine.a + (1.0 - region);
@@ -216,6 +234,7 @@ fn stone(layer: i32, world: vec3<f32>, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>
             hf = fine.a + (1.0 - region);
         }
     }
+#endif
     let wf = max(hf - max(hf, hl) + BLEND_DEPTH, 0.0);
     let wl = max(hl - max(hf, hl) + BLEND_DEPTH, 0.0);
     let c = (fine * wf + large * wl) / max(wf + wl, 1e-4);
@@ -247,6 +266,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var w = pow(abs(n), vec3(6.0));
     w = w / (w.x + w.y + w.z);
 
+#ifdef EXP_FLAT
+    // ATLAS_EXP=flatterrain: lighting only, to measure the texturing's cost.
+    pbr_input.material.base_color = vec4(0.4, 0.5, 0.3, 1.0);
+    var flat_out: FragmentOutput;
+    flat_out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    return flat_out;
+#else
     // Weights per channel (`Material::channel`).
     var m: array<f32, 8>;
 #ifdef VERTEX_COLORS
@@ -441,4 +467,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = vec4(out.color.rgb + colour * hemi * fill.rgb * (HEMI * fill.w) * view.exposure * sky, out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
+#endif
 }

@@ -58,6 +58,18 @@ pub struct Config {
     /// `ATLAS_FRAME_LOG=path`: every frame's real duration to a CSV
     /// (`dev::log_frames`).
     pub frame_log: Option<PathBuf>,
+    /// `ATLAS_FPS_CAP=n`: hold frames to at most `n` a second (sleeping at
+    /// the end of the frame). Run flat out (where the panel's refresh is
+    /// beyond the GPU, so vsync never holds it back) the GPU stays at 100%
+    /// and every few seconds frames back up into bursts of 40–55 ms; a cap
+    /// with headroom ends them (`docs/frame-pacing.md`).
+    pub fps_cap: Option<f32>,
+    /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): shadow2x2,
+    /// noshadows, notrees, noprepass, cascades2, shadowmap1024.
+    pub exp: Vec<String>,
+    /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the
+    /// threads); IO keeps 2, compute takes the rest.
+    pub async_threads: Option<usize>,
     /// `ATLAS_DEFAULT_POOLS`: Bevy's default thread pools (async compute at
     /// most 4), not `main.rs`'s, to compare.
     pub default_pools: bool,
@@ -108,6 +120,9 @@ impl Config {
             tree_fade: parse("ATLAS_TREE_FADE").unwrap_or(0.4).max(0.01),
             frame_log: get("ATLAS_FRAME_LOG").map(PathBuf::from),
             default_pools: set("ATLAS_DEFAULT_POOLS"),
+            fps_cap: parse("ATLAS_FPS_CAP").filter(|f| *f > 0.0),
+            exp: get("ATLAS_EXP").map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
+            async_threads: get("ATLAS_ASYNC_THREADS").and_then(|v| v.trim().parse().ok()),
             profile_ms: parse("ATLAS_PROFILE_MS").map_or(25.0, f64::from),
         }
     }
@@ -139,6 +154,8 @@ mod tests {
         let c = with(&[]);
         assert!(!c.scripted() && c.view.is_none() && c.dig.is_empty() && !c.fresh);
         assert_eq!((c.screenshot_secs, c.frames, c.tree_fade, c.profile_ms), (6.0, 1, 0.4, 25.0));
+        assert_eq!(c.fps_cap, None);
+        assert_eq!(with(&[("ATLAS_FPS_CAP", "60")]).fps_cap, Some(60.0));
     }
 
     #[test]

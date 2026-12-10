@@ -241,7 +241,7 @@ pub(crate) fn finish_loading(
 
     // Light, camera, HUD.
     commands.spawn((
-        DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: true, ..default() },
+        DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
         crate::render::sky::daylight::Sun,
         // Culled terrain still casts shadows: the sun sees its layer.
         RenderLayers::from_layers(&[0, CULLED_LAYER]),
@@ -250,7 +250,7 @@ pub(crate) fn finish_loading(
         // Three cascades to 450 cost a third less than four to 700 (the
         // last cascade holds every level-0 node in reach) and look the same:
         // fog has taken over by then.
-        CascadeShadowConfigBuilder { num_cascades: 3, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
+        CascadeShadowConfigBuilder { num_cascades: if crate::dev::exp("cascades2") { 2 } else { 3 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
         Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
@@ -291,6 +291,15 @@ pub(crate) fn finish_loading(
     // ours: `docs/culling.md` option A.
     if crate::dev::config::config().gpu_cull {
         camera.insert(OcclusionCulling);
+    }
+    if crate::dev::exp("shadow2x2") {
+        camera.insert(bevy::pbr::ShadowFilteringMethod::Hardware2x2);
+    }
+    if crate::dev::exp("noprepass") {
+        camera.remove::<DepthPrepass>();
+    }
+    if crate::dev::exp("shadowmap1024") {
+        commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
     }
     commands.spawn((
         MenuPanel,
