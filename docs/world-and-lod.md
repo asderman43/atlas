@@ -100,7 +100,9 @@ terraces with one step height.
   terrain (plus the overhang margin), or wholly below the deepest cave, is
   known empty without filling its buffer.
   - *As built:* `BoundsCache`. When the cache already knows a node is
-    empty, the stream installs it as empty with no task at all.
+    empty, the stream installs it as empty with no task at all. It also
+    holds a `ColumnCache`: the columns of the last 256 footprints asked
+    for, so the nodes of a stack that need filling share them.
   - Roots come in two rows, y index 0 and −1, so ground dug or generated
     below y = 2 is drawn beyond the window too. Nothing is generated below
     `GROUND_FLOOR` (4: the lowest ground is about 6, caves stop at 6), so a node

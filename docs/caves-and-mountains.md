@@ -164,6 +164,14 @@ changes together:
     neighbours. A neighbour past a block's end is computed alone, so blocks
     still agree. Re-carving the neighbours instead cost 30% more per node;
     this costs about 9%.
+  - Most rock is far from every cave, yet its samples paid each cave's
+    noise to prove it. Up a column, a noise moves at most
+    `PERLIN3_SLOPE` (3.85) per noise unit, so the last value worked out
+    proves the cheap reject of the samples near it (`Last`): caverns,
+    the tunnels' first noise, the start's tunnels, moss. Exact: a sample
+    skips only a reject the full code would make. It saves about a
+    tenth: the crawlways are dense (about 40% of deep rock lies within
+    their reach), so both their noises are mostly needed anyway.
 - **Formations.** Per 8-unit cell (80% of cells): a cached scan of the
   cavern field up the cell's jittered centre column finds open runs 6+
   tall. Each run gets a stalagmite, a stalactite, or (in low caverns) both
