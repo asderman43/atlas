@@ -19,8 +19,6 @@ pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &Gl
         window.cursor_position().or_else(|| crate::dev::config::config().press.as_ref().map(|_| centre))?
     };
     let (camera, transform) = cameras.single().ok()?;
-    // The camera may draw into a scaled image (`render::scale`).
-    let cursor = cursor / window.size() * camera.logical_viewport_size()?;
     let ray = camera.viewport_to_world(transform, cursor).ok()?;
     Some((ray.origin, *ray.direction))
 }

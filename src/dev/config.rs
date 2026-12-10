@@ -70,10 +70,6 @@ pub struct Config {
     /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the
     /// threads); IO keeps 2, compute takes the rest.
     pub async_threads: Option<usize>,
-    /// `ATLAS_RENDER_SCALE=f`: the 3D view's share of the window's width
-    /// and height, stretched over it (`render::scale`); default 0.75, 1
-    /// draws to the window itself.
-    pub render_scale: f32,
     /// `ATLAS_FRAME_LATENCY=n`: frames the GPU may queue (wgpu's
     /// `desired_maximum_frame_latency`, 1–3; Bevy's default 2).
     pub frame_latency: Option<u32>,
@@ -131,7 +127,6 @@ impl Config {
             exp: get("ATLAS_EXP").map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
             async_threads: get("ATLAS_ASYNC_THREADS").and_then(|v| v.trim().parse().ok()),
             frame_latency: get("ATLAS_FRAME_LATENCY").and_then(|v| v.trim().parse().ok()),
-            render_scale: parse("ATLAS_RENDER_SCALE").unwrap_or(0.75).clamp(0.25, 1.0),
             profile_ms: parse("ATLAS_PROFILE_MS").map_or(25.0, f64::from),
         }
     }
@@ -164,8 +159,6 @@ mod tests {
         assert!(!c.scripted() && c.view.is_none() && c.dig.is_empty() && !c.fresh);
         assert_eq!((c.screenshot_secs, c.frames, c.tree_fade, c.profile_ms), (6.0, 1, 0.4, 25.0));
         assert_eq!(c.fps_cap, None);
-        assert_eq!(c.render_scale, 0.75);
-        assert_eq!(with(&[("ATLAS_RENDER_SCALE", "2")]).render_scale, 1.0);
         assert_eq!(with(&[("ATLAS_FPS_CAP", "60")]).fps_cap, Some(60.0));
     }
 

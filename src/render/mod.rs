@@ -2,7 +2,6 @@
 
 pub mod foliage;
 pub mod light;
-pub mod scale;
 pub mod sky;
 pub mod terrain;
 

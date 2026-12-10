@@ -141,7 +141,10 @@ def fly(binary, env, csv_path, secs):
     )
     e.update({k: v for k, v in env.items() if k != "wayland"})
     cage = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0"]
-    subprocess.run(cage + ["timeout", str(int(secs) + 90), binary], env=e, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The game's log beside the CSV (NO_COLOR: plain text).
+    e["NO_COLOR"] = "1"
+    with open(csv_path.with_suffix(".log"), "w") as log:
+        subprocess.run(cage + ["timeout", str(int(secs) + 90), binary], env=e, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     shot.unlink(missing_ok=True)
 
 

@@ -156,7 +156,6 @@ impl Plugin for AtlasPlugin {
             )
                 .in_set(Step::Show),
         )
-        .add_systems(Update, crate::render::scale::fit_render_scale.in_set(Step::Show).run_if(|| crate::dev::config::config().render_scale < 1.0))
         .add_systems(PostUpdate, follow_camera.run_if(playing.clone()).before(TransformSystem::TransformPropagate))
         .add_systems(Last, save_on_exit.run_if(playing.clone()));
         // Scripted runs.

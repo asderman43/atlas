@@ -365,8 +365,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Macro variation: patches a little lighter or darker; grass also
     // drifts between lush and dry.
     colour *= 0.84 + 0.26 * macro_n + 0.1 * (broad - 0.5);
-    let dry = smoothstep(0.55, 0.9, fbm(flat_p * 0.024 + 31.0)) * grassy;
-    colour = mix(colour, colour * vec3(1.22, 1.08, 0.55), dry * 0.6);
+    // (Its noise only where there is grass: the shader's cost is mostly
+    // noise, `docs/frame-pacing.md`.)
+    if (grassy > 0.0) {
+        let dry = smoothstep(0.55, 0.9, fbm(flat_p * 0.024 + 31.0)) * grassy;
+        colour = mix(colour, colour * vec3(1.22, 1.08, 0.55), dry * 0.6);
+    }
     // Biomes (`docs/biomes.md`, the same weights as `Climate::biome`):
     // savanna grass is straw, plains a paler green, wet forest deep green.
     var hm = vec2(0.5);
@@ -447,8 +451,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let wet = weather.x * open * mix(0.5, 1.0, smoothstep(0.2, 0.8, n.y));
     // Snow lies on open ground above the snow line while it snows, in
     // patches that grow with the cover (`docs/weather.md`), and hides the wet.
-    let patchy = noise(world.xz / 2.3) * 0.6 + noise(world.xz / 9.0) * 0.4;
-    let lies = smoothstep(patchy, patchy + 0.2, weather.y * 1.25) * open * smoothstep(0.5, 0.8, n.y) * smoothstep(weather.z - 8.0, weather.z + 8.0, world.y);
+    // No cover, no snow: `patchy` is in [0, 1], so `lies` would be 0.
+    var lies = 0.0;
+    if (weather.y > 0.0) {
+        let patchy = noise(world.xz / 2.3) * 0.6 + noise(world.xz / 9.0) * 0.4;
+        lies = smoothstep(patchy, patchy + 0.2, weather.y * 1.25) * open * smoothstep(0.5, 0.8, n.y) * smoothstep(weather.z - 8.0, weather.z + 8.0, world.y);
+    }
     let soaked = wet * (1.0 - lies);
     colour *= 1.0 - 0.3 * soaked;
     colour = mix(colour, SNOW_COVER, lies);
