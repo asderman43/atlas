@@ -74,6 +74,9 @@ pub struct Config {
     /// and height, stretched over it (`render::scale`); default 0.75, 1
     /// draws to the window itself.
     pub render_scale: f32,
+    /// `ATLAS_FRAME_LATENCY=n`: frames the GPU may queue (wgpu's
+    /// `desired_maximum_frame_latency`, 1–3; Bevy's default 2).
+    pub frame_latency: Option<u32>,
     /// `ATLAS_DEFAULT_POOLS`: Bevy's default thread pools (async compute at
     /// most 4), not `main.rs`'s, to compare.
     pub default_pools: bool,
@@ -127,6 +130,7 @@ impl Config {
             fps_cap: parse("ATLAS_FPS_CAP").filter(|f| *f > 0.0),
             exp: get("ATLAS_EXP").map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
             async_threads: get("ATLAS_ASYNC_THREADS").and_then(|v| v.trim().parse().ok()),
+            frame_latency: get("ATLAS_FRAME_LATENCY").and_then(|v| v.trim().parse().ok()),
             render_scale: parse("ATLAS_RENDER_SCALE").unwrap_or(0.75).clamp(0.25, 1.0),
             profile_ms: parse("ATLAS_PROFILE_MS").map_or(25.0, f64::from),
         }

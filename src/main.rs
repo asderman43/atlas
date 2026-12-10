@@ -56,7 +56,11 @@ fn main() {
     app.add_plugins((
             DefaultPlugins
                 .set(WindowPlugin {
-                    primary_window: Some(Window { present_mode, ..default() }),
+                    primary_window: Some(Window {
+                        present_mode,
+                        desired_maximum_frame_latency: config().frame_latency.and_then(std::num::NonZeroU32::new),
+                        ..default()
+                    }),
                     ..default()
                 })
                 .set(log_plugin())

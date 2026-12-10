@@ -157,7 +157,7 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
         let (lo, hi) = brush(&mut terrain, local, radius, true, Material::Stone, S_MAX as f32);
         edits.record(&terrain, lo, hi);
     }
-    let terrain = build_window(&generator, &edits, origin);
+    let terrain = build_window(&generator, &edits, origin, None);
 
     let [nx, _, nz] = terrain.dims();
     let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);

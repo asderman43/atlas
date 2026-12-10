@@ -205,7 +205,7 @@ pub(crate) fn load_on_key(
     to.patch.1 = None;
     let window = LodWindow { chunks: WORLD_CHUNKS, origin: save.origin };
     let (gen, edits) = (lod.gen.clone(), to.edits.clone());
-    let task = AsyncComputeTaskPool::get().spawn(async move { build_window(&gen, &edits, window.origin) });
+    let task = AsyncComputeTaskPool::get().spawn(async move { build_window(&gen, &edits, window.origin, None) });
     to.pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: true });
     if let Ok((mut transform, noclip)) = to.camera.single_mut() {
         let (eye, focus) = save.camera;

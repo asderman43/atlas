@@ -170,7 +170,7 @@ fn main() {
     let mut at = IVec3::ZERO;
     let (mean, best, _) = time(4, || {
         at.x += 2;
-        build_window(&generator, &edits, at).chunks()
+        build_window(&generator, &edits, at, None).chunks()
     });
     println!("window move (terrain): mean {mean:.2?}, best {best:.2?}");
 }

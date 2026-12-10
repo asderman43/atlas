@@ -17,12 +17,19 @@ pub const WORLD_CHUNKS: UVec3 = atlas_world::generator::WINDOW_CHUNKS;
 pub(crate) struct DirtyChunks(pub(crate) HashSet<NodeKey>);
 
 /// The window at world chunk `origin`: the generator, and the edits over it.
-pub fn build_window(gen: &WorldGen, edits: &EditStore, origin: IVec3) -> Terrain {
+pub fn build_window(gen: &WorldGen, edits: &EditStore, origin: IVec3, threads: Option<usize>) -> Terrain {
     let mut terrain = Terrain::new_at(WORLD_CHUNKS, origin);
-    gen.generate(&mut terrain);
+    match threads {
+        Some(n) => gen.generate_on(&mut terrain, n),
+        None => gen.generate(&mut terrain),
+    }
     edits.apply(&mut terrain);
     terrain
 }
+
+/// Threads a window move generates on, while playing: the async pool's
+/// node builds hold most cores already.
+const MOVE_THREADS: usize = 3;
 
 /// A window being built in the background.
 pub(crate) struct PendingMove {
@@ -62,7 +69,9 @@ pub(crate) fn follow_camera_with_window(
         let focus = Vec3::new(eye.x, eye.y.min(shape.height + 8.0), eye.z);
         let Some(window) = lod.window.follow(focus, Some(shape.height)) else { return };
         let (gen, edits) = (lod.gen.clone(), edits.clone());
-        let task = AsyncComputeTaskPool::get().spawn(async move { build_window(&gen, &edits, window.origin) });
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            build_window(&gen, &edits, window.origin, Some(MOVE_THREADS))
+        });
         pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: false });
         return;
     };
