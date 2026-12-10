@@ -105,6 +105,59 @@ pub fn perlin3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     lerp(plane(0), plane(1), w)
 }
 
+/// A bound on `perlin3`'s slope along any one axis: `|∂n/∂x| ≤ 3.75` (and
+/// the same for y and z), so along a line parallel to an axis the noise
+/// moves at most this much per noise unit. The generator uses it to prove
+/// a cave's cheap reject for the samples near one whose noise it worked
+/// out, without the noise (`generator.rs` `Last`).
+///
+/// Derivation, for x (the gradients are the 12 cube edges' directions, a
+/// set symmetric in the axes, so y and z alike): with `t = fx`, `u =
+/// fade(t)` and `W_jk = w_j(fy)·w_k(fz)` the (convex) y and z weights,
+/// `∂n/∂x = Σ W_jk E_jk` over the four x edges, where for the edge with
+/// corner gradients `g0 = (a0, b0, c0)`, `g1 = (a1, b1, c1)`:
+/// `E = a0·α(t) + a1·α(1−t) + fade'(t)·((b1−b0)·Y + (c1−c0)·Z)`, with
+/// `α(t) = 1 − fade(t) − t·fade'(t)`, `Y = fy − j`, `Z = fz − k`. The two
+/// corners' gradients are independent and each has exactly two nonzero ±1
+/// components, so the most `|E|` can be is `M(|α(t)|) + M(|α(1−t)|)` with
+/// `M(γ) = max(γ + fade'(t)·max(|Y|, |Z|), fade'(t)·(|Y| + |Z|))`; the
+/// four edges' corners are distinct, so all reach it at once. Maximised
+/// over the cell that is 3.75, at the cell's centre with every gradient
+/// across x: `fade'(½) · 2 · (½ + ½)`. [`slope_bound`] bounds it over a box
+/// of the cell; `the_slope_bound_holds` covers the cell with 256³ boxes
+/// (their bounds' slack is what the 0.1 over 3.75 is for) and checks the
+/// noise itself never steepens past 3.75.
+pub const PERLIN3_SLOPE: f32 = 3.85;
+
+/// An upper bound on `|∂n/∂x|` of `perlin3` (see [`PERLIN3_SLOPE`]) over
+/// the box of a lattice cell where the fraction along the derivative's own
+/// axis is in `t` and the other two are in `y` and `z` (each `[lo, hi]`
+/// within `[0, 1]`). Each ingredient is bounded on its interval exactly
+/// (`fade` is monotone, `fade'` peaks at ½, `α` falls to its minimum at ⅔
+/// and rises again) and `M` grows with all of them, so the bound holds;
+/// it tightens toward the true maximum as the box shrinks.
+pub fn slope_bound(t: [f64; 2], y: [f64; 2], z: [f64; 2]) -> f64 {
+    let fade = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let dfade = |t: f64| 30.0 * t * t * (1.0 - t) * (1.0 - t);
+    let alpha = |t: f64| 1.0 - fade(t) - t * dfade(t);
+    let alpha_max = |[a, b]: [f64; 2]| {
+        let ends = alpha(a).abs().max(alpha(b).abs());
+        if a <= 2.0 / 3.0 && 2.0 / 3.0 <= b { ends.max(alpha(2.0 / 3.0).abs()) } else { ends }
+    };
+    let f = if t[0] <= 0.5 && 0.5 <= t[1] { dfade(0.5) } else { dfade(t[0]).max(dfade(t[1])) };
+    let (g0, g1) = (alpha_max(t), alpha_max([1.0 - t[1], 1.0 - t[0]]));
+    // Per lattice side (j = 0, 1): the weight's and `|Y|`'s highest.
+    let sides = |[a, b]: [f64; 2]| [(1.0 - fade(a), b), (fade(b), 1.0 - a)];
+    let mut total = 0.0;
+    for (wy, ya) in sides(y) {
+        for (wz, za) in sides(z) {
+            let m = |g: f64| (g + f * ya.max(za)).max(f * (ya + za));
+            total += wy * wz * (m(g0) + m(g1));
+        }
+    }
+    total
+}
+
 /// Rotates each octave's coordinates by about 37°, so the octaves' lattices
 /// don't line up into a visible grid.
 fn rotate(x: f32, z: f32) -> (f32, f32) {
@@ -171,6 +224,45 @@ mod tests {
             assert!((perlin2(x, 0.4, 2) - perlin2(x + 1e-3, 0.4, 2)).abs() < 0.01);
             assert!((perlin3(x, 0.4, 1.7, 2) - perlin3(x + 1e-3, 0.4, 1.7, 2)).abs() < 0.01);
         }
+    }
+
+    /// `PERLIN3_SLOPE` bounds the noise's slope along each axis: over the
+    /// cell in 256³ boxes by [`slope_bound`], and by finite differences of
+    /// the noise itself, densely, along each axis.
+    #[test]
+    fn the_slope_bound_holds() {
+        const N: usize = 256;
+        let box_of = |i: usize| [i as f64 / N as f64, (i + 1) as f64 / N as f64];
+        let mut worst = 0.0f64;
+        for i in 0..N {
+            for j in 0..N {
+                for k in 0..N {
+                    worst = worst.max(slope_bound(box_of(i), box_of(j), box_of(k)));
+                }
+            }
+        }
+        assert!(worst < PERLIN3_SLOPE as f64, "slope bound {worst}");
+        // A box's bound tends to the true slope: 3.75 at the centre.
+        assert!((slope_bound([0.5; 2], [0.5; 2], [0.5; 2]) - 3.75).abs() < 1e-9);
+        let mut steepest = 0.0f32;
+        let h = 1.0 / 512.0;
+        for i in 0..200_000u32 {
+            let r = |k: u32| (hash(i.wrapping_mul(3).wrapping_add(k)) >> 8) as f32 / (1u32 << 24) as f32;
+            let p = [r(0) * 200.0 - 100.0, r(1) * 200.0 - 100.0, r(2) * 200.0 - 100.0];
+            let seed = i % 7;
+            let n = perlin3(p[0], p[1], p[2], seed);
+            for axis in 0..3 {
+                let mut q = p;
+                q[axis] += h;
+                // The step as taken, after rounding.
+                let slope = (perlin3(q[0], q[1], q[2], seed) - n).abs() / (q[axis] - p[axis]);
+                steepest = steepest.max(slope);
+            }
+        }
+        println!("steepest finite difference {steepest}, bound over boxes {worst}");
+        assert!(steepest <= 3.75 + 0.01, "{steepest}");
+        // Random points rarely line up all four edges' gradients.
+        assert!(steepest > 2.5, "{steepest}");
     }
 
     /// The folded corner hashes are `lattice`'s exactly, so the world

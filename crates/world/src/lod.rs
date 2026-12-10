@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     edits::Overlay,
-    generator::{Bounds, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
+    generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
     terrain::{CHUNK, STRIDE},
 };
 use atlas_mesh::{
@@ -304,20 +304,25 @@ pub fn below_ground(key: NodeKey) -> bool {
     key.max().y as f32 <= GROUND_FLOOR
 }
 
-/// Column bounds by footprint (level, x and z index): see [`Bounds`].
+/// Column bounds by footprint (level, x and z index): see [`Bounds`]; and
+/// the recent footprints' columns themselves, which the rest of a stack
+/// fills from ([`ColumnCache`]).
 #[derive(Clone, Default)]
-pub struct BoundsCache(Arc<Mutex<HashMap<(u8, IVec2), Bounds>>>);
+pub struct BoundsCache {
+    bounds: Arc<Mutex<HashMap<(u8, IVec2), Bounds>>>,
+    columns: ColumnCache,
+}
 
 impl BoundsCache {
     /// Footprints kept before the cache starts over: a few MB.
     const LIMIT: usize = 200_000;
 
     fn get(&self, key: NodeKey) -> Option<Bounds> {
-        self.0.lock().ok()?.get(&(key.level, key.index.xz())).copied()
+        self.bounds.lock().ok()?.get(&(key.level, key.index.xz())).copied()
     }
 
     fn put(&self, key: NodeKey, bounds: Bounds) {
-        if let Ok(mut map) = self.0.lock() {
+        if let Ok(mut map) = self.bounds.lock() {
             if map.len() >= Self::LIMIT {
                 map.clear();
             }
@@ -363,7 +368,7 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
     }
     let o = key.sample_origin();
     let step = key.step();
-    let columns = gen.columns(o.xz(), step, [CHUNK, CHUNK]);
+    let columns = cache.columns.columns(gen, o.xz(), step, [CHUNK, CHUNK]);
     cache.put(key, columns.bounds());
     if !edited && WorldGen::uniform(&columns, o.y, CHUNK).is_some() {
         return None;

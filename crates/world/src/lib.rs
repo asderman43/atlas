@@ -12,3 +12,5 @@ pub mod occlusion;
 pub mod regions;
 pub mod save;
 pub mod terrain;
+#[cfg(test)]
+mod golden;

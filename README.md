@@ -360,7 +360,10 @@ window is filled by the same function, and
     any distance. An edit marks the coarse nodes it touches stale.
   - **Empty stacks:** a `BoundsCache` keeps each column footprint's height
     range, so the sky (and bedrock) over a column is known empty without
-    generating it again.
+    generating it again; and the last 256 footprints' columns themselves
+    (`ColumnCache`, about 41 MB), so the nodes of a stack that do need
+    filling work them out once (about 4 ms a node; half the whole view's
+    calls were repeats).
 - **Streaming.**
   - Wanted nodes build on the async pool, nearest first, 16 in flight.
   - Swaps never leave a hole or draw twice: an old node stays until every
