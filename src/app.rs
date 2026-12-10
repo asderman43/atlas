@@ -167,6 +167,9 @@ impl Plugin for AtlasPlugin {
             app.insert_resource(script)
                 .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(playing.clone()));
         }
+        if let Some(log) = config().frame_log.as_deref().and_then(crate::dev::FrameLog::create) {
+            app.insert_resource(log).add_systems(Last, crate::dev::log_frames);
+        }
         if let Some(path) = config().screenshot.clone() {
             app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None, saved: Default::default() })
                 .add_systems(Update, screenshot_and_exit.in_set(Step::Show));

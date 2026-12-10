@@ -24,6 +24,26 @@ fn log_plugin() -> bevy::log::LogPlugin {
     bevy::log::LogPlugin::default()
 }
 
+/// Bevy's thread pools, sized for streaming. By default async compute (where
+/// every node build, the window move and the culling run) gets a quarter of
+/// the threads, at most 4, and the compute pool (the frame's systems, edit
+/// remeshes) the rest, mostly idle. Here async compute takes 60% (10 of 16),
+/// IO (asset loading only) at most 2, and compute what is left (4 of 16).
+/// `ATLAS_DEFAULT_POOLS` keeps Bevy's, to compare.
+fn task_pools() -> TaskPoolOptions {
+    if config().default_pools {
+        return TaskPoolOptions::default();
+    }
+    use bevy::app::TaskPoolThreadAssignmentPolicy as Policy;
+    let policy = |min_threads, max_threads, percent| Policy { min_threads, max_threads, percent, on_thread_spawn: None, on_thread_destroy: None };
+    TaskPoolOptions {
+        io: policy(1, 2, 0.1),
+        async_compute: policy(1, usize::MAX, 0.6),
+        compute: policy(2, usize::MAX, 1.0),
+        ..default()
+    }
+}
+
 fn main() {
     // ATLAS_NOVSYNC: present without waiting for the display, so the
     // FPS counter measures the frame's cost even when the compositor holds
@@ -36,8 +56,9 @@ fn main() {
                     primary_window: Some(Window { present_mode, ..default() }),
                     ..default()
                 })
-                .set(log_plugin()),
-            
+                .set(log_plugin())
+                .set(TaskPoolPlugin { task_pool_options: task_pools() }),
+
             AtlasPlugin,
             FpsOverlayPlugin {
                 config: FpsOverlayConfig {

@@ -55,6 +55,12 @@ pub struct Config {
     pub all_caves: bool,
     /// `ATLAS_TREE_FADE`: seconds of a level change's tree crossfade (0.4).
     pub tree_fade: f32,
+    /// `ATLAS_FRAME_LOG=path`: every frame's real duration to a CSV
+    /// (`dev::log_frames`).
+    pub frame_log: Option<PathBuf>,
+    /// `ATLAS_DEFAULT_POOLS`: Bevy's default thread pools (async compute at
+    /// most 4), not `main.rs`'s, to compare.
+    pub default_pools: bool,
     /// `ATLAS_PROFILE_MS`: with `--features profile`, log updates slower
     /// than this (25).
     pub profile_ms: f64,
@@ -100,6 +106,8 @@ impl Config {
             no_cards: set("ATLAS_NO_CARDS"),
             all_caves: set("ATLAS_ALL_CAVES"),
             tree_fade: parse("ATLAS_TREE_FADE").unwrap_or(0.4).max(0.01),
+            frame_log: get("ATLAS_FRAME_LOG").map(PathBuf::from),
+            default_pools: set("ATLAS_DEFAULT_POOLS"),
             profile_ms: parse("ATLAS_PROFILE_MS").map_or(25.0, f64::from),
         }
     }

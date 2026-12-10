@@ -282,6 +282,11 @@ impl TerrainLod {
         trees.fold((0, 0), |(n, t), p| (n + 1, t + p.triangles))
     }
 
+    /// Node builds in flight.
+    pub fn building(&self) -> usize {
+        self.pending.len()
+    }
+
     pub fn is_resident(&self, key: NodeKey) -> bool {
         self.resident.contains_key(&key)
     }

@@ -106,6 +106,38 @@ pub(crate) struct Fly {
     pub(crate) slow: u32,
 }
 
+/// `ATLAS_FRAME_LOG`'s file: one line per frame from the start.
+#[derive(Resource)]
+pub(crate) struct FrameLog {
+    out: std::io::BufWriter<std::fs::File>,
+    frame: u64,
+}
+
+impl FrameLog {
+    pub(crate) fn create(path: &std::path::Path) -> Option<Self> {
+        let file = std::fs::File::create(path).map_err(|e| warn!("frame log {}: {e}", path.display())).ok()?;
+        let mut out = std::io::BufWriter::new(file);
+        use std::io::Write;
+        writeln!(out, "frame,t_s,frame_ms,building,playing").ok()?;
+        Some(FrameLog { out, frame: 0 })
+    }
+}
+
+/// Logs each frame's real duration (not `Time`'s, which caps at 250 ms),
+/// with the node builds in flight and whether the world is playing yet.
+pub(crate) fn log_frames(time: Res<Time<Real>>, mut log: ResMut<FrameLog>, lod: Option<Res<crate::terrain::stream::TerrainLod>>, state: Res<State<crate::app::AppState>>) {
+    use std::io::Write;
+    log.frame += 1;
+    let frame = log.frame;
+    let building = lod.map_or(0, |l| l.building());
+    let playing = *state.get() == crate::app::AppState::Playing;
+    let line = format!("{frame},{:.4},{:.3},{building},{}", time.elapsed_secs_f64(), time.delta_secs_f64() * 1000.0, playing as u8);
+    let _ = writeln!(log.out, "{line}");
+    if frame.is_multiple_of(60) {
+        let _ = log.out.flush();
+    }
+}
+
 pub(crate) fn fly_velocity() -> Option<Vec3> {
     config().fly
 }

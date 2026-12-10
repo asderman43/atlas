@@ -36,6 +36,8 @@ ATLAS_ANIMALS=1 ...                         # animals in a screenshot run (off t
 ATLAS_WEATHER=rain ...                      # hold the weather (rain, clear or a strength 0..1; clearing: a shower ending, rainbow by day; storm: unheld downpour with lightning); screenshot runs hold it clear
 ATLAS_TIME=0.75 ...                         # time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight); screenshot runs hold it still (default 0.12)
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
+ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
+ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
 ```
 
 ## Architecture
