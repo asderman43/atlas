@@ -240,6 +240,10 @@ pub(crate) fn finish_loading(
     commands.insert_resource(Torches(torches));
 
     // Light, camera, HUD.
+    let full_shadows = crate::dev::exp("fullshadows");
+    if !full_shadows {
+        commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+    }
     commands.spawn((
         DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
         crate::render::sky::daylight::Sun,
@@ -247,10 +251,11 @@ pub(crate) fn finish_loading(
         RenderLayers::from_layers(&[0, CULLED_LAYER]),
         // Sharp near the camera, out to a few hundred units; farther terrain
         // casts none (`stream.rs`), and fog takes over.
-        // Three cascades to 450 cost a third less than four to 700 (the
-        // last cascade holds every level-0 node in reach) and look the same:
-        // fog has taken over by then.
-        CascadeShadowConfigBuilder { num_cascades: if crate::dev::exp("cascades2") { 2 } else { 3 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
+        // Two cascades to 450 (the second holds every level-0 node in
+        // reach): three cost ~1.5 ms more GPU a frame on the laptop
+        // (`docs/frame-pacing.md`); fog has taken over by then anyway.
+        // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
+        CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
         Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
@@ -292,14 +297,13 @@ pub(crate) fn finish_loading(
     if crate::dev::config::config().gpu_cull {
         camera.insert(OcclusionCulling);
     }
-    if crate::dev::exp("shadow2x2") {
+    // Cheap shadows (`docs/frame-pacing.md`): the 2×2 hardware filter and
+    // 1024² maps, ~1.3 ms less GPU a frame than Gaussian on 2048².
+    if !full_shadows {
         camera.insert(bevy::pbr::ShadowFilteringMethod::Hardware2x2);
     }
     if crate::dev::exp("noprepass") {
         camera.remove::<DepthPrepass>();
-    }
-    if crate::dev::exp("shadowmap1024") {
-        commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
     }
     commands.spawn((
         MenuPanel,
