@@ -27,8 +27,10 @@ use atlas_voxel::{VoxelBuffer, APRON};
 pub const LEVELS: u8 = 7;
 
 /// A node splits when the camera is within `SPLIT` times its size of it:
-/// about 12–18 px per triangle at 1280–1920 px across.
-pub const SPLIT: f32 = 1.5;
+/// about 18–27 px per triangle at 1280–1920 px across. 1.5 drew 9 M
+/// triangles in view over forest, more than the laptop GPU draws at
+/// 120 fps (`docs/frame-pacing.md`).
+pub const SPLIT: f32 = 1.0;
 
 /// A split node merges again only beyond `SPLIT × MERGE` its size, so a
 /// camera hovering at the threshold doesn't flip it every frame.
