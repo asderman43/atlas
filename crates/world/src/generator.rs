@@ -17,7 +17,10 @@
 //! - **Density** is `density_from_distance(distance / step)`: at every LOD
 //!   step the ramp spans about two samples, so coarse chunks stay smooth.
 
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
@@ -274,13 +277,26 @@ impl Default for Proof {
     }
 }
 
-/// One column, ready to fill.
+/// One column, ready to fill: of its [`Shape`] only what `fill` reads, so
+/// that cached [`Columns`] stay small (40 bytes a column).
 #[derive(Clone, Copy, Debug)]
 struct Column {
-    shape: Shape,
+    height: f32,
+    rock: f32,
+    cave: f32,
+    deep: f32,
+    entrance: f32,
+    ravine: Vec3,
     /// `1 / √(1 + |∇h|²)`: turns a height difference into a distance.
     scale: f32,
     top: Material,
+}
+
+impl Column {
+    fn new(shape: &Shape, scale: f32, top: Material) -> Self {
+        let Shape { height, rock, cave, deep, entrance, ravine, .. } = *shape;
+        Column { height, rock, cave, deep, entrance, ravine, scale, top }
+    }
 }
 
 /// What decides whether a block over some columns has any surface: kept
@@ -347,6 +363,59 @@ pub struct Columns {
 impl Columns {
     pub fn bounds(&self) -> Bounds {
         Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine }
+    }
+}
+
+/// Recent [`WorldGen::columns`], shared: the nodes stacked over one
+/// footprint (same level, x and z index, any y) ask for the same columns,
+/// about 4 ms a 64² block. The least recently asked go first once over
+/// [`Self::LIMIT`] columns; a block being worked out is waited for, not
+/// worked out twice. Thread-safe; clones share the cache.
+#[derive(Clone, Default)]
+pub struct ColumnCache(Arc<Mutex<ColumnMap>>);
+
+/// Seed, window (its bits: the shape depends on its centre), origin, step
+/// and size.
+type ColumnKey = (u32, [u32; 2], IVec2, i32, [usize; 2]);
+
+#[derive(Default)]
+struct ColumnMap {
+    blocks: HashMap<ColumnKey, (Arc<OnceLock<Arc<Columns>>>, u64)>,
+    /// Columns held, and the clock for least recently used.
+    held: usize,
+    clock: u64,
+}
+
+impl ColumnCache {
+    /// Columns kept: 256 blocks of 64², about 41 MB (`Column` is 40 bytes).
+    pub const LIMIT: usize = 256 * 64 * 64;
+
+    /// `gen.columns(origin, step, n)`, from the cache if there.
+    pub fn columns(&self, gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Arc<Columns> {
+        let key = (gen.seed, gen.window.to_array().map(f32::to_bits), origin, step, n);
+        let slot = {
+            let Ok(mut map) = self.0.lock() else {
+                return Arc::new(gen.columns(origin, step, n));
+            };
+            map.clock += 1;
+            let clock = map.clock;
+            if let Some((slot, used)) = map.blocks.get_mut(&key) {
+                *used = clock;
+                slot.clone()
+            } else {
+                let size = n[0] * n[1];
+                while map.held + size > Self::LIMIT && !map.blocks.is_empty() {
+                    let oldest = *map.blocks.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| k).unwrap();
+                    map.blocks.remove(&oldest);
+                    map.held -= oldest.4[0] * oldest.4[1];
+                }
+                let slot = Arc::new(OnceLock::new());
+                map.blocks.insert(key, (slot.clone(), clock));
+                map.held += size;
+                slot
+            }
+        };
+        slot.get_or_init(|| Arc::new(gen.columns(origin, step, n))).clone()
     }
 }
 
@@ -559,7 +628,7 @@ impl WorldGen {
                 any_caves |= shape.cave > 0.0;
                 any_deep |= shape.deep > 0.0;
                 ravine = ravine.max(if shape.ravine.y > 0.0 { shape.ravine.z } else { 0.0 });
-                columns.push(Column { shape, scale: 1.0 / (1.0 + slope * slope).sqrt(), top });
+                columns.push(Column::new(&shape, 1.0 / (1.0 + slope * slope).sqrt(), top));
             }
         }
         Columns {
@@ -582,7 +651,7 @@ impl WorldGen {
     /// `proof`: what the column's samples so far showed of its caves.
     fn distance_at(&self, column: &Column, p: IVec3, step: i32, forms: &[Formation], proof: &mut Proof) -> (f32, f32, bool) {
         let s = self.seed;
-        let shape = &column.shape;
+        let shape = column;
         let depth = shape.height - p.y as f32;
         let margin = 2.0 * step as f32;
         let mut distance = depth * column.scale;
@@ -609,7 +678,7 @@ impl WorldGen {
     /// `moss`: the moss noise's [`Last`] up the column.
     #[allow(clippy::too_many_arguments)]
     fn sample(&self, column: &Column, p: IVec3, step: i32, (distance, base, formed): (f32, f32, bool), above: impl FnOnce() -> f32, below: impl FnOnce() -> f32, moss: &mut Last) -> Sample {
-        let shape = &column.shape;
+        let shape = column;
         let depth = shape.height - p.y as f32;
         // Layers by depth below the surface, less the step: a coarse chunk's
         // solid sample next to the surface can be a whole step down, and must
@@ -632,7 +701,7 @@ impl WorldGen {
     #[allow(clippy::too_many_arguments)]
     fn carve(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
-        let shape = &column.shape;
+        let shape = column;
         let y = p.y as f32;
         if shape.cave > 0.0 && step <= CAVE_MAX_STEP && depth > CAVE_DEPTH.0 && depth < CAVE_DEPTH.1 && y > CAVE_FLOOR && distance > -margin {
             // Narrowing to nothing at the band's ends and toward the floor.
@@ -719,7 +788,7 @@ impl WorldGen {
         if shape.deep <= 0.0 {
             return Vec::new();
         }
-        let column = Column { shape, scale: 1.0, top: Material::Stone };
+        let column = Column::new(&shape, 1.0, Material::Stone);
         let top = (shape.height - CAVERN_COVER).floor() as i32;
         let mut out = Vec::new();
         let mut run: Option<i32> = None;
@@ -758,7 +827,7 @@ impl WorldGen {
     /// The formations a column at world `xz` may meet: its cell's, where
     /// deep caves are carved at this step.
     fn column_formations(&self, column: &Column, xz: IVec2, step: i32) -> std::sync::Arc<[Formation]> {
-        if step > DEEP_MAX_STEP || column.shape.deep <= 0.0 {
+        if step > DEEP_MAX_STEP || column.deep <= 0.0 {
             return std::sync::Arc::new([]);
         }
         self.formations((xz.as_vec2() / FORM_CELL).floor().as_ivec2())
@@ -809,7 +878,7 @@ impl WorldGen {
     /// How much deep caves and ravines may carve at height `y` of a column,
     /// 0 to 1 (`docs/caves-and-mountains.md`).
     fn deep_allowed(column: &Column, y: f32) -> f32 {
-        column.shape.deep * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
+        column.deep * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
     }
 
     /// Carves the deep caves and ravines into `distance` at `p` (`depth`
@@ -817,7 +886,7 @@ impl WorldGen {
     #[allow(clippy::too_many_arguments)]
     fn carve_deep(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
-        let shape = &column.shape;
+        let shape = column;
         let y = p.y as f32;
         let allow = Self::deep_allowed(column, y);
         if allow <= 0.0 {
@@ -1098,7 +1167,7 @@ mod tests {
         let block = gen.fill(&columns, 0, 124);
         for c in 0..60 * 60 {
             let col = &columns.columns[c];
-            if col.scale < 0.8 || col.shape.cave > 0.0 {
+            if col.scale < 0.8 || col.cave > 0.0 {
                 continue;
             }
             let crossings = (0..123)
@@ -1138,7 +1207,7 @@ mod tests {
                     let mut run = 0;
                     for j in 0..ny {
                         let y = (y0 + j as i32) as f32;
-                        if y > c.shape.height - 15.0 {
+                        if y > c.height - 15.0 {
                             break;
                         }
                         total += 1;
@@ -1222,7 +1291,7 @@ mod material_tests {
                     let forms = gen.column_formations(column, xz, 1);
                     for j in 0..64 {
                         let (_, base, _) = gen.distance_at(column, IVec3::new(xz.x, y0 + j, xz.y), 1, &forms, &mut Proof::default());
-                        assert!(base > 0.0, "open before caves at {xz} y {} (ground {})", y0 + j, column.shape.height);
+                        assert!(base > 0.0, "open before caves at {xz} y {} (ground {})", y0 + j, column.height);
                     }
                 }
                 checked += 1;
@@ -1368,5 +1437,34 @@ mod speed_tests {
         }
         // Some caves were there to carve.
         assert!(carved > 10_000, "{carved}");
+    }
+
+    #[test]
+    fn a_column_stays_small() {
+        assert_eq!(std::mem::size_of::<Column>(), 40);
+    }
+
+    /// The cache hands every node of a stack the same columns, worked out
+    /// once even when asked at once, and keeps no more than its limit.
+    #[test]
+    fn the_column_cache_shares_and_stays_bounded() {
+        let gen = WorldGen::default();
+        let cache = ColumnCache::default();
+        let n = [64, 64];
+        let asked: Vec<Arc<Columns>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..4).map(|_| s.spawn(|| cache.columns(&gen, IVec2::new(-60, 120), 1, n))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        assert!(asked.iter().all(|c| Arc::ptr_eq(c, &asked[0])));
+        let fresh = gen.columns(IVec2::new(-60, 120), 1, n);
+        assert!(gen.fill(&asked[0], 0, 64) == gen.fill(&fresh, 0, 64));
+        // Another step or origin is another block.
+        assert!(!Arc::ptr_eq(&cache.columns(&gen, IVec2::new(-60, 120), 2, n), &asked[0]));
+        let blocks = ColumnCache::LIMIT / (n[0] * n[1]);
+        for i in 0..blocks as i32 + 3 {
+            cache.columns(&gen, IVec2::new(i * 1000, 0), 64, n);
+        }
+        let map = cache.0.lock().unwrap();
+        assert!(map.held <= ColumnCache::LIMIT && map.blocks.len() == blocks, "{} blocks", map.blocks.len());
     }
 }
