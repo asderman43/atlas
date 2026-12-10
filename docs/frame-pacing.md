@@ -63,3 +63,25 @@ so did the 120 fps setups below that leave the GPU ~2 ms spare.
 The last: p50 8.33, p95 8.8, p99 11.9 ms, worst 21–28 ms, no frame over
 33 ms, no bursts. Every lever changes the look, so which to take is a design
 decision (not taken yet).
+
+## Taken, and what is left (2026-12-10, later)
+
+Kept: cheap shadows (fps 85.5 → 101.8) and `SPLIT` 1.0 (→ 111.3, start-up
+1.59 → 1.13 s), and window moves generating on 3 threads instead of 16
+fresh ones (`MOVE_THREADS`): beside the async pool's 10 busy builders they
+took the main and render threads' cores, a frame of 17–25 ms at the start
+of nearly every move, every 2 s at 60 u/s (frames > 16.7 ms 77 → 50 at the
+same settings). A render scale (0.75, then a dynamic one holding the GPU to
+a 5.5 ms budget) reached 119–120 fps with no bursts, p99 9–12 ms, but was
+taken out at the user's request: the game draws at native resolution.
+
+At native (`bench/native-final`): ~112 fps, p50 8.4 ms, p99 16–19 ms, one
+burst a flight. The bursts are the GPU running flat out: in the heaviest
+views (dense forest, 15–18.5 s into the bench flight) the timed passes add
+up to 7–8.4 ms of the 8.33 ms frame, the GPU sits at its 43 W power cap,
+and then the main opaque pass alone balloons (4 → 24 ms) for ~10 frames.
+Standing still there are none (p99 8.8 ms). What would end them without
+fewer pixels: `ATLAS_FPS_CAP=60` (0 bursts in 5/5), or ~2 ms less GPU work
+in those views (the terrain texturing is ~2.2 ms of the main pass there;
+trees, one triplanar projection and the snow/dry-grass noise skips
+measured 0–0.25 ms each).
