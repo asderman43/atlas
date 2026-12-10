@@ -34,6 +34,37 @@ fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     (total / runs as u32, best, out)
 }
 
+/// One chunk meshed on a pool's threads in bands (`flying_edges::mesh_parallel`)
+/// against the sequential walk. `-- bands`: this section alone.
+fn bands() {
+    use bevy::tasks::{ComputeTaskPool, TaskPool};
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    println!("-- one chunk in bands, pool of {} threads --", pool.thread_num());
+    let terrain = {
+        let mut t = Terrain::new(WORLD_CHUNKS);
+        WorldGen::default().generate(&mut t);
+        t
+    };
+    let maps = [
+        ("sphere, grass", test_maps::sphere(64, 28.0, Material::Grass)),
+        ("hills, grass", test_maps::hills(64, Material::Grass)),
+        ("world chunk [0, 0, 0]", terrain.chunk_buffer(UVec3::new(0, 0, 0))),
+        ("world chunk [1, 0, 2]", terrain.chunk_buffer(UVec3::new(1, 0, 2))),
+        ("noise (worst case)", test_maps::pseudo_random(64, 1)),
+    ];
+    for (name, buffer) in &maps {
+        let (one, _, _) = time(20, || flying_edges::mesh_chunk(buffer));
+        print!("{name:<24} 1: {one:>8.2?}");
+        for k in [2, 4, 8, 16, 30] {
+            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, k));
+            assert!(s == flying_edges::mesh_chunk(buffer), "bands differ");
+            print!("  {k}: {t:>8.2?}");
+        }
+        let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &MeshOptions::chunk(64), 8, |f, k| (0..k).for_each(f)));
+        println!("  8 bands on one thread: {serial:>8.2?}");
+    }
+}
+
 fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions) {
     let (mean, best, s) = time(20, || flying_edges::mesh(buffer, options));
     println!(
@@ -50,6 +81,10 @@ fn main() {
     // `-- culling`: that section alone.
     if std::env::args().any(|a| a == "culling") {
         culling(&WorldGen::default(), Window::at_origin(WORLD_CHUNKS));
+        return;
+    }
+    if std::env::args().any(|a| a == "bands") {
+        bands();
         return;
     }
     if std::env::args().any(|a| a == "foliage") {

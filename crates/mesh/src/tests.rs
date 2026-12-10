@@ -229,3 +229,48 @@ fn mixed_materials_meet_in_one_mesh() {
     assert!(s.weights.iter().any(|w| w[g] == 1.0) && s.weights.iter().any(|w| w[st] == 1.0));
     assert_closed(&s, "grass and stone", false);
 }
+
+/// `mesh_parallel` on real threads, `bands` of them.
+fn mesh_threads(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize) -> Surface {
+    flying_edges::mesh_bands(buffer, options, bands, 1, |f, k| {
+        std::thread::scope(|s| {
+            for i in 0..k {
+                s.spawn(move || f(i));
+            }
+        })
+    })
+}
+
+#[test]
+fn bands_mesh_exactly_as_one() {
+    // Mixed stone and grass: flat-shaded copies and shared vertices meet on
+    // the planes between bands.
+    let hills = test_maps::hills(40, Material::Grass);
+    let mixed = VoxelBuffer::from_fn(40, |x, y, z| {
+        let s = hills.get(x, y, z);
+        Sample::new(s.density(), if (x / 3 + y / 2 + z / 5) % 3 == 0 { Material::Stone } else { Material::Grass })
+    });
+    let maps = [
+        ("sphere grass", test_maps::sphere(48, 20.0, Material::Grass)),
+        ("sphere stone", test_maps::sphere(48, 20.0, Material::Stone)),
+        ("tilted box", test_maps::tilted_box(32, 9.0, Material::Stone)),
+        ("mixed hills", mixed),
+        ("noise", test_maps::pseudo_random(24, 7)),
+        ("diagonal pair", test_maps::diagonal_pair()),
+        ("empty", test_maps::filled(16, Sample::AIR)),
+    ];
+    for (name, buffer) in &maps {
+        let n = buffer.size();
+        let mut all = vec![MeshOptions::default()];
+        if n >= 12 {
+            all.extend([MeshOptions::chunk(n), MeshOptions { owned: Some([3..n - 5, 1..n - 2, 4..n - 3]) }]);
+        }
+        for options in all {
+            let want = flying_edges::mesh(buffer, &options);
+            for bands in [1, 2, 3, 7, 16, 64] {
+                let got = mesh_threads(buffer, &options, bands);
+                assert!(got == want, "{name}, {options:?}, {bands} bands: differs from the sequential mesh");
+            }
+        }
+    }
+}

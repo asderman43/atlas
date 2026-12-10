@@ -146,6 +146,12 @@ impl Slab {
 
     /// The id slot of `axis`'s edge at base (x, y) in plane `dz` (z-edges:
     /// the slab's own).
+    /// Plane `dz`'s x- and y-edges (`axis · n² + x + n · y`): the output
+    /// index of each one's vertex, if a smooth triangle emitted it.
+    fn emitted(&self, dz: usize, verts: &[Vertex]) -> Vec<u32> {
+        self.planes[dz].iter().flatten().map(|&id| if id == u32::MAX { u32::MAX } else { verts[id as usize].emitted }).collect()
+    }
+
     fn slot(&mut self, axis: usize, x: usize, y: usize, dz: usize) -> &mut u32 {
         let i = x + self.n * y;
         if axis == 2 {
@@ -161,47 +167,150 @@ impl Slab {
 /// # Panics
 /// If `buffer.size()` exceeds [`MAX_SIZE`].
 pub fn mesh(buffer: &VoxelBuffer, options: &MeshOptions) -> Surface {
-    let n = buffer.size();
-    assert!(n <= MAX_SIZE, "buffer of {n} samples: at most {MAX_SIZE}");
-    if n < 2 {
-        return Surface::default();
+    match Plan::new(buffer, options) {
+        Some(plan) => mesh_band(buffer, &plan, plan.rz.clone()).surface,
+        None => Surface::default(),
     }
-    let cells = n - 1;
-    let owned = options.owned.clone().unwrap_or([0..cells, 0..cells, 0..cells]);
-    let range = |a: usize| owned[a].start.min(cells)..owned[a].end.min(cells);
-    let (rx, ry, rz) = (range(0), range(1), range(2));
-    if rx.is_empty() || ry.is_empty() || rz.is_empty() {
-        return Surface::default();
-    }
+}
 
-    // Solid bits, one u64 per row (y, z) the cells read.
-    let row = |y: usize, z: usize| y + n * z;
-    let mut rows = vec![0u64; n * n];
-    for z in rz.start..=rz.end {
-        for y in ry.start..=ry.end {
-            let mut bits = 0u64;
-            for x in rx.start..=rx.end {
-                bits |= (buffer.get(x, y, z).is_solid() as u64) << x;
-            }
-            rows[row(y, z)] = bits;
+/// The fewest cut cells worth a band of their own in [`mesh_parallel`]:
+/// below that, waking a thread and joining cost more than the band saves.
+pub const BAND_CELLS: usize = 1500;
+
+/// Meshes `buffer` in up to `bands` slabs of cells along z at once, on
+/// whatever threads `run` uses: `run(f, k)` must call each of `f(0)`..`f(k
+/// − 1)` once (in any order, on any threads) and return when all are done.
+/// It is called twice: to mesh the bands, then to join them. The result is
+/// exactly [`mesh`]'s, vertex for vertex.
+///
+/// The cut cells are counted first (a popcount per row of the solid
+/// masks) and the bands cut at equal shares of them, at least
+/// [`BAND_CELLS`] each, so a light chunk stays one band and a sphere's
+/// crowded middle isn't one thread's. Each band walks its own cells into
+/// its own [`Surface`], as [`mesh`] does; the only vertices two bands share
+/// are those on the x- and y-edges of the plane between them. Joining, a
+/// band's vertex on its lower plane that the band below already emitted
+/// takes that one's index, as the sequential walk would have reused it,
+/// and is dropped. Which are dropped, and so where each band's vertices
+/// start, is known from those planes alone; then every band copies its own
+/// into its own part of the output, at once.
+///
+/// # Panics
+/// If `buffer.size()` exceeds [`MAX_SIZE`].
+pub fn mesh_parallel(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
+    mesh_bands(buffer, options, bands, BAND_CELLS, run)
+}
+
+/// [`mesh_parallel`] with bands of at least `min_cells` cut cells (the
+/// tests split small maps finely).
+pub(crate) fn mesh_bands(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize, min_cells: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
+    let Some(plan) = Plan::new(buffer, options) else { return Surface::default() };
+    // Cut cells per slab, and the slab where each band starts.
+    let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(y, z).count_ones() as usize).sum()).collect();
+    let total: usize = per_slab.iter().sum();
+    let k = bands.min(total / min_cells.max(1)).clamp(1, plan.rz.len());
+    if k == 1 {
+        return mesh_band(buffer, &plan, plan.rz.clone()).surface;
+    }
+    let mut starts = vec![plan.rz.start];
+    let mut sum = 0;
+    for (i, &c) in per_slab.iter().enumerate() {
+        sum += c;
+        let z = plan.rz.start + i + 1;
+        if starts.len() < k && sum * k >= total * starts.len() && z < plan.rz.end {
+            starts.push(z);
         }
     }
-    let x_cells = (u64::MAX >> (64 - rx.len())) << rx.start;
+    starts.push(plan.rz.end);
+    let k = starts.len() - 1;
+    let slots: Vec<std::sync::OnceLock<Band>> = (0..k).map(|_| std::sync::OnceLock::new()).collect();
+    run(&|i| drop(slots[i].set(mesh_band(buffer, &plan, starts[i]..starts[i + 1]))), k);
+    let bands: Vec<Band> = slots.into_iter().map(|b| b.into_inner().expect("run skipped a band")).collect();
+    join(&bands, &run)
+}
 
+/// One slab of cells along z, meshed by itself ([`mesh_parallel`]).
+pub struct Band {
+    surface: Surface,
+    /// Per x- and y-edge (`axis · n² + x + n · y`) of the band's lowest
+    /// and highest planes: the output index of its shared vertex, if a
+    /// smooth triangle emitted one.
+    lower: Vec<u32>,
+    upper: Vec<u32>,
+}
+
+/// What every band reads: the cell ranges and the solid bits, one `u64`
+/// per sample row (y, z).
+struct Plan {
+    n: usize,
+    ry: Range<usize>,
+    rz: Range<usize>,
+    rows: Vec<u64>,
+    /// The bits of the x cell bases walked.
+    x_cells: u64,
+}
+
+impl Plan {
+    /// `None` if there are no cells to walk.
+    fn new(buffer: &VoxelBuffer, options: &MeshOptions) -> Option<Plan> {
+        let n = buffer.size();
+        assert!(n <= MAX_SIZE, "buffer of {n} samples: at most {MAX_SIZE}");
+        if n < 2 {
+            return None;
+        }
+        let cells = n - 1;
+        let owned = options.owned.clone().unwrap_or([0..cells, 0..cells, 0..cells]);
+        let range = |a: usize| owned[a].start.min(cells)..owned[a].end.min(cells);
+        let (rx, ry, rz) = (range(0), range(1), range(2));
+        if rx.is_empty() || ry.is_empty() || rz.is_empty() {
+            return None;
+        }
+        let samples = buffer.samples();
+        let mut rows = vec![0u64; n * n];
+        for z in rz.start..=rz.end {
+            for y in ry.start..=ry.end {
+                let line = &samples[buffer.index(rx.start, y, z)..=buffer.index(rx.end, y, z)];
+                let bits = line.iter().enumerate().fold(0u64, |b, (i, s)| b | (s.is_solid() as u64) << i);
+                rows[y + n * z] = bits << rx.start;
+            }
+        }
+        let x_cells = (u64::MAX >> (64 - rx.len())) << rx.start;
+        Some(Plan { n, ry, rz, rows, x_cells })
+    }
+
+    /// The four sample rows the cells of row (y, z) read.
+    fn quad(&self, y: usize, z: usize) -> [u64; 4] {
+        let row = |y: usize, z: usize| self.rows[y + self.n * z];
+        [row(y, z), row(y + 1, z), row(y, z + 1), row(y + 1, z + 1)]
+    }
+
+    /// The cut cells of row (y, z), as bits by x: a cell is uncut when all
+    /// eight corners are solid, or all empty.
+    fn cut(&self, y: usize, z: usize) -> u64 {
+        let r = self.quad(y, z);
+        let (all, any) = (r[0] & r[1] & r[2] & r[3], r[0] | r[1] | r[2] | r[3]);
+        let full = all & (all >> 1);
+        let none = !any & !(any >> 1);
+        !(full | none) & self.x_cells
+    }
+}
+
+/// Meshes the plan's cells based in `rz`.
+fn mesh_band(buffer: &VoxelBuffer, plan: &Plan, rz: Range<usize>) -> Band {
     let mut verts: Vec<Vertex> = Vec::new();
-    let mut slab = Slab::new(n);
+    let mut slab = Slab::new(plan.n);
     let mut surface = Surface::default();
+    let mut lower = Vec::new();
     for z in rz.clone() {
         if z != rz.start {
+            if z == rz.start + 1 {
+                lower = slab.emitted(0, &verts);
+            }
             slab.advance();
         }
-        for y in ry.clone() {
-            let r = [rows[row(y, z)], rows[row(y + 1, z)], rows[row(y, z + 1)], rows[row(y + 1, z + 1)]];
-            let (all, any) = (r[0] & r[1] & r[2] & r[3], r[0] | r[1] | r[2] | r[3]);
-            // A cell is uncut when all eight corners are solid, or all empty.
-            let full = all & (all >> 1);
-            let none = !any & !(any >> 1);
-            let mut cut = !(full | none) & x_cells;
+        for y in plan.ry.clone() {
+            let r = plan.quad(y, z);
+            let mut cut = plan.cut(y, z);
             while cut != 0 {
                 let x = cut.trailing_zeros() as usize;
                 cut &= cut - 1;
@@ -228,7 +337,84 @@ pub fn mesh(buffer: &VoxelBuffer, options: &MeshOptions) -> Surface {
             }
         }
     }
-    surface
+    if rz.len() == 1 {
+        lower = slab.emitted(0, &verts);
+    }
+    let upper = slab.emitted(1, &verts);
+    Band { surface, lower, upper }
+}
+
+/// Joins bands meshed in order up z into one surface, as [`mesh`] would
+/// have built it, copying each band's part on `run`'s threads.
+fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
+    // Per band: its vertices the band below already emitted (ascending,
+    // with the output index each takes), and where its own start.
+    let mut dropped: Vec<Vec<(u32, u32)>> = Vec::with_capacity(bands.len());
+    let mut base = vec![0u32; bands.len() + 1];
+    let mut index_base = vec![0usize; bands.len() + 1];
+    for (j, band) in bands.iter().enumerate() {
+        let mut d = Vec::new();
+        if j > 0 {
+            let (below, below_dropped) = (&bands[j - 1], &dropped[j - 1]);
+            for (&local, &up) in band.lower.iter().zip(&below.upper) {
+                if local != u32::MAX && up != u32::MAX {
+                    // The band below drops only vertices on its own lower plane,
+                    // never one on its upper one.
+                    let shift = below_dropped.partition_point(|&(l, _)| l < up) as u32;
+                    d.push((local, base[j - 1] + up - shift));
+                }
+            }
+            d.sort_unstable();
+        }
+        base[j + 1] = base[j] + (band.surface.positions.len() - d.len()) as u32;
+        index_base[j + 1] = index_base[j] + band.surface.indices.len();
+        dropped.push(d);
+    }
+    let (v, i) = (base[bands.len()] as usize, index_base[bands.len()]);
+    let mut out = Surface {
+        positions: vec![Vec3::ZERO; v],
+        normals: vec![Vec3::ZERO; v],
+        weights: vec![[0.0; CHANNELS]; v],
+        indices: vec![0; i],
+    };
+    // Each band's part of the output, taken by the one job that fills it.
+    type Part<'a> = (&'a mut [Vec3], &'a mut [Vec3], &'a mut [Weights], &'a mut [u32]);
+    let mut parts: Vec<std::sync::Mutex<Option<Part>>> = Vec::with_capacity(bands.len());
+    let (mut p, mut n, mut w, mut x) = (&mut out.positions[..], &mut out.normals[..], &mut out.weights[..], &mut out.indices[..]);
+    for j in 0..bands.len() {
+        let kept = (base[j + 1] - base[j]) as usize;
+        let (p0, p1) = std::mem::take(&mut p).split_at_mut(kept);
+        let (n0, n1) = std::mem::take(&mut n).split_at_mut(kept);
+        let (w0, w1) = std::mem::take(&mut w).split_at_mut(kept);
+        let (x0, x1) = std::mem::take(&mut x).split_at_mut(index_base[j + 1] - index_base[j]);
+        (p, n, w, x) = (p1, n1, w1, x1);
+        parts.push(std::sync::Mutex::new(Some((p0, n0, w0, x0))));
+    }
+    run(
+        &|j| {
+            let (p, n, w, x) = parts[j].lock().unwrap().take().expect("run joined a band twice");
+            let (s, d) = (&bands[j].surface, &dropped[j]);
+            let mut remap = vec![0u32; s.positions.len()];
+            let (mut next, mut k) = (0usize, 0usize);
+            for (local, r) in remap.iter_mut().enumerate() {
+                if d.get(k).is_some_and(|&(l, _)| l as usize == local) {
+                    *r = d[k].1;
+                    k += 1;
+                    continue;
+                }
+                *r = base[j] + next as u32;
+                p[next] = s.positions[local];
+                n[next] = s.normals[local];
+                w[next] = s.weights[local];
+                next += 1;
+            }
+            for (o, &local) in x.iter_mut().zip(&s.indices) {
+                *o = remap[local as usize];
+            }
+        },
+        bands.len(),
+    );
+    out
 }
 
 /// The vertex on `axis`'s edge from sample `base`.

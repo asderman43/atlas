@@ -412,7 +412,10 @@ impl TerrainLod {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), self.felled.clone());
             let (grassy, cards) = (near(self.window, key), self.card_extents);
-            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards) })));
+            // An edit waits on these: each chunk's slabs meshed on every
+            // compute thread.
+            let bands = pool.thread_num();
+            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, bands) })));
         }
         if !tasks.is_empty() {
             self.remeshes.push_back(EditBatch { window: self.window, tasks });
@@ -545,7 +548,7 @@ impl TerrainLod {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, grassy) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), near(self.window, key));
             let (felled, cards) = (self.felled.clone(), self.card_extents);
-            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards) }));
+            self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, 1) }));
         }
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
@@ -619,11 +622,29 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCach
     }
 }
 
+/// Meshes a chunk buffer with its slabs on the compute pool's threads, in
+/// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
+/// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
+/// bands while it waits.
+pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, bands: usize) -> Surface {
+    let pool = ComputeTaskPool::get();
+    flying_edges::mesh_parallel(buffer, &flying_edges::MeshOptions::chunk(buffer.size()), bands, |f, k| {
+        pool.scope(|s| {
+            for i in 0..k {
+                s.spawn(async move { f(i) });
+            }
+        });
+    })
+}
+
+/// Builds a node: buffer, mesh in `bands` slabs at once (1: on this thread
+/// alone; streaming keeps every core busy with whole nodes and leaves the
+/// compute pool to the frame's systems), skirts, culling data, foliage.
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, grassy: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, grassy: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
     // No buffer: all one side of the surface, which the bounds now know.
     let Some(buffer) = build_buffer(key, gen, source, cache) else { return Built::uniform(cache.known_uniform(key).unwrap_or(false)) };
-    let mut surface = flying_edges::mesh_chunk(&buffer);
+    let mut surface = if bands > 1 { mesh_chunk_on_pool(&buffer, bands) } else { flying_edges::mesh_chunk(&buffer) };
     let trees = if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) };
     add_skirts(&mut surface, &buffer, faces);
     let (mut cull, spaces) = CullData::labelled(key, &buffer, &surface);
@@ -809,7 +830,7 @@ pub fn stream_terrain(
             let faces = lod.window.skirt_faces(key);
             let grassy = near(lod.window, key);
             let (felled, cards) = (lod.felled.clone(), lod.card_extents);
-            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards) }));
+            lod.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, 1) }));
         }
     }
 
