@@ -149,3 +149,29 @@ fn golden() {
     }
     println!("{} keys, digest {digest:016x}", keys.len());
 }
+
+/// Generation times of the bench's nodes (columns, fill), for quick
+/// before/after checks without the engine.
+#[test]
+#[ignore]
+fn timings() {
+    let gen = WorldGen::default();
+    for key in keys(&gen).into_iter().take(6) {
+        let o = key.sample_origin();
+        let runs = 5;
+        let (mut columns_time, mut fill_time, mut node_time) = (0.0, 0.0, 0.0);
+        for _ in 0..runs {
+            let t = std::time::Instant::now();
+            let columns = gen.columns(o.xz(), key.step(), [CHUNK, CHUNK]);
+            columns_time += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            std::hint::black_box(gen.fill(&columns, o.y, CHUNK));
+            fill_time += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            std::hint::black_box(node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()));
+            node_time += t.elapsed().as_secs_f64();
+        }
+        let ms = |s: f64| s * 1000.0 / runs as f64;
+        println!("{} {:?}: columns {:.2} ms, fill {:.2} ms, node_buffer {:.2} ms", key.level, key.index, ms(columns_time), ms(fill_time), ms(node_time));
+    }
+}

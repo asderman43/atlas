@@ -23,7 +23,7 @@ use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
 use super::{
-    noise::{fbm2, hash, perlin2, perlin3, ridged2},
+    noise::{fbm2, hash, perlin2, perlin3, ridged2, PERLIN3_SLOPE},
     terrain::{Terrain, STRIDE},
 };
 use atlas_voxel::{density_from_distance, APRON, Material, Sample};
@@ -218,6 +218,59 @@ impl Formation {
         // Past the tip, outside; the base runs on into the rock.
         let end = (self.base - self.tip).signum() * (p.y - self.tip);
         side.min(end) * 0.85
+    }
+}
+
+/// What a column's last worked-out sample showed of one cave noise: its
+/// value `v` (NaN: none yet) at height `y`, and how far rounding may have
+/// put it off. Up a column a noise moves at most its slope per unit
+/// ([`PERLIN3_SLOPE`] times its y scale: x and z don't change), so a
+/// sample near enough is proved past the noise's cheap reject without
+/// working the noise out: the exact code would have rejected it too, so
+/// the samples are the same bit for bit. Most rock is far from every cave.
+#[derive(Clone, Copy)]
+struct Last {
+    y: f32,
+    v: f32,
+    err: f32,
+}
+
+impl Last {
+    const NONE: Last = Last { y: 0.0, v: f32::NAN, err: 0.0 };
+
+    /// The noise was `v` at `p`. The error allowed is the noise's rounding
+    /// (its inputs round by about 1e-7 of the coordinates, a noise unit
+    /// being 15 or more samples; its sums by a few 1e-7) with room to
+    /// spare, at both samples.
+    fn at(p: Vec3, v: f32) -> Last {
+        let w = p.abs();
+        Last { y: p.y, v, err: 1e-4 + 1e-6 * (w.x + w.y + w.z + 256.0) }
+    }
+
+    /// Whether the noise (or its absolute value, if that is what `v` is)
+    /// at height `y` is surely at least `t`, given `slope` per unit.
+    fn above(self, y: f32, t: f32, slope: f32) -> bool {
+        self.v - slope * (y - self.y).abs() - self.err >= t
+    }
+
+    /// Whether the noise at height `y` is surely at most `t`.
+    fn below(self, y: f32, t: f32, slope: f32) -> bool {
+        self.v + slope * (y - self.y).abs() + self.err <= t
+    }
+}
+
+/// [`Last`] of each cave noise whose cheap reject it can prove, for one
+/// column filled bottom up.
+#[derive(Clone, Copy)]
+struct Proof {
+    cave: Last,
+    cavern: Last,
+    tunnels: [Last; 2],
+}
+
+impl Default for Proof {
+    fn default() -> Self {
+        Proof { cave: Last::NONE, cavern: Last::NONE, tunnels: [Last::NONE; 2] }
     }
 }
 
@@ -526,7 +579,8 @@ impl WorldGen {
     /// rock), with the distance before caves and whether a formation
     /// (`add_formations`) made it rock.
     /// `forms`: the formations of the column's cell ([`Self::column_formations`]).
-    fn distance_at(&self, column: &Column, p: IVec3, step: i32, forms: &[Formation]) -> (f32, f32, bool) {
+    /// `proof`: what the column's samples so far showed of its caves.
+    fn distance_at(&self, column: &Column, p: IVec3, step: i32, forms: &[Formation], proof: &mut Proof) -> (f32, f32, bool) {
         let s = self.seed;
         let shape = &column.shape;
         let depth = shape.height - p.y as f32;
@@ -538,7 +592,7 @@ impl WorldGen {
             distance += rock_amplitude * perlin3(q.x, q.y, q.z, s + 71);
         }
         let base = distance;
-        distance = self.carve(column, p, step, depth, distance, margin);
+        distance = self.carve(column, p, step, depth, distance, margin, proof);
         let carved = distance;
         if distance < base {
             let v = p.as_vec3();
@@ -552,7 +606,9 @@ impl WorldGen {
     /// The sample at world `p` of a column, from its [`distance_at`]
     /// (`Self::distance_at`) and those of the samples a step `above` and
     /// `below` it (asked only by a cave wall).
-    fn sample(&self, column: &Column, p: IVec3, step: i32, (distance, base, formed): (f32, f32, bool), above: impl FnOnce() -> f32, below: impl FnOnce() -> f32) -> Sample {
+    /// `moss`: the moss noise's [`Last`] up the column.
+    #[allow(clippy::too_many_arguments)]
+    fn sample(&self, column: &Column, p: IVec3, step: i32, (distance, base, formed): (f32, f32, bool), above: impl FnOnce() -> f32, below: impl FnOnce() -> f32, moss: &mut Last) -> Sample {
         let shape = &column.shape;
         let depth = shape.height - p.y as f32;
         // Layers by depth below the surface, less the step: a coarse chunk's
@@ -567,13 +623,14 @@ impl WorldGen {
             Material::Snow if layer > 1.5 => Material::Stone,
             m => m,
         };
-        let material = if formed { material } else { self.underground(p, step, depth, base, distance, material, above, below) };
+        let material = if formed { material } else { self.underground(p, step, depth, base, distance, material, above, below, moss) };
         Sample::new(density_from_distance(distance / step as f32), material)
     }
 
     /// Caves of every kind carved into `distance` at `p` (`depth` below the
     /// column's surface).
-    fn carve(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32) -> f32 {
+    #[allow(clippy::too_many_arguments)]
+    fn carve(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
         let shape = &column.shape;
         let y = p.y as f32;
@@ -583,16 +640,20 @@ impl WorldGen {
                 * smoothstep(CAVE_DEPTH.1, CAVE_DEPTH.1 - 8.0, depth)
                 * smoothstep(CAVE_FLOOR, CAVE_FLOOR + 6.0, y);
             let radius = shape.cave * band;
-            let q = p.as_vec3() / CAVE_SCALE;
-            let a = perlin3(q.x, q.y * 1.6, q.z, s + 73).abs();
             // Cheap reject: the tunnel needs both noises near zero.
-            if a < radius + margin / CAVE_DISTANCE {
-                let b = perlin3(q.x + 31.7, q.y * 1.6, q.z - 11.3, s + 79).abs();
-                distance = distance.min((a.max(b) - radius) * CAVE_DISTANCE);
+            let reject = radius + margin / CAVE_DISTANCE;
+            if !proof.cave.above(y, reject, PERLIN3_SLOPE * 1.6 / CAVE_SCALE) {
+                let q = p.as_vec3() / CAVE_SCALE;
+                let a = perlin3(q.x, q.y * 1.6, q.z, s + 73).abs();
+                proof.cave = Last::at(p.as_vec3(), a);
+                if a < reject {
+                    let b = perlin3(q.x + 31.7, q.y * 1.6, q.z - 11.3, s + 79).abs();
+                    distance = distance.min((a.max(b) - radius) * CAVE_DISTANCE);
+                }
             }
         }
         if shape.deep > 0.0 && distance > -margin {
-            distance = self.carve_deep(column, p, step, depth, distance, margin);
+            distance = self.carve_deep(column, p, step, depth, distance, margin, proof);
         }
         distance
     }
@@ -600,14 +661,20 @@ impl WorldGen {
     /// Caverns carved into `distance` at `v`, `depth` under the surface,
     /// where deep caves are `allow`ed: squashed blobs, more of them deeper,
     /// with pillars standing in them.
-    fn cavern(&self, v: Vec3, depth: f32, allow: f32, margin: f32, mut distance: f32) -> f32 {
+    /// `last`: the cavern noise's [`Last`] up this column.
+    fn cavern(&self, v: Vec3, depth: f32, allow: f32, margin: f32, mut distance: f32, last: &mut Last) -> f32 {
         let s = self.seed;
         let fade = allow * smoothstep(CAVERN_COVER, CAVERN_COVER + 18.0, depth);
         let threshold = 0.6 - 0.1 * smoothstep(30.0, 140.0, depth) + (1.0 - fade) * 0.8;
+        // The second octave adds at most about 0.3.
+        let reject = threshold - margin / CAVERN_DISTANCE;
+        if last.below(v.y, reject - 0.3, PERLIN3_SLOPE / CAVERN_SCALE.1) {
+            return distance;
+        }
         let q = v / Vec3::new(CAVERN_SCALE.0, CAVERN_SCALE.1, CAVERN_SCALE.0);
         let c = perlin3(q.x, q.y, q.z, s + 101);
-        // The second octave adds at most about 0.3.
-        if c + 0.3 > threshold - margin / CAVERN_DISTANCE {
+        *last = Last::at(v, c);
+        if c + 0.3 > reject {
             let c = c + 0.35 * perlin3(q.x * 2.3 + 7.1, q.y * 2.3, q.z * 2.3 - 3.7, s + 103);
             let cavern = (threshold - c) * CAVERN_DISTANCE;
             if cavern < distance {
@@ -656,10 +723,11 @@ impl WorldGen {
         let top = (shape.height - CAVERN_COVER).floor() as i32;
         let mut out = Vec::new();
         let mut run: Option<i32> = None;
+        let mut last = Last::NONE;
         for y in DEEP_FLOOR.ceil() as i32..=top + 1 {
             let open = y <= top && {
                 let allow = Self::deep_allowed(&column, y as f32);
-                allow > 0.0 && self.cavern(Vec3::new(centre.x, y as f32, centre.y), shape.height - y as f32, allow, 0.0, f32::INFINITY) < -0.5
+                allow > 0.0 && self.cavern(Vec3::new(centre.x, y as f32, centre.y), shape.height - y as f32, allow, 0.0, f32::INFINITY, &mut last) < -0.5
             };
             match (open, run) {
                 (true, None) => run = Some(y),
@@ -701,7 +769,7 @@ impl WorldGen {
     /// grows, on its walls too but not its ceilings (open `below`).
     /// `base`: the distance before caves; `distance`: after.
     #[allow(clippy::too_many_arguments)]
-    fn underground(&self, p: IVec3, step: i32, depth: f32, base: f32, distance: f32, material: Material, above: impl FnOnce() -> f32, below: impl FnOnce() -> f32) -> Material {
+    fn underground(&self, p: IVec3, step: i32, depth: f32, base: f32, distance: f32, material: Material, above: impl FnOnce() -> f32, below: impl FnOnce() -> f32, moss: &mut Last) -> Material {
         let y = p.y as f32;
         let mut material = material;
         if material == Material::Stone && y < DEEP_STONE_Y + DEEP_STONE_BLEND {
@@ -717,8 +785,18 @@ impl WorldGen {
         if !carved || distance <= 0.0 || distance > 2.0 * step as f32 || depth < 4.0 + step as f32 {
             return material;
         }
-        let q = p.as_vec3() / MOSS_SCALE;
-        let mossy = perlin3(q.x, q.y * 1.5, q.z, self.seed + 141) > MOSS;
+        // Proved either way from the column's last cave wall, if near.
+        let slope = PERLIN3_SLOPE * 1.5 / MOSS_SCALE;
+        let mossy = if moss.above(y, MOSS + f32::EPSILON, slope) {
+            true
+        } else if moss.below(y, MOSS, slope) {
+            false
+        } else {
+            let q = p.as_vec3() / MOSS_SCALE;
+            let n = perlin3(q.x, q.y * 1.5, q.z, self.seed + 141);
+            *moss = Last::at(p.as_vec3(), n);
+            n > MOSS
+        };
         if above() <= 0.0 {
             return if mossy { Material::Moss } else { Material::Gravel };
         }
@@ -736,7 +814,8 @@ impl WorldGen {
 
     /// Carves the deep caves and ravines into `distance` at `p` (`depth`
     /// below the column's surface).
-    fn carve_deep(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32) -> f32 {
+    #[allow(clippy::too_many_arguments)]
+    fn carve_deep(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
         let shape = &column.shape;
         let y = p.y as f32;
@@ -753,7 +832,7 @@ impl WorldGen {
             distance = distance.min(off - w);
         }
         if step <= DEEP_MAX_STEP && depth > CAVERN_COVER {
-            distance = self.cavern(v, depth, allow, margin, distance);
+            distance = self.cavern(v, depth, allow, margin, distance, &mut proof.cavern);
         }
         if step > DEEP_MAX_STEP {
             return distance;
@@ -766,12 +845,17 @@ impl WorldGen {
         // How wide the tunnels run here: asked only once a tunnel's cheap
         // reject (at its widest) passes, as most rock samples never do.
         let mut wide = None;
-        for (scale, (narrow, widen), seeds) in [(TUNNEL_SCALE, (0.05, 0.07), (109, 113)), (CRAWL_SCALE, (0.08, 0.04), (127, 131))] {
+        for ((scale, (narrow, widen), seeds), last) in [(TUNNEL_SCALE, (0.05, 0.07), (109, 113)), (CRAWL_SCALE, (0.08, 0.04), (127, 131))].into_iter().zip(&mut proof.tunnels) {
             let units = scale / 1.6;
+            // `wide` is "about" 0..1: the bound leaves it room.
+            let reject = (narrow + 1.5 * widen) * open + margin / units;
+            if last.above(y, reject, PERLIN3_SLOPE * 1.4 / scale) {
+                continue;
+            }
             let q = v / scale;
             let a = perlin3(q.x, q.y * 1.4, q.z, s + seeds.0).abs();
-            // `wide` is "about" 0..1: the bound leaves it room.
-            if a >= (narrow + 1.5 * widen) * open + margin / units {
+            *last = Last::at(v, a);
+            if a >= reject {
                 continue;
             }
             let wide = *wide.get_or_insert_with(|| 0.5 + 0.5 * perlin3(v.x / 120.0, v.y / 120.0, v.z / 120.0, s + 117));
@@ -793,6 +877,13 @@ impl WorldGen {
     /// The samples over `columns`, `ny` of them up from `y0` at the
     /// columns' step, X-major (`x + nx · (y + ny · z)`).
     pub fn fill(&self, columns: &Columns, y0: i32, ny: usize) -> Vec<Sample> {
+        self.fill_proving(columns, y0, ny, true)
+    }
+
+    /// [`Self::fill`], with the caves' cheap rejects proved up each column
+    /// ([`Last`]) or, without `prove`, every sample worked out alone: the
+    /// same samples (`proofs_change_no_sample`).
+    fn fill_proving(&self, columns: &Columns, y0: i32, ny: usize, prove: bool) -> Vec<Sample> {
         let [nx, nz] = columns.n;
         let step = columns.step;
         let mut out = vec![Sample::AIR; nx * ny * nz];
@@ -805,13 +896,24 @@ impl WorldGen {
                 let at = |j: i32| IVec3::new(x, y0 + j * step, z);
                 let forms = self.column_formations(column, IVec2::new(x, z), step);
                 distances.clear();
-                distances.extend((0..ny as i32).map(|j| self.distance_at(column, at(j), step, &forms)));
+                let mut proof = Proof::default();
+                distances.extend((0..ny as i32).map(|j| {
+                    if !prove {
+                        proof = Proof::default();
+                    }
+                    self.distance_at(column, at(j), step, &forms, &mut proof)
+                }));
+                let mut moss = Last::NONE;
                 for j in 0..ny {
+                    if !prove {
+                        moss = Last::NONE;
+                    }
                     // Past the block's ends, the neighbour is worked out
                     // alone: the same value a block holding it gets.
-                    let above = || distances.get(j + 1).map_or_else(|| self.distance_at(column, at(j as i32 + 1), step, &forms).0, |d| d.0);
-                    let below = || if j > 0 { distances[j - 1].0 } else { self.distance_at(column, at(-1), step, &forms).0 };
-                    out[i + nx * (j + ny * k)] = self.sample(column, at(j as i32), step, distances[j], above, below);
+                    let alone = |j: i32| self.distance_at(column, at(j), step, &forms, &mut Proof::default()).0;
+                    let above = || distances.get(j + 1).map_or_else(|| alone(j as i32 + 1), |d| d.0);
+                    let below = || if j > 0 { distances[j - 1].0 } else { alone(-1) };
+                    out[i + nx * (j + ny * k)] = self.sample(column, at(j as i32), step, distances[j], above, below, &mut moss);
                 }
             }
         }
@@ -1119,7 +1221,7 @@ mod material_tests {
                     let xz = at + IVec2::new((n % 64) as i32, (n / 64) as i32);
                     let forms = gen.column_formations(column, xz, 1);
                     for j in 0..64 {
-                        let (_, base, _) = gen.distance_at(column, IVec3::new(xz.x, y0 + j, xz.y), 1, &forms);
+                        let (_, base, _) = gen.distance_at(column, IVec3::new(xz.x, y0 + j, xz.y), 1, &forms, &mut Proof::default());
                         assert!(base > 0.0, "open before caves at {xz} y {} (ground {})", y0 + j, column.shape.height);
                     }
                 }
@@ -1235,5 +1337,36 @@ mod mountain_tests {
         assert!(top > 520.0, "highest peak only {top}");
         assert!(over_450 > 20, "{over_450} columns over 450");
         assert!(meadows > 200, "{meadows} high grassy columns");
+    }
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+
+    /// Proving the caves' cheap rejects up a column (`Last`) changes no
+    /// sample: blocks filled with the proofs and with every sample worked
+    /// out alone match, at the start (shallow tunnels), over deep caves,
+    /// ravines and entrances, at steps 1 and 2, the blocks' ends included.
+    #[test]
+    fn proofs_change_no_sample() {
+        let gen = WorldGen::default();
+        let mut carved = 0;
+        for (origin, step, n, y0, ny) in [
+            (IVec2::new(40, 60), 1, [24, 24], -10, 70),
+            (IVec2::new(1437, 1203), 1, [24, 20], -117, 140),
+            (IVec2::new(-2611, 395), 1, [20, 24], -100, 150),
+            (IVec2::new(800, -3100), 1, [16, 16], -118, 160),
+            (IVec2::new(-480, 600), 2, [24, 24], -60, 60),
+            (IVec2::new(1500, 1200), 2, [16, 24], -120, 90),
+        ] {
+            let columns = gen.columns(origin, step, n);
+            let proved = gen.fill_proving(&columns, y0, ny, true);
+            let alone = gen.fill_proving(&columns, y0, ny, false);
+            assert!(proved == alone, "block at {origin} step {step} differs");
+            carved += alone.iter().filter(|s| !s.is_solid()).count();
+        }
+        // Some caves were there to carve.
+        assert!(carved > 10_000, "{carved}");
     }
 }
