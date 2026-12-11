@@ -10,7 +10,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool};
 
-use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{chunk_samples, encode, owned_of, ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::Terrain};
+use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{chunk_samples, encode_edited, owned_of, Blob, ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::Terrain};
 use crate::{render::light::torches::Torches, play::camera::NoclipCamera, terrain::stream::TerrainLod};
 
 /// Save slots: F6 picks one, F5 saves to it, F9 loads it.
@@ -84,16 +84,28 @@ pub(crate) fn save_world(w: &mut SaveSources, slot: u8) -> String {
     let index = slot as usize - 1;
     let (list, wipe) = w.chunk_saves.to_write(index, w.edits.chunks());
     let (window, terrain, gen, edits) = (w.lod.window, &*w.terrain, &w.lod.gen, &*w.edits);
-    let blobs: Vec<(IVec3, Vec<u8>)> = ComputeTaskPool::get().scope(|scope| {
+    // A loaded chunk with no edits this session is written back as it was
+    // loaded; the rest are the window's samples or, outside it, the saved
+    // chunk or generator with this session's edits over it.
+    let session = edits.chunks();
+    let session = &session;
+    let blobs: Vec<(IVec3, std::sync::Arc<Blob>)> = ComputeTaskPool::get().scope(|scope| {
         for &c in &list {
             scope.spawn(async move {
+                if !session.contains(&c) {
+                    if let Some(blob) = edits.saved().get(c) {
+                        return (c, blob.clone());
+                    }
+                }
                 let key = NodeKey { level: 0, index: c };
                 let samples = if window.owns(key) { owned_of(terrain, window.local(key)) } else { chunk_samples(gen, edits, c) };
-                (c, encode(&samples))
+                let edited = session.contains(&c) || edits.saved().edited(c);
+                let mask = edited.then(|| edits.edited_in(c));
+                (c, std::sync::Arc::new(Blob { bytes: encode_edited(&samples, mask.as_deref()), edited }))
             });
         }
     });
-    let bytes: usize = blobs.iter().map(|(_, b)| b.len()).sum();
+    let bytes: usize = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
     if let Err(e) = Regions::beside(&path).write(blobs, wipe) {
         return format!("save failed: {e}");
     }
@@ -181,7 +193,7 @@ pub(crate) fn load_on_key(
     status.shown_until = time.elapsed_secs() + 4.0;
     let path = save_path(slot.0);
     let loaded = SaveGame::read(&path).and_then(|s| s.load(&lod.gen, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l)));
-    let (save, Loaded { edits, chunks, felled, torches }) = match loaded {
+    let (save, Loaded { edits, chunks, felled, torches, upgraded }) = match loaded {
         Ok(l) => l,
         Err(e) => {
             status.message = format!("not loaded: {e}");
@@ -198,7 +210,9 @@ pub(crate) fn load_on_key(
     for s in to.chunk_saves.synced.iter_mut() {
         *s = None;
     }
-    to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
+    if !upgraded {
+        to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
+    }
     to.chunk_saves.visited = chunks;
     to.cycle.t = save.time;
     to.patch.0 = None;

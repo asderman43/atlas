@@ -1,18 +1,20 @@
 //! Edits anywhere in the world, kept over the generator.
 //!
-//! The dense window is only a cache: the generator plus these edits. Every
-//! sample an edit touches is recorded here, in world coordinates, in
-//! 16³ bricks of optional samples (`None`: the generator's). When the
-//! window moves on, what was dug stays dug: level-0 chunks anywhere lay the
-//! store over the generator, and a window coming back regenerates with it.
+//! The dense window is only a cache: the generator, the loaded save's
+//! chunks over it ([`ChunkStore`], whole, as saved), and this session's
+//! edits over those. Every sample an edit touches is recorded here, in
+//! world coordinates, in 16³ bricks of optional samples (`None`: what lies
+//! under). When the window moves on, what was dug stays dug: level-0 chunks
+//! anywhere lay the store over the generator, and a window coming back
+//! regenerates with it.
 
 use std::sync::Arc;
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use super::terrain::Terrain;
-use atlas_voxel::{density_from_distance, Sample, CROSSING, RAMP, S_MAX};
+use super::{regions::ChunkStore, terrain::{Terrain, STRIDE}};
+use atlas_voxel::{density_from_distance, Sample, APRON, CROSSING, RAMP, S_MAX};
 
 /// Brick edge, in samples.
 pub const BRICK: i32 = 16;
@@ -31,12 +33,24 @@ fn split(p: IVec3) -> (IVec3, usize) {
 #[derive(Clone, Default, Debug)]
 pub struct EditStore {
     bricks: HashMap<IVec3, Brick>,
+    /// The loaded save's chunks, under the bricks.
+    saved: Arc<ChunkStore>,
     /// Chunks edited since [`Self::take_changed`] last asked (for the
     /// chunk saves: `regions.rs`).
     changed: bevy_platform::collections::HashSet<IVec3>,
 }
 
 impl EditStore {
+    /// A store over a loaded save's chunks, with no edits yet.
+    pub fn with_saved(saved: ChunkStore) -> Self {
+        EditStore { saved: Arc::new(saved), ..Default::default() }
+    }
+
+    /// The loaded save's chunks.
+    pub fn saved(&self) -> &ChunkStore {
+        &self.saved
+    }
+
     pub fn get(&self, p: IVec3) -> Option<Sample> {
         let (b, i) = split(p);
         self.bricks.get(&b).and_then(|brick| brick[i])
@@ -54,7 +68,7 @@ impl EditStore {
         std::mem::take(&mut self.changed)
     }
 
-    /// Every chunk holding an edit.
+    /// Every chunk holding an edit made this session.
     pub fn chunks(&self) -> bevy_platform::collections::HashSet<IVec3> {
         let mut out = bevy_platform::collections::HashSet::default();
         for b in self.bricks.keys() {
@@ -70,6 +84,27 @@ impl EditStore {
         out
     }
 
+    /// Which of chunk `c`'s samples (`x + STRIDE (y + STRIDE z)`) are
+    /// edits: the saved chunk's and this session's.
+    pub fn edited_in(&self, c: IVec3) -> Vec<bool> {
+        let n = STRIDE as i32;
+        let mut mask = self.saved.samples(c).and_then(|d| d.edited.clone()).unwrap_or_else(|| vec![false; STRIDE * STRIDE * STRIDE]);
+        let base = c * n + APRON as i32;
+        for (b, brick) in self.bricks_in(base, base + n) {
+            for (i, s) in brick.iter().enumerate() {
+                if s.is_none() {
+                    continue;
+                }
+                let i = i as i32;
+                let l = b * BRICK + IVec3::new(i % BRICK, i / BRICK % BRICK, i / (BRICK * BRICK)) - base;
+                if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(n)).all() {
+                    mask[(l.x + n * (l.y + n * l.z)) as usize] = true;
+                }
+            }
+        }
+        mask
+    }
+
     /// Records the window's samples over `min..=max` (window-local) as edits.
     pub fn record(&mut self, terrain: &Terrain, min: IVec3, max: IVec3) {
         let o = terrain.origin();
@@ -82,10 +117,14 @@ impl EditStore {
         }
     }
 
-    /// Lays every edit inside the window over it.
+    /// Lays the saved chunks and every edit inside the window over it.
     pub fn apply(&self, terrain: &mut Terrain) {
         let o = terrain.origin();
         let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
+        let size = terrain.dims();
+        for c in self.saved.in_box(o, o + dims) {
+            self.saved.lay_over(c, terrain.samples_mut(), o, size, 1);
+        }
         for (b, brick) in self.bricks_in(o, o + dims) {
             for (i, s) in brick.iter().enumerate() {
                 let Some(s) = s else { continue };
@@ -98,14 +137,21 @@ impl EditStore {
         }
     }
 
-    /// The bricks meeting the box `lo..hi` (world samples), cheap to clone.
+    /// The bricks and saved chunks meeting the box `lo..hi` (world
+    /// samples), cheap to clone.
     pub fn overlay(&self, lo: IVec3, hi: IVec3) -> Overlay {
-        Overlay { bricks: self.bricks_in(lo, hi).map(|(b, brick)| (b, brick.clone())).collect() }
+        let chunks: Vec<(IVec3, bool)> = self.saved.in_box(lo, hi).into_iter().map(|c| (c, self.saved.edited(c))).collect();
+        Overlay {
+            bricks: self.bricks_in(lo, hi).map(|(b, brick)| (b, brick.clone())).collect(),
+            saved: (!chunks.is_empty()).then(|| self.saved.clone()),
+            chunks,
+        }
     }
 
-    /// Whether any edit lies in the box `lo..hi` (whole bricks).
+    /// Whether any edit lies in the box `lo..hi`: this session's (whole
+    /// bricks) or a saved chunk holding edits.
     pub fn any_in(&self, lo: IVec3, hi: IVec3) -> bool {
-        self.bricks_in(lo, hi).next().is_some()
+        self.bricks_in(lo, hi).next().is_some() || self.saved.in_box(lo, hi).into_iter().any(|c| self.saved.edited(c))
     }
 
     fn bricks_in(&self, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, &Brick)> {
@@ -130,15 +176,40 @@ impl EditStore {
     }
 }
 
-/// Some of the store's bricks, for a chunk built off the main thread.
+/// A step-1 sample as a block at `step` sees it: its density ramp rescaled
+/// as the generator's are. Clamped ends mean "at least this far": they stay.
+pub(crate) fn at_step(s: Sample, step: i32) -> Sample {
+    if step == 1 || s.density() == 0 || s.density() == S_MAX {
+        s
+    } else {
+        let d = (s.density() as f32 - CROSSING) / RAMP;
+        s.with_density(density_from_distance(d / step as f32))
+    }
+}
+
+/// Some of the store's bricks and saved chunks, for a chunk built off the
+/// main thread.
 #[derive(Clone, Debug, Default)]
 pub struct Overlay {
     bricks: Vec<(IVec3, Brick)>,
+    /// The saved chunks meeting the block, and whether each holds edits.
+    chunks: Vec<(IVec3, bool)>,
+    saved: Option<Arc<ChunkStore>>,
 }
 
 impl Overlay {
+    /// No edits here: no bricks, no saved chunk holding edits (saved
+    /// chunks without are the generator's, so a block's shortcuts for
+    /// empty sky and solid rock still hold).
     pub fn is_empty(&self) -> bool {
-        self.bricks.is_empty()
+        self.bricks.is_empty() && !self.chunks.iter().any(|c| c.1)
+    }
+
+    /// Whether [`lay_over_step`](Self::lay_over_step) at `step` writes
+    /// anything: level 0 takes every saved chunk, coarser blocks only those
+    /// holding edits.
+    pub fn lays(&self, step: i32) -> bool {
+        !self.bricks.is_empty() || self.chunks.iter().any(|c| step == 1 || c.1)
     }
 
     /// Writes the edits into a block of `n³` samples whose sample `i` sits
@@ -152,7 +223,16 @@ impl Overlay {
     /// rescaled to the block's step as the generator's are
     /// (`density_from_distance(distance / step)`). Edits smaller than a
     /// step may fall between its samples and vanish, as detail does there.
+    /// Saved chunks go first (at level 0 all of them, coarser only those
+    /// holding edits), this session's edits over them.
     pub fn lay_over_step(&self, samples: &mut [Sample], origin: IVec3, n: usize, step: i32) {
+        if let Some(saved) = &self.saved {
+            for &(c, edited) in &self.chunks {
+                if step == 1 || edited {
+                    saved.lay_over(c, samples, origin, [n; 3], step);
+                }
+            }
+        }
         let n = n as i32;
         for (b, brick) in &self.bricks {
             for (i, s) in brick.iter().enumerate() {
@@ -164,14 +244,7 @@ impl Overlay {
                 }
                 let l = w / step;
                 if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(n)).all() {
-                    // Clamped ends mean "at least this far": they stay.
-                    let s = if step == 1 || s.density() == 0 || s.density() == S_MAX {
-                        *s
-                    } else {
-                        let d = (s.density() as f32 - CROSSING) / RAMP;
-                        s.with_density(density_from_distance(d / step as f32))
-                    };
-                    samples[(l.x + n * (l.y + n * l.z)) as usize] = s;
+                    samples[(l.x + n * (l.y + n * l.z)) as usize] = at_step(*s, step);
                 }
             }
         }

@@ -113,7 +113,8 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     let save = saves_enabled().then(|| save_path(1)).filter(|p| p.exists()).and_then(|path| {
         match SaveGame::read(&path).and_then(|s| s.load(&generator, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l))) {
             Ok((save, loaded)) => {
-                info!("loaded {}: {} chunks, {} edited samples over the generator", path.display(), loaded.chunks.len(), loaded.edits.samples().count());
+                let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
+                info!("loaded {}: {} chunks, {edited} with edits{}", path.display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
                 Some((save, loaded))
             }
             Err(e) => {
@@ -134,13 +135,14 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
             }
         }
     });
-    let (origin, camera, time, Loaded { mut edits, chunks, felled, torches }) = match save {
+    let (origin, camera, time, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), Some(save.time), loaded),
-        None => (IVec3::ZERO, None, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
+        None => (IVec3::ZERO, None, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
     };
-    // Slot 1 holds these chunks as they are (if it was loaded).
+    // Slot 1 holds these chunks as they are (if it was loaded, and in the
+    // current region format: an old one is written whole next time).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
-    if !chunks.is_empty() {
+    if !chunks.is_empty() && !upgraded {
         chunk_saves.synced[0] = Some(chunks.clone());
     }
     chunk_saves.visited = chunks;

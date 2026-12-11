@@ -360,9 +360,9 @@ impl BoundsCache {
     }
 }
 
-/// A node's buffer from the generator, with any edits laid over it (level
-/// 0 only: coarser chunks show the generator); `None` if it is all one side
-/// of the surface.
+/// A node's buffer from the generator, with the saved chunks and edits laid
+/// over it (`Overlay::lay_over_step`: coarse nodes take only saved chunks
+/// holding edits); `None` if it is all one side of the surface.
 pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache) -> Option<VoxelBuffer> {
     let edited = !edits.is_empty();
     if !edited && cache.known_empty(key) {
@@ -376,7 +376,7 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
         return None;
     }
     let mut samples = gen.fill(&columns, o.y, CHUNK);
-    if edited {
+    if edits.lays(step) {
         edits.lay_over_step(&mut samples, o, CHUNK, step);
     }
     Some(VoxelBuffer::from_samples(samples, CHUNK))

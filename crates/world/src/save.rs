@@ -25,8 +25,46 @@ use super::{
     edits::EditStore,
     foliage::Felled,
     generator::WorldGen,
-    regions::{decode, lay_over, Regions},
+    regions::{chunk_samples, decode, encode_edited, Blob, ChunkStore, Regions},
 };
+
+/// Saved chunks with their edit marks. Version-1 region files had none: a
+/// chunk of theirs holds edits where it differs from the generator, worked
+/// out here once (on every core; the mask joins the blob), and the next
+/// save writes them marked.
+fn upgrade(gen: &WorldGen, read: Vec<(IVec3, Vec<u8>, Option<bool>)>) -> Result<Vec<(IVec3, Blob)>, String> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let per = read.len().div_ceil(threads).max(1);
+    let parts: Vec<Result<Vec<(IVec3, Blob)>, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = read
+            .chunks(per)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|(c, bytes, edited)| {
+                            if let Some(edited) = edited {
+                                return Ok((*c, Blob { bytes: bytes.clone(), edited: *edited }));
+                            }
+                            let saved = decode(bytes)?;
+                            let mask: Vec<bool> = saved.iter().zip(chunk_samples(gen, &EditStore::default(), *c)).map(|(s, g)| *s != g).collect();
+                            Ok((*c, if mask.contains(&true) {
+                                Blob { bytes: encode_edited(&saved, Some(&mask)), edited: true }
+                            } else {
+                                Blob { bytes: bytes.clone(), edited: false }
+                            }))
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("upgrading a chunk")).collect()
+    });
+    let mut out = Vec::with_capacity(read.len());
+    for p in parts {
+        out.extend(p?);
+    }
+    Ok(out)
+}
 
 const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
@@ -54,6 +92,9 @@ pub struct Loaded {
     pub edits: EditStore,
     /// The chunks saved beside it: the window had held them.
     pub chunks: HashSet<IVec3>,
+    /// Some came from version-1 region files, without the mark of which
+    /// hold edits (worked out on loading): write the save whole next time.
+    pub upgraded: bool,
     pub felled: Felled,
     pub torches: Vec<Vec3>,
 }
@@ -66,8 +107,8 @@ impl SaveGame {
         SaveGame { seed: gen.seed, chunks, origin, camera, felled, torches: torches.to_vec(), time }
     }
 
-    /// The terrain (the chunks in `regions`, laid over the generator where
-    /// they differ from it), checked against this world's seed and window.
+    /// The terrain (the chunks in `regions`, kept whole and compressed),
+    /// checked against this world's seed and window.
     pub fn load(&self, gen: &WorldGen, chunks: UVec3, regions: &Regions) -> Result<Loaded, String> {
         if self.seed != gen.seed || self.chunks != chunks {
             return Err(format!(
@@ -75,18 +116,16 @@ impl SaveGame {
                 self.seed, self.chunks, gen.seed, chunks
             ));
         }
-        let mut edits = EditStore::default();
-        let mut saved = HashSet::default();
-        for (c, blob) in regions.read_all()? {
-            lay_over(gen, c, &decode(&blob)?, &mut edits);
-            saved.insert(c);
-        }
-        edits.take_changed();
+        let read = regions.read_all()?;
+        let upgraded = read.iter().any(|r| r.2.is_none());
+        let blobs = upgrade(gen, read)?;
+        let chunks: HashSet<IVec3> = blobs.iter().map(|b| b.0).collect();
+        let edits = EditStore::with_saved(ChunkStore::new(blobs));
         let mut felled = Felled::default();
         for &c in &self.felled {
             felled.insert(c);
         }
-        Ok(Loaded { edits, chunks: saved, felled, torches: self.torches.clone() })
+        Ok(Loaded { edits, chunks, felled, torches: self.torches.clone(), upgraded })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -192,6 +231,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::regions::Blob;
     use atlas_voxel::{Material, S_MAX};
 
     use crate::{
@@ -238,7 +278,14 @@ mod tests {
         use crate::regions::{encode, owned_of};
         let regions = Regions { dir: std::env::temp_dir().join(format!("atlas-{name}-{}", std::process::id())) };
         let d = WINDOW_CHUNKS;
-        let chunks = (0..d.x * d.y * d.z).map(|i| UVec3::new(i % d.x, i / d.x % d.y, i / (d.x * d.y))).map(|c| (c.as_ivec3() + w.terrain.origin_chunk(), encode(&owned_of(&w.terrain, c)))).collect();
+        let edited = w.edits.chunks();
+        let chunks = (0..d.x * d.y * d.z)
+            .map(|i| UVec3::new(i % d.x, i / d.x % d.y, i / (d.x * d.y)))
+            .map(|c| {
+                let at = c.as_ivec3() + w.terrain.origin_chunk();
+                (at, std::sync::Arc::new(Blob { bytes: encode(&owned_of(&w.terrain, c)), edited: edited.contains(&at) }))
+            })
+            .collect();
         regions.write(chunks, true).unwrap();
         regions
     }
@@ -252,20 +299,44 @@ mod tests {
         assert_eq!(loaded.time, 0.6, "the time of day comes back");
 
         let regions = save_chunks(&w, "restore");
-        let Loaded { edits, chunks, felled, torches } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
+        let Loaded { edits, chunks, felled, torches, upgraded } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
+        assert!(!upgraded);
         assert_eq!(torches, vec![Vec3::new(1.5, 20.0, -3.0)], "torches come back");
         assert_eq!(felled, w.felled, "felled trees stay felled");
         std::fs::remove_dir_all(&regions.dir).unwrap();
         assert_eq!(chunks.len(), 32);
-        let plain = generated(&w.gen);
-        let differ = w.edits.samples().filter(|&(p, s)| {
-            let l = p - plain.origin();
-            plain.get(l.x as usize, l.y as usize, l.z as usize) != s
-        });
-        assert_eq!(edits.samples().count(), differ.count(), "only what differs from the generator");
+        // Kept whole, marked by whether they hold edits; nothing compared.
+        assert_eq!(edits.saved().len(), 32);
+        assert_eq!(edits.samples().count(), 0);
+        let marked: HashSet<IVec3> = edits.saved().keys().filter(|c| edits.saved().edited(*c)).collect();
+        assert_eq!(marked, w.edits.chunks().into_iter().collect());
         let mut terrain = generated(&w.gen);
         edits.apply(&mut terrain);
         assert_eq!(terrain.samples(), w.terrain.samples());
+    }
+
+    /// Version-1 chunks have no mark: the ones differing from the generator
+    /// are found to hold edits, once, on loading.
+    #[test]
+    fn old_chunks_are_marked_on_loading() {
+        use crate::regions::{chunk_samples, encode};
+        let gen = WorldGen::default();
+        let (plain, dug) = (IVec3::new(0, 0, 0), IVec3::new(1, 0, 0));
+        let mut changed = chunk_samples(&gen, &EditStore::default(), dug);
+        changed[1234] = atlas_voxel::Sample::AIR;
+        let read = vec![
+            (plain, encode(&chunk_samples(&gen, &EditStore::default(), plain)), None),
+            (dug, encode(&changed), None),
+            (IVec3::new(2, 0, 0), vec![1, 2], Some(true)),
+        ];
+        let blobs = upgrade(&gen, read).unwrap();
+        let marks: Vec<(IVec3, bool)> = blobs.iter().map(|(c, b)| (*c, b.edited)).collect();
+        assert_eq!(marks, vec![(plain, false), (dug, true), (IVec3::new(2, 0, 0), true)]);
+        // The dug one carries which sample differs.
+        let (samples, mask) = crate::regions::decode_edited(&blobs[1].1.bytes).unwrap();
+        assert_eq!(samples, changed);
+        let mask = mask.unwrap();
+        assert!(mask[1234] && mask.iter().filter(|e| **e).count() == 1);
     }
 
     #[test]
