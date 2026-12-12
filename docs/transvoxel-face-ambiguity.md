@@ -1,5 +1,12 @@
 # Face ambiguity: our triangle table vs. Transvoxel
 
+> **Status (2026-12-12):** the ambiguity rule below is current: flying edges
+> (`crates/mesh/src/flying_edges.rs`) emits `TRIANGLE_TABLE`'s triangles, so
+> solid still joins diagonally, and anything that walks face contours must use
+> the same rule. Transvoxel was never built: seams between LOD levels are
+> closed by skirts (`crates/mesh/src/skirt.rs`). The Transvoxel sections are
+> kept as the analysis it was.
+
 **Question:** to add Transvoxel LOD transitions, do we have to replace our
 `TRIANGLE_TABLE` with Lengyel's regular-cell table?
 
@@ -77,10 +84,11 @@ Bevy. The compatibility result below does not depend on this assumption.
 Both tables use one fixed, sign-only rule: **keep set corners apart**. They
 differ only in which physical side the set bit stands for.
 
-## Consequences for Transvoxel
+## Consequences for Transvoxel (never built)
 
-- **Keep our `TRIANGLE_TABLE`.** None of the cross-validation tests built
-  around it have to change.
+- **Keep our `TRIANGLE_TABLE`.** None of the tests built around it have to
+  change. (The cross-validation tests this referred to are gone; `mesh/tests.rs`
+  tests the flying-edges mesher.)
 - **Build the transition case index like ours:** a set bit means empty. Then
   the transition tables keep empty corners apart on every face, the same as
   our regular cells.
@@ -89,7 +97,7 @@ differ only in which physical side the set bit stands for.
   means reverse). This follows only from the measured winding: with the same
   bit meaning, his normals point to the opposite side of ours.
 
-## Still unverified
+## Still unverified (moot: Transvoxel was never built)
 
 This compares the **regular** tables only. Transvoxel is only watertight if
 the transition cells' own faces follow the same rule:

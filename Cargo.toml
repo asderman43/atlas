@@ -55,6 +55,3 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-[dev-dependencies]
-# The examples orbit their scenes.
-bevy_panorbit_camera = "0.26"

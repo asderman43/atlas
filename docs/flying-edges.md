@@ -85,8 +85,8 @@ blended into mud.
 ## History
 
 - Before 2026-12-03 the terrain was meshed by marching cubes and an earlier
-  flying-edges extractor ([isosurface-extractor.md](isosurface-extractor.md),
-  [chunks.md](chunks.md)).
+  flying-edges extractor (`isosurface-extractor.md` and `chunks.md`
+  described them; removed, in git history).
 - 2026-12-03 to 2026-12-07: dual marching cubes (Nielson 2004), one vertex
   per marching-cubes patch placed by a QEF for sharp materials, snapped to a
   lattice, with a compute-shader port. It was dropped on 2026-12-07 for

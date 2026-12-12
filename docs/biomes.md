@@ -6,7 +6,7 @@ Built 2026-12-06, under the user's goal "more fun, biomes, more Minecraft".
 
 `WorldGen::climate(p)` returns `Climate { heat, moist }` in 0..1. Each value is
 slow fbm (heat over 5.2 km, moisture over 3.9 km) on the same domain warp
-as `raw_shape`. Within 600 units of the start both values are a neutral
+as `shape`. Within 600 units of the start both values are a neutral
 0.5, blending out by 1500 (the `near` blend). That keeps the start, and the
 tests built on it, as they were. `Climate::biome()` turns the climate into
 smooth weights:
@@ -26,7 +26,7 @@ mixed forest.
 
 ## Where it shows
 
-- **Generator** (`generator.rs`): `Shape.biome`, dunes in `raw_shape`, the
+- **Generator** (`generator.rs`): `Shape.biome`, dunes in `shape`, the
   snow line in `columns`, and `Material::Sand` as the top in deserts. It is
   still a pure function of position.
 - **Foliage** (`foliage.rs`): density and kinds by biome (`Kind::Cactus`,

@@ -14,7 +14,8 @@ a flag for comparison). Two bugs came first; they are fixed (below).
 - **Nothing below y = 2 beyond the window.** LOD roots existed only at y
   index 0, which owns cells from y = 2 up, so a pit dug, or a cave floor
   generated, under y = 2 showed only inside the window. Fix: a second
-  root row at y index −1. Nothing is generated below `GROUND_FLOOR` (4),
+  root row at y index −1. Nothing is generated below `GROUND_FLOOR` (4 then;
+  −124 since the deeper world, `docs/caves-and-mountains.md`),
   which a test checks over 80 km, so a node owning nothing above it is
   solid rock with no surface: `lod::below_ground` skips it unbuilt. The
   startup build stays at 0.37 s (it was 0.68 s before that rule).
@@ -165,11 +166,13 @@ anyway.
 
 ## As built
 
-- `world/occlusion.rs`: `Occlusion` (links, tops), `CullData`, `Tree`
+- `world/occlusion.rs`: `Occlusion` (spaces, tops), `CullData`, `Tree`
   (the selection's split set and leaves: leaf at a point, leaves in a box),
-  `cave_walk`, `horizon_hidden`. Seven tests, including a brute-force ray
-  check that a node the horizon hides is really out of sight.
-- Connectivity blocks are 2³ cells (30³ per node); occluder boxes 4×4
+  `cave_walk`, `sky_spaces`, `horizon_hidden`, `built_walk`,
+  `cave_frontier`. Eight tests, including a brute-force ray check that a
+  node the horizon hides is really out of sight.
+- The open-space fill is per cell (`CELLS`, 60 a side; the first build used
+  2³ blocks, 30³ per node); occluder boxes 4×4
   per node; 360 sectors; 8 floor buckets (−∞, 8, 16, 32, 64, 128, 256,
   512). A box's floor is extended down through leaves solid under its
   footprint; leaves solid to the bottom of the world are memoised

@@ -44,7 +44,6 @@
 }
 #endif
 
-// xyz: the point the camera looks at (the character); w: 1 to fade.
 // x: the wind's strength; y: seconds a crossfade takes; zw unused.
 @group(2) @binding(101) var<uniform> wind: vec4<f32>;
 

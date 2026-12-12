@@ -68,12 +68,14 @@ level, every chunk and every reload agrees without storing anything.
   64×64 grid of patches. Each patch is a compute dispatch that reads the
   terrain's height at its tufts (a raycast down through the level-0
   colliders' height grid, baked to a small texture per window). It is not
-  in any LOD node.
+  in any LOD node. (As built, grass went on the CPU per node instead: see
+  step 3 below.)
 
 ## Collision
 
 - Trunks are vertical capsules for the character (from the placement, near
-  the player only). Canopies don't collide.
+  the player only). Canopies don't collide. (Removed with the character on
+  2026-12-07: nothing collides now.)
 
 ## Cost (to measure)
 
@@ -117,10 +119,12 @@ level, every chunk and every reload agrees without storing anything.
   `docs/far-trees.md` "As built": cards from level 4, a 0.4 s dithered
   crossfade at every level change.
 - **Felling:** E on a tree, nearer than the ground; saved (v11).
-- **Collision:** trunk prisms in the level-0 colliders.
-- **Canopy fade:** `trees.wgsl` dithers canopies near the camera and on
-  the line of sight to the character (the camera kept ending up inside
-  canopies). This was not in the plan.
+- **Collision:** trunk prisms in the level-0 colliders (removed with the
+  character on 2026-12-07).
+- **Canopy fade:** `trees.wgsl` dithers canopies within a few units of the
+  camera (flying through them). It also faded them on the line of sight to
+  the character, until the user found that annoying and it was removed.
+  This was not in the plan.
 - **Step 3, built the same day:**
   - grass tufts (1.25-unit jittered grid, three blades each) and flowers
     (3.5%), for the window and its ring, in the node's foliage mesh, faded

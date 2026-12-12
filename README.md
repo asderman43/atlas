@@ -18,13 +18,6 @@ textures are height-blended and anti-tiled. There is no water yet
 
 ## Requirements
 
-To run the prebuilt Windows binary:
-
-- **Windows** with a working GPU / graphics backend (wgpu picks DX12 or Vulkan
-  automatically).
-
-To build from source (required on macOS/Linux, optional on Windows):
-
 - **Rust** (2021 edition). A recent stable toolchain is fine.
 - **Bevy 0.16** system dependencies. On Linux you'll typically need ALSA, udev,
   and the usual graphics/Wayland-or-X11 dev packages; see Bevy's
@@ -37,39 +30,16 @@ Dependencies pinned in `Cargo.toml`:
 | Crate | Version | Purpose |
 |---|---|---|
 | `bevy` | `0.16.0` (features: `bevy_dev_tools`) | Engine, rendering, FPS overlay |
-| `bevy_panorbit_camera` | `0.26` | Orbit/pan camera |
 | `mimalloc` | `0.1` | Global allocator (app and benchmark) |
+| `flate2` | `1` | zlib for chunk saves (`atlas-world`) |
+| `libc` | `0.2` | `getrusage` for the recorder's OS counters (`atlas-perf`) |
+| `tracy-client` | `0.18` | optional, `--features tracy` (`docs/perf-tooling.md`) |
 
 ---
 
 ## Run
 
-### Windows — prebuilt binary
-
-A prebuilt `atlas.exe` ships in the project root. **It predates the
-current world** and still shows the old October 2026 demo; rebuild it with
-`cargo build --release` to get the current world. Run it from a terminal opened **in the project root** rather
-than double-clicking, so the working directory is correct:
-
-```powershell
-.\atlas.exe
-```
-
-The working directory matters because Bevy's `AssetServer` resolves assets
-relative to where the process starts (it looks for an `assets/` folder), not
-relative to the exe. The shaders live in `assets/shaders/`,
-so launching from anywhere else renders nothing.
-
-> If the exe fails on startup with a missing `.dll` (e.g. a `bevy_dyn*` library),
-> it was built with Bevy's `dynamic_linking` feature and isn't fully
-> self-contained. Either copy the matching `bevy_dyn*.dll` next to the exe, or
-> rebuild once without the `dev` feature (`cargo build --release`) for a portable
-> static binary.
-
-### Other platforms — build from source
-
-There's no prebuilt binary for macOS or Linux; you'll need to compile it. From
-the project root (where `Cargo.toml` lives):
+Build and run from the project root (where `Cargo.toml` lives):
 
 ```bash
 cargo run
@@ -92,6 +62,11 @@ cargo run --features dev
 
 Don't ship release builds with it — a dynamically linked binary isn't portable on
 its own.
+
+Shaders load from `assets/shaders/`. `cargo run` finds them through
+`CARGO_MANIFEST_DIR`; a binary started directly (`target/release/atlas`)
+falls back to this repository's `assets/` (`main.rs` `asset_path`), or
+`BEVY_ASSET_ROOT` says where they are.
 ### What you'll see
 
 A valley of grass hills ringed by craggy, terraced stone peaks, with forests that grow as real ones do: dense where it
@@ -108,21 +83,18 @@ streamed around the camera.
 
 | Key | Action (at the mouse cursor) |
 |---|---|
-| **WASD** | walk the character (relative to the camera); **Shift** runs |
-| **Space** | jump |
-| **Tab** | the character or the free camera |
+| **WASD** | fly (relative to the view); **Space** up, **Ctrl** down, **Shift** fast, mouse wheel sets the speed |
+| **click** | lock the mouse to look around (**Esc** frees it); E, R and Q then aim at the crosshair |
 | **E** | dig a sphere (hold to repeat), in the window or beyond it; on a tree, fell it (for good) |
-| **R** | build (never into the camera or the character) |
+| **R** | build (never into the camera) |
 | **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
-| **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
-| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
+| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`ATLAS_RECORD=dir` records a whole run) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
 | **F9** | load the current slot |
-| mouse | orbit / zoom around the character (PanOrbitCamera); pans too in the free camera |
 
 Environment variables, for scripted captures:
 
@@ -143,11 +115,15 @@ Environment variables, for scripted captures:
   of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
   `ATLAS_FRESH=1` neither loads nor saves. Screenshot runs ignore
   saves unless `ATLAS_SAVE` is set.
-- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F9, C, E, R, Q, N, M, Tab,
+- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F8, F9, C, E, R, Q,
   W, A, S, D, Space, Shift, 1–8) at those seconds (`K@a-b` holds from a to b), to test saving and loading without a keyboard.
 - `ATLAS_NOVSYNC=1` presents without waiting for the display, so the
   FPS counter shows the frame's real cost even when the compositor holds
   frames back.
+- `ATLAS_RECORD=dir` records the whole run (as F8 does), `ATLAS_REPLAY=dir`
+  plays a recording back on a fresh world; `scripts/perf.py` runs and
+  compares builds under fixed conditions (`docs/perf-tooling.md`).
+- `CLAUDE.md` lists every other `ATLAS_*` variable.
 
 `cargo run --release --example world_map -- map.ppm 1000 8` draws a
 top-down shaded map of the generator (1000² pixels, 8 samples each), the
@@ -159,7 +135,7 @@ window outlined in red: for tuning the generator without the renderer.
 
 ```
 Cargo.toml                      workspace + the game; `cargo test` covers every crate
-crates/                         engine-free: bevy_math/bevy_platform only, tests build without Bevy
+crates/                         engine-free (bevy_math/bevy_platform at most), tests build without Bevy
   voxel/                        atlas-voxel: the samples and their rules
     lib.rs                      S_MAX, ISO, CROSSING, RAMP, density_from_distance, APRON, chunk_stride, crossing_t, sample_gradient
     buffer.rs                   Sample (u16: density | material << 8), VoxelBuffer
@@ -181,6 +157,12 @@ crates/                         engine-free: bevy_math/bevy_platform only, tests
     foliage.rs                  where trees, grass and mushrooms grow: pure functions of position
     regions.rs                  chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
+    golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
+  perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
+    alloc.rs                    counting global allocator (--features perf)
+    os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
+    gpu.rs                      nvidia-smi sidecar: GPU use, clocks, temperature, throttle reasons
+    replay.rs                   a recording's frames.csv as a camera path and keys
 src/                            atlas: the game (Bevy)
   main.rs                       DefaultPlugins + AtlasPlugin + FPS overlay
   app.rs                        AtlasPlugin: every resource and system, wired in order
@@ -190,6 +172,8 @@ src/                            atlas: the game (Bevy)
   dev/                          scripted runs: screenshots, views, keys, glides, digs
     config.rs                   every ATLAS_* variable, read once
     profile.rs                  --features profile: slow-update logging
+    record.rs                   recordings (F8, ATLAS_RECORD): frames, events, hitches, threads
+    replay.rs                   ATLAS_REPLAY: a recording played back
   terrain/
     stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, culls, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
@@ -202,19 +186,21 @@ src/                            atlas: the game (Bevy)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     light/                      cave.rs (lantern, cave fog), torches.rs
 assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
-assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
+assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
+examples/pops.rs                one-frame pops in a frame sequence (chunks blinking out)
+scripts/                        record_report.py, perf.py, tracy_report.py, fps_bench.py, gpu_summary.py, setup_tracy.sh, reset_world.sh
 docs/flying-edges.md            design notes: mesher, textures
 docs/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
-docs/character.md               design notes: the playable character
 docs/culling.md                 design notes: culling from chunk data
 docs/cave-lod.md                design notes: building only the caves the eye can reach
 docs/foliage.md                 design notes: trees and forests
 docs/far-trees.md               crossfade between tree levels, impostor cards far out
+docs/                           also: caves-and-mountains, regions, biomes, frame-pacing, perf-tooling, structure, water-plan (a plan), art-direction
 ```
 
 ---
@@ -338,14 +324,15 @@ window is filled by the same function, and
 - **Selection** (`select`):
   - 3840-unit roots cover a 3400-unit view radius, in two rows: y index 0
     (y 2 up) and −1 (below y 2, where dug pits, caves and the lowlands
-    reach; the bottom of the world is `GROUND_FLOOR` = 4, so a node owning
-    nothing above it is skipped unbuilt).
-  - A node splits when the camera is within 1.5× its size (about 12–18 px
-    per triangle). It merges back only beyond 1.25× that, so hovering
+    reach; a node owning nothing above `GROUND_FLOOR` = −124, the bottom of
+    the world, is skipped unbuilt).
+  - A node splits when the camera is within its size (`SPLIT` = 1.0:
+    about 18–27 px per triangle; 1.5 drew more triangles over forest than
+    the laptop GPU draws at 120 fps). It merges back only beyond 1.25× that, so hovering
     doesn't thrash.
   - Nodes touching the window always split to level 0, and nothing above
     y = 720 (`WORLD_TOP`) is selected.
-  - About 600 nodes around the camera, chosen in 10 µs.
+  - About 700 nodes around the camera, chosen in 11 µs.
 - **Building:**
   - **Inside the window:** a node is copied from the dense grid.
   - **Other level-0 nodes:** generator, with the edit store's samples laid
@@ -384,14 +371,14 @@ window is filled by the same function, and
     hung from those splay apart and open wedges between them.
   - A curtain stops half a cell before the node's samples along it turn to
     air, so it never pokes out of a thin wall's far side.
-  - **Flanges** on high faces. Each mesh's vertices sit inside its cells, so
-    it ends half a cell short of its high faces and starts half a cell past
-    its low ones. Equal levels meet exactly. A coarser node below a finer
-    one, though, ends further short than the finer one starts, leaving a gap
-    half a fine cell wide. Curtains close it only underneath. Each open edge by a high
-    face therefore also gets a flange: the surface carried on along its
-    slope to just past the face, dipping a quarter of its reach under it, so
-    it lies under the finer neighbour. It costs about 3% more triangles.
+  - **Flanges** on high faces. Meshes end exactly on their chunk faces, so
+    equal levels meet exactly; between levels the coarser surface can cross
+    the face at another height than the finer one, and curtains close that
+    only underneath. Each open edge by a high face therefore also gets a
+    flange: the surface carried on along its slope to `FLANGE_PAST`
+    (0.05 cell) past the face, dipping under it, a small lip over the seam
+    from above. (Dual contouring, which ended meshes half a cell short of
+    their high faces, needed it much more.)
   - Across a level change that closes the crack; between equal levels it
     hides in the rock.
   - Window chunks get skirts only on the window's border faces, so a dug
@@ -409,14 +396,17 @@ window is filled by the same function, and
 Drawn nodes the camera can't see are hidden, from the chunks' own data
 (`docs/culling.md`):
 
-- **Per node, at build time** (in its pool task): which faces see each
-  other through its open space (a flood fill over 2³-cell blocks, 15 bits),
-  and per sixteenth of its footprint how high its columns are solid from
-  its floor (occluder boxes). Uniform nodes are all-open or all-solid.
-- **Cave walk:** from the camera's node through linked faces only, never
-  back against a direction already taken; nodes it doesn't reach are
-  hidden. It works at node size (60 cells at level 0), so it hides caves
-  deeper than the surface's nodes, or the surface from deep caves.
+- **Per node, at build time** (in its pool task): its open **spaces**, a
+  cell flood fill split into separate parts (the air above the ground,
+  each cave system), each with a 60×60 bitmask per face of where it
+  touches it; and per sixteenth of its footprint how high its columns are
+  solid from its floor (occluder boxes). Uniform nodes are all-open or
+  all-solid. A node's mesh is split into a child per large space (and one
+  for the rest), so a cave's triangles hide apart from the surface's.
+- **Cave walk:** from the space the eye is in, across faces where two
+  spaces' masks meet (levels may differ), never back against a direction
+  already taken; spaces it doesn't reach are hidden: caves from the
+  surface, the surface from a cave.
 - **Horizon:** occluder boxes (each extended down through the solid nodes
   under it, to the bottom of the world where they are) raise a 360-sector
   elevation horizon round the camera, nearest first; a drawn node whose
@@ -471,9 +461,9 @@ Each is stored as two planes (densities, then materials), zlib-compressed:
 about 14 KB a chunk. Chunks sit in region files of 32×32 chunk columns
 (`saves/world.regions/r.<x>.<z>.bvr`). A save writes only the chunks
 changed since that slot last held them (the start valley's 33: 462 KB in
-12 ms). Loading compares each chunk with the generator and keeps where they
-differ, so the explored world stays as it was saved even if the generator
-changes.
+12 ms). Loading compares nothing: the compressed chunks go into a store and are
+decoded when a build reads them, so the explored world stays as it was
+saved even if the generator changes.
 
 The save file beside it holds the rest:
 - felled trees;
@@ -553,12 +543,10 @@ trees felled.
 - **Felling:** E on a trunk or canopy (upright cylinders, nearer than the
   ground) records its cell in `TerrainLod::felled` and remeshes its node.
   The coarse nodes over it rebuild. Felled cells are saved (since save v11).
-- **Collision:** the character bumps into trunks: each level-0 collider
-  gets a 6-sided prism per trunk.
 - **Grass and flowers:** tufts of three blades on a jittered 1.25-unit
   grid, on grass ground, sparser on slopes and in patches;
   3.5% are flowers (white, yellow, red, blue). Only for the window and the
-  ring round it (the nodes with colliders), in the same mesh as the trees,
+  ring of level-0 nodes round it, in the same mesh as the trees,
   faded out from 50 to 75 units by a dither. Blades lean toward the
   ground's up for lighting, so a lawn shades like the ground.
 - **Wind:** each vertex's sway is in its colour's alpha (tips and
@@ -570,7 +558,7 @@ trees felled.
   placing about 1100 tufts, 0.25 ms meshing; per coarse node about 1.5 ms
   (`isosurface_bench -- foliage`).
 - **View:** `trees.wgsl` dithers canopies away within 1.5–4 units of the
-  camera and round the line of sight to the character, in the main pass
+  camera, in the main pass
   and the depth prepass alike. The sun's shadow pass, an orthographic
   view, keeps every leaf.
 
@@ -663,8 +651,8 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
     glows.
 - **Lantern and fog.** How enclosed the eye is (the share of a 5×5 grid
   round it whose column in the window has a solid sample above it) blends
-  the fog to near black at 6–90 units. The same measure at the character's
-  head lights a warm lantern. Both ease over about a second, so a small
+  the fog to near black at 6–90 units. The same measure lights a warm
+  lantern at the camera. Both ease over about a second, so a small
   overhang barely counts.
 - **Torches** (`render/light/torches.rs`): Q leaves one at the cursor (or takes
   back the one there): a stick, a glowing flame and the lantern's light,
@@ -696,9 +684,9 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | window generation, 244×124×244 | 25 ms (all cores; was 15 before caves and 8 materials) |
 | LOD node, generate + mesh with skirts (level 0 hills, 70 k triangles / deep caves / level 2 / 4) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) |
-| LOD selection, ~1400 nodes | 23 µs |
+| LOD selection, ~700 nodes | 11 µs |
 | culling pass, ~1300 nodes (cave walk + horizon, on the pool) | 0.4–0.6 + 1.2–2.1 ms |
-| whole view from the valley floor (~1400 nodes, 14 M triangles, 9 M of them caves below y 2) | 1.3 s (all cores) |
+| whole view from the valley floor (~700 nodes, 7.9 M triangles) | 0.72 s (all cores) |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst |
 
 The mesher is about 4× faster than the dual marching cubes it replaced
@@ -830,8 +818,10 @@ Done:
   overhangs), LOD chunks streamed around the camera with skirts.
 - Continuous editing (dig, build) with remeshing.
 - Dark caves with a lantern, and torches you place (saved).
-- A playable character (walk, run, jump) colliding with the terrain
-  meshes, edits included; the camera and the window follow it.
+- A noclip camera; the window follows it. (A playable character with
+  collision, the procedural sound, the sky with day-night, weather and
+  animals were removed; git has them: before commit c32a1c3, tag
+  `before-sky-weather-removal`.)
 - Edits remesh off the main thread: digging never waits for a mesh.
 
 Not done:

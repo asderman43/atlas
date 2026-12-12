@@ -91,7 +91,7 @@ impl Tree {
             }
     }
 
-    /// The trunk's radius, for felling and the character (0: none).
+    /// The trunk's radius, for felling (0: none).
     pub fn trunk(&self) -> f32 {
         self.scale
             * match self.kind {

@@ -38,6 +38,7 @@ terraces with one step height.
 - **Height, all in world units:**
   - *Continent* (a 2400-unit warped fbm) sets high land against low
     ground. It is raised within ~600 units of the window.
+    - *As built:* 9000 units since the regions (`docs/regions.md`).
   - *Hills*: a warped fbm at 180 and 40 units.
   - *Mountains*: a mask (950-unit fbm) times ridged multifractal at 330
     units, from about 40 high near the window to about 370 far off. Mountain
@@ -56,7 +57,7 @@ terraces with one step height.
       vertical slope stays below 1, so on gentle ground nothing lifts off.
       A finer noise (wavelength 10) crumpled every face and was dropped.
   - *Caves*: tunnels where two 3D noises are both near zero, only inside a
-    cave mask and between 3 and 40 units under the surface. Some break out
+    cave mask and between 3 and 42 units under the surface (`CAVE_DEPTH`). Some break out
     through hillsides.
 - **Distance, not steps.** The result is an approximate signed distance.
   `density_from_distance(distance / step)` keeps the ramp about two samples
@@ -89,7 +90,9 @@ terraces with one step height.
     (`K` ≈ 2, which keeps triangles around 10 px).
   - It merges back only beyond `1.2·K·size` (hysteresis), so hovering
     doesn't thrash.
-  - *As built:* `K` = 1.5 (about 12–18 px per triangle), merge at 1.25,
+  - *As built:* `K` = 1.5 at first (about 12–18 px per triangle), now
+    `SPLIT` = 1.0 (about 18–27 px at 1280–1920 px across: 1.5 drew more
+    triangles over forest than the laptop GPU draws at 120 fps), merge at 1.25,
     view radius 3400, nothing above y = 480 (720 since the great peaks). Before that cap and with
     `K` = 2, the octree split the empty sky as finely as the ground: over
     1300 leaves instead of about 600.
@@ -105,7 +108,8 @@ terraces with one step height.
     for, so the nodes of a stack that need filling share them.
   - Roots come in two rows, y index 0 and −1, so ground dug or generated
     below y = 2 is drawn beyond the window too. Nothing is generated below
-    `GROUND_FLOOR` (4: the lowest ground is about 6, caves stop at 6), so a node
+    `GROUND_FLOOR` (−124 since the deeper world: the lowlands bottom out at
+    `BASE_LEVEL` − 11, and the deep caves close above `DEEP_FLOOR`, −116), so a node
     owning nothing above it is solid rock with no surface: `lod::below_ground`
     skips it unbuilt (a test samples 80 km to hold that).
 - **Streaming.**
@@ -145,9 +149,11 @@ terraces with one step height.
 
 ## Camera and atmosphere
 
-- Far plane 12 000; sky dome radius 10 000.
+- Far plane 12 000. (A sky dome of radius 10 000 went with the sky on
+  2026-12-12: far terrain fades into the clear colour.)
 - Fog from 260 to 3200 units.
-- Shadows: only `L ≤ 2` nodes cast them; 4 cascades end at 700.
+- Shadows: only `L ≤ 2` nodes cast them. *As built now:* 2 cascades end at
+  450 (`loading.rs`; 3 with `ATLAS_EXP=fullshadows`).
 
 ## The moving window (second phase)
 
@@ -218,7 +224,9 @@ window doesn't need to follow the cursor.
 
 A save holds the edited terrain (now as whole chunks in region files,
 `world/regions.rs`), the window origin and the camera; later versions add
-felled trees, torches and the time of day. Loading builds the window where
+felled trees, torches and the time of day (still written, as the constant
+`persist::SAVED_TIME`, and ignored on load since day-night was removed).
+Loading builds the window where
 it was. Four slots: F6 picks, F5 saves, F9 loads while playing. A load
 replaces the store at once and builds the window at the save's origin as a
 move does, then marks every terrain node for a rebuild.

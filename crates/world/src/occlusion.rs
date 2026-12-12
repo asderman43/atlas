@@ -3,7 +3,7 @@
 //!
 //! - **Open spaces** ([`Occlusion::spaces`]): a node's open space split into
 //!   its separate parts (the air above the ground, each cave system), each
-//!   with where it touches the node's six faces (an 8×8 grid per face), from
+//!   with where it touches the node's six faces (a 60×60 bitmask per face), from
 //!   a flood fill of its buffer. The **cave walk** ([`cave_walk`]) goes from
 //!   the space the eye is in to the spaces of neighbouring nodes that touch
 //!   it across a face, never stepping back against a direction it already

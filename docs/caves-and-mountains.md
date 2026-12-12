@@ -27,8 +27,7 @@ Today:
   them, because caves can be anywhere. That costs build time, not draw
   time: the cave walk hides them from the surface.
 - The window still follows the camera down in height bands of 120, so
-  editing and the character work in caves as they do on the
-  surface.
+  editing works in caves as it does on the surface.
 - Save `VERSION` is bumped: old saves lie over a different generator.
 
 ## 2. Three cave kinds, all pure functions of position
@@ -57,6 +56,11 @@ carves it, written as ramps like everything else
 - **At distance.** Caverns and ravines show at LOD steps up to 4: they are
   big enough to see from afar. Tunnels and crawlways show at steps 1–2, as
   now.
+  - As built: ravines show at every step. Caverns, tunnels and crawlways
+    are carved at step 1 only (`DEEP_MAX_STEP` in `generator.rs`, level-0
+    nodes); further out they would only be walls hidden underground. The
+    shallow two-noise caves round the start keep steps 1–2
+    (`CAVE_MAX_STEP`).
 - **Round the start.** The `near` blend keeps the start valley's caves as
   they are, so its tests don't move.
 
@@ -77,6 +81,8 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
   lantern), with shadows, on whenever the sky light at the head is low.
   Torches you place (a key at the cursor, saved with the edits) are the
   same light, left behind. They are capped at a few dozen near the camera.
+  (The character was removed on 2026-12-07; the lantern is at the camera,
+  see "As built".)
 - Fog in caves turns dark and short instead of sky blue.
 
 ### As built (phase 2)
@@ -94,8 +100,8 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     alone, because its shadows already darken caves.
   - Light doesn't cross node edges, so a cave mouth within 15 samples of
     one lights only its own side. That seam hasn't shown in practice.
-- **The lantern** (`render/light/cave.rs`): a warm point light (no shadows, 24
-  units) at the character's head, or at the camera in the free view.
+- **The lantern** (`render/light/cave.rs`): a warm point light (no shadows,
+  32 units of range, `LANTERN`) held 0.4 above the camera.
   - It scales with how enclosed that point is (`enclosure`): the share of
     a 5×5 grid round it, 3 units apart, that is under rock: a solid sample
     in the window's terrain column above the point (outside the window,
@@ -135,8 +141,8 @@ changes together:
     and columns where one meets the other);
   - each is placed by a hash of an 8-unit cell (still pure: a cell holds at
     most one), with its height from the hash;
-  - they are part of the density, so the mesher and collision both
-    see them.
+  - they are part of the density, so the mesher sees them (and editing
+    can dig them).
 
 ### As built (phase 3)
 
@@ -181,12 +187,9 @@ changes together:
   - Formation rock keeps the layer material (no gravel cap).
   - Level 0 only, as the caverns are.
 - **The window goes deeper.** Band −1 (−120..0) holds `DEEP_FLOOR`, so the
-  window, and with it colliders and edits, follows the character
-  into the deep caves. Before this, a character in a cavern below −60
-  fell through.
-  - Placing the character waits up to 2 s for ground under its focus
-    before looking from high above, or it landed on the surface over the
-    cave.
+  window, and with it editing, follows the camera's focus into the deep
+  caves. (When this was built the window also carried the character's
+  colliders; the character was removed on 2026-12-07.)
 
 ## 5. Mountains
 
@@ -200,8 +203,8 @@ changes together:
   - **stony peaks** (bare rock and gravel, no snow);
   - **snowy slopes** (smooth, snow-covered shoulders);
   - **meadows** (high grassy plateaus at 150–250 between ranges);
-  - picked by the slow fields already in `raw_shape` (continent, `wild`,
-    range).
+  - picked by the slow fields already in `WorldGen::shape` (continent,
+    `wild`, range).
 - **Snow line.** It is around 300, raised on sunward slopes and lowered in
   frozen regions, with a noise edge. Above it, snow covers what isn't
   steep.

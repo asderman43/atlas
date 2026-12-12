@@ -13,19 +13,18 @@
 //!
 //! Each cut cell emits [`TRIANGLE_TABLE`]'s triangles for its case (bit `i`
 //! set when corner `i` is empty). The table keeps empty corners apart, so
-//! solid joins diagonally (`docs/transvoxel-face-ambiguity.md`), as in
-//! [`dual`](super::dual); the mesh is closed and wound toward the empty
-//! side.
+//! solid joins diagonally (`docs/transvoxel-face-ambiguity.md`); the mesh
+//! is closed and wound toward the empty side.
 //!
 //! # Vertices
 //!
 //! One vertex per cut grid edge, shared by the cells around it (a welded
-//! mesh). It sits where the density crosses [`CROSSING`](super::CROSSING)
+//! mesh). It sits where the density crosses [`CROSSING`](atlas_voxel::CROSSING)
 //! on the edge, linearly ([`crossing_t`]), and its normal is the density
 //! gradient (central differences at the two ends, interpolated). Its
 //! material is the solid end's, as a one-hot blend weight.
 //!
-//! Flat-shaded materials ([`Material::flat_shaded`](super::Material::flat_shaded):
+//! Flat-shaded materials ([`Material::flat_shaded`](atlas_voxel::Material::flat_shaded):
 //! stone) are emitted per triangle with its face normal where all three
 //! corners are flat, so rock reads as facets and grass stays smooth. A
 //! vertex only ever moves along its edge, so where it lies is a pure
@@ -34,7 +33,7 @@
 //! # Chunks
 //!
 //! [`MeshOptions::owned`] is the range of cell bases meshed. Chunk buffers
-//! of `size` samples laid out at a stride of [`chunk_stride`] each own the
+//! of `size` samples laid out at a stride of [`chunk_stride`](atlas_voxel::chunk_stride) each own the
 //! cells based at
 //! `APRON..size-APRON` and tile space exactly. A vertex reads only its
 //! edge's two samples and their direct neighbours (the normal), all inside
@@ -64,7 +63,7 @@ pub struct MeshOptions {
 
 impl MeshOptions {
     /// The ownership for a chunk buffer in a grid laid out at
-    /// [`chunk_stride`]: cells based at `APRON..size-APRON` along every axis.
+    /// [`chunk_stride`](atlas_voxel::chunk_stride): cells based at `APRON..size-APRON` along every axis.
     pub fn chunk(size: usize) -> Self {
         let r = APRON..size - APRON;
         MeshOptions { owned: Some([r.clone(), r.clone(), r]) }

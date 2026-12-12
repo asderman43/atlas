@@ -47,7 +47,8 @@ four shadow cascades.
 ## Not in scope without asking
 
 New features or design changes (see CLAUDE.md "Design first"). The F2–F4,
-F7, F8, F10–F12 pages wait for the user's binds.
+F7, F8, F10–F12 pages wait for the user's binds. (F8 now records a run,
+`dev/record.rs`.)
 
 ## Status (2026-12-06, end of the goal run)
 
@@ -59,7 +60,8 @@ Done:
   provably zero aren't sampled (image identical within run-to-run noise):
   main opaque pass 6.9 → 4.3 ms over rock (interleaved runs).
 - Shadows: 3 cascades to 450 instead of 4 to 700: 3.15 → 2.1 ms, no
-  visible change (fog has taken over by 450).
+  visible change (fog has taken over by 450). Later 2 cascades by default,
+  3 with `ATLAS_EXP=fullshadows` (`loading.rs`, `docs/frame-pacing.md`).
 - Timed GPU passes over that view: 9.07 → 7.67 ms (best of 3 each).
 - The window opened on workspace 1 (removed 2026-12-09).
 
@@ -78,7 +80,8 @@ Measured, not changed:
   level-0 nodes round the window drawn coarser): a look decision for the
   user.
 - The first save of a slot blocks the frame ~80–90 ms (all chunks written);
-  later saves write only changed chunks.
+  later saves write only changed chunks. (Since then saving runs off the
+  frame, `persist::start_save`.)
 - Without texturing the opaque pass is 1.6 ms (lighting and shadows); the
   remaining texturing (~2.7 ms over rock) is the anti-tiled triplanar
   samples themselves.

@@ -9,7 +9,7 @@
 //!
 //! Where the ground is between samples is defined here, once
 //! ([`crossing_t`]): the terrain mesher puts its vertices there, and anything
-//! else that has to meet the drawn ground exactly (water floors) must use it.
+//! else that has to meet the drawn ground exactly must use it.
 
 use bevy_math::Vec3;
 

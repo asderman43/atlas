@@ -1,6 +1,6 @@
 //! Caves after dark (`docs/caves-and-mountains.md` §3): underground, the
-//! distance fog closes in and turns near black, and the character carries
-//! a lantern.
+//! distance fog closes in and turns near black, and a lantern lights up
+//! at the camera.
 //!
 //! A point is under rock when the window has rock above it in its column.
 //! Both fade in and out over about a second, so walking into a cave mouth
@@ -71,8 +71,7 @@ pub struct Underground {
     targets: [Option<(Vec3, Option<f32>)>; 2],
 }
 
-/// The lantern: a point light following the character (the camera in the
-/// free view).
+/// The lantern: a point light following the camera.
 #[derive(Component)]
 pub struct Lantern;
 
@@ -107,7 +106,6 @@ pub fn cave_light(
 ) {
     let Ok((eye, mut fog)) = cameras.single_mut() else { return };
     let eye = eye.translation();
-    let carrier = eye;
     let step = FADE * time.delta_secs();
     let ease = |v: &mut f32, target: Option<f32>| {
         let Some(t) = target else { return };
@@ -122,15 +120,14 @@ pub fn cave_light(
             t
         }
     };
-    let (te, tl) = (target(0, eye), target(1, carrier));
+    let (te, tl) = (target(0, eye), target(1, eye));
     ease(&mut under.eye, te);
     ease(&mut under.lantern, tl);
     if let Ok((mut at, mut light)) = lanterns.single_mut() {
         // Held up and a little ahead of the face, so it lights the floor.
-        at.translation = carrier + Vec3::Y * 0.4;
-        // Lit underground, and at night anywhere.
-        let night = 1.0 - day.1;
-        light.intensity = LANTERN.0 * under.lantern.max(night * 0.7);
+        at.translation = eye + Vec3::Y * 0.4;
+        // Lit underground.
+        light.intensity = LANTERN.0 * under.lantern;
     }
     let want = fog_at(day.0, under.eye);
     if under.fog.is_some_and(|f| f == want) {
@@ -141,10 +138,10 @@ pub fn cave_light(
     fog.falloff = FogFalloff::Linear { start: want.1, end: want.2 };
 }
 
-/// The daylight fog the cave fog blends from, and how much it is day (1)
-/// or night (0). Fixed since the day cycle was removed: [`FOG`](crate::app::FOG), day.
+/// The daylight fog the cave fog blends from: colour, start, end. Fixed
+/// since the day cycle was removed: [`FOG`](crate::app::FOG).
 #[derive(Resource)]
-pub struct DayFog(pub (Color, f32, f32), pub f32);
+pub struct DayFog(pub (Color, f32, f32));
 
 #[cfg(test)]
 mod tests {

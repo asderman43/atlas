@@ -97,7 +97,7 @@ impl Plugin for AtlasPlugin {
         .configure_sets(Update, (Step::Window, Step::Act, Step::Show).run_if(playing.clone()))
         // Resources.
         .insert_resource(ClearColor(FOG.0))
-        .insert_resource(cave::DayFog(FOG, 1.0))
+        .insert_resource(cave::DayFog(FOG))
         // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()

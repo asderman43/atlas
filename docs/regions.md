@@ -1,6 +1,6 @@
 # Regions: large-scale variety in the generator
 
-Status: **built** (`world/generator.rs` `raw_shape`, save v8).
+Status: **built** (`world/generator.rs` `shape`, save v8).
 
 ## The problem
 

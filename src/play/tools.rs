@@ -21,8 +21,7 @@ use crate::{render::light::torches::{Torches, TAKE_REACH}, terrain::stream::Terr
 /// goes from empty to solid in about half a second.
 pub(crate) const BRUSH_RATE: f32 = 520.0;
 
-/// How far past the brush radius building stops short of the camera and
-/// the character's capsule axis.
+/// How far past the brush radius building stops short of the camera.
 pub(crate) const BUILD_CLEARANCE: f32 = 1.5;
 
 /// What R builds with: keys 1–8 pick one of [`Material::SOLID`].

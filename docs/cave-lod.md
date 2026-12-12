@@ -34,7 +34,7 @@ sizes) further away than it is, unless one of these holds:
   `cull_terrain` already works out the set of (node, space) pairs reachable
   from the eye's space, and its nodes plus their face neighbours go back to
   `select` as `reachable`;
-- the window touches it (edits, colliders);
+- the window touches it (edits);
 - the eye is inside it.
 
 A buried node that isn't reachable stops at level 1 or 2. Caverns aren't
@@ -98,7 +98,7 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   columns, so they can't say a fine node is under the ground. Cold
   (`TerrainLod::is_cold`) means all of these:
   - level 0;
-  - outside the window and its collider ring;
+  - outside the window and the ring of level-0 nodes round it (`stream::near`, where grass is built);
   - `BoundsCache::buried`: the buffer's top is under the lowest surface of
     its footprint by more than the rock noise and two steps
     (`Bounds::buried`). Shallow caves and ravines don't widen the margin:

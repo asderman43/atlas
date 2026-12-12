@@ -151,7 +151,8 @@ starting step 2.
   - colour dilated into the transparent texels;
   - mips halved with alpha rescaled, so each mip keeps the coverage at the
     alpha test (0.5);
-  - two 2D-array images of 40 layers (kind·8 + view): albedo
+  - two 2D-array images of 56 layers (kind·8 + view; 7 kinds in `KINDS`
+    since cactus and acacia joined with the biomes, 5 at first): albedo
     `Rgba8UnormSrgb` and the card-space normal `Rgba8Unorm`.
 
   The bake takes about 40 ms at load, is deterministic and is tested. The

@@ -22,7 +22,7 @@ pub use flying_edges::MeshOptions;
 /// An extracted surface as raw mesh data.
 ///
 /// `normals` and `weights` run parallel to `positions`. `weights` are the
-/// per-material blend weights, one channel per [`Material::channel`], summing
+/// per-material blend weights, one channel per [`Material::channel`](atlas_voxel::Material::channel), summing
 /// to 1 (`terrain_mesh` packs them into two attributes).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surface {
