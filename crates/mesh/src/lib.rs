@@ -14,6 +14,7 @@ pub mod skirt;
 pub mod tables;
 pub mod test_maps;
 pub mod transition;
+pub mod transvoxel;
 
 #[cfg(test)]
 mod tests;
