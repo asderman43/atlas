@@ -100,3 +100,17 @@ Flying is the same with any of them; the one burst a flight comes at the
 same place in every setup (the heavy forest view, 12.4–13.5 s), the GPU
 burst above, not the pools. The pools only change how fast the world
 streams in: 10 is the fastest, so it stays.
+
+## The cap: 80 fps by default (2026-12-12, the user's choice)
+
+`dev::config::FPS_CAP`; `ATLAS_FPS_CAP=0` runs flat out. 5 alternating
+flights each (`bench/cap80-2026-12-12`):
+
+| | fps | p50 | p99 (worst run) | worst frame | frames > 33 ms | bursts |
+|---|---|---|---|---|---|---|
+| cap 80 | 80.0 | 12.5 ms | 23.1 ms | 24.7 ms | 0 | 0 |
+| no cap | 112.9 | 8.4 ms | 27.1 ms | 46.4 ms | 51 | 9 |
+
+The capped p99 is ~1.5% of frames at ~23 ms, each followed by a short one:
+80 is not a divisor of the panel's 120 Hz, so with vsync a frame shows for
+one refresh or two in turn. 60 would pace evenly.
