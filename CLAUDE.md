@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edge
 ## Commands
 
 ```bash
-cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F1 debug view)
+cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F8 record, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over ATLAS_PROFILE_MS (25); render_system includes the GPU wait
 cargo test                                       # all tests, every crate
@@ -25,7 +25,7 @@ ATLAS_FLY=60,25[,vy] ...                    # camera and focus glide (units/s; v
 ATLAS_FRAMES=30 ATLAS_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 ATLAS_SAVE=/tmp/w.bvs / ATLAS_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set
-ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
+ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
 ATLAS_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 ATLAS_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
 ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/cave-lod.md), to compare
@@ -34,6 +34,8 @@ ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged a
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
+ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
+scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)
 ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
 ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/frame-pacing.md); 0 runs flat out
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)

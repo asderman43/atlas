@@ -145,10 +145,17 @@ impl Plugin for AtlasPlugin {
         if config().fps_cap.is_some() {
             app.add_systems(Last, crate::dev::cap_frame_rate);
         }
-        match config().frame_log.as_deref().and_then(crate::dev::FrameLog::create) {
-            Some(log) => app.insert_resource(log).add_systems(First, crate::dev::log_frames.after(bevy::time::TimeSystem)),
-            None => app.add_systems(First, crate::dev::drop_stream_stats),
-        };
+        // Frame log and recording (ATLAS_FRAME_LOG, ATLAS_RECORD, F8).
+        {
+            use crate::dev::record::{record_frames, stop_on_exit, toggle_recording, FrameLog, Recorder};
+            if let Some(log) = config().frame_log.as_deref().and_then(FrameLog::create) {
+                app.insert_resource(log);
+            }
+            app.insert_resource(Recorder::from_config())
+                .add_systems(First, record_frames.after(bevy::time::TimeSystem))
+                .add_systems(Update, toggle_recording)
+                .add_systems(Last, stop_on_exit);
+        }
         if let Some(path) = config().screenshot.clone() {
             app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None, saved: Default::default() })
                 .add_systems(Update, screenshot_and_exit.in_set(Step::Show));

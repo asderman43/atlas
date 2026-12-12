@@ -129,6 +129,7 @@ pub(crate) fn follow_camera_with_window(
         let task = AsyncComputeTaskPool::get().spawn(async move {
             build_window(&gen, &edits, window.origin, Some(MOVE_THREADS))
         });
+        crate::dev::record::event("window", || format!("move to chunk {} started", window.origin));
         pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: false });
         return;
     };
@@ -152,6 +153,7 @@ pub(crate) fn follow_camera_with_window(
     }
     lod.stats.window_ms += t.elapsed().as_secs_f32() * 1000.0;
     info!("window moved to chunk {} (swap {:?})", job.window.origin, t.elapsed());
+    crate::dev::record::event("window", || format!("swapped to chunk {} in {:.2} ms{}", job.window.origin, t.elapsed().as_secs_f64() * 1000.0, if job.load { " (load)" } else { "" }));
 }
 
 /// Puts finished edit remeshes in place, then starts the dirty chunks'

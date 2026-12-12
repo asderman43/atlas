@@ -458,6 +458,11 @@ impl ChunkSaves {
         ChunkSaves { synced: vec![None; slots], ..Default::default() }
     }
 
+    /// Bytes of chunks compressed ahead and kept (at most [`READY_BYTES`]).
+    pub fn ready_bytes(&self) -> usize {
+        self.ready_bytes
+    }
+
     /// Chunk `c` compressed as it is now, if it was compressed ahead.
     pub fn ready(&self, c: IVec3, edits: &EditStore) -> Option<Arc<Blob>> {
         self.ready.get(&c).filter(|(stamp, _)| !edits.edited_since(c, *stamp)).map(|(_, b)| b.clone())

@@ -121,6 +121,8 @@ struct EditBatch {
     /// The window they were started under: their skirts follow it.
     window: Window,
     tasks: Vec<(NodeKey, Task<Built>)>,
+    /// When it started (for recordings).
+    started: std::time::Instant,
 }
 
 /// The terrain's LOD state.
@@ -202,7 +204,7 @@ pub struct TerrainLod {
 /// Frames a replaced node or part stays drawn beside its replacement.
 const OVERLAP_FRAMES: u32 = 3;
 
-/// One frame's streaming work, for `ATLAS_FRAME_LOG` (`dev::log_frames`
+/// One frame's streaming work, for `ATLAS_FRAME_LOG` and recordings (`dev::record::record_frames`
 /// takes it each frame).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StreamStats {
@@ -453,7 +455,8 @@ impl TerrainLod {
             tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, bands) })));
         }
         if !tasks.is_empty() {
-            self.remeshes.push_back(EditBatch { window: self.window, tasks });
+            crate::dev::record::event("remesh", || format!("{} chunks started", tasks.len()));
+            self.remeshes.push_back(EditBatch { window: self.window, tasks, started: std::time::Instant::now() });
         }
     }
 
@@ -462,6 +465,7 @@ impl TerrainLod {
     pub fn finish_remeshes(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>) {
         while self.remeshes.front().is_some_and(|b| b.tasks.iter().all(|(_, t)| t.is_finished())) {
             let batch = self.remeshes.pop_front().unwrap();
+            crate::dev::record::event("remesh", || format!("{} chunks in place after {:.1} ms", batch.tasks.len(), batch.started.elapsed().as_secs_f64() * 1000.0));
             for (key, task) in batch.tasks {
                 let built = block_on(task);
                 // Retired meanwhile (the camera moved on): nothing to replace.

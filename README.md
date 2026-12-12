@@ -118,6 +118,7 @@ streamed around the camera.
 | **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
 | **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
+| **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`ATLAS_RECORD=dir` records a whole run) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
 | **F9** | load the current slot |

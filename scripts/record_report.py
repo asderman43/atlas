@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Report on a recording (ATLAS_RECORD=dir, or F8 in the game: src/dev/record.rs).
+
+    scripts/record_report.py recordings/2026-12-12_14-03-09
+    scripts/record_report.py DIR --hitch-ms 25 --top 30
+    scripts/record_report.py DIR --no-html
+
+Prints (and writes to DIR/report.txt): frame-time percentiles, hitches and
+hitch bursts, memory over time and its growth (leaks), what hitch frames
+have in common (window moves, saves, edit remeshes, installs...) against
+ordinary frames, the systems that took the time in them (recorded with
+--features profile), and the worst frames with the events around them.
+Writes DIR/report.html: frame time, memory and the streaming work against
+time, events marked; wheel zooms, drag pans, hover shows a frame.
+Standard library only.
+"""
+
+import argparse
+import csv
+import json
+import statistics
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+TEXT = ("top_systems", "gpu_passes", "keys")
+SKIP = 20  # frames after the world is playing: still settling
+
+
+def load_frames(path):
+    rows = []
+    for r in csv.DictReader(open(path)):
+        for k, v in r.items():
+            if k not in TEXT:
+                try:
+                    r[k] = float(v)
+                except (TypeError, ValueError):
+                    r[k] = float("nan")
+        rows.append(r)
+    return rows
+
+
+def load_events(path):
+    if not path.exists():
+        return []
+    out = []
+    for r in csv.DictReader(open(path)):
+        r["frame"] = int(r["frame"])
+        r["t_s"] = float(r["t_s"])
+        out.append(r)
+    return out
+
+
+def quantile(sorted_values, f):
+    return sorted_values[min(len(sorted_values) - 1, int(f * len(sorted_values)))]
+
+
+def slope_per_min(ts, ys):
+    """Least-squares slope, units per minute."""
+    if len(ts) < 2:
+        return 0.0
+    mt, my = statistics.fmean(ts), statistics.fmean(ys)
+    var = sum((t - mt) ** 2 for t in ts)
+    if var == 0:
+        return 0.0
+    return 60 * sum((t - mt) * (y - my) for t, y in zip(ts, ys)) / var
+
+
+def parse_systems(top):
+    """'12.3 a::b; 4.5 c' -> [(12.3, 'a::b'), (4.5, 'c')]"""
+    out = []
+    for part in (top or "").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        ms, _, name = part.partition(" ")
+        try:
+            out.append((float(ms), name))
+        except ValueError:
+            pass
+    return out
+
+
+def hints(r, hitch_ms):
+    h = []
+    if r.get("window_moved") == 1:
+        h.append(f"window swapped ({r['window_ms']:.1f} ms)")
+    elif r.get("window_moving") == 1:
+        h.append("window building")
+    if r.get("saving") == 1:
+        h.append("saving")
+    if r.get("remeshing") == 1:
+        h.append("edit remesh")
+    if r.get("installed", 0) > 0:
+        h.append(f"{int(r['installed'])} installed ({int(r['installed_tris']) // 1000} k tris, {r['install_ms']:.1f} ms)")
+    if r.get("despawned", 0) > 20:
+        h.append(f"{int(r['despawned'])} despawned")
+    if r.get("cull_changes", 0) > 50:
+        h.append(f"{int(r['cull_changes'])} culling changes")
+    stream = r.get("select_ms", 0) + r.get("queue_ms", 0) + r.get("swap_ms", 0)
+    if stream > 2:
+        h.append(f"streaming {stream:.1f} ms")
+    if r.get("keys"):
+        h.append("keys " + r["keys"])
+    return h
+
+
+def analyse(dir_, hitch_ms, top_n):
+    frames = load_frames(dir_ / "frames.csv")
+    events = load_events(dir_ / "events.csv")
+    out = []
+    p = out.append
+    if not frames:
+        return "no frames recorded", frames, events
+    i0 = next((i for i, r in enumerate(frames) if r["playing"] == 1), None)
+    if i0 is None:
+        p(f"{len(frames)} frames, none playing (still loading)")
+        play = []
+    else:
+        play = frames[i0 + SKIP:] or frames[i0:]
+        p(f"recording: {len(frames)} frames over {frames[-1]['t_s'] - frames[0]['t_s']:.1f} s; playing from frame {int(frames[i0]['frame'])} ({frames[i0]['t_s']:.1f} s); first {SKIP} playing frames left out")
+    if play:
+        ms = [r["frame_ms"] for r in play]
+        s = sorted(ms)
+        p("")
+        p("== Frame time ==")
+        p(f"{len(ms)} frames, {1000 * len(ms) / sum(ms):.1f} fps average")
+        p(f"p50 {quantile(s, .5):.2f}  p95 {quantile(s, .95):.2f}  p99 {quantile(s, .99):.2f}  p99.9 {quantile(s, .999):.2f}  worst {s[-1]:.1f} ms")
+        over = lambda x: sum(v > x for v in ms)
+        p(f"over {hitch_ms:g} ms: {over(hitch_ms)}   over 50: {over(50)}   over 100: {over(100)}   over 250: {over(250)}")
+        bursts, run, longest = [], 0, 0
+        for i, v in enumerate(ms + [0.0]):
+            if v > hitch_ms:
+                run += 1
+            else:
+                if run >= 3:
+                    bursts.append((i - run, run))
+                longest = max(longest, run)
+                run = 0
+        p(f"hitch bursts (3+ in a row): {len(bursts)}, longest run {longest}")
+        for start, n in bursts[:10]:
+            r = play[start]
+            p(f"  from frame {int(r['frame'])} at {r['t_s']:.2f} s: {n} frames, {sum(ms[start:start + n]):.0f} ms")
+        # Spikes against the frames round them: a 30 ms frame among 12s is felt.
+        spikes = 0
+        for i in range(len(ms)):
+            around = ms[max(0, i - 30):i] + ms[i + 1:i + 31]
+            if around and ms[i] > 2.5 * statistics.median(around) and ms[i] > 16:
+                spikes += 1
+        p(f"spikes (over 2.5x the median of the 60 frames round them, and over 16 ms): {spikes}")
+        if sum(r["frame_ms"] > 500 for r in play) > len(play) * 0.3:
+            p("NOTE: most frames take ~1 s: the compositor throttled a window it wasn't showing. Record with the window visible, WAYLAND_DISPLAY= (X11) or ATLAS_NOVSYNC=1.")
+
+        p("")
+        p("== Memory ==")
+        mem = [(r["t_s"], r["rss_mb"]) for r in play if r["rss_mb"] == r["rss_mb"]]
+        if mem:
+            ts, ys = zip(*mem)
+            rate = slope_per_min(ts, ys)
+            p(f"resident {ys[0]:.0f} MB -> {ys[-1]:.0f} MB (lowest {min(ys):.0f}, highest {max(ys):.0f}; process peak {play[-1]['peak_rss_mb']:.0f})")
+            p(f"trend {rate:+.1f} MB/min over {ts[-1] - ts[0]:.0f} s" + ("   <- growing: a leak, or caches still filling (column cache ~41 MB, ready saves up to 256 MB)" if rate > 10 and ts[-1] - ts[0] > 60 else ""))
+            jumps = [(play[i]["t_s"], play[i]["rss_mb"] - play[i - 10]["rss_mb"], play[i]) for i in range(10, len(play)) if play[i]["rss_mb"] - play[i - 10]["rss_mb"] > 100]
+            for t, d, r in jumps[:8]:
+                p(f"  +{d:.0f} MB in 10 frames at {t:.1f} s ({', '.join(hints(r, hitch_ms)) or 'nothing marked'})")
+        for col, name in (("entities", "entities"), ("meshes", "mesh assets"), ("images", "image assets"), ("edit_bricks", "edit bricks"), ("ready_mb", "ready save MB"), ("nodes_drawn", "nodes drawn"), ("triangles_k", "triangles (k)")):
+            a, b = play[0][col], play[-1][col]
+            hi = max(r[col] for r in play)
+            p(f"{name:16} {a:10.0f} -> {b:10.0f}   (highest {hi:.0f}; {slope_per_min([r['t_s'] for r in play], [r[col] for r in play]):+.1f}/min)")
+
+        hitches = [r for r in play if r["frame_ms"] > hitch_ms]
+        p("")
+        p(f"== What the {len(hitches)} hitch frames have in common ==")
+        if hitches:
+            tests = [
+                ("window swapped this frame", lambda r: r["window_moved"] == 1),
+                ("window being built", lambda r: r["window_moving"] == 1),
+                ("save in flight", lambda r: r["saving"] == 1),
+                ("edit remesh in flight", lambda r: r["remeshing"] == 1),
+                ("nodes installed", lambda r: r["installed"] > 0),
+                ("over 50 k triangles installed", lambda r: r["installed_tris"] > 50_000),
+                ("over 20 entities despawned", lambda r: r["despawned"] > 20),
+                ("culling changed parts", lambda r: r["cull_changes"] > 0),
+                ("8+ builds in flight", lambda r: r["building"] >= 8),
+                ("camera over 40 u/s", lambda r: r["speed"] > 40),
+                ("a key pressed", lambda r: bool(r["keys"])),
+            ]
+            p(f"{'':32} {'hitches':>8} {'all':>8} {'lift':>6}")
+            for name, f in tests:
+                a = sum(map(f, hitches)) / len(hitches)
+                b = sum(map(f, play)) / len(play)
+                lift = a / b if b else float("inf") if a else 1.0
+                mark = "   <-" if a >= 0.3 and lift >= 2 else ""
+                p(f"{name:32} {100 * a:7.0f}% {100 * b:7.0f}% {lift:6.1f}{mark}")
+            totals, counts = defaultdict(float), defaultdict(int)
+            for r in hitches:
+                for ms_, name in parse_systems(r["top_systems"]):
+                    totals[name] += ms_
+                    counts[name] += 1
+            p("")
+            if totals:
+                p("systems taking the time in hitch frames (total ms, frames among the top 5):")
+                for name, t in sorted(totals.items(), key=lambda kv: -kv[1])[:12]:
+                    p(f"  {t:9.1f} ms  {counts[name]:5}x  {name}")
+                if any("render_system" in n for n in totals):
+                    p("  (render_system includes waiting for the GPU and vsync)")
+                timed = statistics.fmean(sum(m for m, _ in parse_systems(r["top_systems"])) for r in hitches)
+                whole = statistics.fmean(r["frame_ms"] for r in hitches)
+                if timed < 0.25 * whole:
+                    p(f"  the top systems account for {timed:.1f} of {whole:.1f} ms a hitch frame on average: the time goes outside")
+                    p("  the timed systems (between them waiting on busy task pools, in the render world's untimed work, or the OS)")
+            else:
+                p("systems: not recorded (run with --features profile to name them)")
+
+        p("")
+        p(f"== Worst {top_n} frames ==")
+        for r in sorted(play, key=lambda r: -r["frame_ms"])[:top_n]:
+            t = r["t_s"]
+            p(f"frame {int(r['frame']):>7} at {t:8.2f} s  {r['frame_ms']:7.1f} ms   {', '.join(hints(r, hitch_ms)) or '-'}")
+            syst = parse_systems(r["top_systems"])[:3]
+            if syst:
+                p("    systems: " + "; ".join(f"{m:.1f} {n}" for m, n in syst))
+            near = [e for e in events if abs(e["t_s"] - t) < 0.5 and e["kind"] != "keys"]
+            for e in near[:6]:
+                p(f"    {e['t_s'] - t:+.2f} s  {e['kind']}: {e['detail']}")
+    if events:
+        p("")
+        p("== Events ==")
+        kinds = defaultdict(int)
+        for e in events:
+            kinds[e["kind"]] += 1
+        p(", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+        frame_ms = {int(r["frame"]): r["frame_ms"] for r in frames}
+        slow = [(e, frame_ms.get(e["frame"], 0)) for e in events if e["kind"] in ("window", "save", "load", "remesh")]
+        slow = [x for x in slow if x[1] > hitch_ms]
+        if slow:
+            p(f"events in frames over {hitch_ms:g} ms:")
+            for e, ms_ in slow[:15]:
+                p(f"  frame {e['frame']:>7} ({ms_:.1f} ms)  {e['kind']}: {e['detail']}")
+    return "\n".join(out), frames, events
+
+
+HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Recording: __TITLE__</title>
+<style>
+body{font:13px system-ui,sans-serif;margin:16px;background:#fafafa;color:#222}
+h1{font-size:16px;margin:0 0 4px} .hint{color:#666;margin-bottom:8px}
+canvas{display:block;background:#fff;border:1px solid #ddd;margin:6px 0;width:100%}
+#tip{position:fixed;pointer-events:none;background:#222;color:#eee;padding:6px 8px;border-radius:4px;font:12px ui-monospace,monospace;white-space:pre;display:none;max-width:70ch}
+pre{background:#fff;border:1px solid #ddd;padding:10px;overflow:auto;font-size:12px}
+button{margin-right:6px}
+</style></head><body>
+<h1>Recording: __TITLE__</h1>
+<div class="hint">Wheel: zoom time. Drag: pan. Hover: the frame. Hitch line at __HITCH__ ms. Events: window (blue), save/load (green), remesh (orange), camera jump (purple), keys (grey). <button id="reset">Whole run</button><button id="worst">Worst frame</button></div>
+<div id="charts"></div>
+<pre>__REPORT__</pre>
+<div id="tip"></div>
+<script>
+const F = __FRAMES__, E = __EVENTS__, HITCH = __HITCH__;
+const T = F.map(r => r.t_s);
+const charts = [
+  {title: "frame ms", series: [["frame_ms", "#c0392b"]], line: HITCH, log: true},
+  {title: "memory MB (resident)", series: [["rss_mb", "#2c3e50"]], fit: true},
+  {title: "builds in flight / queued", series: [["building", "#8e44ad"], ["queue", "#bbb"]]},
+  {title: "installed k triangles / culling changes", series: [["installed_k", "#16a085"], ["cull_changes", "#f39c12"]]},
+  {title: "entities", series: [["entities", "#7f8c8d"]], fit: true},
+  {title: "camera speed u/s", series: [["speed", "#2980b9"]]},
+];
+F.forEach(r => r.installed_k = r.installed_tris / 1000);
+const colour = {window: "#2980b9", save: "#27ae60", load: "#27ae60", remesh: "#e67e22", keys: "#aaa", state: "#000", camera: "#8e44ad"};
+let x0 = T[0], x1 = T[T.length - 1];
+const root = document.getElementById("charts"), tip = document.getElementById("tip");
+const H = 150, PAD = 46;
+charts.forEach(c => { c.cv = document.createElement("canvas"); root.appendChild(c.cv); });
+function first(t) { let lo = 0, hi = T.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] < t) lo = m + 1; else hi = m; } return lo; }
+function draw() {
+  const w = root.clientWidth;
+  const a = Math.max(0, first(x0) - 1), b = Math.min(T.length - 1, first(x1) + 1);
+  for (const c of charts) {
+    const cv = c.cv, dpr = window.devicePixelRatio || 1;
+    cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, H);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = a; i <= b; i++) for (const [k] of c.series) { const v = F[i][k]; if (v === v) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+    if (c.line) hi = Math.max(hi, c.line * 1.2);
+    if (!(hi > lo)) { hi = lo + 1; }
+    if (!c.log && !c.fit) lo = Math.min(lo, 0);
+    if (c.fit) { const m = (hi - lo) * 0.05 || 1; lo -= m; hi += m; }
+    const tf = c.log ? v => Math.log(Math.max(v, 1)) : v => v;
+    const L = tf(c.log ? Math.max(lo, 1) : lo), U = tf(hi);
+    const X = t => PAD + (t - x0) / (x1 - x0) * (w - PAD - 8), Y = v => H - 16 - (tf(v) - L) / (U - L) * (H - 30);
+    c.X = X;
+    for (const e of E) { if (e.t_s < x0 || e.t_s > x1) continue; g.strokeStyle = colour[e.kind] || "#999"; g.globalAlpha = e.kind === "keys" ? .35 : .6; g.beginPath(); g.moveTo(X(e.t_s), 14); g.lineTo(X(e.t_s), H - 16); g.stroke(); }
+    g.globalAlpha = 1;
+    if (c.line) { g.strokeStyle = "#e74c3c"; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(PAD, Y(c.line)); g.lineTo(w - 8, Y(c.line)); g.stroke(); g.setLineDash([]); }
+    for (const [k, col] of c.series) {
+      g.strokeStyle = col; g.lineWidth = 1.2; g.beginPath();
+      for (let i = a; i <= b; i++) { const v = F[i][k]; if (v !== v) continue; const x = X(T[i]), y = Y(v); i === a ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.fillStyle = "#333"; g.fillText(c.title, PAD, 11);
+    g.fillStyle = "#888"; g.fillText(hi.toFixed(hi < 10 ? 1 : 0), 2, 22); g.fillText((c.log ? Math.max(lo, 1) : lo).toFixed(0), 2, H - 16);
+    g.fillText(x0.toFixed(1) + " s", PAD, H - 3); g.fillText(x1.toFixed(1) + " s", w - 60, H - 3);
+  }
+}
+let drag = null;
+root.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  const c = charts[0], w = root.clientWidth, f = Math.exp(ev.deltaY * 0.0015);
+  const t = x0 + (ev.offsetX - PAD) / (w - PAD - 8) * (x1 - x0);
+  x0 = t - (t - x0) * f; x1 = t + (x1 - t) * f;
+  x0 = Math.max(x0, T[0] - 1); x1 = Math.min(x1, T[T.length - 1] + 1); if (x1 - x0 < 0.05) x1 = x0 + 0.05; draw();
+}, {passive: false});
+root.addEventListener("mousedown", ev => drag = {x: ev.clientX, a: x0, b: x1});
+window.addEventListener("mouseup", () => drag = null);
+window.addEventListener("mousemove", ev => {
+  if (drag) { const dt = (ev.clientX - drag.x) / (root.clientWidth - PAD - 8) * (drag.b - drag.a); x0 = drag.a - dt; x1 = drag.b - dt; draw(); tip.style.display = "none"; return; }
+  if (!(ev.target instanceof HTMLCanvasElement)) { tip.style.display = "none"; return; }
+  const w = root.clientWidth, t = x0 + (ev.offsetX - PAD) / (w - PAD - 8) * (x1 - x0);
+  let i = first(t); if (i > 0 && Math.abs(T[i - 1] - t) < Math.abs(T[i] - t)) i--;
+  const r = F[i];
+  const ev_ = E.filter(e => Math.abs(e.t_s - r.t_s) < Math.max(0.05, (x1 - x0) / 200)).map(e => `  ${e.kind}: ${e.detail}`).join("\\n");
+  tip.textContent = `frame ${r.frame} at ${r.t_s.toFixed(3)} s: ${r.frame_ms.toFixed(1)} ms\\n` +
+    `building ${r.building}, queued ${r.queue}, installed ${r.installed} (${(r.installed_tris / 1000).toFixed(0)} k tris), despawned ${r.despawned}\\n` +
+    `window ${r.window_moved ? "swapped" : r.window_moving ? "building" : "-"}, save ${r.saving ? "yes" : "-"}, remesh ${r.remeshing ? "yes" : "-"}\\n` +
+    `memory ${r.rss_mb.toFixed(0)} MB, entities ${r.entities}, speed ${r.speed.toFixed(0)} u/s, keys ${r.keys || "-"}\\n` +
+    (r.top_systems ? "systems: " + r.top_systems.split("; ").slice(0, 4).join("\\n         ") + "\\n" : "") +
+    (r.gpu_passes ? "gpu: " + r.gpu_passes + "\\n" : "") + (ev_ ? "events:\\n" + ev_ : "");
+  tip.style.display = "block";
+  tip.style.left = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(ev.clientY + 14, window.innerHeight - tip.offsetHeight - 8) + "px";
+});
+document.getElementById("reset").onclick = () => { x0 = T[0]; x1 = T[T.length - 1]; draw(); };
+document.getElementById("worst").onclick = () => { let k = 0; F.forEach((r, i) => { if (r.playing && r.frame_ms > F[k].frame_ms) k = i; }); x0 = T[k] - 1; x1 = T[k] + 1; draw(); };
+window.addEventListener("resize", draw);
+draw();
+</script></body></html>
+"""
+
+
+def write_html(path, title, report, frames, events, hitch_ms):
+    keep = ("frame", "t_s", "frame_ms", "playing", "building", "queue", "installed", "installed_tris", "despawned", "cull_changes",
+            "window_moved", "window_moving", "saving", "remeshing", "rss_mb", "entities", "speed", "keys", "top_systems", "gpu_passes")
+    clean = lambda v: None if isinstance(v, float) and v != v else (int(v) if isinstance(v, float) and v.is_integer() else v)
+    rows = [{k: clean(r.get(k)) for k in keep} for r in frames]
+    for r in rows:
+        r["rss_mb"] = r["rss_mb"] if r["rss_mb"] is not None else float("nan")
+    data = json.dumps(rows, separators=(",", ":")).replace("NaN", "null")
+    esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    html = (HTML.replace("__TITLE__", esc(title)).replace("__HITCH__", f"{hitch_ms:g}")
+            .replace("__FRAMES__", data).replace("__EVENTS__", json.dumps(events, separators=(",", ":")))
+            .replace("__REPORT__", esc(report)))
+    path.write_text(html)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("dir", type=Path)
+    ap.add_argument("--hitch-ms", type=float, default=None, help="default: the recording's (ATLAS_RECORD_HITCH_MS, 33)")
+    ap.add_argument("--top", type=int, default=15, help="worst frames listed")
+    ap.add_argument("--no-html", action="store_true")
+    a = ap.parse_args()
+    if not (a.dir / "frames.csv").exists():
+        sys.exit(f"{a.dir}: no frames.csv (record with ATLAS_RECORD=dir or F8)")
+    hitch = a.hitch_ms
+    if hitch is None:
+        hitch = 33.0
+        meta = a.dir / "meta.txt"
+        if meta.exists():
+            for line in meta.read_text().splitlines():
+                if line.startswith("hitch threshold"):
+                    hitch = float(line.split()[2])
+    report, frames, events = analyse(a.dir, hitch, a.top)
+    print(report)
+    (a.dir / "report.txt").write_text(report + "\n")
+    if not a.no_html and frames:
+        write_html(a.dir / "report.html", a.dir.name, report, frames, events, hitch)
+        print(f"\nwrote {a.dir / 'report.txt'} and {a.dir / 'report.html'}")
+
+
+if __name__ == "__main__":
+    main()

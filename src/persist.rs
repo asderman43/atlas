@@ -147,7 +147,9 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
             Ok(bytes)
         })
         .expect("starting the save thread");
-    SaveTask { handle, index, list, wipe, path, started, frame_ms: started.elapsed().as_secs_f32() * 1000.0 }
+    let frame_ms = started.elapsed().as_secs_f32() * 1000.0;
+    crate::dev::record::event("save", || format!("slot {slot}: {} chunks started, {frame_ms:.2} ms on the frame", list.len()));
+    SaveTask { handle, index, list, wipe, path, started, frame_ms }
 }
 
 /// Waits for a save to end (at once if it has) and notes what the slot now
@@ -165,6 +167,7 @@ pub(crate) fn finish_save(task: SaveTask, chunk_saves: &mut ChunkSaves) -> Strin
     }
     synced.extend(list.iter().copied());
     chunk_saves.written(&list);
+    crate::dev::record::event("save", || format!("ended: {} chunks, {} KB in {:.0?}", list.len(), bytes / 1024, started.elapsed()));
     format!(
         "saved {} ({} chunks written, {} KB, in {:.0?}; {frame_ms:.1} ms of it on the frame)",
         path.display(),
@@ -320,5 +323,6 @@ pub(crate) fn load_on_key(
         }
     }
     status.message = format!("loaded {} ({n} chunks)", path.display());
+    crate::dev::record::event("load", || format!("slot {}: {n} chunks", slot.0));
     info!("{}", status.message);
 }
