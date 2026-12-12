@@ -384,6 +384,11 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
     rec.last_delta = time.delta_secs();
     if previous.is_some_and(|p| p != state) {
         events.push((t_s, "state", format!("{state:?}")));
+        // Tracy too: `scripts/tracy_report.py` starts counting from it.
+        #[cfg(feature = "tracy")]
+        if let Some(client) = tracy_client::Client::running() {
+            client.message(&format!("state: {state:?}"), 0);
+        }
     }
     if !keys.is_empty() {
         events.push((t_s, "keys", keys.join(" ")));

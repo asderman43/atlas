@@ -17,7 +17,8 @@ are separate Cargo features.
 | Tracy tools | `scripts/setup_tracy.sh` → `tools/bin/` | the official Linux release of Tracy 0.14.0, downloaded and checked against GitHub's digest (nothing compiled) | `tracy-capture` records without a GUI; `tracy-csvexport` turns a capture into CSV (zones, `-u` each zone, `-m` messages, `-p` plots, `-g` GPU zones), which scripts read; `tracy` is the GUI for the user. |
 | OS and GPU counters | `crates/perf` (pure) | read by the recorder | Context switches (involuntary: the CPU was contended), page faults (major: swapping), CPU time per thread, allocations per frame (`--features perf`), and from an `nvidia-smi` sidecar GPU use, VRAM, clocks, temperature, throttle reasons. |
 | Replay | `crates/perf` format, `src/dev/` hooks | every build | A recording's camera path and key presses played back, so a real session becomes a repeatable scenario. |
-| Runner | `scripts/perf.py` | Python | Scenarios run under fixed conditions; builds compared with statistics; JSON for Claude, HTML for the user. |
+| Runner | `scripts/perf.py` | Python | Scenarios (a flight, or a replay) run under fixed conditions; setups and builds compared with statistics; JSON for Claude, text for the user. |
+| Tracy analyser | `scripts/tracy_report.py` | Python | A capture frame by frame: which thread waited for which, what ran in each hitch frame, GPU passes. |
 | Microbenchmarks | `examples/isosurface_bench.rs --json` | release | Mesher, generator, LOD, culling without the GPU's noise. |
 
 ## Spans
@@ -47,8 +48,8 @@ them short unless the user has said the machine is free.
 1. Tracy features, task spans, Tracy messages and plots, `tools/` setup,
    `crates/perf` with the counting allocator.
 2. OS and GPU counters in the recorder (done, below).
-3. Replay (done, below), `scripts/perf.py`, a Tracy capture analyser (`tracy-csvexport` →
-   per-frame thread breakdown of the hitch frames).
+3. Replay, `scripts/perf.py`, a Tracy capture analyser
+   (`scripts/tracy_report.py`) (done, below).
 4. Microbenchmark JSON in `perf.py compare`.
 
 ## Replay (step 3)
@@ -75,6 +76,54 @@ A recording started with F8 mid-session holds only what came after: edits
 made before it aren't in the replay's fresh world, and the window starts
 where the recording did, without the session's history.
 
+## Runner (step 3): `scripts/perf.py`
+
+```bash
+scripts/perf.py run                                              # 5 flights of the current code
+scripts/perf.py run --label x --setup base --setup b:ATLAS_EXP=noshadows
+scripts/perf.py run --setup old:bin=bench/old-atlas --setup new  # two builds
+scripts/perf.py run --setup plain --setup p:features=perf        # built with features
+scripts/perf.py run --replay recordings/<dir> --runs 3           # a recorded session
+scripts/perf.py run --setup t:features=tracy --tracy --runs 1    # + a Tracy capture and its breakdown
+scripts/perf.py compare bench/x [--json]                         # summarise again
+```
+
+Each setup's binary is built or copied into `bench/<label>/bin/` before the
+first run. Runs follow the running conditions above (X11, no vsync, no
+frame cap unless `--cap`, fresh world, 6 GB cage, cooled to `--cool` °C),
+alternate between setups, and are recorded (`bench/<label>/<setup>-<n>/`,
+each with its `report.txt`); a run the compositor or GPU heat throttled is
+done again. The summary (`summary.txt`, `summary.json`) gives each setup the
+median over its runs of fps, p50/p95/p99/p99.9, worst, frames over 33 ms,
+hitch bursts, start-up, CPU cores busy, GPU busy, clock and temperature,
+allocations, memory, and against the first setup the difference of medians
+with a 95% bootstrap interval over runs: better / worse / within noise.
+Runs are the unit (frames in a run aren't independent); under 3 runs it
+says the intervals are rough. `fps_bench.py` stays for its old logs.
+
+First use (2 runs each, 10 s): shadows off against on: +15% fps, p50 −14%
+(both outside the noise), p99 and worst within noise.
+
+## Tracy analyser (step 3): `scripts/tracy_report.py`
+
+`scripts/tracy_report.py capture.tracy` (perf.py `--tracy` runs it into
+`<run>.tracy.txt`) reads the capture through `tracy-csvexport`
+(tab-separated: zone names hold commas, which it doesn't quote). Frames are
+the main thread's `update` zones, counted from 20 after the recorder's
+`state: Playing` message. It prints frame-time percentiles, how much of a
+frame the main thread spends in extract (waiting there for the render
+thread: pipelined rendering), the render thread's frame and its
+`render_system` (submit + wait for the GPU), the busiest zones, the game's
+spans (count, mean, p95, max), the GPU passes, and for each hitch frame the
+main thread's update and extract, what ran on the main, render and pool
+threads, the GPU passes and the messages round it; then the zones hitch
+frames have much more of than ordinary ones. `--json` for scripts.
+
+First finding (two 8 s flights, no frame cap): every hitch frame (28-39 ms
+against p50 6.9) is the GPU: `main_opaque_pass_3d` takes 32-74 ms in them
+against a 4.4 ms mean; the render thread waits in `present_frames`, the main
+thread in extract; no CPU work stands out. Not yet investigated.
+
 ## Tracy versions
 
 The tools must speak the game's protocol exactly. Bevy 0.16 (also 0.17–0.19)
@@ -95,7 +144,7 @@ tools/bin/tracy-csvexport run.tracy                      # per zone: total, coun
 ```
 
 With `kernel.perf_event_paranoid` at 1 or less (`sudo sysctl
-kernel.perf_event_paranoid=1`; it is 1 on this machine now), Tracy also
+kernel.perf_event_paranoid=1`; it goes back to 4 at a reboot), Tracy also
 samples call stacks and records context switches: the GUI shows the hot
 functions inside a zone and when threads were off the CPU.
 

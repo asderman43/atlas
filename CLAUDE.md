@@ -44,6 +44,8 @@ ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async
 ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/frame-pacing.md); 0 runs flat out
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)
 ATLAS_EXP=shadow2x2,cascades2 ...           # GPU cost experiments: shadow2x2 noshadows shadowmap1024 cascades2 noprepass notrees, terrain shader flatterrain nonoise stone1 tri1 plaintap
+scripts/perf.py run [--setup a --setup b:VAR=1+features=x+bin=path] [--replay DIR] [--tracy]   # runs under fixed conditions (X11, novsync, no cap, fresh, cage, GPU cooled), alternating, recorded to bench/<label>/; medians + bootstrap intervals vs the first setup (summary.txt/.json); `compare bench/x [--json]` again
+scripts/tracy_report.py x.tracy [--json]     # a capture frame by frame: extract wait (main waits for render), render_system (GPU wait), spans, GPU passes, what ran in each hitch frame
 scripts/fps_bench.py --setup a:VAR=1 --setup b   # 5 flights per setup (25 s, 60 u/s), alternating; throttled runs redone; table + hitch bursts; logs in bench/<label>/ (gitignored); --analyze DIR, --hitches CSV
 scripts/gpu_summary.py bench/x/*.csv         # GPU time per pass from frame logs taken with ATLAS_GPU_TIMES
 scripts/reset_world.sh [--all]               # delete the saved world (slot 1, or every slot and the .unloaded copies) so the next start generates it; follows ATLAS_SAVE; refuses while the game runs
