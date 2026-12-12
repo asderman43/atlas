@@ -7,11 +7,15 @@
     scripts/perf.py run --setup plain --setup perf:features=perf             # built with features
     scripts/perf.py run --replay recordings/2026-12-12_14-03-09 --runs 3     # a recorded session
     scripts/perf.py run --setup t:features=tracy --tracy --runs 1            # with a Tracy capture (+ tracy_report.py)
+    scripts/perf.py run --setup before:rev=HEAD~1 --setup after             # a commit against the tree
+    scripts/perf.py bench --setup before:rev=HEAD --setup after --runs 5     # microbenchmarks (CPU only)
     scripts/perf.py compare bench/pools                         # summarise and compare again
     scripts/perf.py compare bench/pools --json                  # the same as JSON on stdout
 
-A setup is name[:VAR=val+VAR2=val+bin=path+features=a,b]: environment for
-the game, a binary to use, or features to build with. Every setup's binary
+A setup is name[:VAR=val+VAR2=val+bin=path+rev=gitref+features=a,b]:
+environment for the game, a binary to use, a commit to build (in a worktree
+under bench/.trees, into bench/.target: the first such build compiles Bevy
+there, minutes and a few GB, once), or features to build with. Every setup's binary
 is built (or copied) once into bench/<label>/bin/ before the first run, so
 the runs measure exactly those builds even if the tree changes meanwhile.
 
@@ -31,6 +35,10 @@ bootstrap interval over runs: "better"/"worse" when the interval leaves
 out 0, else "within noise". Runs are the unit: frames in a run aren't
 independent. The laptop GPU varies ±30% run to run, so few runs prove
 little; 5 is the default. Writes summary.txt and summary.json.
+
+`bench` runs examples/isosurface_bench (mesher, generator, LOD, culling,
+window move; no GPU) built per setup, alternating, `--json` each, and
+compares every timing the same way (faster / slower / within noise).
 Standard library only.
 """
 
@@ -87,6 +95,8 @@ def parse_setup(spec):
         k, _, v = kv.partition("=")
         if k == "bin":
             s["bin"] = v
+        elif k == "rev":
+            s["rev"] = v
         elif k == "features":
             s["features"] = v
         else:
@@ -94,8 +104,23 @@ def parse_setup(spec):
     return s
 
 
-def prepare_binaries(setups, out):
-    """Each setup's binary, built or copied into out/bin once."""
+GAME = {"target": "atlas", "build": []}
+BENCH = {"target": "isosurface_bench", "build": ["--example", "isosurface_bench"]}
+
+
+def worktree(rev):
+    """A checkout of rev under bench/.trees (made once, moved to rev)."""
+    sha = subprocess.run(["git", "rev-parse", "--verify", rev + "^{commit}"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    path = ROOT / "bench/.trees" / sha[:12]
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "worktree", "add", "--detach", str(path), sha], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    return path, sha
+
+
+def prepare_binaries(setups, out, kind=GAME):
+    """Each setup's binary, built or copied into out/bin once. rev= builds a
+    commit in a worktree under bench/.trees, into bench/.target."""
     bindir = out / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
     built = {}
@@ -104,13 +129,41 @@ def prepare_binaries(setups, out):
         if s["bin"]:
             shutil.copy2(ROOT / s["bin"], dest)
         else:
-            key = s["features"] or ""
+            key = (s.get("rev") or "", s["features"] or "")
             if key not in built:
-                cmd = ["cargo", "build", "--release"] + (["--features", key] if key else [])
-                log("building:", " ".join(cmd))
-                subprocess.run(cmd, cwd=ROOT, check=True)
-                keep = bindir / f".build-{key or 'default'}"
-                shutil.copy2(ROOT / "target/release/atlas", keep)
+                tree, label, target = ROOT, "tree", ROOT / "target"
+                if s.get("rev"):
+                    tree, sha = worktree(s["rev"])
+                    label = sha[:12]
+                    s["sha"] = sha
+                    # Never this tree's target/: cargo hashes workspace crates by
+                    # their path in the workspace, so two checkouts share
+                    # artifacts, and older sources then look fresh (a later
+                    # `cargo run` here would run the other commit's code).
+                    # Commits share bench/.target (Bevy compiles there once);
+                    # their files are touched so cargo can't take them as fresh.
+                    target = ROOT / "bench/.target"
+                    now = time.time()
+                    for f in tree.rglob("*"):
+                        if f.is_file() and ".git" not in f.parts and f.suffix in (".rs", ".toml"):
+                            os.utime(f, (now, now))
+                cmd = ["cargo", "build", "--release", "--message-format=json-render-diagnostics"] + kind["build"] + (["--features", key[1]] if key[1] else [])
+                log(f"building ({label}):", " ".join(cmd))
+                res = subprocess.run(cmd, cwd=tree, check=True, stdout=subprocess.PIPE, text=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+                # The executable cargo names for this build: the uplifted
+                # copy (target/release/...) may still be another tree's.
+                exe = None
+                for line in res.stdout.splitlines():
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["target"]["name"] == kind["target"]:
+                        exe = msg["executable"]
+                if not exe:
+                    sys.exit(f"cargo named no executable for {kind['target']}")
+                keep = bindir / f".build-{label}-{key[1] or 'default'}"
+                shutil.copy2(exe, keep)
                 built[key] = keep
             shutil.copy2(built[key], dest)
         s["path"] = dest
@@ -344,9 +397,70 @@ def cmd_run(a):
     finish(out, results, conditions, a.json)
 
 
+def cmd_bench(a):
+    setups = [parse_setup(s) for s in (a.setup or ["current"])]
+    out = ROOT / "bench" / (a.label or time.strftime("bench-%Y%m%d-%H%M%S"))
+    out.mkdir(parents=True, exist_ok=True)
+    prepare_binaries(setups, out, BENCH)
+    conditions = {"kind": "bench", "section": a.section or "all", "runs": a.runs,
+                  "setups": {s["name"]: {"bin": s["bin"], "rev": s.get("rev"), "sha": s.get("sha"), "features": s["features"]} for s in setups}}
+    (out / "conditions.json").write_text(json.dumps(conditions, indent=1))
+    for n in range(1, a.runs + 1):
+        for s in setups:
+            path = out / f"{s['name']}-{n}.json"
+            cmd = [str(s["path"])] + ([a.section] if a.section else []) + [f"--json={path}"]
+            with open(out / f"{s['name']}-{n}.log", "w") as f:
+                subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=dict(os.environ, **s["env"]))
+            log(f"{path.name}: {'ok' if path.exists() else 'FAILED (see the .log)'}")
+    finish_bench(out, conditions, a.json)
+
+
+def finish_bench(out, conditions, as_json):
+    runs = {}
+    for f in sorted(out.glob("*.json")):
+        stem = f.stem
+        if stem in ("summary", "conditions") or "-" not in stem:
+            continue
+        name = stem.rsplit("-", 1)[0]
+        runs.setdefault(name, []).append(json.loads(f.read_text())["metrics"])
+    order = [k for k in conditions.get("setups", {}) if k in runs] + [k for k in runs if k not in conditions.get("setups", {})]
+    if not order:
+        sys.exit(f"{out}: no runs")
+    names = list(dict.fromkeys(k for n in order for r in runs[n] for k in r))
+    med = {n: {k: statistics.median([r[k] for r in runs[n] if k in r]) for k in names if any(k in r for r in runs[n])} for n in order}
+    summary = {"conditions": conditions, "setups": {n: {"runs": runs[n], "median": med[n]} for n in order}, "compare": {}}
+    lines = [f"microbenchmarks (isosurface_bench, {conditions.get('section', 'all')}), median ms over runs", ""]
+    lines.append(f"{'':44}" + "".join(f"{n[:12]:>13}" for n in order) + ("   change vs " + order[0] if len(order) > 1 else ""))
+    base = order[0]
+    for k in names:
+        row = f"{k[:44]:44}" + "".join(f"{med[n].get(k, float('nan')):13.3f}" for n in order)
+        for n in order[1:]:
+            a_ = [r[k] for r in runs[base] if k in r]
+            b_ = [r[k] for r in runs[n] if k in r]
+            if len(a_) >= 2 and len(b_) >= 2 and med[base].get(k, 0) > 0.005:
+                lo, hi = bootstrap_diff(a_, b_)
+                diff = med[n][k] - med[base][k]
+                word = "faster" if hi < 0 else "slower" if lo > 0 else "within noise"
+                summary["compare"].setdefault(n, {})[k] = {"diff": diff, "lo": lo, "hi": hi, "pct": 100 * diff / med[base][k], "verdict": word}
+                row += f"   {n}: {100 * diff / med[base][k]:+6.1f}% {word}"
+        lines.append(row)
+    if len(order) > 1 and min(len(runs[n]) for n in order) < 3:
+        lines += ["", "NOTE: fewer than 3 runs a setup: the intervals are rough"]
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    t = "\n".join(lines)
+    (out / "summary.txt").write_text(t + "\n")
+    if as_json:
+        print(json.dumps(summary, indent=1))
+    else:
+        print(t)
+        print(f"\nruns and summary in {out}")
+
+
 def cmd_compare(a):
     out = Path(a.dir)
     conditions = json.loads((out / "conditions.json").read_text()) if (out / "conditions.json").exists() else {}
+    if conditions.get("kind") == "bench":
+        return finish_bench(out, conditions, a.json)
     order = list(conditions.get("setups", {}))
     results = {}
     for d in sorted((p for p in out.iterdir() if p.is_dir() and (p / "frames.csv").exists()), key=lambda p: (p.name.rsplit("-", 1)[0], int(p.name.rsplit("-", 1)[1]) if p.name.rsplit("-", 1)[-1].isdigit() else 0)):
@@ -386,11 +500,17 @@ def main():
     r.add_argument("--cap", action="store_true", help="keep the game's frame cap")
     r.add_argument("--tracy", action="store_true", help="capture each run with tools/bin/tracy-capture (needs a setup with features=tracy)")
     r.add_argument("--json", action="store_true", help="print the summary as JSON")
+    m = sub.add_parser("bench", help="run builds of the microbenchmarks (examples/isosurface_bench) against each other")
+    m.add_argument("--setup", action="append", help="name[:bin=path+rev=gitref] (repeatable; first is the baseline)")
+    m.add_argument("--runs", type=int, default=5)
+    m.add_argument("--section", choices=["culling", "bands", "foliage"], help="one section only")
+    m.add_argument("--label", help="bench/<label>")
+    m.add_argument("--json", action="store_true")
     c = sub.add_parser("compare", help="summarise and compare a bench directory again")
     c.add_argument("dir")
     c.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    cmd_run(a) if a.cmd == "run" else cmd_compare(a)
+    {"run": cmd_run, "bench": cmd_bench, "compare": cmd_compare}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -2,9 +2,11 @@
 //!
 //! ```bash
 //! cargo run --release --example isosurface_bench
+//! cargo run --release --example isosurface_bench -- --json=/tmp/b.json   # also every timing as JSON (ms)
 //! ```
 //!
 //! Release only: the dev profile builds this crate at `opt-level = 1`.
+//! `scripts/perf.py bench` runs builds of it against each other.
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,22 @@ use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree}, terrain::{Terrain, CHUNK}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
+
+/// Timings for `--json`: name, mean ms.
+static METRICS: std::sync::Mutex<Vec<(String, f64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Keeps a timing for `--json`.
+fn metric(name: impl Into<String>, d: Duration) {
+    METRICS.lock().unwrap().push((name.into(), d.as_secs_f64() * 1000.0));
+}
+
+/// Writes the timings to `--json=path`, if given: `{"metrics": {name: ms}}`.
+fn write_json() {
+    let Some(path) = std::env::args().find_map(|a| a.strip_prefix("--json=").map(str::to_string)) else { return };
+    let metrics = METRICS.lock().unwrap();
+    let body: Vec<String> = metrics.iter().map(|(k, v)| format!("  \"{}\": {v:.6}", k.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+    std::fs::write(&path, format!("{{\"metrics\": {{\n{}\n}}}}\n", body.join(",\n"))).expect("writing --json");
+}
 
 fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     let mut out = f();
@@ -54,10 +72,12 @@ fn bands() {
     ];
     for (name, buffer) in &maps {
         let (one, _, _) = time(20, || flying_edges::mesh_chunk(buffer));
+        metric(format!("bands {name}: 1"), one);
         print!("{name:<24} 1: {one:>8.2?}");
         for k in [2, 4, 8, 16, 30] {
             let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, k));
             assert!(s == flying_edges::mesh_chunk(buffer), "bands differ");
+            metric(format!("bands {name}: {k}"), t);
             print!("  {k}: {t:>8.2?}");
         }
         let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &MeshOptions::chunk(64), 8, |f, k| (0..k).for_each(f)));
@@ -67,6 +87,7 @@ fn bands() {
 
 fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions) {
     let (mean, best, s) = time(20, || flying_edges::mesh(buffer, options));
+    metric(format!("mesh {name}"), mean);
     println!(
         "{name:<28} {:>4}³  mean {:>8.2?}  best {:>8.2?}  {:>7} tris  {:>7} verts",
         buffer.size(),
@@ -81,14 +102,17 @@ fn main() {
     // `-- culling`: that section alone.
     if std::env::args().any(|a| a == "culling") {
         culling(&WorldGen::default(), Window::at_origin(WORLD_CHUNKS));
+        write_json();
         return;
     }
     if std::env::args().any(|a| a == "bands") {
         bands();
+        write_json();
         return;
     }
     if std::env::args().any(|a| a == "foliage") {
         foliage(&WorldGen::default());
+        write_json();
         return;
     }
     println!("-- mesher --");
@@ -106,6 +130,7 @@ fn main() {
     // Again, warm.
     let start = Instant::now();
     generator.generate(&mut terrain);
+    metric("generate window", start.elapsed());
     println!("generate world {:?} samples: {:.2?} (first: {first:.2?})", terrain.dims(), start.elapsed());
     for c in [UVec3::new(0, 0, 0), UVec3::new(1, 0, 2)] {
         let buffer = terrain.chunk_buffer(c);
@@ -123,6 +148,7 @@ fn main() {
             handles.into_iter().map(|h| h.join().unwrap().triangle_count()).sum::<usize>()
         })
     });
+    metric("mesh window, all threads", mean);
     println!("whole world, {} chunks, CPU threads: {:.2?}", chunks.len(), mean);
 
     println!("-- LOD --");
@@ -138,10 +164,13 @@ fn main() {
         let (mean, _, buffer) = time(5, || node_buffer(key, &generator, &Overlay::default(), &BoundsCache::default()));
         let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111)).map_or(0, |s| s.triangle_count());
         let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111)));
+        metric(format!("node generate {name}"), mean);
+        metric(format!("node mesh + skirts {name}"), mesh);
         println!("{name:<28} generate {mean:>8.2?}  mesh + skirts {mesh:>8.2?}  {tris:>7} tris");
     }
     let camera = Vec3::new(-400.0, 60.0, 500.0);
     let (mean, _, s) = time(20, || select(camera, window, &HashSet::default()));
+    metric("lod select", mean);
     println!("select around the camera: {:.2?}, {} nodes", mean, s.leaves.len());
     // The whole view, built on every core as the demo's first frame does.
     // Bottom-up, as the demo orders them, so a stack's sky finds its bounds.
@@ -160,6 +189,7 @@ fn main() {
             jobs.into_iter().map(|h| h.join().unwrap()).sum::<usize>()
         })
     });
+    metric("whole view, all threads", mean);
     println!("whole view, CPU threads: {mean:.2?}, {tris} tris");
 
     culling(&generator, window);
@@ -172,7 +202,9 @@ fn main() {
         at.x += 2;
         build_window(&generator, &edits, at, None).chunks()
     });
+    metric("window move", mean);
     println!("window move (terrain): mean {mean:.2?}, best {best:.2?}");
+    write_json();
 }
 
 static VERTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -239,6 +271,9 @@ fn culling(generator: &WorldGen, window: Window) {
         });
         let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &data, space));
         let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data, 0.0));
+        metric(format!("cull {name}: eye space"), space_t);
+        metric(format!("cull {name}: cave walk"), walk_t);
+        metric(format!("cull {name}: horizon"), horizon_t);
         let total: usize = tris.values().sum();
         let mut by_level = [(0usize, 0usize); 8];
         for (k, t) in &tris {
@@ -291,6 +326,9 @@ fn foliage(gen: &WorldGen) {
             tris += foliage_mesh(*k, &trees[i], &tufts[i]).map_or(0, |m| m.2);
         }
         let t_mesh = start.elapsed() / buffers.len().max(1) as u32;
+        metric(format!("foliage level {level}: place"), t_place);
+        metric(format!("foliage level {level}: grass"), t_grass);
+        metric(format!("foliage level {level}: mesh"), t_mesh);
         let n_trees: usize = trees.iter().map(Vec::len).sum();
         let n_tufts: usize = tufts.iter().map(Vec::len).sum();
         println!(
