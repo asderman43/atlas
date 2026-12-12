@@ -140,8 +140,12 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
     let handle = std::thread::Builder::new()
         .name("save".into())
         .spawn(move || {
-            let blobs = encode_jobs(&gen, &edits, Some(&terrain), jobs, threads);
+            let blobs = {
+                crate::dev::span!("save: compress");
+                encode_jobs(&gen, &edits, Some(&terrain), jobs, threads)
+            };
             let bytes = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
+            crate::dev::span!("save: write");
             Regions::beside(&at).write(blobs, wipe)?;
             save.write(&at)?;
             Ok(bytes)

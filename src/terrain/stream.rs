@@ -5,6 +5,7 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
+use crate::dev::span;
 use crate::render::MainCamera;
 use std::collections::VecDeque;
 
@@ -452,7 +453,10 @@ impl TerrainLod {
             // An edit waits on these: each chunk's slabs meshed on every
             // compute thread.
             let bands = pool.thread_num();
-            tasks.push((key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, bands) })));
+            tasks.push((key, pool.spawn(async move {
+                span!("edit remesh");
+                build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, bands)
+            })));
         }
         if !tasks.is_empty() {
             crate::dev::record::event("remesh", || format!("{} chunks started", tasks.len()));
@@ -492,6 +496,7 @@ impl TerrainLod {
     /// Puts a built node in place: a new node is spawned hidden (the swap
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
+        span!("install node");
         let Built { parts, cull, buried, trees_mesh, cards, trees } = built;
         self.stats.installed += 1;
         self.stats.installed_triangles += parts.iter().map(|p| p.3 as u32).sum::<u32>();
@@ -683,20 +688,45 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, bands: usize) -> Surface {
 /// compute pool to the frame's systems), skirts, culling data, foliage.
 #[allow(clippy::too_many_arguments)]
 fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache, faces: u8, grassy: bool, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
+    // Each phase is a span (Tracy, the profile layer): `docs/perf-tooling.md`.
+    span!("build node", level = key.level);
     // No buffer: all one side of the surface, which the bounds now know.
-    let Some(buffer) = build_buffer(key, gen, source, cache) else { return Built::uniform(cache.known_uniform(key).unwrap_or(false)) };
-    let mut surface = if bands > 1 { mesh_chunk_on_pool(&buffer, bands) } else { flying_edges::mesh_chunk(&buffer) };
-    let trees = if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) };
-    add_skirts(&mut surface, &buffer, faces);
-    let (mut cull, spaces) = CullData::labelled(key, &buffer, &surface);
+    let Some(buffer) = ({
+        span!("node: buffer");
+        build_buffer(key, gen, source, cache)
+    }) else {
+        return Built::uniform(cache.known_uniform(key).unwrap_or(false));
+    };
+    let mut surface = {
+        span!("node: mesh");
+        if bands > 1 { mesh_chunk_on_pool(&buffer, bands) } else { flying_edges::mesh_chunk(&buffer) }
+    };
+    let trees = {
+        span!("node: trees");
+        if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) }
+    };
+    {
+        span!("node: skirts");
+        add_skirts(&mut surface, &buffer, faces);
+    }
+    let (mut cull, spaces) = {
+        span!("node: occlusion");
+        CullData::labelled(key, &buffer, &surface)
+    };
     // Grass and cave mushrooms only near the camera: the window and the
     // ring round it.
-    let tufts = if grassy && !surface.is_empty() { [grass(gen, key, &buffer), mushrooms(gen, key, &buffer)].concat() } else { Vec::new() };
+    let tufts = {
+        span!("node: grass");
+        if grassy && !surface.is_empty() { [grass(gen, key, &buffer), mushrooms(gen, key, &buffer)].concat() } else { Vec::new() }
+    };
     // Far out, cards once the atlas is baked.
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
-    let trees_mesh = match &cards {
-        Some(extents) => cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents),
-        None => foliage_mesh(key, &trees, &tufts),
+    let trees_mesh = {
+        span!("node: foliage mesh");
+        match &cards {
+            Some(extents) => cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents),
+            None => foliage_mesh(key, &trees, &tufts),
+        }
     };
     // The culling tests the node by its box: the trees' too.
     if let Some((_, aabb, _)) = &trees_mesh {
@@ -708,8 +738,12 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
     // sky over its top face.
     let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
     let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
-    let light = sky_light(&buffer, open_top);
+    let light = {
+        span!("node: sky light");
+        sky_light(&buffer, open_top)
+    };
     let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
+    span!("node: pack");
     let parts = split_by_space(surface, &spaces)
         .into_iter()
         .filter_map(|(space, s)| {
@@ -1072,6 +1106,7 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
     // Enough for the pass and a few frames after it at this speed.
     let slack = EYE_SLACK + speed * (lod.cull_stats.micros as f32 * 1e-6 + 4.0 * dt);
     lod.cull_task = Some(CullTask(AsyncComputeTaskPool::get().spawn(async move {
+        span!("cull pass");
         let started = std::time::Instant::now();
         let tree = Tree { split: &split, leaves: &leaves };
         let space = start.and_then(|(buffer, cell)| eye_space(&buffer, cell));

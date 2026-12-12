@@ -20,6 +20,7 @@ pub(crate) struct DirtyChunks(pub(crate) HashSet<NodeKey>);
 
 /// The window at world chunk `origin`: the generator, and the edits over it.
 pub fn build_window(gen: &WorldGen, edits: &EditStore, origin: IVec3, threads: Option<usize>) -> Terrain {
+    crate::dev::span!("window build");
     let mut terrain = Terrain::new_at(WORLD_CHUNKS, origin);
     match threads {
         Some(n) => gen.generate_on(&mut terrain, n),
@@ -85,6 +86,7 @@ fn compress_left(old: Terrain, new: LodWindow, gen: &WorldGen, edits: &EditStore
     let edits = jobs.iter().any(|j| j.2).then(|| edits.clone()).unwrap_or_default();
     let gen = gen.clone();
     left.0.push(AsyncComputeTaskPool::get().spawn(async move {
+        crate::dev::span!("compress left chunks");
         let jobs = jobs.into_iter().map(|(chunk, local, edited)| ChunkJob { chunk, source: ChunkSource::Window(local), edited }).collect();
         (world, stamp, encode_jobs(&gen, &edits, Some(&old), jobs, 1))
     }));

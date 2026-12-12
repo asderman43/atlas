@@ -19,6 +19,7 @@ flate2 = "1"
 atlas-voxel = { path = "crates/voxel" }
 atlas-mesh = { path = "crates/mesh" }
 atlas-world = { path = "crates/world", features = ["ecs"] }
+atlas-perf = { path = "crates/perf" }
 
 [dependencies]
 bevy = { workspace = true }
@@ -26,11 +27,25 @@ mimalloc = "0.1.52"
 atlas-voxel = { workspace = true }
 atlas-mesh = { workspace = true }
 atlas-world = { workspace = true }
+atlas-perf = { workspace = true }
+# With `--features tracy`: the version Bevy's tracing-tracy uses (they must
+# match, and match the Tracy tools: scripts/setup_tracy.sh).
+tracy-client = { version = "0.18.0", optional = true }
 
 [features]
 dev = ["bevy/dynamic_linking"]
 # Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.
 profile = ["bevy/trace"]
+# Tracy (`docs/perf-tooling.md`): every system, render pass (GPU too), the
+# game's task spans, frame marks, recorder events as messages and counters as
+# plots. Capture with tracy-capture (scripts/setup_tracy.sh builds it) or
+# the Tracy GUI.
+tracy = ["bevy/trace_tracy", "dep:tracy-client"]
+# Tracy with every allocation (mimalloc wrapped; slower).
+tracy_memory = ["tracy"]
+# Allocations counted per frame in recordings (atlas_perf::alloc; every
+# allocation touches shared counters, so not in normal builds).
+perf = []
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]
 opt-level = 1

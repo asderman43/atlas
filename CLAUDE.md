@@ -10,6 +10,8 @@ Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edge
 cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F8 record, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over ATLAS_PROFILE_MS (25); render_system includes the GPU wait
+cargo run --release --features tracy             # Tracy (docs/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
+scripts/setup_tracy.sh                           # once: the official Tracy 0.14.0 Linux release into tools/bin (must match Bevy 0.16's tracy-client); then tools/bin/tracy-capture -o x.tracy -f -s 30 & (before the game), tools/bin/tracy-csvexport x.tracy (-u zones, -m messages, -p plots, -g GPU), tools/bin/tracy x.tracy (GUI)
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
 cargo test chunks_mesh_seamlessly                # one test, by name substring
@@ -52,6 +54,8 @@ A Cargo workspace (`docs/structure.md`). Dependencies point down only:
 - `crates/voxel` (`atlas-voxel`): `Sample`, `VoxelBuffer`, `Material`, `ISO`/`S_MAX`/`CROSSING`/`RAMP`, `density_from_distance`, `APRON`, `chunk_stride`, and `crossing_t` / `sample_gradient`. These are the rules for where the ground lies between samples: anything that must meet the drawn terrain exactly (water floors) uses them.
 - `crates/mesh` (`atlas-mesh`): flying edges, tables, skirts, `Surface`, test maps.
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, culling, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
+
+- `crates/perf` (`atlas-perf`, no dependencies): the counting allocator (`--features perf`), later the OS and GPU counters and the replay format (`docs/perf-tooling.md`).
 
 These three use `bevy_math` and `bevy_platform`, never `bevy`. Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 

@@ -11,9 +11,23 @@ use atlas::{app::AtlasPlugin, dev::config::config};
 /// Not with `--features dev`: Bevy is then a separate dylib built against the
 /// system allocator, and memory allocated on one side and freed on the other
 /// aborts with `free(): invalid size`.
-#[cfg(not(feature = "dev"))]
+///
+/// `--features perf` counts every call (recordings' allocation columns);
+/// `--features tracy_memory` reports every one to Tracy (wrapping mimalloc,
+/// not Bevy's `trace_tracy_memory`, which swaps in the system allocator).
+#[cfg(not(any(feature = "dev", feature = "perf", feature = "tracy_memory")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+#[cfg(all(not(feature = "dev"), feature = "perf", not(feature = "tracy_memory")))]
+#[global_allocator]
+static GLOBAL: atlas_perf::alloc::Counting<mimalloc::MiMalloc> = atlas_perf::alloc::Counting(mimalloc::MiMalloc);
+#[cfg(all(not(feature = "dev"), feature = "tracy_memory", not(feature = "perf")))]
+#[global_allocator]
+static GLOBAL: tracy_client::ProfiledAllocator<mimalloc::MiMalloc> = tracy_client::ProfiledAllocator::new(mimalloc::MiMalloc, 0);
+#[cfg(all(not(feature = "dev"), feature = "tracy_memory", feature = "perf"))]
+#[global_allocator]
+static GLOBAL: tracy_client::ProfiledAllocator<atlas_perf::alloc::Counting<mimalloc::MiMalloc>> =
+    tracy_client::ProfiledAllocator::new(atlas_perf::alloc::Counting(mimalloc::MiMalloc), 0);
 
 
 /// Logging; with `--features profile`, also the slow-update layer.

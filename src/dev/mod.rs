@@ -9,6 +9,18 @@ use bevy::prelude::*;
 
 pub mod config;
 pub mod record;
+
+/// Times the rest of the enclosing block as a span named `$name` (with
+/// optional `tracing` fields), for Tracy and the profile layer
+/// (`docs/perf-tooling.md`). Compiles to nothing without `profile` or
+/// `tracy`, so fields must not be the only use of a value.
+macro_rules! span {
+    ($name:literal $(, $($field:tt)*)?) => {
+        #[cfg(any(feature = "profile", feature = "tracy"))]
+        let _span = bevy::log::info_span!($name $(, $($field)*)?).entered();
+    };
+}
+pub(crate) use span;
 #[cfg(feature = "profile")]
 pub mod profile;
 

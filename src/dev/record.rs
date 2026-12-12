@@ -49,7 +49,7 @@ use crate::{
 const FRAME_COLUMNS: &str = "frame,t_s,frame_ms,building,playing,installed,installed_tris,retired,despawned,window_moved,queue,cull_changes,select_ms,install_ms,queue_ms,swap_ms,window_ms,top_systems,gpu_passes";
 
 /// What a recording adds after them.
-const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_cold,nodes_hot,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys";
+const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_cold,nodes_hot,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys,allocs,frees,alloc_mb,heap_mb";
 
 /// Memory is read every this many frames (the value is repeated between).
 const MEMORY_EVERY: u64 = 10;
@@ -145,6 +145,8 @@ pub(crate) struct Recorder {
     pub(crate) on: Option<Recording>,
     frame: u64,
     state: Option<AppState>,
+    /// The allocation counters at the last frame's end (`perf` builds).
+    alloc: atlas_perf::alloc::Counts,
 }
 
 impl Recorder {
@@ -175,14 +177,54 @@ static EVENTS: Mutex<Vec<(f64, &'static str, String)>> = Mutex::new(Vec::new());
 static STARTUP: OnceLock<Instant> = OnceLock::new();
 
 /// Records a one-off event (`kind`: a short word; `detail` built only while
-/// recording). Call from the main thread's systems: it is filed under the
+/// recording, or with Tracy connected, which shows it as a message on the
+/// timeline). Call from the main thread's systems: it is filed under the
 /// frame it happens in.
 pub(crate) fn event(kind: &'static str, detail: impl FnOnce() -> String) {
-    if !RECORDING.load(Relaxed) {
+    let recording = RECORDING.load(Relaxed);
+    #[cfg(feature = "tracy")]
+    let tracy = tracy_client::Client::running();
+    #[cfg(not(feature = "tracy"))]
+    let tracy: Option<()> = None;
+    if !recording && tracy.is_none() {
         return;
     }
-    let t = STARTUP.get().map_or(0.0, |s| s.elapsed().as_secs_f64());
-    EVENTS.lock().unwrap().push((t, kind, detail()));
+    let detail = detail();
+    #[cfg(feature = "tracy")]
+    if let Some(client) = &tracy {
+        client.message(&format!("{kind}: {detail}"), 0);
+    }
+    if recording {
+        let t = STARTUP.get().map_or(0.0, |s| s.elapsed().as_secs_f64());
+        EVENTS.lock().unwrap().push((t, kind, detail));
+    }
+}
+
+/// With `--features tracy`, the frame's counters as Tracy plots (beside the
+/// timeline): streaming work, memory (read every [`MEMORY_EVERY`] frames),
+/// entities, with `perf` the heap and allocations.
+#[cfg(feature = "tracy")]
+fn tracy_plots(frame: u64, stats: &crate::terrain::stream::StreamStats, w: &FrameState, alloc: Option<atlas_perf::alloc::Counts>) {
+    let Some(client) = tracy_client::Client::running() else { return };
+    use tracy_client::plot_name;
+    let building = w.lod.as_ref().map_or(0, |l| l.building());
+    client.plot(plot_name!("builds in flight"), building as f64);
+    client.plot(plot_name!("builds queued"), stats.queue as f64);
+    client.plot(plot_name!("installed k triangles"), stats.installed_triangles as f64 / 1000.0);
+    client.plot(plot_name!("despawned"), stats.despawned as f64);
+    client.plot(plot_name!("entities"), w.entities.len() as f64);
+    client.plot(plot_name!("edit remesh"), w.lod.as_ref().is_some_and(|l| l.remeshing()) as u8 as f64);
+    client.plot(plot_name!("window moving"), w.moving.0.is_some() as u8 as f64);
+    if frame.is_multiple_of(MEMORY_EVERY) {
+        if let Some((rss, _)) = memory_mb() {
+            client.plot(plot_name!("resident MB"), rss as f64);
+        }
+    }
+    if let Some(a) = alloc {
+        client.plot(plot_name!("allocations"), a.allocs as f64);
+        client.plot(plot_name!("allocated MB"), a.allocated as f64 / (1 << 20) as f64);
+        client.plot(plot_name!("heap MB"), atlas_perf::alloc::counts().live as f64 / (1 << 20) as f64);
+    }
 }
 
 /// The world as a frame left it, for the row.
@@ -213,6 +255,13 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
     STARTUP.get_or_init(|| time.first_update().unwrap_or_else(|| time.startup()));
     recorder.frame += 1;
     let stats = w.lod.as_mut().map(|l| std::mem::take(&mut l.stats)).unwrap_or_default();
+    // This frame's allocations (`perf` builds count them).
+    let alloc = cfg!(feature = "perf").then(|| {
+        let now = atlas_perf::alloc::counts();
+        now.since(std::mem::replace(&mut recorder.alloc, now))
+    });
+    #[cfg(feature = "tracy")]
+    tracy_plots(recorder.frame, &stats, &w, alloc);
     if log.is_none() && recorder.on.is_none() {
         return;
     }
@@ -308,7 +357,7 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
     let ready_mb = w.chunk_saves.as_ref().map_or(0.0, |c| c.ready_bytes() as f32 / (1 << 20) as f32);
     let _ = writeln!(
         rec.frames,
-        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{cold},{hot},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\"",
+        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{cold},{hot},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\",{}",
         rec.memory.0,
         rec.memory.1,
         eye.x,
@@ -324,6 +373,13 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
         w.saving.0.is_some() as u8,
         w.moving.0.is_some() as u8,
         keys.join(" "),
+        alloc.map_or(",,,".into(), |a| format!(
+            "{},{},{:.2},{:.1}",
+            a.allocs,
+            a.frees,
+            a.allocated as f64 / (1 << 20) as f64,
+            atlas_perf::alloc::counts().live as f64 / (1 << 20) as f64
+        )),
     );
     rec.rows += 1;
     rec.worst_ms = rec.worst_ms.max(frame_ms);
@@ -356,6 +412,9 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
             w.saving.0.is_some(),
             s.cull_changes,
         );
+        if let Some(a) = alloc {
+            let _ = writeln!(h, "  allocations: {} ({:.1} MB), {} frees", a.allocs, a.allocated as f64 / (1 << 20) as f64, a.frees);
+        }
         let _ = writeln!(h, "  memory {:.0} MB (peak {:.0}); camera at {:.0} {:.0} {:.0}, {speed:.0} u/s", rec.memory.0, rec.memory.1, eye.x, eye.y, eye.z);
         if top.is_empty() {
             let _ = writeln!(h, "  systems: run with --features profile to name them");
