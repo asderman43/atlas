@@ -30,6 +30,7 @@ use crate::{
         tools::{edit, pick_material, place_torch, show_brush, spawn_brush, BuildMaterial},
     },
     render::{
+        draw,
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         light::{cave, torches::TorchPlugin},
         terrain::{climate, material::TerrainMaterial},
@@ -70,11 +71,12 @@ pub enum Step {
     Load,
     /// The camera moves (scripted glides) and the window follows it.
     Window,
-    /// The player's actions: tools, torches, culling key, saves and loads.
+    /// The player's actions: tools, torches, culling and draw-mode keys,
+    /// saves and loads.
     Act,
     /// The terrain catches up: edits remeshed, LOD streamed, culling.
     Terrain,
-    /// What is shown: HUD, cave light, climate map.
+    /// What is shown: HUD, cave light, climate map, draw mode.
     Show,
 }
 
@@ -98,6 +100,7 @@ impl Plugin for AtlasPlugin {
         // Resources.
         .insert_resource(ClearColor(FOG.0))
         .insert_resource(cave::DayFog(FOG))
+        .insert_resource(draw::DrawMode::from_config())
         // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()
@@ -110,12 +113,12 @@ impl Plugin for AtlasPlugin {
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
-        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush))
+        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
         .add_systems(Update, (follow_camera_with_window, keep_left_chunks).chain().in_set(Step::Window))
-        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, save_on_key, finish_saves, load_on_key).chain().in_set(Step::Act))
+        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, draw::cycle_draw_mode, save_on_key, finish_saves, load_on_key).chain().in_set(Step::Act))
         .add_systems(
             Update,
             (
@@ -130,7 +133,13 @@ impl Plugin for AtlasPlugin {
         )
         .add_systems(
             Update,
-            (hud, cave::cave_light.after(hud), climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>)).in_set(Step::Show),
+            (
+                hud,
+                cave::cave_light.after(hud),
+                climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>),
+                draw::apply_draw_mode.run_if(resource_exists::<TerrainLod>),
+            )
+                .in_set(Step::Show),
         )
         .add_systems(Last, save_on_exit.run_if(playing.clone()));
         // Scripted runs.

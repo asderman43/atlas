@@ -204,7 +204,7 @@ pub(crate) fn view_override() -> Option<(Vec3, Vec3)> {
 
 /// Scripted key presses, from `ATLAS_PRESS`: `key@seconds` (pressed
 /// for one frame) or `key@from-to` (held), separated by `,` (keys F1, F5,
-/// F6, F8, F9, C, E, R, Q, W, A, S, D, Space, Shift, 1-8): for testing
+/// F6, F7, F8, F9, C, E, R, Q, W, A, S, D, Space, Shift, 1-8): for testing
 /// saves, loads and tools without a keyboard. A replay's keys join them.
 #[derive(Resource)]
 pub(crate) struct ScriptedKeys {
@@ -242,6 +242,7 @@ pub(crate) fn key_code(name: &str) -> Option<KeyCode> {
         "F1" => KeyCode::F1,
         "F5" => KeyCode::F5,
         "F6" => KeyCode::F6,
+        "F7" => KeyCode::F7,
         "F8" => KeyCode::F8,
         "F9" => KeyCode::F9,
         "C" => KeyCode::KeyC,

@@ -25,7 +25,7 @@ use bevy::{
     },
 };
 
-use crate::render::foliage::trees::{add_tree, Builder, Detail};
+use crate::render::{draw::DrawMode, foliage::trees::{add_tree, Builder, Detail}};
 use atlas_world::foliage::{Kind, Tree};
 
 /// Nodes at this level and coarser draw their trees as cards (where
@@ -344,6 +344,7 @@ pub type CardMaterial = ExtendedMaterial<StandardMaterial, CardExtension>;
 
 /// The extension half of [`CardMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(DrawMode)]
 pub struct CardExtension {
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
@@ -354,6 +355,14 @@ pub struct CardExtension {
     /// x: seconds a crossfade takes (as the trees' `wind.y`).
     #[uniform(104)]
     pub params: Vec4,
+    /// The debug draw mode (`render/draw.rs`): the pipeline key.
+    pub draw: DrawMode,
+}
+
+impl From<&CardExtension> for DrawMode {
+    fn from(m: &CardExtension) -> Self {
+        m.draw
+    }
 }
 
 impl MaterialExtension for CardExtension {
@@ -380,9 +389,10 @@ impl MaterialExtension for CardExtension {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None;
+        crate::render::draw::specialize(key.bind_group_data, descriptor);
         descriptor.vertex.buffers = vec![layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             ATTRIBUTE_CARD.at_shader_location(1),
@@ -412,7 +422,7 @@ pub fn card_material(albedo: Handle<Image>, normal: Handle<Image>, fade: f32) ->
             alpha_mode: AlphaMode::Mask(0.5),
             ..default()
         },
-        extension: CardExtension { albedo, normal, params: Vec4::new(fade, 0.0, 0.0, 0.0) },
+        extension: CardExtension { albedo, normal, params: Vec4::new(fade, 0.0, 0.0, 0.0), draw: DrawMode::Normal },
     }
 }
 

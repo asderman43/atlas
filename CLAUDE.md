@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edge
 ## Commands
 
 ```bash
-cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F8 record, F1 debug view)
+cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F7 draw mode, F8 record, F1 debug view)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over ATLAS_PROFILE_MS (25); render_system includes the GPU wait
 cargo run --release --features tracy             # Tracy (docs/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
@@ -28,13 +28,14 @@ ATLAS_FRAMES=30 ATLAS_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 conse
 target/release/atlas ...                         # started directly, it finds the repo's assets through `main.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 ATLAS_SAVE=/tmp/w.bvs / ATLAS_FRESH=1 ...   # slot 1's file (default saves/world.bvs; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); FRESH ignores saves; screenshot runs ignore saves unless SAVE is set
-ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
+ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F5 F6 F7 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
 ATLAS_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 ATLAS_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
 ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/cave-lod.md), to compare
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
 ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
+ATLAS_DRAW=faces|wire ...                   # start in a debug draw mode (F7 cycles normal → faces → wire): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
 ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt, threads.csv (run and runqueue wait per thread, 250 ms); frames also carry getrusage CPU/switches/faults (os_ms is the main thread's interval: frame_ms is the render thread's) and an nvidia-smi sidecar's GPU use, clocks, temperature, throttle reasons; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
@@ -70,7 +71,7 @@ The pure crates never use `bevy` (voxel, mesh and world use `bevy_math`, world a
   - `loading.rs`, `persist.rs` (save/load systems), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `config.rs` reads every `ATLAS_*` variable once: use `dev::config::config()`, never `std::env`; `profile.rs`);
   - `terrain/` (`stream.rs`: LOD streaming and culling; `window.rs`: the moving window and remeshing);
   - `play/` (`camera`, `cursor`, `tools`);
-  - `render/` (`terrain/`, `foliage/`, `light/`).
+  - `render/` (`terrain/`, `foliage/`, `light/`; `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
 
 - **`mesh/`: the mesher.** It is pure, with no ECS: flying-edges marching cubes (`flying_edges.rs`, the only mesher since 2026-12-07; `docs/flying-edges.md`). `flying_edges::mesh(buffer, options)` / `mesh_chunk(buffer)` return a `Surface`: positions, normals, material weights (written into the colour attribute) and indices. Nothing wraps it in ECS: the game calls it from build tasks.
   - **Cells.** Cut cells are found per x-row from `u64` solid bitmasks (buffers ≤ `MAX_SIZE` = 64 a side): a cell is cut unless its eight corner bits agree, walked with `trailing_zeros`. Each emits `TRIANGLE_TABLE`'s triangles for its case, so the table's ambiguity rule is the mesher's.

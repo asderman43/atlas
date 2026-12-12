@@ -1,5 +1,6 @@
 //! Everything drawn: terrain, foliage, lights.
 
+pub mod draw;
 pub mod foliage;
 pub mod light;
 pub mod terrain;

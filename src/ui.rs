@@ -1,4 +1,4 @@
-//! The HUD, the menus (F1-F4) and the debug page.
+//! The HUD, the menus (F1-F4, F10-F12) and the debug page.
 
 use crate::persist::SaveSlot;
 use crate::persist::SaveStatus;
@@ -16,19 +16,18 @@ pub(crate) struct Hud;
 
 /// Menus on the function keys, Minecraft-style: each key opens its page
 /// top left and pressing it again closes it. F1 is the debug view; the
-/// other free keys (F5, F6 and F9 are saves, F8 records) open pages not
-/// bound yet.
+/// other free keys (F5, F6 and F9 are saves, F7 the draw mode, F8 records)
+/// open pages not bound yet.
 #[derive(Resource, Default)]
 pub(crate) struct Menus {
     pub(crate) open: Option<KeyCode>,
 }
 
-pub(crate) const MENU_KEYS: [(KeyCode, &str); 8] = [
+pub(crate) const MENU_KEYS: [(KeyCode, &str); 7] = [
     (KeyCode::F1, "F1"),
     (KeyCode::F2, "F2"),
     (KeyCode::F3, "F3"),
     (KeyCode::F4, "F4"),
-    (KeyCode::F7, "F7"),
     (KeyCode::F10, "F10"),
     (KeyCode::F11, "F11"),
     (KeyCode::F12, "F12"),
@@ -63,6 +62,7 @@ pub(crate) type HudExtras<'w, 's> = (
     Query<'w, 's, &'static bevy::render::view::VisibleEntities, MainCamera>,
     Res<'w, BuildMaterial>,
     Res<'w, crate::dev::record::Recorder>,
+    Res<'w, crate::render::draw::DrawMode>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -72,7 +72,7 @@ pub(crate) fn hud(
     status: Res<SaveStatus>,
     slot: Res<SaveSlot>,
     camera: Query<&GlobalTransform, MainCamera>,
-    (menus, diagnostics, seen, build, recorder): HudExtras,
+    (menus, diagnostics, seen, build, recorder, draw): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -82,11 +82,12 @@ pub(crate) fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F1 debug",
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F7 draw ({})   F1 debug",
         build.0,
         if lod.culling { "on" } else { "off" },
         slot.0,
         if recorder.on.is_some() { " (REC)" } else { "" },
+        draw.name(),
     );
     if time.elapsed_secs() < status.shown_until {
         controls.push_str(&format!("\n{}", status.message));

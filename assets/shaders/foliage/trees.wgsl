@@ -42,6 +42,8 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 }
+// Debug draw modes (`render/draw.rs`, F7).
+#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
 #endif
 
 // x: the wind's strength; y: seconds a crossfade takes; zw unused.
@@ -192,6 +194,40 @@ fn fragment(in: VertexOutput) {
 }
 #endif
 #else
+#ifdef DRAW_FACES
+// Face colours (`render/draw.rs`): each triangle flat in a colour of its
+// own, from its index in the node's mesh and the node's place. What the
+// dithers hide stays hidden.
+#ifdef FACE_PRIMITIVE_INDEX
+@fragment
+fn fragment(in: VertexOutput, @builtin(primitive_index) primitive: u32) -> FragmentOutput {
+#else
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    let primitive = 0u;
+#endif
+    if discarded(in) {
+        discard;
+    }
+    let node = mesh_functions::get_world_from_local(in.instance_index)[3].xyz;
+    var out: FragmentOutput;
+    out.color = face_colour(face_id(position_hash(node), primitive), in.world_position.xyz);
+    return out;
+}
+#else ifdef DRAW_WIRE
+// Wireframe (`render/draw.rs`): the triangles' edges as lines, dark green,
+// in the fog; the dithers (grass's distance, canopies by the camera, level
+// crossfades) still hide what they hide.
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if discarded(in) {
+        discard;
+    }
+    var out: FragmentOutput;
+    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz);
+    return out;
+}
+#else
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     if discarded(in) {
@@ -217,4 +253,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }
+#endif
 #endif
