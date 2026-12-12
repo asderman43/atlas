@@ -20,6 +20,7 @@ Standard library only.
 """
 
 import argparse
+import bisect
 import csv
 import json
 import re
@@ -157,6 +158,44 @@ def hints(r, hitch_ms):
     if r.get("keys"):
         h.append("keys " + r["keys"])
     return h
+
+
+STRIDE = 60  # a level-0 chunk's owned samples a side (world/terrain.rs)
+
+
+def when(p, play, hitches, events):
+    """When hitches happen: periodic in time, in distance flown, at chunk
+    crossings, near window moves; each against all frames as a baseline."""
+    p("")
+    p("== When hitches happen ==")
+    ts = [r["t_s"] for r in hitches]
+    gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
+    p(f"seconds between hitches: median {statistics.median(gaps):.2f}, p10 {quantile(gaps, .1):.2f}, p90 {quantile(gaps, .9):.2f}"
+      + (f"  (fairly regular: p90/p10 = {quantile(gaps, .9) / max(quantile(gaps, .1), 1e-6):.1f})" if quantile(gaps, .9) < 3 * quantile(gaps, .1) else "  (irregular)"))
+    # Distance flown between hitches.
+    dist, total, last = {}, 0.0, None
+    for r in play:
+        pos = (r["cam_x"], r["cam_y"], r["cam_z"])
+        if last and all(v == v for v in pos + last):
+            total += sum((a - b) ** 2 for a, b in zip(pos, last)) ** 0.5
+        last = pos
+        dist[r["frame"]] = total
+    dd = sorted(dist[b["frame"]] - dist[a["frame"]] for a, b in zip(hitches, hitches[1:]))
+    if total > 50:
+        p(f"units flown between hitches: median {statistics.median(dd):.0f}, p10 {quantile(dd, .1):.0f}, p90 {quantile(dd, .9):.0f} (chunk stride {STRIDE}; {total:.0f} units in all)")
+        # Where in its chunk the camera is: hitches at crossings bunch near 0 / 60.
+        def edge(r):
+            return min(min(v % STRIDE, STRIDE - v % STRIDE) for v in (r["cam_x"], r["cam_z"]) if v == v)
+        near = lambda rows: sum(edge(r) < 3 for r in rows) / len(rows)
+        p(f"camera within 3 units of a chunk face (x or z): {100 * near(hitches):.0f}% of hitches, {100 * near(play):.0f}% of all frames")
+    win = sorted(e["t_s"] for e in events if e["kind"] == "window")
+    if win:
+        def since(t):
+            i = bisect.bisect_right(win, t) - 1
+            return t - win[i] if i >= 0 else float("inf")
+        within = lambda rows, s: sum(since(r["t_s"]) <= s for r in rows) / len(rows)
+        p(f"within 0.5 s after a window event: {100 * within(hitches, .5):.0f}% of hitches, {100 * within(play, .5):.0f}% of all frames; "
+          f"within 0.1 s: {100 * within(hitches, .1):.0f}% vs {100 * within(play, .1):.0f}%")
 
 
 def analyse(dir_, hitch_ms, top_n):
@@ -298,6 +337,8 @@ def analyse(dir_, hitch_ms, top_n):
                 mark = "   <-" if span_h and hw > 0.2 and hw > 2 * rw else ""
                 p(f"{name:20} {rb:7.2f} {rw:7.2f}" + (f"               {hb:7.2f} {hw:7.2f}{mark}" if span_h else ""))
 
+        if len(hitches) >= 3:
+            when(p, play, hitches, events)
         p("")
         p(f"== What the {len(hitches)} hitch frames have in common ==")
         if hitches:

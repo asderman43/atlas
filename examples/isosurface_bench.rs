@@ -217,7 +217,7 @@ fn culling(generator: &WorldGen, window: Window) {
     println!("-- culling --");
     // Culling (`docs/culling.md`): the whole view's data, then the cave walk
     // and the horizon from eyes on the ground, on a hill and high up.
-    for (name, xz, above) in [("valley floor", Vec2::new(-400.0, 500.0), 2.0), ("on the ground", Vec2::new(150.0, 120.0), 2.0), ("high up", Vec2::new(150.0, 120.0), 300.0), ("far, caves", Vec2::new(1500.0, 1200.0), 2.0)] {
+    for (name, xz, above) in [("valley floor", Vec2::new(-400.0, 500.0), 2.0), ("on the ground", Vec2::new(150.0, 120.0), 2.0), ("high up", Vec2::new(150.0, 120.0), 300.0), ("far, caves", Vec2::new(1500.0, 1200.0), 2.0), ("spike flight", Vec2::new(-795.0, -194.0), 40.0)] {
         let ground = generator.shape(xz.x, xz.y).height;
         let eye = Vec3::new(xz.x, ground + above, xz.y);
         let s = select(eye, window, &HashSet::default());

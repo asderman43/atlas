@@ -70,6 +70,8 @@ METRICS = {
     "p99": ("p99 ms", False, True),
     "p999": ("p99.9 ms", False, True),
     "worst": ("worst ms", False, True),
+    "over8": ("frames > 8.3 ms", False, True),
+    "over16": ("frames > 16.6 ms", False, True),
     "over33": ("frames > 33 ms", False, True),
     "bursts": ("hitch bursts", False, True),
     "startup_s": ("start-up s", False, True),
@@ -99,6 +101,8 @@ def parse_setup(spec):
             s["rev"] = v
         elif k == "features":
             s["features"] = v
+        elif k == "profile":
+            s["profile"] = v
         else:
             s["env"][k] = v
     return s
@@ -129,7 +133,7 @@ def prepare_binaries(setups, out, kind=GAME):
         if s["bin"]:
             shutil.copy2(ROOT / s["bin"], dest)
         else:
-            key = (s.get("rev") or "", s["features"] or "")
+            key = (s.get("rev") or "", s["features"] or "", s.get("profile") or "release")
             if key not in built:
                 tree, label, target = ROOT, "tree", ROOT / "target"
                 if s.get("rev"):
@@ -147,7 +151,7 @@ def prepare_binaries(setups, out, kind=GAME):
                     for f in tree.rglob("*"):
                         if f.is_file() and ".git" not in f.parts and f.suffix in (".rs", ".toml"):
                             os.utime(f, (now, now))
-                cmd = ["cargo", "build", "--release", "--message-format=json-render-diagnostics"] + kind["build"] + (["--features", key[1]] if key[1] else [])
+                cmd = ["cargo", "build", "--profile", key[2], "--message-format=json-render-diagnostics"] + kind["build"] + (["--features", key[1]] if key[1] else [])
                 log(f"building ({label}):", " ".join(cmd))
                 res = subprocess.run(cmd, cwd=tree, check=True, stdout=subprocess.PIPE, text=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
                 # The executable cargo names for this build: the uplifted
@@ -162,7 +166,7 @@ def prepare_binaries(setups, out, kind=GAME):
                         exe = msg["executable"]
                 if not exe:
                     sys.exit(f"cargo named no executable for {kind['target']}")
-                keep = bindir / f".build-{label}-{key[1] or 'default'}"
+                keep = bindir / f".build-{label}-{key[1] or 'default'}-{key[2]}"
                 shutil.copy2(exe, keep)
                 built[key] = keep
             shutil.copy2(built[key], dest)
@@ -202,14 +206,18 @@ def run_once(setup, out_dir, a):
     e = dict(os.environ)
     e.pop("WAYLAND_DISPLAY", None)
     e.update({"ATLAS_NOVSYNC": "1", "ATLAS_FRESH": "1", "ATLAS_RECORD": str(out_dir), "NO_COLOR": "1"})
-    if not a.cap:
+    if a.fps_cap is not None:
+        e["ATLAS_FPS_CAP"] = str(a.fps_cap)
+    elif not a.cap:
         e["ATLAS_FPS_CAP"] = "0"
     if a.replay:
         e["ATLAS_REPLAY"] = str(Path(a.replay).resolve())
         secs = replay_secs(a.replay)
     else:
         secs = a.secs
-        e.update({"ATLAS_VIEW": VIEW, "ATLAS_FLY": a.fly, "ATLAS_SCREENSHOT": str(out_dir) + ".png", "ATLAS_SCREENSHOT_SECS": str(secs)})
+        e.update({"ATLAS_VIEW": a.view, "ATLAS_FLY": a.fly, "ATLAS_SCREENSHOT": str(out_dir) + ".png", "ATLAS_SCREENSHOT_SECS": str(secs)})
+    if a.hitch_ms:
+        e["ATLAS_RECORD_HITCH_MS"] = str(a.hitch_ms)
     e.update(setup["env"])
     capture = None
     if a.tracy:
@@ -226,7 +234,7 @@ def run_once(setup, out_dir, a):
             capture.terminate()
         # The capture's frame-by-frame breakdown beside it (<run>.tracy.txt).
         if Path(str(out_dir) + ".tracy").exists():
-            subprocess.run([sys.executable, str(ROOT / "scripts/tracy_report.py"), str(out_dir) + ".tracy"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([sys.executable, str(ROOT / "scripts/tracy_report.py"), str(out_dir) + ".tracy", "--hitch-ms", str(a.hitch_ms or 33)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     Path(str(out_dir) + ".png").unlink(missing_ok=True)
     if (out_dir / "frames.csv").exists():
         subprocess.run([sys.executable, str(ROOT / "scripts/record_report.py"), str(out_dir), "--no-html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -275,6 +283,7 @@ def metrics(run_dir):
         "fps": 1000 * len(ms) / sum(ms),
         "p50": q(0.5), "p95": q(0.95), "p99": q(0.99), "p999": q(0.999), "worst": s[-1],
         "over33": sum(x > HITCH_MS for x in ms), "bursts": bursts,
+        "over8": sum(x > 1000 / 120 for x in ms), "over16": sum(x > 2000 / 120 for x in ms),
         "rss_mb": num(play[-1].get("rss_mb")),
     }
     os_ms = [(num(r.get("cpu_ms")), num(r.get("os_ms"))) for r in play]
@@ -374,9 +383,9 @@ def cmd_run(a):
     out.mkdir(parents=True, exist_ok=True)
     prepare_binaries(setups, out)
     conditions = {
-        "scenario": f"replay {a.replay}" if a.replay else f"flight {a.fly} from {VIEW}, {a.secs:g} s",
-        "runs": a.runs, "frame_cap": "game's" if a.cap else "off", "cool_to_c": a.cool, "x11": True, "novsync": True, "fresh": True,
-        "setups": {s["name"]: {"env": s["env"], "bin": s["bin"], "features": s["features"]} for s in setups},
+        "scenario": f"replay {a.replay}" if a.replay else f"flight {a.fly} from {a.view}, {a.secs:g} s",
+        "runs": a.runs, "frame_cap": a.fps_cap if a.fps_cap is not None else "game's" if a.cap else "off", "cool_to_c": a.cool, "x11": True, "novsync": True, "fresh": True,
+        "setups": {s["name"]: {"env": s["env"], "bin": s["bin"], "features": s["features"], "profile": s.get("profile")} for s in setups},
     }
     (out / "conditions.json").write_text(json.dumps(conditions, indent=1))
     results = {s["name"]: [] for s in setups}
@@ -501,6 +510,9 @@ def main():
     r.add_argument("--label", help="bench/<label> (default: a timestamp)")
     r.add_argument("--cool", type=float, default=60, help="GPU °C to cool to before each run")
     r.add_argument("--cap", action="store_true", help="keep the game's frame cap")
+    r.add_argument("--fps-cap", type=float, help="hold the frame rate to this (ATLAS_FPS_CAP), e.g. 120 for a 120 Hz display")
+    r.add_argument("--view", default=VIEW, help="start view x,y,z,fx,fy,fz (ATLAS_VIEW)")
+    r.add_argument("--hitch-ms", type=float, help="the recordings' hitch threshold (ATLAS_RECORD_HITCH_MS)")
     r.add_argument("--tracy", action="store_true", help="capture each run with tools/bin/tracy-capture (needs a setup with features=tracy)")
     r.add_argument("--json", action="store_true", help="print the summary as JSON")
     m = sub.add_parser("bench", help="run builds of the microbenchmarks (examples/isosurface_bench) against each other")

@@ -55,3 +55,8 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# Release with line tables: for Tracy's call stacks and perf (scripts/perf.py
+# setups with profile=profiling). Same optimisation as release.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
