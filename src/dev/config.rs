@@ -47,6 +47,9 @@ pub struct Config {
     /// `ATLAS_CMD="trees off;culling off"`: console commands run once the
     /// world is ready (`dev/console.rs`), separated by `;`.
     pub commands: Vec<String>,
+    /// `ATLAS_DRAW=faces|wire`: start in that debug draw mode (F7 cycles
+    /// them; `render/draw.rs` parses the name).
+    pub draw: Option<String>,
     /// `ATLAS_NOVSYNC`: present without vsync.
     pub novsync: bool,
     /// `ATLAS_GPU_TIMES`: time each render pass on the GPU.
@@ -126,6 +129,7 @@ impl Config {
             replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),
             commands: get("ATLAS_CMD").map_or_else(Vec::new, |c| c.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
+            draw: get("ATLAS_DRAW"),
             novsync: set("ATLAS_NOVSYNC"),
             gpu_times: set("ATLAS_GPU_TIMES"),
             gpu_cull: set("ATLAS_GPU_CULL"),
@@ -195,5 +199,6 @@ mod tests {
         // A replay runs on a fresh world.
         let r = with(&[("ATLAS_REPLAY", "recordings/x")]);
         assert!(r.fresh && r.replay.is_some());
+        assert_eq!(with(&[("ATLAS_DRAW", "wire")]).draw.as_deref(), Some("wire"));
     }
 }

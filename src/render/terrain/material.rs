@@ -23,6 +23,8 @@ use bevy::{
 
 use atlas_mesh::Surface;
 
+use crate::render::draw::{self, DrawMode};
+
 /// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light
 /// (`world/light.rs`) as 1–127, negative for a flat vertex (its triangles
 /// take their face normal). Interpolated, `xyz + flat · face` is the old
@@ -89,6 +91,7 @@ pub fn terrain_mesh(surface: Surface, light: impl Fn(Vec3) -> f32) -> Mesh {
 
 /// The extension half of [`TerrainMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(DrawMode)]
 pub struct TerrainExtension {
     /// The array from [`crate::render::terrain::textures::terrain_textures`].
     #[texture(100, dimension = "2d_array")]
@@ -102,6 +105,14 @@ pub struct TerrainExtension {
     #[texture(103)]
     #[sampler(104)]
     pub climate: Handle<Image>,
+    /// The debug draw mode (`render/draw.rs`): the pipeline key.
+    pub draw: DrawMode,
+}
+
+impl From<&TerrainExtension> for DrawMode {
+    fn from(m: &TerrainExtension) -> Self {
+        m.draw
+    }
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -120,8 +131,9 @@ impl MaterialExtension for TerrainExtension {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        draw::specialize(key.bind_group_data, descriptor);
         let prepass = descriptor.vertex.shader_defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
         if prepass {
             return Ok(());
@@ -171,6 +183,7 @@ pub fn terrain_material(textures: Handle<Image>, climate: Handle<Image>) -> Terr
             textures,
             params: Vec4::new(0.5, 0.0, 0.0, 0.0),
             climate,
+            draw: DrawMode::Normal,
         },
     }
 }

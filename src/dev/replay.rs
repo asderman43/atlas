@@ -21,7 +21,7 @@ use crate::render::MainCamera;
 /// Keys a replay presses for a frame. Movement keys aren't: the camera is
 /// set from the path; E and R are held (`held`); F8 would start a
 /// recording inside the replay.
-const TAPS: [&str; 14] = ["Q", "C", "F1", "F5", "F6", "F9", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8"];
+const TAPS: [&str; 15] = ["Q", "C", "F1", "F5", "F6", "F7", "F9", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8"];
 
 /// The recording to play back, read once (exits with a message if it can't be).
 pub(crate) fn track() -> Option<&'static Track> {

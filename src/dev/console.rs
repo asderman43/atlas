@@ -21,6 +21,7 @@ use crate::{
     loading::WorldReady,
     play::camera::NoclipCamera,
     render::{
+        draw::DrawMode,
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         MainCamera,
     },
@@ -210,6 +211,7 @@ const COMMANDS: &[(&str, &[&str], &str, Command)] = &[
     ("culling", &[], "culling on|off: hiding terrain out of sight (C)", culling),
     ("shadows", &[], "shadows on|off: the sun's shadows", shadows),
     ("debug", &[], "debug on|off: the F1 page", debug),
+    ("draw", &["view"], "draw normal|faces|wire: debug draw mode (F7; no argument: the next)", draw),
     ("tp", &["teleport"], "tp x y z: move the camera there", teleport),
     ("speed", &[], "speed n: the camera's speed (units/s)", speed),
     ("where", &["pos"], "where: the camera's position", position),
@@ -269,6 +271,19 @@ fn debug(world: &mut World, args: &[&str]) -> Result<String, String> {
     let on = switch(args, menus.open == Some(KeyCode::F1))?;
     menus.open = on.then_some(KeyCode::F1);
     Ok(format!("debug page {}", on_off(on)))
+}
+
+fn draw(world: &mut World, args: &[&str]) -> Result<String, String> {
+    let current = *world.resource::<DrawMode>();
+    let mode = match args.first() {
+        None => current.next(),
+        Some(name) => DrawMode::parse(name).ok_or_else(|| format!("`{name}`: normal, faces or wire"))?,
+    };
+    if !mode.supported() {
+        return Err(format!("this device can't draw {}", mode.name()));
+    }
+    *world.resource_mut::<DrawMode>() = mode;
+    Ok(format!("draw {}", mode.name()))
 }
 
 fn teleport(world: &mut World, args: &[&str]) -> Result<String, String> {

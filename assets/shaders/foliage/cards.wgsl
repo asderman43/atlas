@@ -32,6 +32,8 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 }
+// Debug draw modes (`render/draw.rs`, F7).
+#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
 #endif
 
 @group(2) @binding(100) var albedo_atlas: texture_2d_array<f32>;
@@ -207,6 +209,40 @@ fn fragment(in: VertexOutput) {
 }
 #endif
 #else
+#ifdef DRAW_FACES
+// Face colours (`render/draw.rs`): each triangle flat in a colour of its
+// own, from its index in the node's mesh and the node's place, inside the
+// tree's outline.
+#ifdef FACE_PRIMITIVE_INDEX
+@fragment
+fn fragment(in: VertexOutput, @builtin(primitive_index) primitive: u32) -> FragmentOutput {
+#else
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    let primitive = 0u;
+#endif
+    if discarded(in, albedo(in).a) {
+        discard;
+    }
+    let node = mesh_functions::get_world_from_local(in.instance_index)[3].xyz;
+    var out: FragmentOutput;
+    out.color = face_colour(face_id(position_hash(node), primitive), in.world_position.xyz);
+    return out;
+}
+#else ifdef DRAW_WIRE
+// Wireframe (`render/draw.rs`): each card's two triangles as lines (the
+// whole quad, not the tree's outline), dark green, in the fog; the level
+// crossfade still hides what it hides.
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if faded(in.uv_b.x, bayer(in.position.xy)) {
+        discard;
+    }
+    var out: FragmentOutput;
+    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz);
+    return out;
+}
+#else
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let c = albedo(in);
@@ -236,4 +272,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }
+#endif
 #endif

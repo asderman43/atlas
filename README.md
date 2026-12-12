@@ -89,7 +89,8 @@ streamed around the camera.
 | **R** | build (never into the camera) |
 | **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
-| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F10–F12 open pages not bound yet |
+| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F10–F12 open pages not bound yet |
+| **F7** | draw mode, cycling normal → faces (every triangle of terrain, trees and cards in its own flat colour) → wire (only the edges of every drawn triangle, near and far; faces not drawn) → normal (`ATLAS_DRAW=faces` or `wire` starts in one; `src/render/draw.rs`) |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`ATLAS_RECORD=dir` records a whole run) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
@@ -115,8 +116,9 @@ Environment variables, for scripted captures:
   of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
   `ATLAS_FRESH=1` neither loads nor saves. Screenshot runs ignore
   saves unless `ATLAS_SAVE` is set.
-- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F8, F9, C, E, R, Q,
+- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F7, F8, F9, C, E, R, Q,
   W, A, S, D, Space, Shift, 1–8) at those seconds (`K@a-b` holds from a to b), to test saving and loading without a keyboard.
+- `ATLAS_DRAW=faces` or `wire` starts in that draw mode (F7).
 - `ATLAS_NOVSYNC=1` presents without waiting for the display, so the
   FPS counter shows the frame's real cost even when the compositor holds
   frames back.
@@ -185,9 +187,11 @@ src/                            atlas: the game (Bevy)
     terrain/                    material.rs (ExtendedMaterial, packed vertices), textures.rs (pixel-art array), climate.rs (climate map)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     light/                      cave.rs (lantern, cave fog), torches.rs
+    draw.rs                     debug draw modes (F7, ATLAS_DRAW): per-triangle colours, wireframe only
 assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
 assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
+assets/shaders/draw.wgsl                debug draw modes: a triangle's colour from its ID, a wire line's colour
 examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM

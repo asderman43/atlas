@@ -23,6 +23,8 @@
     mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
 }
+// Debug draw modes (`render/draw.rs`, F7).
+#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
 
 // The packed vertex (`terrain_material.rs`, `terrain_mesh`).
 struct TerrainVertex {
@@ -34,6 +36,40 @@ struct TerrainVertex {
     @location(3) weights2: vec4<f32>,
 };
 
+#ifdef DRAW_FACES
+// Face colours (`render/draw.rs`): each triangle flat in a colour of its
+// own, from its index in the mesh and its provoking vertex's position (a
+// node's parts share their transform). Nothing else is worked out.
+struct FaceOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec3<f32>,
+    // The vertex's world position, hashed; flat: the provoking vertex's.
+    @location(1) @interpolate(flat) vertex: u32,
+};
+
+@vertex
+fn vertex(v: TerrainVertex) -> FaceOutput {
+    var out: FaceOutput;
+    // As below and as the depth prepass, so the depth matches it exactly.
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
+    out.position = position_world_to_clip(world.xyz);
+    out.world_position = world.xyz;
+    out.vertex = position_hash(world.xyz);
+    return out;
+}
+
+#ifdef FACE_PRIMITIVE_INDEX
+@fragment
+fn fragment(in: FaceOutput, @builtin(primitive_index) primitive: u32) -> @location(0) vec4<f32> {
+#else
+@fragment
+fn fragment(in: FaceOutput) -> @location(0) vec4<f32> {
+    let primitive = 0u;
+#endif
+    return face_colour(face_id(in.vertex, primitive), in.world_position);
+}
+#else
 @vertex
 fn vertex(v: TerrainVertex) -> VertexOutput {
     var out: VertexOutput;
@@ -53,6 +89,7 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
 #endif
     return out;
 }
+#endif
 
 @group(2) @binding(100) var textures: texture_2d_array<f32>;
 @group(2) @binding(101) var textures_sampler: sampler;
@@ -238,6 +275,20 @@ fn stone(layer: i32, world: vec3<f32>, p: vec3<f32>, w: vec3<f32>, dx: vec3<f32>
     return vec4(c.rgb * strata * warm, c.a);
 }
 
+// Wireframe lines' colour (`render/draw.rs`).
+const WIRE: vec3<f32> = vec3(0.015, 0.02, 0.035);
+
+#ifndef DRAW_FACES
+#ifdef DRAW_WIRE
+// Wireframe (`render/draw.rs`): the pipeline draws the triangles' edges as
+// lines; each is one colour, in the fog.
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    var out: FragmentOutput;
+    out.color = wire_colour(WIRE, in.world_position.xyz);
+    return out;
+}
+#else
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -454,3 +505,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     return out;
 #endif
 }
+#endif
+#endif

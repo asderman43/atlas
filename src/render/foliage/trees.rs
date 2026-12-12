@@ -24,6 +24,8 @@ use atlas_world::{
     lod::NodeKey,
 };
 
+use crate::render::draw::DrawMode;
+
 /// How much shape a tree gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Detail {
@@ -432,12 +434,21 @@ pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 /// The extension half of [`TreeMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(DrawMode)]
 pub struct TreeExtension {
     /// x: the wind's strength (0 holds still: screenshot runs, so two runs
     /// compare pixel for pixel); y: seconds a level change's crossfade
     /// takes ([`tree_fade`]); zw unused.
     #[uniform(101)]
     pub wind: Vec4,
+    /// The debug draw mode (`render/draw.rs`): the pipeline key.
+    pub draw: DrawMode,
+}
+
+impl From<&TreeExtension> for DrawMode {
+    fn from(m: &TreeExtension) -> Self {
+        m.draw
+    }
 }
 
 impl MaterialExtension for TreeExtension {
@@ -463,10 +474,11 @@ impl MaterialExtension for TreeExtension {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Blades are single triangles: both sides drawn.
         descriptor.primitive.cull_mode = None;
+        crate::render::draw::specialize(key.bind_group_data, descriptor);
         // Every pass reads the packed colour: its alpha is the sway, and the
         // prepasses (depth, shadows) must sway alike.
         descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0), ATTRIBUTE_TREE_COLOR.at_shader_location(1)])?];
@@ -506,6 +518,7 @@ pub fn tree_material() -> TreeMaterial {
         },
         extension: TreeExtension {
             wind: Vec4::new(if crate::dev::config::config().scripted() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
+            draw: DrawMode::Normal,
         },
     }
 }
