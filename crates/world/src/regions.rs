@@ -71,16 +71,16 @@ pub fn chunk_samples(gen: &WorldGen, edits: &EditStore, chunk: IVec3) -> Vec<Sam
     owned(&t)
 }
 
-/// The owned samples of a one-chunk window (or of chunk `c` of a window).
+/// The owned samples of a one-chunk window (or of chunk `c` of a window),
+/// copied a row at a time.
 pub fn owned_of(t: &Terrain, c: UVec3) -> Vec<Sample> {
-    let o = (c * STRIDE as u32).as_ivec3() + APRON as i32;
+    let o = c * STRIDE as u32 + APRON as u32;
+    let all = t.samples();
     let mut out = Vec::with_capacity(VOLUME);
-    for z in 0..STRIDE as i32 {
-        for y in 0..STRIDE as i32 {
-            for x in 0..STRIDE as i32 {
-                let p = o + IVec3::new(x, y, z);
-                out.push(t.get(p.x as usize, p.y as usize, p.z as usize));
-            }
+    for z in 0..STRIDE {
+        for y in 0..STRIDE {
+            let i = t.index(o.x as usize, o.y as usize + y, o.z as usize + z);
+            out.extend_from_slice(&all[i..i + STRIDE]);
         }
     }
     out
@@ -259,6 +259,62 @@ impl ChunkStore {
     }
 }
 
+/// Where a chunk being saved comes from.
+pub enum ChunkSource {
+    /// Already compressed (as loaded, or ahead of the save).
+    Blob(Arc<Blob>),
+    /// Its owned samples, copied out of the window.
+    Samples(Vec<Sample>),
+    /// Local chunk of the window given to [`encode_jobs`].
+    Window(UVec3),
+    /// The generator, with the saved chunk and the edits over it.
+    Generate,
+}
+
+/// A chunk to compress: `edited` chunks carry the edit mask.
+pub struct ChunkJob {
+    pub chunk: IVec3,
+    pub source: ChunkSource,
+    pub edited: bool,
+}
+
+/// Compresses chunks on `threads` threads of their own. `edits` must be
+/// the store as it was when the samples (and `window`) were taken.
+pub fn encode_jobs(gen: &WorldGen, edits: &EditStore, window: Option<&Terrain>, jobs: Vec<ChunkJob>, threads: usize) -> Vec<(IVec3, Arc<Blob>)> {
+    let jobs: Vec<Mutex<Option<ChunkJob>>> = jobs.into_iter().map(|j| Mutex::new(Some(j))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out = Mutex::new(Vec::with_capacity(jobs.len()));
+    let work = || {
+        let mut mine = Vec::new();
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(job) = jobs.get(i) else { break };
+            let ChunkJob { chunk, source, edited } = job.lock().unwrap().take().expect("each job taken once");
+            let blob = match source {
+                ChunkSource::Blob(b) => b,
+                ChunkSource::Samples(samples) => encode_chunk(edits, chunk, &samples, edited),
+                ChunkSource::Window(local) => encode_chunk(edits, chunk, &owned_of(window.expect("a window for window chunks"), local), edited),
+                ChunkSource::Generate => encode_chunk(edits, chunk, &chunk_samples(gen, edits, chunk), edited),
+            };
+            mine.push((chunk, blob));
+        }
+        out.lock().unwrap().extend(mine);
+    };
+    let threads = threads.clamp(1, jobs.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(work);
+        }
+        work();
+    });
+    out.into_inner().unwrap()
+}
+
+fn encode_chunk(edits: &EditStore, c: IVec3, samples: &[Sample], edited: bool) -> Arc<Blob> {
+    let mask = edited.then(|| edits.edited_in(c));
+    Arc::new(Blob { bytes: encode_edited(samples, mask.as_deref()), edited })
+}
+
 /// A save's region files.
 pub struct Regions {
     pub dir: PathBuf,
@@ -381,11 +437,74 @@ pub struct ChunkSaves {
     /// `None` if this session hasn't saved or loaded it (it is then written
     /// whole).
     pub synced: Vec<Option<HashSet<IVec3>>>,
+    /// Chunks compressed ahead of a save (as the window left them), not
+    /// yet written: each with the edit stamp it was taken at
+    /// ([`EditStore::stamp`]); one edited since is stale.
+    ready: HashMap<IVec3, (u64, Arc<Blob>)>,
+    /// `ready`'s chunks oldest first, to drop past [`READY_BYTES`] (stale
+    /// entries are skipped).
+    ready_order: VecDeque<(IVec3, u64)>,
+    ready_bytes: usize,
+    /// Counts loads: compressions begun in another world are dropped.
+    pub world: u64,
 }
+
+/// At most this much compressed ahead of a save (about 14 000 chunks);
+/// past it the oldest are dropped, and the save compresses them again.
+pub const READY_BYTES: usize = 256 << 20;
 
 impl ChunkSaves {
     pub fn new(slots: usize) -> Self {
-        ChunkSaves { visited: HashSet::default(), synced: vec![None; slots] }
+        ChunkSaves { synced: vec![None; slots], ..Default::default() }
+    }
+
+    /// Chunk `c` compressed as it is now, if it was compressed ahead.
+    pub fn ready(&self, c: IVec3, edits: &EditStore) -> Option<Arc<Blob>> {
+        self.ready.get(&c).filter(|(stamp, _)| !edits.edited_since(c, *stamp)).map(|(_, b)| b.clone())
+    }
+
+    /// Keeps chunks compressed at edit stamp `stamp` in world `world`.
+    pub fn keep_ready(&mut self, world: u64, stamp: u64, blobs: Vec<(IVec3, Arc<Blob>)>) {
+        if world != self.world {
+            return;
+        }
+        for (c, blob) in blobs {
+            self.ready_bytes += blob.bytes.len();
+            if let Some((_, old)) = self.ready.insert(c, (stamp, blob)) {
+                self.ready_bytes -= old.bytes.len();
+            }
+            self.ready_order.push_back((c, stamp));
+        }
+        while self.ready_bytes > READY_BYTES {
+            let Some((c, stamp)) = self.ready_order.pop_front() else { break };
+            if self.ready.get(&c).is_some_and(|(s, _)| *s == stamp) {
+                self.forget(c);
+            }
+        }
+    }
+
+    /// Chunks written: no longer kept ready.
+    pub fn written(&mut self, chunks: &[IVec3]) {
+        for &c in chunks {
+            self.forget(c);
+        }
+        if self.ready.is_empty() {
+            self.ready_order.clear();
+        }
+    }
+
+    fn forget(&mut self, c: IVec3) {
+        if let Some((_, b)) = self.ready.remove(&c) {
+            self.ready_bytes -= b.bytes.len();
+        }
+    }
+
+    /// Another world was loaded: nothing compressed so far is its.
+    pub fn new_world(&mut self) {
+        self.world += 1;
+        self.ready.clear();
+        self.ready_order.clear();
+        self.ready_bytes = 0;
     }
 
     /// Chunks were edited: no slot holds them as they are now.
@@ -541,6 +660,30 @@ mod tests {
         all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
         assert_eq!(all, vec![(a.0, vec![7], Some(true)), (IVec3::new(40, 0, 5), vec![8, 9], None)]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chunks_compressed_ahead_go_stale_when_edited() {
+        let mut edits = EditStore::default();
+        let mut saves = ChunkSaves::new(1);
+        let blob = |n: u8| Arc::new(Blob { bytes: vec![n], edited: false });
+        let (a, b) = (IVec3::ZERO, IVec3::X);
+        let p = |c: IVec3| c * STRIDE as i32 + APRON as i32 + 5;
+        edits.set(p(a), Sample(1));
+        saves.keep_ready(saves.world, edits.stamp(), vec![(a, blob(1)), (b, blob(2))]);
+        assert!(saves.ready(a, &edits).is_some(), "the edit came before");
+        edits.set(p(b), Sample(1));
+        assert!(saves.ready(b, &edits).is_none(), "edited after: stale");
+        assert_eq!(saves.ready(a, &edits).unwrap().bytes, vec![1]);
+        saves.written(&[a]);
+        assert!(saves.ready(a, &edits).is_none());
+        // A load: what was compressed before (or is still being) is dropped.
+        let world = saves.world;
+        saves.keep_ready(world, edits.stamp(), vec![(a, blob(3))]);
+        saves.new_world();
+        assert!(saves.ready(a, &EditStore::default()).is_none());
+        saves.keep_ready(world, 0, vec![(b, blob(4))]);
+        assert!(saves.ready(b, &EditStore::default()).is_none());
     }
 
     #[test]

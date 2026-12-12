@@ -38,6 +38,11 @@ pub struct EditStore {
     /// Chunks edited since [`Self::take_changed`] last asked (for the
     /// chunk saves: `regions.rs`).
     changed: bevy_platform::collections::HashSet<IVec3>,
+    /// Counts [`Self::set`] calls: a chunk compressed when the count was
+    /// `n` is still as compressed unless it was edited after (`last`).
+    stamp: u64,
+    /// Per chunk, the stamp of its latest edit.
+    last: HashMap<IVec3, u64>,
 }
 
 impl EditStore {
@@ -60,7 +65,25 @@ impl EditStore {
         let (b, i) = split(p);
         let brick = self.bricks.entry(b).or_insert_with(|| Arc::new(vec![None; VOLUME]));
         Arc::make_mut(brick)[i] = Some(s);
-        self.changed.insert(super::regions::chunk_of(p));
+        let c = super::regions::chunk_of(p);
+        self.changed.insert(c);
+        self.stamp += 1;
+        self.last.insert(c, self.stamp);
+    }
+
+    /// Whether chunk `c` was edited since [`Self::take_changed`] last asked.
+    pub fn changed(&self, c: IVec3) -> bool {
+        self.changed.contains(&c)
+    }
+
+    /// The edit count so far: see [`Self::edited_since`].
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Whether chunk `c` was edited after [`Self::stamp`] was `stamp`.
+    pub fn edited_since(&self, c: IVec3, stamp: u64) -> bool {
+        self.last.get(&c).is_some_and(|&s| s > stamp)
     }
 
     /// The chunks edited since the last call.

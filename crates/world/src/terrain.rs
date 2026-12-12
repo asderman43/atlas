@@ -23,7 +23,9 @@ pub struct Terrain {
     chunks: UVec3,
     origin_chunk: IVec3,
     dims: [usize; 3],
-    samples: Vec<Sample>,
+    /// Shared copy-on-write: a clone (a save's snapshot) costs nothing
+    /// until one of the two is written.
+    samples: std::sync::Arc<Vec<Sample>>,
 }
 
 impl Terrain {
@@ -39,7 +41,7 @@ impl Terrain {
             chunks,
             origin_chunk,
             dims,
-            samples: vec![Sample::AIR; dims[0] * dims[1] * dims[2]],
+            samples: std::sync::Arc::new(vec![Sample::AIR; dims[0] * dims[1] * dims[2]]),
         }
     }
 
@@ -79,7 +81,7 @@ impl Terrain {
 
     pub fn set(&mut self, x: usize, y: usize, z: usize, s: Sample) {
         let i = self.index(x, y, z);
-        self.samples[i] = s;
+        std::sync::Arc::make_mut(&mut self.samples)[i] = s;
     }
 
     pub fn samples(&self) -> &[Sample] {
@@ -87,7 +89,7 @@ impl Terrain {
     }
 
     pub fn samples_mut(&mut self) -> &mut [Sample] {
-        &mut self.samples
+        std::sync::Arc::make_mut(&mut self.samples).as_mut_slice()
     }
 
     /// World-space offset of chunk `c`'s mesh.

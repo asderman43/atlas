@@ -8,9 +8,9 @@ use crate::terrain::window::build_window;
 use crate::render::MainCamera;
 
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool};
+use bevy::tasks::AsyncComputeTaskPool;
 
-use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{chunk_samples, encode_edited, owned_of, Blob, ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::Terrain};
+use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{encode_jobs, ChunkJob, ChunkSaves, ChunkSource, Regions}, save::{Loaded, SaveGame}, terrain::Terrain};
 use crate::{render::light::torches::Torches, play::camera::NoclipCamera, terrain::stream::TerrainLod};
 
 /// Save slots: F6 picks one, F5 saves to it, F9 loads it.
@@ -71,53 +71,122 @@ pub(crate) struct SaveSources<'w, 's> {
     pub(crate) camera: Query<'w, 's, &'static Transform, MainCamera>,
 }
 
-pub(crate) fn save_world(w: &mut SaveSources, slot: u8) -> String {
+/// A save being written on a thread of its own: the chunks it writes
+/// were copied (or compressed already) when it began, so the game plays
+/// on meanwhile. One at a time.
+pub(crate) struct SaveTask {
+    handle: std::thread::JoinHandle<Result<usize, String>>,
+    index: usize,
+    list: Vec<IVec3>,
+    wipe: bool,
+    path: std::path::PathBuf,
+    started: std::time::Instant,
+    /// Copying and handing it over, on the frame.
+    frame_ms: f32,
+}
+
+/// The save in flight, if any.
+#[derive(Resource, Default)]
+pub(crate) struct Saving(pub(crate) Option<SaveTask>);
+
+/// Threads a save compresses on while playing: the node builds and the
+/// frame keep the rest.
+const SAVE_THREADS: usize = 2;
+
+/// Begins saving to `slot`: on the frame, what the save needs is taken (the
+/// window's changed chunks copied, chunks compressed ahead or as loaded
+/// taken as they are); compressing and writing the files run on
+/// `threads` threads of their own.
+pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveTask {
+    let started = std::time::Instant::now();
     let path = save_path(slot);
     let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |t| (t.translation, t.translation + *t.forward() * 10.0));
     let save = SaveGame::capture(&w.lod.gen, WORLD_CHUNKS, w.lod.window.origin, camera, &w.lod.felled, &w.torches.0, w.cycle.t);
     // The chunks: those changed since this slot last had them, or all of
     // them (every one the window has held, every one edited) for a slot
     // this session hasn't saved or loaded.
-    let started = std::time::Instant::now();
     let changed = w.edits.take_changed();
     w.chunk_saves.edited(changed);
     let index = slot as usize - 1;
     let (list, wipe) = w.chunk_saves.to_write(index, w.edits.chunks());
-    let (window, terrain, gen, edits) = (w.lod.window, &*w.terrain, &w.lod.gen, &*w.edits);
     // A loaded chunk with no edits this session is written back as it was
-    // loaded; the rest are the window's samples or, outside it, the saved
-    // chunk or generator with this session's edits over it.
-    let session = edits.chunks();
-    let session = &session;
-    let blobs: Vec<(IVec3, std::sync::Arc<Blob>)> = ComputeTaskPool::get().scope(|scope| {
-        for &c in &list {
-            scope.spawn(async move {
-                if !session.contains(&c) {
-                    if let Some(blob) = edits.saved().get(c) {
-                        return (c, blob.clone());
-                    }
-                }
-                let key = NodeKey { level: 0, index: c };
-                let samples = if window.owns(key) { owned_of(terrain, window.local(key)) } else { chunk_samples(gen, edits, c) };
-                let edited = session.contains(&c) || edits.saved().edited(c);
-                let mask = edited.then(|| edits.edited_in(c));
-                (c, std::sync::Arc::new(Blob { bytes: encode_edited(&samples, mask.as_deref()), edited }))
-            });
-        }
-    });
-    let bytes: usize = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
-    if let Err(e) = Regions::beside(&path).write(blobs, wipe) {
-        return format!("save failed: {e}");
-    }
-    let synced = w.chunk_saves.synced[index].get_or_insert_with(Default::default);
+    // loaded, one compressed ahead (as the window left it) as that; the
+    // rest are the window's samples or, outside it, the saved chunk or
+    // generator with this session's edits over it.
+    let session = w.edits.chunks();
+    let (window, edits) = (w.lod.window, &*w.edits);
+    let jobs: Vec<ChunkJob> = list
+        .iter()
+        .map(|&c| {
+            let edited = session.contains(&c) || edits.saved().edited(c);
+            let key = NodeKey { level: 0, index: c };
+            let source = match edits.saved().get(c).filter(|_| !session.contains(&c)) {
+                Some(blob) => ChunkSource::Blob(blob.clone()),
+                None => match w.chunk_saves.ready(c, edits) {
+                    Some(blob) => ChunkSource::Blob(blob),
+                    None if window.owns(key) => ChunkSource::Window(window.local(key)),
+                    None => ChunkSource::Generate,
+                },
+            };
+            ChunkJob { chunk: c, source, edited }
+        })
+        .collect();
+    // The window shares its samples until it is next edited.
+    let (gen, edits, terrain) = (w.lod.gen.clone(), w.edits.clone(), w.terrain.clone());
+    let at = path.clone();
+    let handle = std::thread::Builder::new()
+        .name("save".into())
+        .spawn(move || {
+            let blobs = encode_jobs(&gen, &edits, Some(&terrain), jobs, threads);
+            let bytes = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
+            Regions::beside(&at).write(blobs, wipe)?;
+            save.write(&at)?;
+            Ok(bytes)
+        })
+        .expect("starting the save thread");
+    SaveTask { handle, index, list, wipe, path, started, frame_ms: started.elapsed().as_secs_f32() * 1000.0 }
+}
+
+/// Waits for a save to end (at once if it has) and notes what the slot now
+/// holds.
+pub(crate) fn finish_save(task: SaveTask, chunk_saves: &mut ChunkSaves) -> String {
+    let SaveTask { handle, index, list, wipe, path, started, frame_ms } = task;
+    let bytes = match handle.join() {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) => return format!("save failed: {e}"),
+        Err(_) => return "save failed: the save thread panicked".into(),
+    };
+    let synced = chunk_saves.synced[index].get_or_insert_with(Default::default);
     if wipe {
         synced.clear();
     }
     synced.extend(list.iter().copied());
-    match save.write(&path) {
-        Ok(()) => format!("saved {} ({} chunks written, {} KB, in {:.0?})", path.display(), list.len(), bytes / 1024, started.elapsed()),
-        Err(e) => format!("save failed: {e}"),
+    chunk_saves.written(&list);
+    format!(
+        "saved {} ({} chunks written, {} KB, in {:.0?}; {frame_ms:.1} ms of it on the frame)",
+        path.display(),
+        list.len(),
+        bytes / 1024,
+        started.elapsed()
+    )
+}
+
+/// Saves to `slot` and waits for it, on every core (leaving the game).
+pub(crate) fn save_world(w: &mut SaveSources, slot: u8) -> String {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let task = start_save(w, slot, threads);
+    finish_save(task, &mut w.chunk_saves)
+}
+
+/// Notes a save that has ended.
+pub(crate) fn finish_saves(time: Res<Time>, mut saving: ResMut<Saving>, mut chunk_saves: ResMut<ChunkSaves>, mut status: ResMut<SaveStatus>) {
+    if !saving.0.as_ref().is_some_and(|t| t.handle.is_finished()) {
+        return;
     }
+    let task = saving.0.take().expect("checked");
+    status.message = finish_save(task, &mut chunk_saves);
+    status.shown_until = time.elapsed_secs() + 4.0;
+    info!("{}", status.message);
 }
 
 /// Every chunk the window holds is one the save keeps (`regions.rs`).
@@ -139,12 +208,19 @@ pub(crate) fn save_on_key(
     mut sources: SaveSources,
     mut slot: ResMut<SaveSlot>,
     mut status: ResMut<SaveStatus>,
+    mut saving: ResMut<Saving>,
 ) {
     if keys.just_pressed(KeyCode::F5) && scripted_without_save() {
         status.message = "not saving: a scripted run without ATLAS_SAVE".into();
         status.shown_until = time.elapsed_secs() + 4.0;
     } else if keys.just_pressed(KeyCode::F5) {
-        status.message = save_world(&mut sources, slot.0);
+        // One save at a time: a second F5 waits for the first.
+        if let Some(task) = saving.0.take() {
+            info!("{}", finish_save(task, &mut sources.chunk_saves));
+        }
+        let task = start_save(&mut sources, slot.0, SAVE_THREADS);
+        status.message = format!("saving {}...", task.path.display());
+        saving.0 = Some(task);
     } else if keys.just_pressed(KeyCode::F6) {
         slot.0 = slot.0 % SLOTS + 1;
         let path = save_path(slot.0);
@@ -158,8 +234,15 @@ pub(crate) fn save_on_key(
 }
 
 /// Saves to the slot on the way out, unless scripted.
-pub(crate) fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSources, slot: Res<SaveSlot>) {
-    if exits.read().next().is_some() && saves_enabled() {
+pub(crate) fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSources, slot: Res<SaveSlot>, mut saving: ResMut<Saving>) {
+    if exits.read().next().is_none() {
+        return;
+    }
+    // An F5 save still writing finishes first.
+    if let Some(task) = saving.0.take() {
+        info!("{}", finish_save(task, &mut sources.chunk_saves));
+    }
+    if saves_enabled() {
         info!("{}", save_world(&mut sources, slot.0));
     }
 }
@@ -185,10 +268,15 @@ pub(crate) fn load_on_key(
     slot: Res<SaveSlot>,
     mut lod: ResMut<TerrainLod>,
     mut status: ResMut<SaveStatus>,
+    mut saving: ResMut<Saving>,
     mut to: LoadTargets,
 ) {
     if !keys.just_pressed(KeyCode::F9) || scripted_without_save() {
         return;
+    }
+    // A save still writing finishes before its files are read.
+    if let Some(task) = saving.0.take() {
+        info!("{}", finish_save(task, &mut to.chunk_saves));
     }
     status.shown_until = time.elapsed_secs() + 4.0;
     let path = save_path(slot.0);
@@ -214,6 +302,7 @@ pub(crate) fn load_on_key(
         to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
     }
     to.chunk_saves.visited = chunks;
+    to.chunk_saves.new_world();
     to.cycle.t = save.time;
     to.patch.0 = None;
     to.patch.1 = None;

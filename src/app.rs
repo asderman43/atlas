@@ -23,7 +23,7 @@ use crate::{
         weather, Fly, ScreenshotAfter,
     },
     loading::{finish_loading, setup},
-    persist::{load_on_key, save_on_exit, save_on_key, track_visited, SaveSlot, SaveStatus},
+    persist::{finish_saves, load_on_key, save_on_exit, save_on_key, track_visited, SaveSlot, SaveStatus, Saving},
     play::{
         animals,
         camera::NoclipPlugin,
@@ -43,7 +43,7 @@ use crate::{
     },
     terrain::{
         stream::{cull_terrain, stream_terrain, TerrainLod},
-        window::{follow_camera_with_window, remesh_dirty_chunks, DirtyChunks, WindowMove},
+        window::{follow_camera_with_window, keep_left_chunks, remesh_dirty_chunks, DirtyChunks, LeftChunks, WindowMove},
     },
     ui::{hud, toggle_menus, Menus},
 };
@@ -115,8 +115,10 @@ impl Plugin for AtlasPlugin {
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()
         .init_resource::<SaveStatus>()
+        .init_resource::<Saving>()
         .init_resource::<EditStore>()
         .init_resource::<WindowMove>()
+        .init_resource::<LeftChunks>()
         .init_resource::<FarPatch>()
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
@@ -129,8 +131,8 @@ impl Plugin for AtlasPlugin {
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
-        .add_systems(Update, follow_camera_with_window.in_set(Step::Window))
-        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, save_on_key, load_on_key).chain().in_set(Step::Act))
+        .add_systems(Update, (follow_camera_with_window, keep_left_chunks).chain().in_set(Step::Window))
+        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, save_on_key, finish_saves, load_on_key).chain().in_set(Step::Act))
         .add_systems(
             Update,
             (

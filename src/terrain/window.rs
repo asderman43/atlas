@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
 
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::{NodeKey, Window as LodWindow}, terrain::Terrain};
+use std::sync::Arc;
+
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{NodeKey, Window as LodWindow}, regions::{encode_jobs, Blob, ChunkJob, ChunkSaves, ChunkSource}, terrain::Terrain};
 use crate::terrain::stream::TerrainLod;
 
 /// Chunks in the dense window: editable, always full detail.
@@ -46,6 +48,59 @@ pub(crate) struct PendingMove {
 #[derive(Resource, Default)]
 pub(crate) struct WindowMove(pub(crate) Option<PendingMove>);
 
+/// Chunks the window left, being compressed for the next save
+/// (`regions::ChunkSaves::keep_ready`): each with the world and edit stamp
+/// it was taken at.
+#[derive(Resource, Default)]
+pub(crate) struct LeftChunks(Vec<Task<(u64, u64, Vec<(IVec3, Arc<Blob>)>)>>);
+
+/// Compresses the chunks the old window held and the new one doesn't, on
+/// the async pool, from the old window itself (as Minecraft writes chunks
+/// out as they unload): a save then has only to write them. Skips loaded
+/// chunks not edited since (the save writes their loaded blob), chunks a
+/// slot holds as they are, and chunks compressed ahead already.
+fn compress_left(old: Terrain, new: LodWindow, gen: &WorldGen, edits: &EditStore, saves: &ChunkSaves, left: &mut LeftChunks) {
+    let o = old.origin_chunk();
+    let session = edits.chunks();
+    let mut jobs = Vec::new();
+    let n = old.chunks();
+    for local in (0..n.z).flat_map(|z| (0..n.y).flat_map(move |y| (0..n.x).map(move |x| UVec3::new(x, y, z)))) {
+        let c = o + local.as_ivec3();
+        if new.owns(NodeKey { level: 0, index: c }) {
+            continue;
+        }
+        let unedited = !session.contains(&c);
+        // A slot holding it as it is now won't write it again.
+        let saved = !edits.changed(c) && saves.synced.iter().flatten().any(|s| s.contains(&c));
+        if saved || (unedited && edits.saved().get(c).is_some()) || saves.ready(c, edits).is_some() {
+            continue;
+        }
+        jobs.push((c, local, !unedited || edits.saved().edited(c)));
+    }
+    if jobs.is_empty() {
+        return;
+    }
+    let (world, stamp) = (saves.world, edits.stamp());
+    // The edit masks need the store only for edited chunks.
+    let edits = jobs.iter().any(|j| j.2).then(|| edits.clone()).unwrap_or_default();
+    let gen = gen.clone();
+    left.0.push(AsyncComputeTaskPool::get().spawn(async move {
+        let jobs = jobs.into_iter().map(|(chunk, local, edited)| ChunkJob { chunk, source: ChunkSource::Window(local), edited }).collect();
+        (world, stamp, encode_jobs(&gen, &edits, Some(&old), jobs, 1))
+    }));
+}
+
+/// Keeps the chunks [`compress_left`] has compressed.
+pub(crate) fn keep_left_chunks(mut left: ResMut<LeftChunks>, mut saves: ResMut<ChunkSaves>) {
+    left.0.retain_mut(|task| match block_on(poll_once(task)) {
+        Some((world, stamp, blobs)) => {
+            saves.keep_ready(world, stamp, blobs);
+            false
+        }
+        None => true,
+    });
+}
+
 /// Moves the window when the camera's focus strays from it
 /// ([`LodWindow::follow`]). The new window (generator and edits) is built
 /// on the async pool from a copy of the edits; meanwhile the old window
@@ -58,6 +113,8 @@ pub(crate) fn follow_camera_with_window(
     mut lod: ResMut<TerrainLod>,
     edits: Res<EditStore>,
     mut terrain: ResMut<Terrain>,
+    saves: Res<ChunkSaves>,
+    mut left: ResMut<LeftChunks>,
 ) {
     let Some(mut job) = pending.0.take() else {
         let Ok(transform) = camera.single() else { return };
@@ -88,7 +145,11 @@ pub(crate) fn follow_camera_with_window(
     if job.load {
         lod.rebuild_all();
     }
-    *terrain = build;
+    let old = std::mem::replace(&mut *terrain, build);
+    // A load's old window is another world's.
+    if !job.load {
+        compress_left(old, job.window, &lod.gen, &edits, &saves, &mut left);
+    }
     lod.stats.window_ms += t.elapsed().as_secs_f32() * 1000.0;
     info!("window moved to chunk {} (swap {:?})", job.window.origin, t.elapsed());
 }
