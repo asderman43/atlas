@@ -60,7 +60,7 @@ pub(crate) fn facing(yaw: f32) -> &'static str {
 pub(crate) type HudExtras<'w, 's> = (
     Res<'w, Menus>,
     Res<'w, bevy::diagnostic::DiagnosticsStore>,
-    Query<'w, 's, &'static ViewVisibility>,
+    Query<'w, 's, &'static bevy::render::view::VisibleEntities, MainCamera>,
     Res<'w, BuildMaterial>,
     Res<'w, crate::dev::record::Recorder>,
 );
@@ -116,7 +116,7 @@ pub(crate) fn debug_page(
     lod: &TerrainLod,
     camera: &Query<&GlobalTransform, MainCamera>,
     diagnostics: &bevy::diagnostic::DiagnosticsStore,
-    seen: &Query<&ViewVisibility>,
+    seen: &Query<&bevy::render::view::VisibleEntities, MainCamera>,
 ) -> String {
     use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
     use std::fmt::Write;
@@ -150,13 +150,14 @@ pub(crate) fn debug_page(
     }
     let _ = writeln!(
         out,
-        "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} behind ground)",
+        "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} behind ground, {} behind rock)",
         lod.counts().0,
         lod.counts().1,
         lod.cave_counts().0,
         lod.cull_stats.hidden,
         lod.cull_stats.by_caves,
         lod.cull_stats.by_horizon,
+        lod.cull_stats.by_rock,
     );
     let _ = writeln!(
         out,
@@ -165,8 +166,9 @@ pub(crate) fn debug_page(
         lod.cull_stats.hidden_triangles / 1000,
         lod.cull_stats.micros,
     );
-    // Triangles per level: resident, and in view (frustum and culling
-    // passed, `ViewVisibility`); trees apart.
+    // Triangles per level: resident, and in view (what the camera draws:
+    // in its frustum and not culled, its `VisibleEntities`); trees apart.
+    let seen: bevy::platform::collections::HashSet<Entity> = seen.single().map(|v| v.iter(std::any::TypeId::of::<Mesh3d>()).copied().collect()).unwrap_or_default();
     let mut levels = [[0usize; 2]; 16];
     let mut trees = [0usize; 2];
     let mut nodes = [0usize; 16];
@@ -174,7 +176,7 @@ pub(crate) fn debug_page(
         nodes[key.level.min(15) as usize] += 1;
     }
     for (level, entity, triangles, tree) in lod.drawn_parts() {
-        let visible = seen.get(entity).is_ok_and(|v| v.get());
+        let visible = seen.contains(&entity);
         let row = if tree { &mut trees } else { &mut levels[level.min(15) as usize] };
         row[0] += triangles;
         row[1] += triangles * visible as usize;

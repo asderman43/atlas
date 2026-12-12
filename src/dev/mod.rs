@@ -56,6 +56,7 @@ pub(crate) fn screenshot_and_exit(
     mut exit: EventWriter<AppExit>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     lod: Res<TerrainLod>,
+    seen: Query<&bevy::render::view::VisibleEntities, MainCamera>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let count = config().frames;
@@ -76,6 +77,22 @@ pub(crate) fn screenshot_and_exit(
                 }
                 let (trees, triangles) = lod.tree_counts();
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
+                let c = lod.cull_stats;
+                info!(
+                    "culling: {} k of {} k triangles hidden; {} parts ({} by caves, {} behind ground, {} behind rock); pass {} us",
+                    c.hidden_triangles / 1000,
+                    c.triangles / 1000,
+                    c.hidden,
+                    c.by_caves,
+                    c.by_horizon,
+                    c.by_rock,
+                    c.micros
+                );
+                // What the camera draws: terrain parts in its frustum, not culled.
+                let seen: bevy::platform::collections::HashSet<Entity> = seen.single().map(|v| v.iter(std::any::TypeId::of::<Mesh3d>()).copied().collect()).unwrap_or_default();
+                let drawn: usize = lod.drawn_parts().filter(|p| !p.3 && seen.contains(&p.1)).map(|p| p.2).sum();
+                let parts = lod.drawn_parts().filter(|p| !p.3).count();
+                info!("camera draws {} k terrain triangles; {parts} terrain parts drawn", drawn / 1000);
             }
         }
         _ => {}

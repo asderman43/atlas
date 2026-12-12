@@ -5,6 +5,8 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
+use std::sync::Arc;
+
 use crate::dev::span;
 use crate::render::MainCamera;
 use std::collections::VecDeque;
@@ -19,7 +21,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, skirt::add_skirts, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occluder::{Blocks, DepthCube, Rock, RockMap}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
@@ -73,6 +75,14 @@ pub struct Chunk(pub NodeKey);
 /// A space with fewer triangles than this shares the node's last part.
 const PART_MIN: usize = 1500;
 
+/// A level-0 part is split into pieces of the node, this many samples a
+/// side, so the occlusion by rock can hide the pieces behind rock while
+/// others show (`docs/culling.md`).
+const PIECE: usize = 16;
+
+/// A piece smaller than this joins its space's rest.
+const PIECE_MIN: usize = 300;
+
 /// A drawn part of a node's mesh (a child of its entity).
 struct Part {
     entity: Entity,
@@ -81,12 +91,16 @@ struct Part {
     triangles: usize,
     /// Its trees (`render/trees.rs`), not ground.
     tree: bool,
+    /// The blocks its triangles touch, for the occlusion by rock (`None`:
+    /// never hidden by it).
+    blocks: Option<Arc<Blocks>>,
 }
 
 /// A built node: its mesh parts, culling data and trees.
 pub struct Built {
-    /// The mesh's parts: space, mesh (GPU only), its box, triangles.
-    parts: Vec<(u16, Mesh, Aabb, usize)>,
+    /// The mesh's parts: space, mesh (GPU only), its box, triangles, the
+    /// blocks they touch.
+    parts: Vec<(u16, Mesh, Aabb, usize, Option<Arc<Blocks>>)>,
     /// What the culling needs: open spaces, occluders, the mesh's box.
     cull: CullData,
     /// All of it under the ground: it casts no shadow (the ground above it
@@ -167,9 +181,14 @@ pub struct TerrainLod {
     /// too.
     dark: HashSet<Entity>,
     cull_eye: Option<Vec3>,
-    /// The eye last frame and its speed (smoothed), for the slack a pass
-    /// needs ([`horizon_hidden`]).
-    eye_motion: Option<(Vec3, f32)>,
+    /// The eye last frame, its speed and velocity (smoothed), for the
+    /// slack a pass needs ([`horizon_hidden`]) and where the eye may go
+    /// while the occlusion by rock holds.
+    eye_motion: Option<(Vec3, f32, Vec3)>,
+    /// The last pass applied, while its occlusion by rock hides anything:
+    /// dropped (applied again without it) once the eye leaves the box it
+    /// allowed for or rock it used changes.
+    last_cull: Option<CullResult>,
     cull_dirty: bool,
     cull_task: Option<CullTask>,
     pub cull_stats: CullStats,
@@ -237,6 +256,7 @@ pub struct CullStats {
     pub hidden: usize,
     pub by_caves: usize,
     pub by_horizon: usize,
+    pub by_rock: usize,
     pub triangles: usize,
     pub hidden_triangles: usize,
     pub micros: u128,
@@ -268,6 +288,7 @@ impl TerrainLod {
             dark: HashSet::default(),
             cull_eye: None,
             eye_motion: None,
+            last_cull: None,
             cull_dirty: true,
             cull_task: None,
             cull_stats: CullStats::default(),
@@ -549,12 +570,12 @@ impl TerrainLod {
                 let no_shadow = key.level >= SHADOW_LEVELS || buried;
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|(space, mesh, aabb, triangles)| {
+                    .map(|(space, mesh, aabb, triangles, blocks)| {
                         let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), space, triangles, tree: false }
+                        Part { entity: child.id(), space, triangles, tree: false, blocks }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -568,7 +589,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true });
+                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true, blocks: None });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -695,7 +716,13 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
         span!("node: buffer");
         build_buffer(key, gen, source, cache)
     }) else {
-        return Built::uniform(cache.known_uniform(key).unwrap_or(false));
+        let solid = cache.known_uniform(key).unwrap_or(false);
+        let mut built = Built::uniform(solid);
+        // Known all rock (not a cold stand-in): rock for the occlusion.
+        if solid && key.level == 0 {
+            built.cull.rock = Some(Rock::full());
+        }
+        return built;
     };
     let mut surface = {
         span!("node: mesh");
@@ -744,13 +771,14 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
     };
     let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = split_by_space(surface, &spaces)
+    let parts = split_by_space(surface, &spaces, key.level == 0)
         .into_iter()
         .filter_map(|(space, s)| {
             let n = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            Some((space, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n))
+            let blocks = Blocks::touched(&s.positions, &s.indices).map(Arc::new);
+            Some((space, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n, blocks))
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
@@ -759,8 +787,10 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
 
 /// The surface's triangles in parts by open space (`spaces`, per
 /// triangle): one per space with at least [`PART_MIN`] of them, the rest
-/// together as [`NO_SPACE`] (last).
-fn split_by_space(surface: Surface, spaces: &[u16]) -> Vec<(u16, Surface)> {
+/// together as [`NO_SPACE`] (last). With `by_octant` (level 0), each of
+/// those split again by the octant of the node holding the triangle's
+/// middle, pieces under [`PIECE_MIN`] kept together as the space's rest.
+fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16, Surface)> {
     if surface.is_empty() {
         return Vec::new();
     }
@@ -769,17 +799,46 @@ fn split_by_space(surface: Surface, spaces: &[u16]) -> Vec<(u16, Surface)> {
         *count.entry(s).or_default() += 1;
     }
     let part_of = |s: u16| if s != NO_SPACE && count[&s] >= PART_MIN { s } else { NO_SPACE };
-    let mut keys: Vec<u16> = count.keys().map(|&s| part_of(s)).collect::<HashSet<_>>().into_iter().collect();
+    // Per triangle, its part: space, and piece of the node ([`PIECE`]
+    // samples a side; `u8::MAX`: the space's rest).
+    let per = CHUNK / PIECE;
+    let tris = surface.indices.as_chunks::<3>().0;
+    let mut key: Vec<(u16, u8)> = tris
+        .iter()
+        .enumerate()
+        .map(|(t, tri)| {
+            let octant = if by_octant {
+                let m = (surface.positions[tri[0] as usize] + surface.positions[tri[1] as usize] + surface.positions[tri[2] as usize]) / 3.0;
+                let c = (m / PIECE as f32).floor().as_uvec3().min(UVec3::splat(per as u32 - 1));
+                (c.x + per as u32 * (c.y + per as u32 * c.z)) as u8
+            } else {
+                0
+            };
+            (part_of(spaces[t]), octant)
+        })
+        .collect();
+    if by_octant {
+        let mut pieces: HashMap<(u16, u8), usize> = HashMap::default();
+        for k in &key {
+            *pieces.entry(*k).or_default() += 1;
+        }
+        for k in &mut key {
+            if pieces[k] < PIECE_MIN {
+                k.1 = u8::MAX;
+            }
+        }
+    }
+    let mut keys: Vec<(u16, u8)> = key.iter().copied().collect::<HashSet<_>>().into_iter().collect();
     keys.sort();
     if keys.len() == 1 {
-        return vec![(keys[0], surface)];
+        return vec![(keys[0].0, surface)];
     }
     keys.into_iter()
         .map(|k| {
             let mut part = Surface::default();
             let mut remap = vec![u32::MAX; surface.positions.len()];
-            for (t, tri) in surface.indices.as_chunks::<3>().0.iter().enumerate() {
-                if part_of(spaces[t]) != k {
+            for (t, tri) in tris.iter().enumerate() {
+                if key[t] != k {
                     continue;
                 }
                 for &v in tri {
@@ -793,7 +852,7 @@ fn split_by_space(surface: Surface, spaces: &[u16]) -> Vec<(u16, Surface)> {
                     part.indices.push(remap[v]);
                 }
             }
-            (k, part)
+            (k.0, part)
         })
         .collect()
 }
@@ -1036,9 +1095,17 @@ fn ray_cylinder(o: Vec3, d: Vec3, axis: Vec2, r: f32, y0: f32, y1: f32) -> Optio
     None
 }
 
+/// Threads the occlusion by rock runs its tests on, within a culling pass.
+const ROCK_THREADS: usize = 4;
+
+/// Half-angle (radians) of the cone round the view whose parts the
+/// occlusion by rock tests: the view's corners (38°) and 30° for turning.
+const TEST_CONE: f32 = 68.0 * std::f32::consts::PI / 180.0;
+
 /// A culling pass in flight: its inputs were copied, so it runs on the pool.
 pub struct CullTask(Task<CullResult>);
 
+#[derive(Clone)]
 struct CullResult {
     /// The eye it worked from, and how far from it its horizon answer holds.
     eye: Vec3,
@@ -1052,7 +1119,24 @@ struct CullResult {
     /// other space casts no shadow worth drawing either.
     sky: HashSet<(NodeKey, u16)>,
     behind: HashSet<NodeKey>,
+    /// The parts the occlusion by rock hides (`atlas_world::occluder`):
+    /// right for an eye anywhere in `eye + moves`, while the rock it used
+    /// (node, which `Rock`) stays.
+    occluded: HashSet<Entity>,
+    moves: (Vec3, Vec3),
+    rocks: Vec<(NodeKey, usize)>,
     micros: u128,
+}
+
+impl CullResult {
+    /// Whether its occlusion by rock still holds: the eye in its box, and
+    /// the rock it used still that of the nodes drawn.
+    fn occlusion_holds(&self, eye: Vec3, lod: &TerrainLod) -> bool {
+        let d = eye - self.eye;
+        d.cmpge(self.moves.0).all()
+            && d.cmple(self.moves.1).all()
+            && self.rocks.iter().all(|(k, rock)| lod.resident.get(k).is_some_and(|r| r.shown) && lod.cull.get(k).and_then(|c| c.rock.as_ref()).is_some_and(|r| Arc::as_ptr(r) as usize == *rock))
+    }
 }
 
 /// After streaming: hides the drawn nodes the camera can't see
@@ -1067,14 +1151,23 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
     // The eye's speed: a pass takes a few frames to land, so its answer
     // must hold that far along (faster rises at once, slower eases off).
     let dt = time.delta_secs().max(1e-4);
-    let speed = match lod.eye_motion {
-        Some((last, v)) => {
+    let (speed, velocity) = match lod.eye_motion {
+        Some((last, v, vel)) => {
             let now = (eye.distance(last) / dt).min(2000.0);
-            if now > v { now } else { v + (now - v) * (dt * 2.0).min(1.0) }
+            let now_vel = ((eye - last) / dt).clamp_length_max(2000.0);
+            (if now > v { now } else { v + (now - v) * (dt * 2.0).min(1.0) }, vel + (now_vel - vel) * (dt * 8.0).min(1.0))
         }
-        None => 0.0,
+        None => (0.0, Vec3::ZERO),
     };
-    lod.eye_motion = Some((eye, speed));
+    lod.eye_motion = Some((eye, speed, velocity));
+    // The occlusion by rock applied holds only near where its pass allowed
+    // for, and over the rock it used: otherwise, apply that pass again
+    // without it.
+    if lod.last_cull.as_ref().is_some_and(|r| !r.occluded.is_empty() && !r.occlusion_holds(eye, lod)) {
+        let mut last = lod.last_cull.take().expect("checked");
+        last.occluded.clear();
+        apply_culling(&mut commands, lod, last);
+    }
     if let Some(task) = lod.cull_task.take() {
         if !task.0.is_finished() {
             lod.cull_task = Some(task);
@@ -1085,6 +1178,9 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
         // horizon answer may hide what is in view now.
         if eye.distance(result.eye) > result.slack {
             result.behind.clear();
+        }
+        if !result.occlusion_holds(eye, lod) {
+            result.occluded.clear();
         }
         apply_culling(&mut commands, lod, result);
     }
@@ -1104,7 +1200,34 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
         .filter(|k| lod.window.owns(*k))
         .map(|k| (terrain.chunk_buffer(lod.window.local(k)), (cell - k.min()).as_uvec3()));
     // Enough for the pass and a few frames after it at this speed.
-    let slack = EYE_SLACK + speed * (lod.cull_stats.micros as f32 * 1e-6 + 4.0 * dt);
+    let ahead = lod.cull_stats.micros as f32 * 1e-6 + 4.0 * dt;
+    let slack = EYE_SLACK + speed * ahead;
+    // The occlusion by rock allows for the eye going on as it goes, a
+    // quarter further, and a little either side; turning drops it.
+    let along = velocity * ahead * 1.25;
+    let margin = EYE_SLACK + 0.15 * along.length();
+    let moves = (along.min(Vec3::ZERO) - margin, along.max(Vec3::ZERO) + margin);
+    // The rock of the level-0 nodes drawn (not stand-ins: they draw
+    // nothing), and the parts to test.
+    let shown = |k: &NodeKey| lod.wanted.contains(k) && lod.resident.get(k).is_some_and(|r| r.shown);
+    let rocks: Vec<(NodeKey, Arc<Rock>)> = lod.cull.iter().filter(|(k, _)| k.level == 0 && shown(k) && !lod.stand_ins.contains(*k)).filter_map(|(k, c)| c.rock.clone().map(|r| (*k, r))).collect();
+    // Only parts within a cone round the view (Bevy's 45° field, 16:10,
+    // reaches 38° off centre; the rest allows for turning): those outside
+    // are out of view, and an untested part is never hidden, so turning
+    // further only draws more for a pass.
+    let forward = camera.forward().as_vec3();
+    let in_cone = |k: &NodeKey| {
+        let r = k.size() as f32 * 0.87;
+        let to = (k.min() + k.max()).as_vec3() * 0.5 - eye;
+        let d = to.length();
+        d <= r || to.dot(forward) / d >= (TEST_CONE - (r / d).min(1.0).asin()).max(0.0).cos().min(1.0) || TEST_CONE - (r / d).min(1.0).asin() >= std::f32::consts::PI
+    };
+    let tests: Vec<(Entity, NodeKey, u16, Arc<Blocks>)> = lod
+        .parts
+        .iter()
+        .filter(|(k, _)| lod.culling && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
+        .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.space, b))))
+        .collect();
     lod.cull_task = Some(CullTask(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
@@ -1115,7 +1238,33 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
         let frontier = built.map(|b| cave_frontier(&b, &data));
         let sky = sky_spaces(&tree, &data);
         let behind = horizon_hidden(eye, &tree, &data, slack);
-        CullResult { eye, slack, reached, frontier, sky, behind, micros: started.elapsed().as_micros() }
+        let occluded = {
+            span!("cull: rock");
+            let used = rocks.iter().map(|(k, r)| (*k, Arc::as_ptr(r) as usize)).collect();
+            let map = RockMap::new(rocks);
+            // On a few threads, each with its own cube, the parts split by
+            // node (nearby parts share the cube's pixels).
+            // Parts the walk or the horizon already hide need no test.
+            let mut tests = tests;
+            tests.retain(|(_, k, space, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| r.sees(*k, *space)));
+            tests.sort_by_key(|(_, k, _, _)| (k.level, k.index.x, k.index.z, k.index.y));
+            let per = tests.len().div_ceil(ROCK_THREADS).max(1);
+            let hidden: HashSet<Entity> = std::thread::scope(|scope| {
+                let map = &map;
+                let jobs: Vec<_> = tests
+                    .chunks(per)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut cube = DepthCube::new(eye, moves, map);
+                            chunk.iter().filter(|(_, k, _, b)| cube.hides_part(*k, b)).map(|(e, ..)| *e).collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().flat_map(|j| j.join().expect("rock test thread")).collect()
+            });
+            (hidden, used)
+        };
+        CullResult { eye, slack, reached, frontier, sky, behind, occluded: occluded.0, moves, rocks: occluded.1, micros: started.elapsed().as_micros() }
     })));
 }
 
@@ -1128,7 +1277,7 @@ fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResu
         }
         lod.frontier = frontier;
     }
-    let (mut hidden, mut dark, mut by_caves, mut by_horizon) = (HashSet::default(), HashSet::default(), 0, 0);
+    let (mut hidden, mut dark, mut by_caves, mut by_horizon, mut by_rock) = (HashSet::default(), HashSet::default(), 0, 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
     for (&key, r) in &lod.resident {
         if r.entity.is_none() || !r.shown {
@@ -1141,9 +1290,11 @@ fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResu
                 continue;
             }
             let cave = result.reached.as_ref().is_some_and(|r| !r.sees(key, part.space));
+            let rock = result.occluded.contains(&part.entity);
             by_caves += cave as usize;
             by_horizon += behind as usize;
-            if cave || behind {
+            by_rock += rock as usize;
+            if cave || behind || rock {
                 hidden.insert(part.entity);
                 hidden_triangles += part.triangles;
                 // Closed in rock: no shadow either.
@@ -1167,6 +1318,7 @@ fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResu
         commands.entity(e).try_insert(Visibility::Inherited);
     }
     lod.dark = dark;
-    lod.cull_stats = CullStats { hidden: hidden.len(), by_caves, by_horizon, triangles, hidden_triangles, micros: result.micros };
+    lod.cull_stats = CullStats { hidden: hidden.len(), by_caves, by_horizon, by_rock, triangles, hidden_triangles, micros: result.micros };
     lod.culled = hidden;
+    lod.last_cull = Some(result);
 }

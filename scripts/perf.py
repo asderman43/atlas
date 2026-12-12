@@ -26,7 +26,8 @@ fixed view, ATLAS_FLY 60,25, --secs long) or --replay DIR (the recording's
 camera path and keys). Before each run the GPU cools to --cool °C (at most
 3 minutes). Setups alternate run by run, so drift in the machine hits them
 alike. A run is done again (twice at most) when the compositor throttled it
-(most frames ~1 s) or the GPU throttled for heat.
+(most frames ~1 s, or held at 60 fps with the GPU under 70% busy) or the
+GPU throttled for heat.
 
 The comparison takes each run's numbers (fps, frame-time percentiles,
 hitches, CPU cores busy, GPU busy...), gives each setup the median over its
@@ -299,7 +300,11 @@ def metrics(run_dir):
     if reasons:
         m["thermal_share"] = sum(bool(x & THERMAL) for x in reasons) / len(reasons)
         m["power_cap_share"] = sum(bool(x & POWER_CAP) for x in reasons) / len(reasons)
-    m["compositor"] = sum(x > 500 for x in ms) > 0.3 * len(ms)
+    # The compositor throttles a window it isn't showing to ~1 fps; some runs
+    # also came out held at 60 fps with the GPU half idle (2026-12-12): a
+    # cap from outside the game, not its own cost.
+    m["compositor"] = (sum(x > 500 for x in ms) > 0.3 * len(ms)
+                       or (16.0 < m["p50"] < 17.5 and m.get("gpu_util", 100) < 70))
     m["degraded"] = m["compositor"] or m.get("thermal_share", 0) > 0.05
     return m
 

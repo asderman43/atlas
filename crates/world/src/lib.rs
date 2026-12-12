@@ -8,6 +8,7 @@ pub mod light;
 pub mod generator;
 pub mod lod;
 pub mod noise;
+pub mod occluder;
 pub mod occlusion;
 pub mod regions;
 pub mod save;

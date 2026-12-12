@@ -544,6 +544,9 @@ const SLOPE_MARGIN: f32 = 0.01;
 pub struct CullData {
     pub occlusion: Occlusion,
     pub bounds: Option<(Vec3, Vec3)>,
+    /// A level-0 node's rock cells, for the occlusion by rock
+    /// ([`crate::occluder`]); `None` elsewhere, or without rock.
+    pub rock: Option<Arc<crate::occluder::Rock>>,
 }
 
 impl CullData {
@@ -559,12 +562,15 @@ impl CullData {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (occlusion, labels) = Occlusion::labelled(buffer);
         let triangles = triangle_spaces(surface, &labels);
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)) }, triangles)
+        let rock = if key.level == 0 { crate::occluder::Rock::of_buffer(buffer) } else { None };
+        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock }, triangles)
     }
 
-    /// A node with no surface.
+    /// A node with no surface. (No rock for the occlusion, even if solid:
+    /// a cold node's stand-in is this too, and it draws nothing. A node
+    /// known to be all rock adds [`crate::occluder::Rock::full`].)
     pub fn uniform(solid: bool) -> CullData {
-        CullData { occlusion: Occlusion::uniform(solid), bounds: None }
+        CullData { occlusion: Occlusion::uniform(solid), bounds: None, rock: None }
     }
 }
 
@@ -903,7 +909,7 @@ mod tests {
         let (split, leaves) = flat(IVec3::splat(-3), IVec3::splat(4));
         let tree = Tree { split: &split, leaves: &leaves };
         // Everything solid except the camera's node.
-        let data = |o: Occlusion| CullData { occlusion: o, bounds: None };
+        let data = |o: Occlusion| CullData { occlusion: o, bounds: None, rock: None };
         let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
         let home = NodeKey { level: 0, index: IVec3::ZERO };
         occ.insert(home, data(Occlusion::open()));
@@ -946,7 +952,7 @@ mod tests {
     fn the_cave_frontier_grows_from_built_tunnels() {
         let (split, leaves) = flat(IVec3::splat(-3), IVec3::splat(6));
         let tree = Tree { split: &split, leaves: &leaves };
-        let data = |o: Occlusion| CullData { occlusion: o, bounds: None };
+        let data = |o: Occlusion| CullData { occlusion: o, bounds: None, rock: None };
         let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
         let home = NodeKey { level: 0, index: IVec3::ZERO };
         occ.insert(home, data(Occlusion::open()));
@@ -1019,7 +1025,7 @@ mod tests {
             // The mesh: the ground's surface, a little either side.
             let bounds = (cells > 0 && (cells as usize) < CELLS)
                 .then(|| (Vec3::new(k.min().x as f32, solid_to as f32 - 1.0, k.min().z as f32), Vec3::new(k.max().x as f32, solid_to as f32 + 1.0, k.max().z as f32)));
-            data.insert(k, CullData { occlusion, bounds });
+            data.insert(k, CullData { occlusion, bounds, rock: None });
         }
         horizon_hidden(eye, &tree, &data, EYE_SLACK).contains(&far)
     }
