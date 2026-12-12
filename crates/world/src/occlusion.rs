@@ -81,17 +81,21 @@ pub struct Occlusion {
     /// Per occluder box (`x + BOXES · z`): cells, up from the node's floor,
     /// below which every column in the box is solid. `CELLS` = all of it.
     pub tops: [u8; BOXES * BOXES],
+    /// Per occluder box: cells, up from the node's floor, from which no
+    /// cell in the box has a solid corner (0: none anywhere). An eye above
+    /// it is in open space ([`surely_open`]).
+    pub roofs: [u8; BOXES * BOXES],
 }
 
 impl Occlusion {
     /// Empty space: one space open on every face; nothing occludes.
     pub fn open() -> Occlusion {
-        Occlusion { spaces: OPEN_SPACES.clone(), tops: [0; BOXES * BOXES] }
+        Occlusion { spaces: OPEN_SPACES.clone(), tops: [0; BOXES * BOXES], roofs: [0; BOXES * BOXES] }
     }
 
     /// Solid rock: no space; all of it occludes.
     pub fn solid() -> Occlusion {
-        Occlusion { spaces: NO_SPACES.clone(), tops: [CELLS as u8; BOXES * BOXES] }
+        Occlusion { spaces: NO_SPACES.clone(), tops: [CELLS as u8; BOXES * BOXES], roofs: [CELLS as u8; BOXES * BOXES] }
     }
 
     pub fn uniform(solid: bool) -> Occlusion {
@@ -120,7 +124,7 @@ impl Occlusion {
     /// With its spaces' labels per owned cell ([`Spaces::labels`]).
     pub fn labelled(buffer: &VoxelBuffer) -> (Occlusion, Vec<u16>) {
         let Spaces { spaces, labels, .. } = spaces_of(buffer, None);
-        (Occlusion { spaces: Arc::from(spaces), tops: tops_of(buffer) }, labels)
+        (Occlusion { spaces: Arc::from(spaces), tops: tops_of(buffer), roofs: roofs_of(buffer) }, labels)
     }
 }
 
@@ -245,6 +249,53 @@ pub fn triangle_spaces(surface: &Surface, labels: &[u16]) -> Vec<u16> {
 /// rock): then the walk starts from every face.
 pub fn eye_space(buffer: &VoxelBuffer, cell: UVec3) -> Option<Space> {
     spaces_of(buffer, Some(cell.min(UVec3::splat(CELLS as u32 - 1)))).eye
+}
+
+/// Per occluder box, the cell up from the floor from which none in the
+/// box has a solid corner.
+fn roofs_of(buffer: &VoxelBuffer) -> [u8; BOXES * BOXES] {
+    let a = APRON;
+    let n = CELLS + 1;
+    // Per sample column, one past its highest solid sample (0: none).
+    let high: Vec<usize> = (0..n * n)
+        .map(|i| {
+            let (x, z) = (a + i % n, a + i / n);
+            (0..=CELLS).rev().find(|&j| buffer.get(x, a + j, z).density() > ISO).map_or(0, |j| j + 1)
+        })
+        .collect();
+    let mut roofs = [0u8; BOXES * BOXES];
+    for k in 0..CELLS {
+        for i in 0..CELLS {
+            // Cell `c` has a solid corner if a corner column's highest
+            // solid sample is at `c` or `c + 1`: open from that sample on.
+            let h = [high[i + n * k], high[i + 1 + n * k], high[i + n * (k + 1)], high[i + 1 + n * (k + 1)]].into_iter().max().unwrap().min(CELLS) as u8;
+            let b = i / BOX_CELLS + BOXES * (k / BOX_CELLS);
+            roofs[b] = roofs[b].max(h);
+        }
+    }
+    roofs
+}
+
+/// Whether every cell `lo..=hi` (sample space) is surely in open space
+/// (no solid corner), from the leaves' data: each in a level-0 leaf above
+/// its box's roof ([`Occlusion::roofs`]). `false` when it can't tell
+/// (coarse or missing leaves, a box over 64 cells a side).
+pub fn surely_open(tree: &Tree, data: &HashMap<NodeKey, CullData>, lo: IVec3, hi: IVec3) -> bool {
+    if (hi - lo).cmpge(IVec3::splat(64)).any() {
+        return false;
+    }
+    (lo.z..=hi.z).all(|z| {
+        (lo.x..=hi.x).all(|x| {
+            (lo.y..=hi.y).all(|y| {
+                let c = IVec3::new(x, y, z);
+                let Some(leaf) = tree.leaf_at(c).filter(|k| k.level == 0) else { return false };
+                let Some(d) = data.get(&leaf) else { return false };
+                let l = (c - leaf.min()).as_uvec3();
+                let b = l.x as usize / BOX_CELLS + BOXES * (l.z as usize / BOX_CELLS);
+                l.y >= d.occlusion.roofs[b] as u32
+            })
+        })
+    })
 }
 
 /// Per occluder box, the cells solid (all eight corners) up from the floor
@@ -881,6 +932,28 @@ mod tests {
         assert!(Occlusion::of_buffer(&buffer(|_, _, _| true)).full(5));
     }
 
+    #[test]
+    fn roofs_are_where_open_space_begins() {
+        // Samples up to 30 above the floor solid: cell 30 has solid corners
+        // below, cell 31 none.
+        let ground = Occlusion::of_buffer(&buffer(|_, y, _| y <= APRON + 30));
+        assert!(ground.roofs.iter().all(|&r| r == 31), "{:?}", ground.roofs);
+        // A pillar in one box raises that box only.
+        let pillar = Occlusion::of_buffer(&buffer(|x, y, z| y <= APRON + 30 || (x == APRON + 3 && z == APRON + 3 && y <= APRON + 50)));
+        assert_eq!(pillar.roofs[0], 51);
+        assert_eq!(pillar.roofs[1], 31);
+        assert_eq!(Occlusion::open().roofs, [0; BOXES * BOXES]);
+        // From the leaves: above the roof is open, at it isn't; a missing leaf can't tell.
+        let key = NodeKey { level: 0, index: IVec3::ZERO };
+        let (split, leaves) = flat(IVec3::ZERO, IVec3::ONE);
+        let tree = Tree { split: &split, leaves: &leaves };
+        let data: HashMap<NodeKey, CullData> = [(key, CullData { occlusion: ground, bounds: None, rock: None })].into_iter().collect();
+        let at = |y: i32| key.min() + IVec3::new(20, y, 20);
+        assert!(surely_open(&tree, &data, at(31), at(40)));
+        assert!(!surely_open(&tree, &data, at(30), at(40)));
+        assert!(!surely_open(&tree, &data, at(31) - IVec3::new(40, 0, 0), at(40)));
+    }
+
     /// A flat tree of level-0 leaves `lo..hi` (indices).
     fn flat(lo: IVec3, hi: IVec3) -> (HashSet<NodeKey>, HashSet<NodeKey>) {
         let mut leaves = HashSet::default();
@@ -924,7 +997,7 @@ mod tests {
             let mut space = Space::NONE;
             space.faces[0][30] = row;
             space.faces[1][30] = row;
-            Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16] }
+            Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16], roofs: [0; 16] }
         };
         for x in 1..4 {
             occ.insert(NodeKey { level: 0, index: IVec3::new(x, 0, 0) }, data(tunnel(1 << 27)));
@@ -960,7 +1033,7 @@ mod tests {
         let mut space = Space::NONE;
         space.faces[0][30] = 1 << 27;
         space.faces[1][30] = 1 << 27;
-        let tunnel = Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16] };
+        let tunnel = Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16], roofs: [0; 16] };
         for x in 1..=2 {
             occ.insert(NodeKey { level: 0, index: IVec3::new(x, 0, 0) }, data(tunnel.clone()));
         }

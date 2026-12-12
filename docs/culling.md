@@ -300,6 +300,20 @@ main thread's p95 is unchanged). `PIECE_MIN` 1000 cut the entities to
 about a third but drew 845 k and 1089 k triangles in the down and slope
 views: most of the gain went with them.
 
+**Only from an eye in open space (fixed 2026-12-12).** A line of sight
+from inside rock leaves it through a back face, which isn't drawn, and
+reaches whatever lies beyond: the far walls of any cave, joined or not.
+The noclip camera goes anywhere, and the occlusion by rock hid half the
+screen from inside rock (1.9 M pixels differed with culling on and off).
+The cave walk had the same flaw in a milder form: an eye just under a
+floor, in a cell its fill counts as open, saw a cave the walk had hidden
+(5895 pixels). Now every test applies only if every eye its answer allows
+for is in cells with no solid corner: the walk and the horizon test check
+the slack ball, the rock test its motion box. That is read from the
+window's samples or, outside the window, from the leaves' `roofs`
+(`Occlusion::roofs`: per occluder box, the cell from which none has a
+solid corner; `surely_open`). Otherwise nothing is hidden for that pass.
+
 **Tried and dropped.**
 - *Portal-narrowed cave walk*: carrying the rectangle of a face's open
   cells through each step. It was correct but hid 3% more, at 3× the pass

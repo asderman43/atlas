@@ -19,9 +19,9 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
-use atlas_voxel::VoxelBuffer;
+use atlas_voxel::{VoxelBuffer, ISO};
 use atlas_mesh::{flying_edges, skirt::add_skirts, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occluder::{Blocks, DepthCube, Rock, RockMap}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS}, occluder::{Blocks, DepthCube, Rock, RockMap}, occlusion::{built_walk, cave_frontier, cave_walk, eye_space, horizon_hidden, sky_spaces, surely_open, CullData, Reached, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
@@ -333,6 +333,41 @@ impl TerrainLod {
     pub fn tree_counts(&self) -> (usize, usize) {
         let trees = self.parts.values().flatten().filter(|p| p.tree);
         trees.fold((0, 0), |(n, t), p| (n + 1, t + p.triangles))
+    }
+
+    /// Per level of the shown nodes: nodes, ground parts, ground triangles,
+    /// those in spaces joined to the sky, in no space (small spaces,
+    /// skirts), hidden with no shadow (`dark`), hidden; tree triangles.
+    pub fn census(&self) -> Vec<[usize; 8]> {
+        let mut out = vec![[0usize; 8]; atlas_world::lod::LEVELS as usize];
+        let sky = self.last_cull.as_ref().map(|r| &r.sky);
+        for (key, r) in &self.resident {
+            if r.entity.is_none() || !r.shown {
+                continue;
+            }
+            let row = &mut out[key.level as usize];
+            row[0] += 1;
+            for p in self.parts.get(key).into_iter().flatten() {
+                if p.tree {
+                    row[7] += p.triangles;
+                    continue;
+                }
+                row[1] += 1;
+                row[2] += p.triangles;
+                if p.space == NO_SPACE {
+                    row[4] += p.triangles;
+                } else if sky.is_some_and(|s| s.contains(&(*key, p.space))) {
+                    row[3] += p.triangles;
+                }
+                if self.dark.contains(&p.entity) {
+                    row[5] += p.triangles;
+                }
+                if self.culled.contains(&p.entity) {
+                    row[6] += p.triangles;
+                }
+            }
+        }
+        out
     }
 
     /// Node builds in flight.
@@ -1222,22 +1257,46 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
         let d = to.length();
         d <= r || to.dot(forward) / d >= (TEST_CONE - (r / d).min(1.0).asin()).max(0.0).cos().min(1.0) || TEST_CONE - (r / d).min(1.0).asin() >= std::f32::consts::PI
     };
+    // Every test here holds only for an eye in open space: a line of sight
+    // from inside rock (even just under a surface) leaves it through a back
+    // face, which isn't drawn, and goes on to whatever lies beyond. So an
+    // answer is used only if every eye it allows for is in cells with no
+    // solid corner: from the window's samples, or outside it from the
+    // leaves' roofs (`surely_open`) in the pass.
+    let cells = |lo: Vec3, hi: Vec3| (lo.floor().as_ivec3(), hi.floor().as_ivec3());
+    let in_window = |(lo, hi): (IVec3, IVec3)| {
+        let (lo, hi) = (lo - terrain.origin(), hi + IVec3::ONE - terrain.origin());
+        let samples = (hi - lo).cmplt(IVec3::splat(64)).all().then(|| (lo.z..=hi.z).flat_map(move |z| (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z)))))?;
+        let mut open = true;
+        for p in samples {
+            open &= terrain.get_i(p)?.density() <= ISO;
+        }
+        Some(open)
+    };
+    let eye_box = cells(eye - slack, eye + slack);
+    let eye_known = in_window(eye_box);
+    let rock_box = cells(eye + moves.0, eye + moves.1);
+    let rock_known = in_window(rock_box);
     let tests: Vec<(Entity, NodeKey, u16, Arc<Blocks>)> = lod
         .parts
         .iter()
-        .filter(|(k, _)| lod.culling && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
+        .filter(|(k, _)| rock_known != Some(false) && lod.culling && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
         .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.space, b))))
         .collect();
     lod.cull_task = Some(CullTask(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
         let tree = Tree { split: &split, leaves: &leaves };
-        let space = start.and_then(|(buffer, cell)| eye_space(&buffer, cell));
-        let reached = cave_walk(eye, &tree, &data, space);
+        let space = start.as_ref().and_then(|(buffer, cell)| eye_space(buffer, *cell));
+        // An eye that may be in rock sees the far walls of any cave, joined
+        // or not: the walk and the horizon hide nothing then. (What to
+        // build still follows the walk.)
+        let eye_open = eye_known.unwrap_or_else(|| surely_open(&tree, &data, eye_box.0, eye_box.1));
+        let reached = if eye_open { cave_walk(eye, &tree, &data, space) } else { None };
         let built = built_walk(eye, &tree, &data, space);
         let frontier = built.map(|b| cave_frontier(&b, &data));
         let sky = sky_spaces(&tree, &data);
-        let behind = horizon_hidden(eye, &tree, &data, slack);
+        let behind = if eye_open { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
         let occluded = {
             span!("cull: rock");
             let used = rocks.iter().map(|(k, r)| (*k, Arc::as_ptr(r) as usize)).collect();
@@ -1246,6 +1305,9 @@ pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain
             // node (nearby parts share the cube's pixels).
             // Parts the walk or the horizon already hide need no test.
             let mut tests = tests;
+            if !rock_known.unwrap_or_else(|| surely_open(&tree, &data, rock_box.0, rock_box.1)) {
+                tests.clear();
+            }
             tests.retain(|(_, k, space, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| r.sees(*k, *space)));
             tests.sort_by_key(|(_, k, _, _)| (k.level, k.index.x, k.index.z, k.index.y));
             let per = tests.len().div_ceil(ROCK_THREADS).max(1);

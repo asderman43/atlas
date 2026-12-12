@@ -75,6 +75,9 @@ pub(crate) fn screenshot_and_exit(
                 for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
                     info!("  {path}: {v:.3} ms");
                 }
+                for (level, c) in lod.census().iter().enumerate().filter(|(_, c)| c[0] > 0) {
+                    info!("census L{level}: {} nodes, {} parts, {} k ground triangles ({} k sky-joined, {} k no space, {} k dark, {} k hidden), {} k tree triangles", c[0], c[1], c[2] / 1000, c[3] / 1000, c[4] / 1000, c[5] / 1000, c[6] / 1000, c[7] / 1000);
+                }
                 let (trees, triangles) = lod.tree_counts();
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
                 let c = lod.cull_stats;
