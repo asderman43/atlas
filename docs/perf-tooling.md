@@ -19,7 +19,7 @@ are separate Cargo features.
 | Replay | `crates/perf` format, `src/dev/` hooks | every build | A recording's camera path and key presses played back, so a real session becomes a repeatable scenario. |
 | Runner | `scripts/perf.py` | Python | Scenarios (a flight, or a replay) run under fixed conditions; setups and builds compared with statistics; JSON for Claude, text for the user. |
 | Tracy analyser | `scripts/tracy_report.py` | Python | A capture frame by frame: which thread waited for which, what ran in each hitch frame, GPU passes. |
-| Microbenchmarks | `examples/isosurface_bench.rs --json` | release | Mesher, generator, LOD, culling without the GPU's noise. |
+| Microbenchmarks | `examples/isosurface_bench.rs --json=path`, `perf.py bench` | release | Mesher, generator, LOD, culling without the GPU's noise; builds and commits compared. |
 
 ## Spans
 
@@ -50,7 +50,7 @@ them short unless the user has said the machine is free.
 2. OS and GPU counters in the recorder (done, below).
 3. Replay, `scripts/perf.py`, a Tracy capture analyser
    (`scripts/tracy_report.py`) (done, below).
-4. Microbenchmark JSON in `perf.py compare`.
+4. Microbenchmark JSON, `perf.py bench` (done, below).
 
 ## Replay (step 3)
 
@@ -123,6 +123,34 @@ First finding (two 8 s flights, no frame cap): every hitch frame (28-39 ms
 against p50 6.9) is the GPU: `main_opaque_pass_3d` takes 32-74 ms in them
 against a 4.4 ms mean; the render thread waits in `present_frames`, the main
 thread in extract; no CPU work stands out. Not yet investigated.
+
+## Microbenchmarks (step 4): `perf.py bench`
+
+`isosurface_bench --json=path` writes every timing it prints (mesher on test
+maps and window chunks, the window's generation and meshing, node generation
+and meshing by level, LOD selection, the whole view, culling, the window
+move; a section's alone with `culling`, `bands`, `foliage`) as
+`{"metrics": {name: ms}}`. `scripts/perf.py bench --setup a --setup b`
+builds it per setup, runs the builds alternately (`--runs`, 5) and compares
+every timing as `run` does: faster / slower / within noise against the
+first setup. No GPU, no window: CPU work only, quick (~7 s a run).
+
+Setups can name a commit: `--setup before:rev=HEAD~1 --setup after` (in
+`run` too). The commit is checked out in a worktree under `bench/.trees`
+and built into `bench/.target`, never into this tree's `target/`: cargo
+hashes workspace crates by their path *in the workspace*, so another
+checkout's build lands on the same artifacts, and this tree's older sources
+then pass for fresh (found the hard way: a `cargo run` here would have run
+the other commit's code). The first commit build compiles Bevy in
+`bench/.target` (minutes, a few GB); later ones only the workspace. The
+worktree's sources are touched before each build, and the binary is taken
+from cargo's artifact messages.
+
+A/A check (HEAD built as a commit against the same code in this tree, 3
+runs each): 34 of 35 timings within noise, one "slower" (+5.2%): with ~35
+timings at 95%, one or two cross by chance, and the summary says so. Trust a
+change that repeats, or related timings moving together. Run to run the
+timings vary a few percent (up to ~9% on node generation).
 
 ## Tracy versions
 

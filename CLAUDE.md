@@ -16,7 +16,7 @@ cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test -p atlas-world lod::                  # one module's tests
-cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- culling` / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
+cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a ATLAS_FRAMES run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example image_diff -- a.png b.png 8 50-1280   # pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
@@ -45,6 +45,7 @@ ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)
 ATLAS_EXP=shadow2x2,cascades2 ...           # GPU cost experiments: shadow2x2 noshadows shadowmap1024 cascades2 noprepass notrees, terrain shader flatterrain nonoise stone1 tri1 plaintap
 scripts/perf.py run [--setup a --setup b:VAR=1+features=x+bin=path] [--replay DIR] [--tracy]   # runs under fixed conditions (X11, novsync, no cap, fresh, cage, GPU cooled), alternating, recorded to bench/<label>/; medians + bootstrap intervals vs the first setup (summary.txt/.json); `compare bench/x [--json]` again
+scripts/perf.py bench --setup before:rev=HEAD~1 --setup after   # the microbenchmarks per build, compared (rev= builds a commit in bench/.trees into bench/.target, never target/: cargo would take the other checkout's artifacts as this tree's)
 scripts/tracy_report.py x.tracy [--json]     # a capture frame by frame: extract wait (main waits for render), render_system (GPU wait), spans, GPU passes, what ran in each hitch frame
 scripts/fps_bench.py --setup a:VAR=1 --setup b   # 5 flights per setup (25 s, 60 u/s), alternating; throttled runs redone; table + hitch bursts; logs in bench/<label>/ (gitignored); --analyze DIR, --hitches CSV
 scripts/gpu_summary.py bench/x/*.csv         # GPU time per pass from frame logs taken with ATLAS_GPU_TIMES

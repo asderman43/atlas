@@ -444,6 +444,9 @@ def finish_bench(out, conditions, as_json):
                 summary["compare"].setdefault(n, {})[k] = {"diff": diff, "lo": lo, "hi": hi, "pct": 100 * diff / med[base][k], "verdict": word}
                 row += f"   {n}: {100 * diff / med[base][k]:+6.1f}% {word}"
         lines.append(row)
+    compared = sum(len(v) for v in summary["compare"].values())
+    if compared:
+        lines += ["", f"{compared} timings compared at 95%: about {max(1, round(0.05 * compared))} may cross by chance (an A/A run, a commit against itself, gave 1 of 35); trust a change that repeats, or several related timings moving together"]
     if len(order) > 1 and min(len(runs[n]) for n in order) < 3:
         lines += ["", "NOTE: fewer than 3 runs a setup: the intervals are rough"]
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
