@@ -94,13 +94,20 @@ struct Part {
     /// The blocks its triangles touch, for the occlusion by rock (`None`:
     /// never hidden by it).
     blocks: Option<Arc<Blocks>>,
+    /// Skirts: the faces they hang by (0: not skirts). Shown only while a
+    /// node across one of them isn't one of the same level ([`TerrainLod::meets`]);
+    /// their visibility is theirs alone (the culling sets it only on
+    /// parts with a space).
+    skirt: u8,
+    /// Whether these skirts are shown now.
+    skirt_shown: bool,
 }
 
 /// A built node: its mesh parts, culling data and trees.
 pub struct Built {
-    /// The mesh's parts: space, mesh (GPU only), its box, triangles, the
-    /// blocks they touch.
-    parts: Vec<(u16, Mesh, Aabb, usize, Option<Arc<Blocks>>)>,
+    /// The mesh's parts: space, the faces its skirts hang by (0: ground),
+    /// mesh (GPU only), its box, triangles, the blocks they touch.
+    parts: Vec<(u16, u8, Mesh, Aabb, usize, Option<Arc<Blocks>>)>,
     /// What the culling needs: open spaces, occluders, the mesh's box.
     cull: CullData,
     /// All of it under the ground: it casts no shadow (the ground above it
@@ -211,6 +218,16 @@ pub struct TerrainLod {
     cold: HashSet<NodeKey>,
     /// Resident nodes that are such stand-ins.
     stand_ins: HashSet<NodeKey>,
+    /// Nodes whose samples changed since they were built (edits far out, a
+    /// load): until rebuilt, they may not meet their neighbours exactly.
+    reshaped: HashSet<NodeKey>,
+    /// Nodes whose skirts may have to show or hide: a node of their level
+    /// across a face came, went, showed, hid or changed.
+    skirts_dirty: HashSet<NodeKey>,
+    /// Nodes with skirts to hide, and the frames until they are looked at
+    /// again ([`OVERLAP_FRAMES`]: the neighbour that makes them needless may
+    /// have been shown only this frame).
+    skirt_hides: Vec<(NodeKey, u32)>,
     /// Tree meshes crossfading: until when (elapsed seconds), and whether
     /// they go then (an old node's, detached from it) or stay (a new one's).
     fading: Vec<(Entity, f32, bool)>,
@@ -304,6 +321,9 @@ impl TerrainLod {
             frontier: HashSet::default(),
             cold: HashSet::default(),
             stand_ins: HashSet::default(),
+            reshaped: HashSet::default(),
+            skirts_dirty: HashSet::default(),
+            skirt_hides: Vec::new(),
             fading: Vec::new(),
             tree_fade: tree_fade(),
             doomed: Vec::new(),
@@ -431,7 +451,78 @@ impl TerrainLod {
             })
             .copied()
             .collect();
+        self.reshape(&keys);
         self.stale.extend(keys);
+    }
+
+    /// Marks nodes as built from samples that have changed since.
+    fn reshape(&mut self, keys: &[NodeKey]) {
+        for &key in keys {
+            self.reshaped.insert(key);
+            self.touch_skirts(key);
+        }
+    }
+
+    /// The node's skirts, and those of its level's neighbours, may have to
+    /// change.
+    fn touch_skirts(&mut self, key: NodeKey) {
+        self.skirts_dirty.insert(key);
+        for face in 0..6 {
+            self.skirts_dirty.insert(across(key, face));
+        }
+    }
+
+    /// The faces of a node across which a shown node of the same level
+    /// stands, built from the samples as they are, as is this one: the two
+    /// meshes end on the same samples there, so they meet exactly and no
+    /// skirt is needed.
+    fn meets(&self, key: NodeKey) -> u8 {
+        if self.reshaped.contains(&key) {
+            return 0;
+        }
+        (0..6).fold(0, |mask, face| {
+            let n = across(key, face);
+            let met = self.resident.get(&n).is_some_and(|r| r.shown) && !self.stand_ins.contains(&n) && !self.reshaped.contains(&n);
+            mask | (met as u8) << face
+        })
+    }
+
+    /// Shows the skirts now needed, and hides the needless ones
+    /// [`OVERLAP_FRAMES`] later if they still are.
+    fn update_skirts(&mut self, commands: &mut Commands) {
+        let mut due = Vec::new();
+        self.skirt_hides.retain_mut(|(key, frames)| {
+            *frames -= 1;
+            if *frames == 0 {
+                due.push(*key);
+            }
+            *frames > 0
+        });
+        let dirty: Vec<NodeKey> = self.skirts_dirty.drain().collect();
+        for (key, hide) in dirty.into_iter().map(|k| (k, false)).chain(due.into_iter().map(|k| (k, true))) {
+            let meets = self.meets(key);
+            let Some(parts) = self.parts.get_mut(&key) else {
+                continue;
+            };
+            let mut later = false;
+            for part in parts.iter_mut().filter(|p| p.skirt != 0) {
+                let need = part.skirt & !meets != 0;
+                if need && !part.skirt_shown {
+                    part.skirt_shown = true;
+                    commands.entity(part.entity).try_insert(Visibility::Inherited);
+                } else if !need && part.skirt_shown {
+                    if hide {
+                        part.skirt_shown = false;
+                        commands.entity(part.entity).try_insert(Visibility::Hidden);
+                    } else {
+                        later = true;
+                    }
+                }
+            }
+            if later && !self.skirt_hides.iter().any(|(k, _)| *k == key) {
+                self.skirt_hides.push((key, OVERLAP_FRAMES));
+            }
+        }
     }
 
     /// Marks every resident node for a rebuild, and drops the builds in
@@ -440,12 +531,14 @@ impl TerrainLod {
         self.pending.clear();
         self.remeshes.clear();
         let keys: Vec<NodeKey> = self.resident.keys().copied().collect();
+        self.reshape(&keys);
         self.stale.extend(keys);
     }
 
     /// Marks every resident node but the window's for a rebuild.
     pub fn rebuild_generated(&mut self) {
         let keys: Vec<NodeKey> = self.resident.keys().filter(|k| !self.window.owns(**k)).copied().collect();
+        self.reshape(&keys);
         self.stale.extend(keys);
     }
 
@@ -562,7 +655,7 @@ impl TerrainLod {
         span!("install node");
         let Built { parts, cull, buried, trees_mesh, cards, trees } = built;
         self.stats.installed += 1;
-        self.stats.installed_triangles += parts.iter().map(|p| p.3 as u32).sum::<u32>();
+        self.stats.installed_triangles += parts.iter().map(|p| p.4 as u32).sum::<u32>();
         self.stand_ins.remove(&key);
         if trees.is_empty() {
             self.trees.remove(&key);
@@ -573,6 +666,8 @@ impl TerrainLod {
         self.cull_dirty = true;
         self.stale.remove(&key);
         self.urgent.remove(&key);
+        self.reshaped.remove(&key);
+        self.touch_skirts(key);
         let shown = self.resident.get(&key).is_some_and(|r| r.shown);
         let old = self.resident.get(&key).and_then(|r| r.entity);
         // The old parts go (a few frames later, so the new ones are drawn
@@ -610,14 +705,17 @@ impl TerrainLod {
                         .id()
                 });
                 let no_shadow = key.level >= SHADOW_LEVELS || buried;
+                let meets = self.meets(key);
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|(space, mesh, aabb, triangles, blocks)| {
-                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                    .map(|(space, skirt, mesh, aabb, triangles, blocks)| {
+                        let skirt_shown = skirt & !meets != 0;
+                        let visibility = if skirt == 0 || skirt_shown { Visibility::Inherited } else { Visibility::Hidden };
+                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), space, triangles, tree: false, blocks }
+                        Part { entity: child.id(), space, triangles, tree: false, blocks, skirt, skirt_shown }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -631,7 +729,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true, blocks: None });
+                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true, blocks: None, skirt: 0, skirt_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -774,10 +872,15 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
         span!("node: trees");
         if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) }
     };
-    {
+    // Per triangle, the faces it hangs by if it is a skirt (0: ground).
+    let skirts = {
         span!("node: skirts");
-        add_skirts(&mut surface, &buffer, faces);
-    }
+        let ground = surface.triangle_count();
+        let hung_by = add_skirts(&mut surface, &buffer, faces);
+        let mut skirts = vec![0u8; ground];
+        skirts.extend(hung_by);
+        skirts
+    };
     let (mut cull, spaces) = {
         span!("node: occlusion");
         CullData::labelled(key, &buffer, &surface)
@@ -813,14 +916,14 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
     };
     let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = split_by_space(surface, &spaces, key.level == 0)
+    let parts = split_by_space(surface, &spaces, &skirts, key.level == 0)
         .into_iter()
-        .filter_map(|(space, s)| {
+        .filter_map(|(space, skirt, s)| {
             let n = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
             let blocks = Blocks::touched(&s.positions, &s.indices).map(Arc::new);
-            Some((space, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n, blocks))
+            Some((space, skirt, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n, blocks))
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
@@ -832,12 +935,15 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, source: Source, cache: &BoundsCache,
 /// together as [`NO_SPACE`] (last). With `by_octant` (level 0), each of
 /// those split again by the octant of the node holding the triangle's
 /// middle, pieces under [`PIECE_MIN`] kept together as the space's rest.
-fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16, Surface)> {
+/// Skirts (`skirts`, per triangle: the faces it hangs by, 0 for ground) go
+/// apart, in [`NO_SPACE`] parts by the first face they hang by, so each
+/// face's can be shown alone; a part's mask is all its triangles' faces.
+fn split_by_space(surface: Surface, spaces: &[u16], skirts: &[u8], by_octant: bool) -> Vec<(u16, u8, Surface)> {
     if surface.is_empty() {
         return Vec::new();
     }
     let mut count: HashMap<u16, usize> = HashMap::default();
-    for &s in spaces {
+    for (&s, _) in spaces.iter().zip(skirts).filter(|(_, m)| **m == 0) {
         *count.entry(s).or_default() += 1;
     }
     let part_of = |s: u16| if s != NO_SPACE && count[&s] >= PART_MIN { s } else { NO_SPACE };
@@ -845,10 +951,14 @@ fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16
     // samples a side; `u8::MAX`: the space's rest).
     let per = CHUNK / PIECE;
     let tris = surface.indices.as_chunks::<3>().0;
+    // Skirts: (NO_SPACE, u8::MAX - 1 - first face), after the pieces.
     let mut key: Vec<(u16, u8)> = tris
         .iter()
         .enumerate()
         .map(|(t, tri)| {
+            if skirts[t] != 0 {
+                return (NO_SPACE, u8::MAX - 1 - skirts[t].trailing_zeros() as u8);
+            }
             let octant = if by_octant {
                 let m = (surface.positions[tri[0] as usize] + surface.positions[tri[1] as usize] + surface.positions[tri[2] as usize]) / 3.0;
                 let c = (m / PIECE as f32).floor().as_uvec3().min(UVec3::splat(per as u32 - 1));
@@ -864,8 +974,8 @@ fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16
         for k in &key {
             *pieces.entry(*k).or_default() += 1;
         }
-        for k in &mut key {
-            if pieces[k] < PIECE_MIN {
+        for (k, &m) in key.iter_mut().zip(skirts) {
+            if m == 0 && pieces[k] < PIECE_MIN {
                 k.1 = u8::MAX;
             }
         }
@@ -873,8 +983,10 @@ fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16
     let mut keys = key.clone();
     keys.sort_unstable();
     keys.dedup();
+    // Per part, the faces its skirts hang by.
+    let mut masks = vec![0u8; keys.len()];
     if keys.len() == 1 {
-        return vec![(keys[0].0, surface)];
+        return vec![(keys[0].0, skirts.iter().fold(0, |a, m| a | m), surface)];
     }
     // One pass over the triangles grouped by part, in their order: the same
     // parts as cutting each out of the whole, without a remap the size of
@@ -882,6 +994,9 @@ fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16
     // flight).
     let index: HashMap<(u16, u8), usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
     let part_of_tri: Vec<u32> = key.iter().map(|k| index[k] as u32).collect();
+    for (&p, &m) in part_of_tri.iter().zip(skirts) {
+        masks[p as usize] |= m;
+    }
     let mut starts = vec![0usize; keys.len() + 1];
     for &p in &part_of_tri {
         starts[p as usize + 1] += 1;
@@ -917,7 +1032,7 @@ fn split_by_space(surface: Surface, spaces: &[u16], by_octant: bool) -> Vec<(u16
             part.indices.push(remap[v].1);
         }
     }
-    keys.into_iter().zip(parts).map(|(k, part)| (k.0, part)).collect()
+    keys.into_iter().zip(masks).zip(parts).map(|((k, mask), part)| (k.0, mask, part)).collect()
 }
 
 /// Each frame: select around the camera, collect finished builds, start new
@@ -1046,6 +1161,8 @@ pub fn stream_terrain(
     let (retire, shown) = swap(&lod.wanted, &lod.resident);
     lod.stats.retired += retire.len() as u32;
     for key in retire {
+        lod.touch_skirts(key);
+        lod.reshaped.remove(&key);
         let was_shown = lod.resident.get(&key).is_some_and(|r| r.shown);
         // A shown node stays drawn a few frames (with its parts, which go
         // with it): what is shown in its place this frame is drawn only
@@ -1086,6 +1203,8 @@ pub fn stream_terrain(
         let r = lod.resident.get_mut(&key).unwrap();
         if r.shown != show {
             r.shown = show;
+            lod.touch_skirts(key);
+            let r = lod.resident.get_mut(&key).unwrap();
             if show {
                 for part in lod.parts.get(&key).into_iter().flatten().filter(|p| p.tree) {
                     commands.entity(part.entity).insert(fade_tag(&time, false));
@@ -1097,11 +1216,20 @@ pub fn stream_terrain(
             }
         }
     }
+    lod.update_skirts(&mut commands);
     lod.stats.swap_ms += ms(t_swap);
 }
 
 /// Main-thread time a frame for putting finished builds in place.
 const INSTALL_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+
+/// The node of `key`'s level across its `face` (`-x, +x, -y, +y, -z, +z`,
+/// as skirts number them).
+fn across(key: NodeKey, face: usize) -> NodeKey {
+    let mut index = key.index;
+    index[face / 2] += if face % 2 == 0 { -1 } else { 1 };
+    NodeKey { level: key.level, index }
+}
 
 /// Whether a node is near: level 0, in the window or the ring of nodes
 /// round it. Near nodes get grass and cave mushrooms.
@@ -1481,9 +1609,10 @@ mod tests {
         let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
         let surface = flying_edges::mesh_chunk(&buffer);
         let (_, spaces) = CullData::labelled(key, &buffer, &surface);
-        let parts = split_by_space(surface.clone(), &spaces, true);
+        let parts = split_by_space(surface.clone(), &spaces, &vec![0; spaces.len()], true);
         assert!(parts.len() > 10, "{} parts", parts.len());
-        assert_eq!(parts.iter().map(|(_, p)| p.indices.len()).sum::<usize>(), surface.indices.len());
+        assert!(parts.iter().all(|(_, mask, _)| *mask == 0));
+        assert_eq!(parts.iter().map(|(_, _, p)| p.indices.len()).sum::<usize>(), surface.indices.len());
         // Against cutting each part out alone, with the same keys.
         let tris = surface.indices.as_chunks::<3>().0;
         let mut count: HashMap<u16, usize> = HashMap::default();
@@ -1514,12 +1643,47 @@ mod tests {
         keys.sort();
         let reference = split_reference(&surface, &keys_of, &keys);
         assert_eq!(parts.len(), reference.len());
-        for ((space, part), (k, want)) in parts.iter().zip(keys.iter().zip(&reference)) {
+        for ((space, _, part), (k, want)) in parts.iter().zip(keys.iter().zip(&reference)) {
             assert_eq!(*space, k.0);
             assert_eq!(part.indices, want.indices);
             assert_eq!(part.positions, want.positions);
             assert_eq!(part.normals, want.normals);
             assert_eq!(part.weights, want.weights);
+        }
+    }
+
+    #[test]
+    fn skirts_go_apart_by_face_and_leave_the_ground_as_it_was() {
+        let gen = WorldGen::default();
+        let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
+        let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
+        let ground = flying_edges::mesh_chunk(&buffer);
+        let mut skirted = ground.clone();
+        let hung_by = add_skirts(&mut skirted, &buffer, atlas_mesh::skirt::ALL_FACES);
+        assert!(!hung_by.is_empty());
+        let (_, spaces) = CullData::labelled(key, &buffer, &skirted);
+        let mut skirts = vec![0u8; ground.triangle_count()];
+        skirts.extend(&hung_by);
+        let parts = split_by_space(skirted.clone(), &spaces, &skirts, true);
+        assert_eq!(parts.iter().map(|(_, _, p)| p.indices.len()).sum::<usize>(), skirted.indices.len());
+        // Skirt parts: no space, at most one per face, each hanging by its
+        // first face (and maybe others, by the node's edges).
+        let skirt_parts: Vec<_> = parts.iter().filter(|(_, mask, _)| *mask != 0).collect();
+        assert!(!skirt_parts.is_empty() && skirt_parts.len() <= 6);
+        let mut firsts: Vec<u32> = skirt_parts.iter().map(|(_, mask, _)| mask.trailing_zeros()).collect();
+        firsts.dedup();
+        assert_eq!(firsts.len(), skirt_parts.len());
+        assert!(skirt_parts.iter().all(|(space, _, _)| *space == NO_SPACE));
+        assert_eq!(skirt_parts.iter().map(|(_, _, p)| p.triangle_count()).sum::<usize>(), hung_by.len());
+        // The ground parts are those of the ground alone.
+        let ground_spaces = &spaces[..ground.triangle_count()];
+        let alone = split_by_space(ground.clone(), ground_spaces, &vec![0; ground_spaces.len()], true);
+        let with: Vec<_> = parts.iter().filter(|(_, mask, _)| *mask == 0).collect();
+        assert_eq!(with.len(), alone.len());
+        for ((s1, _, a), (s2, _, b)) in with.iter().copied().zip(&alone) {
+            assert_eq!(s1, s2);
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.positions, b.positions);
         }
     }
 }

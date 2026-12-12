@@ -92,9 +92,15 @@ fn open_edges(surface: &Surface, size: usize) -> Vec<[u32; 2]> {
 /// plane is. Along a chunk's edge, where four chunks meet, the crack runs
 /// in both faces' planes. A curtain stops where the buffer says air
 /// ([`trim`]), so it never pokes out of a thin wall's far side.
-pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
+///
+/// Returns, per triangle added (in order, after the surface's own), the
+/// faces it hangs by (those its edge is near, within `faces`): it is needed
+/// only while a neighbour across one of them is at another step, since
+/// same-step neighbours meet exactly.
+pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) -> Vec<u8> {
+    let mut hung_by = Vec::new();
     if faces == 0 || surface.is_empty() {
-        return;
+        return hung_by;
     }
     let size = buffer.size();
     let open = open_edges(surface, size);
@@ -141,8 +147,10 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
             }
             let (da, db) = (base, base + 1);
             surface.indices.extend_from_slice(&[b, a, da, b, da, db, a, b, da, da, b, db]);
+            hung_by.extend_from_slice(&[near; 4]);
         }
     }
+    hung_by
 }
 
 /// Where a flange's vertex goes from edge vertex `p` (normal `n`) by a high
@@ -287,6 +295,24 @@ mod tests {
         let mut sides = plain.clone();
         add_skirts(&mut sides, &buffer, ALL_FACES & !0b00_1100);
         assert_eq!(sides.triangle_count(), skirted.triangle_count());
+    }
+
+    #[test]
+    fn each_skirt_triangle_says_the_faces_it_hangs_by() {
+        let (plain, buffer) = slope_chunk();
+        let mut skirted = plain.clone();
+        let hung_by = add_skirts(&mut skirted, &buffer, ALL_FACES & !0b00_0001);
+        assert_eq!(hung_by.len(), skirted.triangle_count() - plain.triangle_count());
+        assert!(hung_by.iter().all(|&m| m != 0 && m & 0b00_0001 == 0));
+        // Every quad (four triangles, both sides) hangs from an open edge,
+        // its first triangle's first two vertices, near each of its faces.
+        let size = buffer.size();
+        let tris = skirted.indices.as_chunks::<3>().0;
+        for (quad, masks) in tris[plain.triangle_count()..].chunks(4).zip(hung_by.chunks(4)) {
+            assert!(masks.iter().all(|&m| m == masks[0]));
+            let m = (skirted.positions[quad[0][0] as usize] + skirted.positions[quad[0][1] as usize]) * 0.5;
+            assert_eq!(faces_near(m, size) & masks[0], masks[0], "edge at {m} hangs by faces {:06b}", masks[0]);
+        }
     }
 
     #[test]
