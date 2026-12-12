@@ -322,10 +322,30 @@ pub struct DepthCube<'a> {
     known: [Vec<Option<Known>>; LEVELS],
 }
 
+/// A cube's pixel memory (about 1.6 MB), kept from one cube to the next so
+/// a pass every frame doesn't allocate it anew ([`DepthCube::reusing`]).
+#[derive(Default)]
+pub struct CubeMemory([Vec<Option<Known>>; LEVELS]);
+
 impl<'a> DepthCube<'a> {
     /// The cube for an eye anywhere in `eye + moves.0 ..= eye + moves.1`.
     pub fn new(eye: Vec3, moves: (Vec3, Vec3), rock: &'a RockMap) -> DepthCube<'a> {
-        DepthCube { eye, moves, rock, known: std::array::from_fn(|l| vec![None; 6 * res(l) * res(l)]) }
+        Self::reusing(eye, moves, rock, CubeMemory::default())
+    }
+
+    /// [`DepthCube::new`] in the memory of an earlier cube.
+    pub fn reusing(eye: Vec3, moves: (Vec3, Vec3), rock: &'a RockMap, memory: CubeMemory) -> DepthCube<'a> {
+        let mut known = memory.0;
+        for (l, k) in known.iter_mut().enumerate() {
+            k.clear();
+            k.resize(6 * res(l) * res(l), None);
+        }
+        DepthCube { eye, moves, rock, known }
+    }
+
+    /// Its memory, for the next cube.
+    pub fn memory(self) -> CubeMemory {
+        CubeMemory(self.known)
     }
 
     /// Whether every line through pixel `(i, j)` of face `f` at level `l`

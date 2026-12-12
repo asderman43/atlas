@@ -25,7 +25,11 @@ pub fn sky_light(buffer: &VoxelBuffer, open_top: bool) -> Vec<u8> {
     let n = buffer.size();
     let index = |x: usize, y: usize, z: usize| x + n * (y + n * z);
     let mut light = vec![0u8; n * n * n];
-    let mut queue = VecDeque::new();
+    // The queue's memory is kept per thread: a build a frame would grow a
+    // new one by doubling to a few MB each time.
+    thread_local!(static QUEUE: std::cell::RefCell<VecDeque<u32>> = const { std::cell::RefCell::new(VecDeque::new()) });
+    let mut queue = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    queue.clear();
     let samples = buffer.samples();
     if open_top {
         for z in 0..n {
@@ -36,7 +40,7 @@ pub fn sky_light(buffer: &VoxelBuffer, open_top: bool) -> Vec<u8> {
                         break;
                     }
                     light[i] = FULL;
-                    queue.push_back(i);
+                    queue.push_back(i as u32);
                 }
             }
         }
@@ -44,6 +48,7 @@ pub fn sky_light(buffer: &VoxelBuffer, open_top: bool) -> Vec<u8> {
     // Spread, breadth first: each step one level dimmer.
     let (sy, sz) = (n, n * n);
     while let Some(i) = queue.pop_front() {
+        let i = i as usize;
         let l = light[i];
         if l <= 1 {
             continue;
@@ -52,7 +57,7 @@ pub fn sky_light(buffer: &VoxelBuffer, open_top: bool) -> Vec<u8> {
         let mut visit = |j: usize| {
             if light[j] < l - 1 && !samples[j].is_solid() {
                 light[j] = l - 1;
-                queue.push_back(j);
+                queue.push_back(j as u32);
             }
         };
         if x > 0 {
@@ -74,6 +79,7 @@ pub fn sky_light(buffer: &VoxelBuffer, open_top: bool) -> Vec<u8> {
             visit(i + sz);
         }
     }
+    QUEUE.with(|q| *q.borrow_mut() = queue);
     light
 }
 

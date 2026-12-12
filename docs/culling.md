@@ -254,8 +254,11 @@ vertices, which this project doesn't allow.
 - Only parts inside a 68° cone round the view are tested (the view
   reaches 38° off centre); parts the walk or the horizon already hide
   aren't tested. An untested part is never hidden by rock.
-- Runs inside the cull pass on 4 scoped threads, each with its own cube,
-  parts sorted by node so neighbours share pixels.
+- Runs inside the cull pass as 4 tasks on the async pool, each with its
+  own cube, parts sorted by node so neighbours share pixels. The cubes'
+  memory (`CubeMemory`, about 1.6 MB each) goes back to `TerrainLod` with
+  the result for the next pass. (At first each pass spawned 4 threads:
+  4800 threads and allocator heaps in a 28 s flight.)
 - `ATLAS_EXP=norock` turns it off (pieces stay), to compare.
 
 **Checks.** `occluder.rs` tests: a wall hides what is behind it, not what
@@ -313,6 +316,18 @@ the slack ball, the rock test its motion box. That is read from the
 window's samples or, outside the window, from the leaves' `roofs`
 (`Occlusion::roofs`: per occluder box, the cell from which none has a
 solid corner; `surely_open`). Otherwise nothing is hidden for that pass.
+
+**Less churn (2026-12-12).** The pass and the builds allocated about
+49 MB a frame (mean, flying), and mimalloc kept the pages: an allocation
+sampler found `split_by_space` cutting each piece out with a remap the
+size of the node (O(parts × node) once pieces made ~50 parts a node: 21 GB
+in a 25 s flight), the skirts hashing every edge of the node to find the
+open ones (they lie on the face planes: only those edges are counted
+now), and `eye_space` copying and flood-filling the eye's chunk every
+pass (now `EyeCells`, kept while that node stays as built). With the
+rock test on the pool, the flood fill's and sky light's working arrays
+kept per thread: 24.6 MB a frame (median 20.8 → 5.4), CPU 5.2 → 4.25
+cores, cull pass 9.7 → 5.8 ms, the same pixels.
 
 **Tried and dropped.**
 - *Portal-narrowed cave walk*: carrying the rectangle of a face's open

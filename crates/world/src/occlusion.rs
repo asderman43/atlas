@@ -147,27 +147,48 @@ fn mark(face: &mut Face, c: [usize; 3], f: usize) {
 /// cells, a cell being open if any of its corners is empty (so the surface
 /// counts as open: never too tight). With `at`, also the space holding that
 /// owned cell, sealed or not (`None` if the cell is solid).
+/// [`spaces_of`]'s working arrays, kept per thread: about 1.5 MB a build
+/// otherwise, allocated and freed a few times a frame while streaming.
+#[derive(Default)]
+struct FillScratch {
+    empty: Vec<bool>,
+    open: Vec<bool>,
+    component: Vec<u32>,
+    stack: Vec<usize>,
+}
+
+thread_local!(static FILL: std::cell::RefCell<FillScratch> = std::cell::RefCell::new(FillScratch::default()));
+
 fn spaces_of(buffer: &VoxelBuffer, at: Option<UVec3>) -> Spaces {
+    let mut scratch = FILL.with(|f| std::mem::take(&mut *f.borrow_mut()));
+    let spaces = fill_spaces(buffer, at, &mut scratch);
+    FILL.with(|f| *f.borrow_mut() = scratch);
+    spaces
+}
+
+fn fill_spaces(buffer: &VoxelBuffer, at: Option<UVec3>, scratch: &mut FillScratch) -> Spaces {
     let a = APRON;
     let n = CELLS + 1;
     // Empty owned samples (and the one past), then open cells.
-    let empty: Vec<bool> = (0..n * n * n).map(|i| buffer.get(a + i % n, a + i / n % n, a + i / (n * n)).density() <= ISO).collect();
+    let FillScratch { empty, open, component, stack } = scratch;
+    empty.clear();
+    empty.extend((0..n * n * n).map(|i| buffer.get(a + i % n, a + i / n % n, a + i / (n * n)).density() <= ISO));
     let e = |x: usize, y: usize, z: usize| empty[x + n * (y + n * z)];
-    let open: Vec<bool> = (0..CELLS.pow(3))
-        .map(|i| {
-            let (x, y, z) = (i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS));
-            (0..8).any(|c| e(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)))
-        })
-        .collect();
+    open.clear();
+    open.extend((0..CELLS.pow(3)).map(|i| {
+        let (x, y, z) = (i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS));
+        (0..8).any(|c| e(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)))
+    }));
     let at = at.map(|c| c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize));
     // Per cell its component, numbered as found; then per component its
     // space (`NO_SPACE` for sealed ones).
     const UNSEEN: u32 = u32::MAX;
-    let mut component = vec![UNSEEN; open.len()];
+    component.clear();
+    component.resize(open.len(), UNSEEN);
     let mut of_component = Vec::new();
     let mut spaces = Vec::new();
     let mut eye = None;
-    let mut stack = Vec::new();
+    stack.clear();
     let stride = [1, CELLS, CELLS * CELLS];
     for start in 0..open.len() {
         if !open[start] || component[start] != UNSEEN {
@@ -249,6 +270,41 @@ pub fn triangle_spaces(surface: &Surface, labels: &[u16]) -> Vec<u16> {
 /// rock): then the walk starts from every face.
 pub fn eye_space(buffer: &VoxelBuffer, cell: UVec3) -> Option<Space> {
     spaces_of(buffer, Some(cell.min(UVec3::splat(CELLS as u32 - 1)))).eye
+}
+
+/// A node's open spaces with each owned cell's space, kept for the eye's
+/// node: [`eye_space`] in a lookup while the eye stays in it, rather than a
+/// flood fill of its buffer every pass.
+pub struct EyeCells {
+    spaces: Arc<[Space]>,
+    labels: Box<[u16]>,
+    /// Open cells (any corner empty), a bit per cell.
+    open: Box<[u64]>,
+}
+
+impl EyeCells {
+    pub fn of_buffer(buffer: &VoxelBuffer) -> EyeCells {
+        let Spaces { spaces, labels, .. } = spaces_of(buffer, None);
+        let mut open = vec![0u64; labels.len().div_ceil(64)];
+        for i in 0..labels.len() {
+            let (x, y, z) = (APRON + i % CELLS, APRON + i / CELLS % CELLS, APRON + i / (CELLS * CELLS));
+            if (0..8).any(|c| buffer.get(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)).density() <= ISO) {
+                open[i / 64] |= 1 << (i % 64);
+            }
+        }
+        EyeCells { spaces: Arc::from(spaces), labels: labels.into_boxed_slice(), open: open.into_boxed_slice() }
+    }
+
+    /// [`eye_space`] of the buffer it was made from.
+    pub fn space_at(&self, cell: UVec3) -> Option<Space> {
+        let c = cell.min(UVec3::splat(CELLS as u32 - 1));
+        let i = c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize);
+        match self.labels[i] {
+            // A sealed pocket touches no face.
+            NO_SPACE => (self.open[i / 64] >> (i % 64) & 1 == 1).then_some(Space::NONE),
+            s => Some(self.spaces[s as usize]),
+        }
+    }
 }
 
 /// Per occluder box, the cell up from the floor from which none in the
@@ -930,6 +986,28 @@ mod tests {
         assert_eq!(tunnel.tops[BOXES * 2], 0);
         assert!(tunnel.tops[1] >= 29);
         assert!(Occlusion::of_buffer(&buffer(|_, _, _| true)).full(5));
+    }
+
+    #[test]
+    fn eye_cells_give_the_eye_space() {
+        // Ground with a tunnel through it and a sealed pocket in the rock.
+        let b = buffer(|x, y, z| {
+            let tunnel = (y as i32 - 12).abs() < 3 && (z as i32 - 20).abs() < 3;
+            let pocket = (x as i32 - 40).abs() < 3 && (y as i32 - 8).abs() < 3 && (z as i32 - 40).abs() < 3;
+            y <= APRON + 30 && !tunnel && !pocket
+        });
+        let cells = EyeCells::of_buffer(&b);
+        let mut kinds = [0; 3];
+        for i in (0..CELLS.pow(3)).step_by(97) {
+            let c = UVec3::new((i % CELLS) as u32, (i / CELLS % CELLS) as u32, (i / (CELLS * CELLS)) as u32);
+            let want = eye_space(&b, c);
+            kinds[match want { None => 0, Some(s) if s == Space::NONE => 1, Some(_) => 2 }] += 1;
+            assert_eq!(cells.space_at(c), want, "cell {c}");
+        }
+        let pocket = UVec3::new(38, 6, 38);
+        assert_eq!(cells.space_at(pocket), Some(Space::NONE));
+        assert_eq!(eye_space(&b, pocket), Some(Space::NONE));
+        assert!(kinds[0] > 0 && kinds[2] > 0, "{kinds:?}");
     }
 
     #[test]

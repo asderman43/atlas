@@ -158,8 +158,12 @@ fn main() {
     for (k, (b, solid)) in &nodes { if b.is_none() && *solid { all_occ.push((*k, atlas_world::occluder::Rock::full())); } }
     let map = atlas_world::occluder::RockMap::new(all_occ.iter().cloned());
     let fly = Vec3::new(-95.0, 0.0, -31.0) * 0.07;
-    for (name, moves) in [("still", (Vec3::ZERO, Vec3::ZERO)), ("±1", (Vec3::splat(-1.0), Vec3::splat(1.0))), ("flying 100 u/s, 70 ms", (fly.min(Vec3::ZERO) - 0.25, fly.max(Vec3::ZERO) + 0.25))] {
-        let slack = name;
+    let reach: Vec<(String, (Vec3, Vec3))> = match std::env::var("REACH") {
+        Ok(list) => list.split(',').filter_map(|r| r.parse::<f32>().ok()).map(|r| (format!("±{r}"), (Vec3::splat(-r), Vec3::splat(r)))).collect(),
+        Err(_) => vec![("still".into(), (Vec3::ZERO, Vec3::ZERO)), ("±1".into(), (Vec3::splat(-1.0), Vec3::splat(1.0))), ("flying 100 u/s, 70 ms".into(), (fly.min(Vec3::ZERO) - 0.25, fly.max(Vec3::ZERO) + 0.25))],
+    };
+    for (name, moves) in reach {
+        let slack = &name;
         let t = std::time::Instant::now();
         let mut cube = atlas_world::occluder::DepthCube::new(eye, moves, &map);
         let (mut hid, mut wrong) = (0usize, 0usize);

@@ -36,6 +36,50 @@ fn faces_near(m: Vec3, size: usize) -> u8 {
     mask
 }
 
+/// Quantised position, to find coincident ones (flat-shaded copies are
+/// exact, but be safe).
+fn key(p: Vec3) -> IVec3 {
+    (p * 64.0).round().as_ivec3()
+}
+
+/// The edges only one triangle has (by position), sorted. The mesh ends on
+/// the faces of the owned cells and is closed inside them, so an open edge
+/// lies in one of those planes: only edges with both ends on one are
+/// counted (every triangle's, so the counts are exact), a few thousand
+/// rather than every edge of the node.
+fn open_edges(surface: &Surface, size: usize) -> Vec<[u32; 2]> {
+    // On a face by the same quantised key that matches positions, so
+    // coincident ones agree.
+    let (lo, hi) = (key(Vec3::splat(APRON as f32)).x, key(Vec3::splat((size - APRON) as f32)).x);
+    let on_face: Vec<u8> = surface
+        .positions
+        .iter()
+        .map(|&p| {
+            let k = key(p);
+            (0..3).fold(0u8, |m, i| m | ((k[i] == lo) as u8) << (2 * i) | ((k[i] == hi) as u8) << (2 * i + 1))
+        })
+        .collect();
+    let mut edges: HashMap<_, (u32, [u32; 2])> = HashMap::default();
+    for t in surface.indices.as_chunks::<3>().0 {
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            if on_face[a as usize] & on_face[b as usize] == 0 {
+                continue;
+            }
+            let (ka, kb) = (key(surface.positions[a as usize]), key(surface.positions[b as usize]));
+            if ka == kb {
+                continue;
+            }
+            let k = if ka.to_array() < kb.to_array() { (ka, kb) } else { (kb, ka) };
+            edges.entry(k).or_insert((0, [a, b])).0 += 1;
+        }
+    }
+    let mut open: Vec<[u32; 2]> = edges.into_values().filter(|(n, _)| *n == 1).map(|(_, e)| e).collect();
+    // Deterministic output order.
+    open.sort_unstable();
+    open
+}
+
 /// Adds skirts to `surface`, `buffer`'s mesh in buffer-local cells, along
 /// the open edges by the faces in `faces` (see [`ALL_FACES`]).
 ///
@@ -53,24 +97,7 @@ pub fn add_skirts(surface: &mut Surface, buffer: &VoxelBuffer, faces: u8) {
         return;
     }
     let size = buffer.size();
-    // Quantise positions to find coincident ones (flat-shaded copies are
-    // exact, but be safe).
-    let key = |p: Vec3| (p * 64.0).round().as_ivec3();
-    let mut edges: HashMap<_, (u32, [u32; 2])> = HashMap::default();
-    for t in surface.indices.as_chunks::<3>().0 {
-        for e in 0..3 {
-            let (a, b) = (t[e], t[(e + 1) % 3]);
-            let (ka, kb) = (key(surface.positions[a as usize]), key(surface.positions[b as usize]));
-            if ka == kb {
-                continue;
-            }
-            let k = if ka.to_array() < kb.to_array() { (ka, kb) } else { (kb, ka) };
-            edges.entry(k).or_insert((0, [a, b])).0 += 1;
-        }
-    }
-    let mut open: Vec<[u32; 2]> = edges.into_values().filter(|(n, _)| *n == 1).map(|(_, e)| e).collect();
-    // Deterministic output order.
-    open.sort_unstable();
+    let open = open_edges(surface, size);
     // One normal per position: a flat-shaded corner has a copy per
     // triangle, each with its face's normal, and curtains hung from the
     // copies would splay apart and open wedges between them.
@@ -194,6 +221,40 @@ mod tests {
     use super::*;
     use crate::flying_edges;
     use atlas_voxel::{density_from_distance, Material, Sample};
+
+    /// Every edge counted, as before [`open_edges`] looked at the faces only.
+    fn open_edges_everywhere(surface: &Surface) -> Vec<[u32; 2]> {
+        let mut edges: HashMap<_, (u32, [u32; 2])> = HashMap::default();
+        for t in surface.indices.as_chunks::<3>().0 {
+            for e in 0..3 {
+                let (a, b) = (t[e], t[(e + 1) % 3]);
+                let (ka, kb) = (key(surface.positions[a as usize]), key(surface.positions[b as usize]));
+                if ka != kb {
+                    let k = if ka.to_array() < kb.to_array() { (ka, kb) } else { (kb, ka) };
+                    edges.entry(k).or_insert((0, [a, b])).0 += 1;
+                }
+            }
+        }
+        let mut open: Vec<[u32; 2]> = edges.into_values().filter(|(n, _)| *n == 1).map(|(_, e)| e).collect();
+        open.sort_unstable();
+        open
+    }
+
+    #[test]
+    fn open_edges_lie_on_the_faces() {
+        use crate::test_maps;
+        let mut buffers = vec![test_maps::hills(64, Material::Grass), test_maps::sphere(64, 40.0, Material::Stone), test_maps::tilted_box(40, 25.0, Material::Stone), slope_chunk().1];
+        buffers.extend((1..6).map(|seed| test_maps::pseudo_random(64, seed)));
+        for buffer in &buffers {
+            let surface = flying_edges::mesh_chunk(buffer);
+            let open = open_edges(&surface, buffer.size());
+            assert!(!open.is_empty() || surface.is_empty());
+            let all = open_edges_everywhere(&surface);
+            let missing: Vec<_> = all.iter().filter(|e| !open.contains(e)).map(|[a, b]| (surface.positions[*a as usize], surface.positions[*b as usize])).take(4).collect();
+            let extra = open.iter().filter(|e| !all.contains(e)).count();
+            assert!(missing.is_empty() && extra == 0, "buffer size {}: {} open, {} found; missing e.g. {:?}; {} extra", buffer.size(), all.len(), open.len(), missing, extra);
+        }
+    }
 
     fn slope_chunk() -> (Surface, VoxelBuffer) {
         let size = 20;
