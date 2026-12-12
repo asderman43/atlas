@@ -5,3 +5,5 @@ edition = "2021"
 description = "Measuring the game without the engine: a counting allocator, the OS's and the GPU's counters, the replay format (docs/perf-tooling.md)"
 
 [dependencies]
+# getrusage: process CPU time, faults and context switches in one call.
+libc = { workspace = true }

@@ -9,21 +9,26 @@ Prints (and writes to DIR/report.txt): frame-time percentiles, hitches and
 hitch bursts, memory over time and its growth (leaks), what hitch frames
 have in common (window moves, saves, edit remeshes, installs...) against
 ordinary frames, the systems that took the time in them (recorded with
---features profile), and the worst frames with the events around them.
-Writes DIR/report.html: frame time, memory and the streaming work against
-time, events marked; wheel zooms, drag pans, hover shows a frame.
+--features profile), the process's CPU use, context switches and page
+faults (getrusage), the GPU's state (nvidia-smi: use, clocks, temperature,
+why clocks were held back), the threads' running and runqueue-wait time
+(threads.csv) in hitches against the rest, and the worst frames with the
+events around them.
+Writes DIR/report.html: frame time, memory, streaming work, CPU and GPU
+against time, events marked; wheel zooms, drag pans, hover shows a frame.
 Standard library only.
 """
 
 import argparse
 import csv
 import json
+import re
 import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-TEXT = ("top_systems", "gpu_passes", "keys")
+TEXT = ("top_systems", "gpu_passes", "keys", "gpu_reasons")
 SKIP = 20  # frames after the world is playing: still settling
 
 
@@ -49,6 +54,46 @@ def load_events(path):
         r["t_s"] = float(r["t_s"])
         out.append(r)
     return out
+
+
+def load_threads(path):
+    if not path.exists():
+        return []
+    out = []
+    for r in csv.DictReader(open(path)):
+        try:
+            out.append({"t": float(r["t_s"]), "span": float(r["span_ms"]), "name": thread_group(r["name"]),
+                        "run": float(r["run_ms"]), "wait": float(r["wait_ms"])})
+        except (KeyError, ValueError):
+            pass
+    return out
+
+
+def thread_group(name):
+    """Pool threads by pool: Linux keeps 15 bytes of a name ("Async Compute T", "IO Task Pool (0")."""
+    name = re.sub(r"\s*\(\d*\)?$", "", name).strip() or "?"
+    return POOLS.get(name, name)
+
+
+POOLS = {"Async Compute T": "async compute pool", "Compute Task Po": "compute pool", "IO Task Pool": "io pool",
+         "atlas": "main (atlas)"}
+
+
+def has(rows, col):
+    return any(r.get(col) == r.get(col) for r in rows)
+
+
+REASONS = {0x1: "idle", 0x2: "app clocks", 0x4: "power cap", 0x8: "hw slowdown", 0x10: "sync boost",
+           0x20: "sw thermal", 0x40: "hw thermal", 0x80: "power brake", 0x100: "display clocks"}
+THROTTLE = 0x4 | 0x8 | 0x20 | 0x40 | 0x80
+
+
+def reasons(r):
+    v = r.get("gpu_reasons")
+    try:
+        return int(v, 16) if isinstance(v, str) and v else 0
+    except ValueError:
+        return 0
 
 
 def quantile(sorted_values, f):
@@ -100,6 +145,12 @@ def hints(r, hitch_ms):
     stream = r.get("select_ms", 0) + r.get("queue_ms", 0) + r.get("swap_ms", 0)
     if stream > 2:
         h.append(f"streaming {stream:.1f} ms")
+    if r.get("invol_cs", 0) > 200:
+        h.append(f"{int(r['invol_cs'])} involuntary switches")
+    if r.get("major_faults", 0) > 0:
+        h.append(f"{int(r['major_faults'])} major faults")
+    if reasons(r) & THROTTLE:
+        h.append("GPU throttled: " + ", ".join(n for b, n in REASONS.items() if reasons(r) & b & THROTTLE))
     if r.get("keys"):
         h.append("keys " + r["keys"])
     return h
@@ -159,7 +210,12 @@ def analyse(dir_, hitch_ms, top_n):
             rate = slope_per_min(ts, ys)
             p(f"resident {ys[0]:.0f} MB -> {ys[-1]:.0f} MB (lowest {min(ys):.0f}, highest {max(ys):.0f}; process peak {play[-1]['peak_rss_mb']:.0f})")
             p(f"trend {rate:+.1f} MB/min over {ts[-1] - ts[0]:.0f} s" + ("   <- growing: a leak, or caches still filling (column cache ~41 MB, ready saves up to 256 MB)" if rate > 10 and ts[-1] - ts[0] > 60 else ""))
-            jumps = [(play[i]["t_s"], play[i]["rss_mb"] - play[i - 10]["rss_mb"], play[i]) for i in range(10, len(play)) if play[i]["rss_mb"] - play[i - 10]["rss_mb"] > 100]
+            jumps, last = [], -1e9
+            for i in range(10, len(play)):
+                d = play[i]["rss_mb"] - play[i - 10]["rss_mb"]
+                if d > 100 and play[i]["t_s"] - last > 1:
+                    jumps.append((play[i]["t_s"], d, play[i]))
+                    last = play[i]["t_s"]
             for t, d, r in jumps[:8]:
                 p(f"  +{d:.0f} MB in 10 frames at {t:.1f} s ({', '.join(hints(r, hitch_ms)) or 'nothing marked'})")
         for col, name in (("entities", "entities"), ("meshes", "mesh assets"), ("images", "image assets"), ("edit_bricks", "edit bricks"), ("ready_mb", "ready save MB"), ("nodes_drawn", "nodes drawn"), ("triangles_k", "triangles (k)")):
@@ -168,6 +224,75 @@ def analyse(dir_, hitch_ms, top_n):
             p(f"{name:16} {a:10.0f} -> {b:10.0f}   (highest {hi:.0f}; {slope_per_min([r['t_s'] for r in play], [r[col] for r in play]):+.1f}/min)")
 
         hitches = [r for r in play if r["frame_ms"] > hitch_ms]
+        cores = 1
+        meta = dir_ / "meta.txt"
+        if meta.exists():
+            for line in meta.read_text().splitlines():
+                if line.startswith("threads "):
+                    cores = int(line.split()[1])
+        os_rows = [r for r in play if r.get("cpu_ms") == r.get("cpu_ms")]
+        if os_rows:
+            p("")
+            p("== CPU (whole process, getrusage) ==")
+            wall = lambda r: r["os_ms"] if r.get("os_ms") == r.get("os_ms") else r["frame_ms"]
+            secs = sum(map(wall, os_rows)) / 1000
+            cpu = sum(r["cpu_ms"] for r in os_rows) / 1000
+            sys_ = sum(r["sys_ms"] for r in os_rows) / 1000
+            p(f"{cpu / secs:.1f} of {cores} cores busy on average ({100 * cpu / secs / cores:.0f}%), {100 * sys_ / max(cpu, 1e-9):.0f}% of it in the kernel")
+            for name, sel in (("hitch frames", [r for r in os_rows if r["frame_ms"] > hitch_ms]), ("other frames", [r for r in os_rows if r["frame_ms"] <= hitch_ms])):
+                if sel:
+                    s_ = sum(map(wall, sel)) / 1000
+                    p(f"  {name:13} {sum(r['cpu_ms'] for r in sel) / 1000 / s_:5.1f} cores, {sum(r['invol_cs'] for r in sel) / s_:7.0f} involuntary / {sum(r['vol_cs'] for r in sel) / s_:7.0f} voluntary switches/s, {sum(r['minor_faults'] for r in sel) / s_:7.0f} minor faults/s")
+            majors = sum(r["major_faults"] for r in os_rows)
+            p(f"major page faults (read from disk): {majors:.0f}" + ("   <- swapping or cold file pages" if majors > 50 else ""))
+            if has(play, "allocs"):
+                a = [r["allocs"] for r in play if r["allocs"] == r["allocs"]]
+                p(f"allocations per frame: median {statistics.median(a):.0f}, p99 {quantile(sorted(a), .99):.0f}, most {max(a):.0f}; heap {play[-1]['heap_mb']:.0f} MB live at the end")
+        gpu_rows = [r for r in play if r.get("gpu_util") == r.get("gpu_util")]
+        if gpu_rows:
+            p("")
+            p("== GPU (nvidia-smi, sampled every 200 ms) ==")
+            col = lambda k: sorted(r[k] for r in gpu_rows)
+            u, c, t, w, v = col("gpu_util"), col("gpu_mhz"), col("gpu_c"), col("gpu_w"), col("vram_mb")
+            p(f"busy % median {quantile(u, .5):.0f} (p95 {quantile(u, .95):.0f}); clock MHz median {quantile(c, .5):.0f}, lowest {c[0]:.0f}, highest {c[-1]:.0f}")
+            p(f"temperature {t[0]:.0f}-{t[-1]:.0f} °C, power {w[0]:.0f}-{w[-1]:.0f} W, VRAM {v[0]:.0f}-{v[-1]:.0f} MB")
+            seen = defaultdict(int)
+            for r in gpu_rows:
+                for b, n in REASONS.items():
+                    if reasons(r) & b:
+                        seen[n] += 1
+            p("clocks held back by: " + (", ".join(f"{n} {100 * k / len(gpu_rows):.0f}% of frames" for n, k in sorted(seen.items(), key=lambda kv: -kv[1])) or "nothing"))
+            if any(seen.get(REASONS[b]) for b in REASONS if b & THROTTLE):
+                p("  <- thermal or power throttling: timings from this run are slower than the GPU can do; let it cool and rerun")
+
+        threads = load_threads(dir_ / "threads.csv")
+        if threads and play:
+            p("")
+            p("== Threads (run and runqueue wait, per thread pool) ==")
+            hitch_t = sorted(r["t_s"] for r in hitches)
+            def in_hitch(s):
+                lo, hi = s["t"] - s["span"] / 1000, s["t"]
+                return any(lo <= t <= hi for t in hitch_t)
+            groups = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, set()])  # run, wait, span (hitch); run, wait, span (rest)
+            spans = {}
+            for s in threads:
+                g = groups[s["name"]]
+                k = 0 if in_hitch(s) else 3
+                g[k] += s["run"]
+                g[k + 1] += s["wait"]
+                spans[(s["t"], k)] = s["span"]
+            span_h = sum(v for (t, k), v in spans.items() if k == 0)
+            span_r = sum(v for (t, k), v in spans.items() if k == 3)
+            p("cores busy = run time / wall time, summed over a pool's threads; wait = runnable but no core free")
+            p(f"{'':20} {'busy':>7} {'wait':>7}" + (f"   in hitches: {'busy':>7} {'wait':>7}" if span_h else ""))
+            for name, g in sorted(groups.items(), key=lambda kv: -(kv[1][0] + kv[1][3]))[:10]:
+                rb = g[3] / span_r if span_r else float("nan")
+                rw = g[4] / span_r if span_r else float("nan")
+                hb = g[0] / span_h if span_h else float("nan")
+                hw = g[1] / span_h if span_h else float("nan")
+                mark = "   <-" if span_h and hw > 0.2 and hw > 2 * rw else ""
+                p(f"{name:20} {rb:7.2f} {rw:7.2f}" + (f"               {hb:7.2f} {hw:7.2f}{mark}" if span_h else ""))
+
         p("")
         p(f"== What the {len(hitches)} hitch frames have in common ==")
         if hitches:
@@ -184,6 +309,24 @@ def analyse(dir_, hitch_ms, top_n):
                 ("camera over 40 u/s", lambda r: r["speed"] > 40),
                 ("a key pressed", lambda r: bool(r["keys"])),
             ]
+            if os_rows:
+                inv = sorted(r["invol_cs"] for r in os_rows)
+                p90 = quantile(inv, .9)
+                tests += [
+                    ("CPU over 80% of cores", lambda r: r.get("cpu_ms", 0) > 0.8 * cores * r.get("os_ms", r["frame_ms"])),
+                    (f"involuntary switches > {p90:.0f}", lambda r: r.get("invol_cs", 0) > p90),
+                    ("major page faults", lambda r: r.get("major_faults", 0) > 0),
+                ]
+            if has(play, "allocs"):
+                al = quantile(sorted(r["allocs"] for r in play if r["allocs"] == r["allocs"]), .9)
+                tests.append((f"allocations > {al:.0f}", lambda r: r.get("allocs", 0) > al))
+            if gpu_rows:
+                med = statistics.median(r["gpu_mhz"] for r in gpu_rows)
+                tests += [
+                    ("GPU over 95% busy", lambda r: r.get("gpu_util", 0) > 95),
+                    (f"GPU clock under {0.8 * med:.0f} MHz", lambda r: r.get("gpu_mhz", med) < 0.8 * med),
+                    ("GPU throttled (power/thermal)", lambda r: bool(reasons(r) & THROTTLE)),
+                ]
             p(f"{'':32} {'hitches':>8} {'all':>8} {'lift':>6}")
             for name, f in tests:
                 a = sum(map(f, hitches)) / len(hitches)
@@ -264,8 +407,11 @@ const charts = [
   {title: "installed k triangles / culling changes", series: [["installed_k", "#16a085"], ["cull_changes", "#f39c12"]]},
   {title: "entities", series: [["entities", "#7f8c8d"]], fit: true},
   {title: "camera speed u/s", series: [["speed", "#2980b9"]]},
-];
-F.forEach(r => r.installed_k = r.installed_tris / 1000);
+  {title: "CPU cores busy (process) / involuntary switches per frame ÷ 10", series: [["cpu_cores", "#d35400"], ["invol_10", "#bbb"]]},
+  {title: "GPU busy % / temperature °C", series: [["gpu_util", "#27ae60"], ["gpu_c", "#c0392b"]]},
+  {title: "GPU clock MHz", series: [["gpu_mhz", "#2c3e50"]], fit: true},
+].filter(c => c.series.some(([k]) => F.some(r => r[k] != null || k === "cpu_cores" && r.cpu_ms != null || k === "invol_10" && r.invol_cs != null)));
+F.forEach(r => { r.installed_k = r.installed_tris / 1000; r.cpu_cores = r.cpu_ms == null ? NaN : r.cpu_ms / (r.os_ms || r.frame_ms); r.invol_10 = r.invol_cs == null ? NaN : r.invol_cs / 10; for (const k of ["gpu_util", "gpu_c", "gpu_mhz"]) if (r[k] == null) r[k] = NaN; });
 const colour = {window: "#2980b9", save: "#27ae60", load: "#27ae60", remesh: "#e67e22", keys: "#aaa", state: "#000", camera: "#8e44ad"};
 let x0 = T[0], x1 = T[T.length - 1];
 const root = document.getElementById("charts"), tip = document.getElementById("tip");
@@ -323,6 +469,8 @@ window.addEventListener("mousemove", ev => {
     `building ${r.building}, queued ${r.queue}, installed ${r.installed} (${(r.installed_tris / 1000).toFixed(0)} k tris), despawned ${r.despawned}\\n` +
     `window ${r.window_moved ? "swapped" : r.window_moving ? "building" : "-"}, save ${r.saving ? "yes" : "-"}, remesh ${r.remeshing ? "yes" : "-"}\\n` +
     `memory ${r.rss_mb.toFixed(0)} MB, entities ${r.entities}, speed ${r.speed.toFixed(0)} u/s, keys ${r.keys || "-"}\\n` +
+    (r.cpu_ms != null ? `cpu ${r.cpu_ms.toFixed(1)} ms (${r.cpu_cores.toFixed(1)} cores), switches ${r.invol_cs} invol / ${r.vol_cs} vol, faults ${r.minor_faults}/${r.major_faults}${r.allocs != null ? ", allocs " + r.allocs : ""}\\n` : "") +
+    (r.gpu_util === r.gpu_util ? `gpu ${r.gpu_util}% busy, ${r.gpu_mhz} MHz, ${r.gpu_c} °C, ${r.gpu_w} W, P${r.gpu_pstate}${r.gpu_reasons && r.gpu_reasons !== "0x0" ? ", reasons " + r.gpu_reasons : ""}\\n` : "") +
     (r.top_systems ? "systems: " + r.top_systems.split("; ").slice(0, 4).join("\\n         ") + "\\n" : "") +
     (r.gpu_passes ? "gpu: " + r.gpu_passes + "\\n" : "") + (ev_ ? "events:\\n" + ev_ : "");
   tip.style.display = "block";
@@ -339,7 +487,8 @@ draw();
 
 def write_html(path, title, report, frames, events, hitch_ms):
     keep = ("frame", "t_s", "frame_ms", "playing", "building", "queue", "installed", "installed_tris", "despawned", "cull_changes",
-            "window_moved", "window_moving", "saving", "remeshing", "rss_mb", "entities", "speed", "keys", "top_systems", "gpu_passes")
+            "window_moved", "window_moving", "saving", "remeshing", "rss_mb", "entities", "speed", "keys", "top_systems", "gpu_passes",
+            "os_ms", "cpu_ms", "vol_cs", "invol_cs", "minor_faults", "major_faults", "allocs", "gpu_util", "gpu_c", "gpu_mhz", "gpu_w", "gpu_pstate", "gpu_reasons")
     clean = lambda v: None if isinstance(v, float) and v != v else (int(v) if isinstance(v, float) and v.is_integer() else v)
     rows = [{k: clean(r.get(k)) for k in keep} for r in frames]
     for r in rows:

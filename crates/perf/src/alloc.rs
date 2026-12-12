@@ -3,7 +3,7 @@
 //! call: cheap, but every thread touches the same counters, so it is only in
 //! the game's `perf` builds.
 //!
-//! ```ignore
+//! ```text
 //! #[global_allocator]
 //! static GLOBAL: atlas_perf::alloc::Counting<mimalloc::MiMalloc> = atlas_perf::alloc::Counting(mimalloc::MiMalloc);
 //! ```

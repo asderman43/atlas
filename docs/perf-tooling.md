@@ -46,7 +46,7 @@ them short unless the user has said the machine is free.
 
 1. Tracy features, task spans, Tracy messages and plots, `tools/` setup,
    `crates/perf` with the counting allocator.
-2. OS and GPU counters in the recorder.
+2. OS and GPU counters in the recorder (done, below).
 3. Replay, `scripts/perf.py`, a Tracy capture analyser (`tracy-csvexport` →
    per-frame thread breakdown of the hitch frames).
 4. Microbenchmark JSON in `perf.py compare`.
@@ -79,3 +79,48 @@ The first capture (a 17.7 s flight with a save and a dig, 1.5 M zones, 73 MB)
 showed the node build's phases: buffer (generation) 12 ms mean, skirts and
 occlusion 5.3 ms each, packing 4.6 ms, mesh 2.8 ms, sky light 1.5 ms; level-0
 builds 39 ms mean; the culling pass 7.3 ms; edit remeshes 13.7 ms.
+
+## OS and GPU counters (step 2)
+
+Every recording (`ATLAS_RECORD`, F8) now also carries, per frame in
+`frames.csv`:
+
+- `os_ms, cpu_ms, sys_ms, vol_cs, invol_cs, minor_faults, major_faults`:
+  `getrusage(RUSAGE_SELF)` deltas between this frame's read and the last
+  (`atlas_perf::os::usage`). `os_ms` is that interval on the main thread:
+  `frame_ms` is `Time<Real>`'s delta, which with pipelined rendering comes
+  from the render thread's presents and jitters against it (pairs of ~2 ms
+  and ~23 ms frames under the 80 fps cap), so CPU use is `cpu_ms / os_ms`.
+  Involuntary switches mean a thread was runnable and lost its core; major
+  faults are pages read from disk (swap).
+- `allocs, frees, alloc_mb, heap_mb` with `--features perf`.
+- `gpu_util, vram_mb, gpu_c, gpu_mhz, gpu_mem_mhz, gpu_w, gpu_pstate,
+  gpu_reasons`: the last sample of an `nvidia-smi` sidecar
+  (`atlas_perf::gpu::GpuMonitor`, every 200 ms, killed when the recording
+  stops). `gpu_reasons` is NVML's clock-event mask: idle, app clocks, power
+  cap, hw slowdown, sw/hw thermal, power brake, display clocks. Empty
+  columns when there is no NVIDIA GPU.
+
+`threads.csv` holds, every 250 ms, each thread's running time, time waiting
+runnable (runqueue) and timeslices from `/proc/self/task/*/schedstat`
+(`atlas_perf::os::ThreadSampler`, a thread of its own). Linux keeps 15 bytes
+of a name: "Async Compute T", "Compute Task Po", "IO Task Pool (0"; the
+report groups them by pool. Hitch blocks in `hitches.txt` get a CPU line and
+a GPU line (with the reasons named).
+
+`scripts/record_report.py` adds a CPU section (cores busy, kernel share,
+switches and faults per second in hitch and other frames, allocations per
+frame), a GPU section (busy, clocks, temperature, power, VRAM, what held the
+clocks back; it warns on thermal or power throttling: rerun cooled), a
+threads section (cores busy and runqueue wait per pool, overall and in the
+samples overlapping hitches; a pool waiting for cores in hitches is
+marked), lift tests for high CPU, involuntary switches, major faults, many
+allocations, GPU busy, GPU clock dropped and throttling, and charts of CPU
+cores busy, GPU busy and temperature, and GPU clock.
+
+A 13 s flight (60 u/s, `--features tracy,perf`): 4.2 of 16 cores busy
+(async compute pool 3.8 of them, compute pool 0.4, main 0.2), runqueue wait
+near 0: the CPU is not contended. ~30 000 voluntary switches/s (pool
+threads parking and waking), ~4 500 allocations per frame (p99 29 000). GPU
+34% busy at 990 MHz, 55-58 °C, held back only by "idle".
+

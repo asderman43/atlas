@@ -36,8 +36,8 @@ ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged a
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
-ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
-scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)
+ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt, threads.csv (run and runqueue wait per thread, 250 ms); frames also carry getrusage CPU/switches/faults (os_ms is the main thread's interval: frame_ms is the render thread's) and an nvidia-smi sidecar's GPU use, clocks, temperature, throttle reasons; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
+scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, CPU, GPU and thread-pool sections, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)
 ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
 ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/frame-pacing.md); 0 runs flat out
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)
@@ -55,7 +55,7 @@ A Cargo workspace (`docs/structure.md`). Dependencies point down only:
 - `crates/mesh` (`atlas-mesh`): flying edges, tables, skirts, `Surface`, test maps.
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, culling, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 
-- `crates/perf` (`atlas-perf`, no dependencies): the counting allocator (`--features perf`), later the OS and GPU counters and the replay format (`docs/perf-tooling.md`).
+- `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), later the replay format (`docs/perf-tooling.md`).
 
 These three use `bevy_math` and `bevy_platform`, never `bevy`. Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 

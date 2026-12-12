@@ -16,6 +16,7 @@ bevy_math = "0.16.1"
 bevy_platform = "0.16.1"
 bevy_ecs = "0.16.1"
 flate2 = "1"
+libc = "0.2"
 atlas-voxel = { path = "crates/voxel" }
 atlas-mesh = { path = "crates/mesh" }
 atlas-world = { path = "crates/world", features = ["ecs"] }
