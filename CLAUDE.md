@@ -43,6 +43,7 @@ ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 6
 ATLAS_EXP=shadow2x2,cascades2 ...           # GPU cost experiments: shadow2x2 noshadows shadowmap1024 cascades2 noprepass notrees, terrain shader flatterrain nonoise stone1 tri1 plaintap
 scripts/fps_bench.py --setup a:VAR=1 --setup b   # 5 flights per setup (25 s, 60 u/s), alternating; throttled runs redone; table + hitch bursts; logs in bench/<label>/ (gitignored); --analyze DIR, --hitches CSV
 scripts/gpu_summary.py bench/x/*.csv         # GPU time per pass from frame logs taken with ATLAS_GPU_TIMES
+scripts/reset_world.sh [--all]               # delete the saved world (slot 1, or every slot and the .unloaded copies) so the next start generates it; follows ATLAS_SAVE; refuses while the game runs
 ```
 
 ## Architecture
