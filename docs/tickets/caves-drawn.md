@@ -1,6 +1,6 @@
 # Ticket: caves out of sight are still drawn
 
-Opened 2026-12-12. Status: open.
+Opened 2026-12-12. Status: open. GitHub: asderman43/atlas#3.
 
 ## What is seen
 
