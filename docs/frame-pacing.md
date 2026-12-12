@@ -114,3 +114,15 @@ flights each (`bench/cap80-2026-12-12`):
 The capped p99 is ~1.5% of frames at ~23 ms, each followed by a short one:
 80 is not a divisor of the panel's 120 Hz, so with vsync a frame shows for
 one refresh or two in turn. 60 would pace evenly.
+
+## Noise from a table: tried, slower (2026-12-12)
+
+The shader's texturing costs ~2.5 ms of the main pass (`flatterrain`: main
+2.65 ms from 5.1; `bench/noise-2026-12-12`). `nonoise` doesn't measure the
+noise: held at 0.5 it puts every stone pixel mid-blend, both stone scales
+sampled, and is slower (5.9–6.4 ms). Value noise as one filtered read of a
+256² table of the same hashes (sampled at i + quintic(f) + ½, so the
+bilinear weights are the quintic ones) looked the same but made the main
+pass slower: 5.75–5.95 ms against the hashes' 5.16–5.18
+(`bench/noisetable-2026-12-12`, 3 flights; one hash flight cut short). The
+shader is bound by its texture reads, not its arithmetic: the hashes stay.
