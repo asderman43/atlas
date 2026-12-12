@@ -252,43 +252,6 @@ pub(crate) fn shot_delay() -> f32 {
     config().screenshot_secs
 }
 
-/// The clock: from [`sky::daylight::START`](crate::render::sky::daylight::START)
-/// or `ATLAS_TIME` (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight);
-/// still in screenshot runs, so they compare.
-pub(crate) fn day_cycle() -> crate::render::sky::daylight::DayCycle {
-    use crate::render::sky::daylight::{DayCycle, START};
-    DayCycle::new(config().time.unwrap_or(START), !config().scripted())
-}
-
-/// The weather: `ATLAS_WEATHER=rain` (or a strength 0..1) holds it,
-/// `clearing` starts with a shower ending, `storm` with a downpour and
-/// lightning;
-/// screenshot runs hold it clear; otherwise spells come and go.
-pub(crate) fn weather() -> crate::render::sky::weather::Weather {
-    use crate::render::sky::weather::Weather;
-    let asked = config().weather.as_deref();
-    if asked == Some("storm") {
-        // Pouring, with lightning (the spells go on, so nothing is held).
-        let mut w = Weather::new(None);
-        w.rain = 1.0;
-        w.target = 1.0;
-        return w;
-    }
-    if asked == Some("clearing") {
-        // A shower just clearing (rainbow by day), then the spells as usual.
-        let mut w = Weather::new(None);
-        w.rain = 0.3;
-        return w;
-    }
-    let held = match asked {
-        Some("rain") => Some(1.0),
-        Some("clear") => Some(0.0),
-        Some(v) => v.parse().ok(),
-        None => config().scripted().then_some(0.0),
-    };
-    Weather::new(held)
-}
-
 /// The camera from `ATLAS_VIEW`, if set: position and focus.
 pub(crate) fn view_override() -> Option<(Vec3, Vec3)> {
     config().view
@@ -321,7 +284,6 @@ pub(crate) fn scripted_keys() -> Option<ScriptedKeys> {
                 "E" => KeyCode::KeyE,
                 "R" => KeyCode::KeyR,
                 "Q" => KeyCode::KeyQ,
-                "N" => KeyCode::KeyN,
                 "M" => KeyCode::KeyM,
                 "Tab" => KeyCode::Tab,
                 "W" => KeyCode::KeyW,

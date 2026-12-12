@@ -5,7 +5,6 @@
 use crate::app::FAR;
 use crate::app::FOG;
 use crate::app::SUN;
-use crate::dev::day_cycle;
 use crate::dev::dig_override;
 use crate::dev::view_override;
 use crate::persist::SLOTS;
@@ -32,7 +31,6 @@ use atlas_voxel::{Material, S_MAX};
 use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::{ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::{brush, Terrain}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
-        sky::dome::{spawn_sky, SkyMaterial},
         terrain::textures::terrain_textures,
         light::torches::Torches,
     }, play::camera::NoclipCamera, terrain::stream::{TerrainLod, CULLED_LAYER}};
@@ -64,8 +62,6 @@ pub(crate) struct Starting;
 /// The world the startup task built, for [`finish_loading`] to put in
 /// place: everything [`setup`] used to build on the main thread.
 pub(crate) struct World0 {
-    /// The saved time of day, if any.
-    pub(crate) time: Option<f32>,
     pub(crate) terrain: Terrain,
     pub(crate) textures: Image,
     pub(crate) lod: TerrainLod,
@@ -135,9 +131,10 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
             }
         }
     });
-    let (origin, camera, time, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
-        Some((save, loaded)) => (save.origin, Some(save.camera), Some(save.time), loaded),
-        None => (IVec3::ZERO, None, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
+    // The save's time of day is left: there is no day cycle now.
+    let (origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
+        Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
+        None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
     };
     // Slot 1 holds these chunks as they are (if it was loaded, and in the
     // current region format: an old one is written whole next time).
@@ -171,11 +168,11 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     let textures = terrain_textures();
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    World0 { terrain, textures, lod, chunk_saves, edits, torches, eye, focus, time }
+    World0 { terrain, textures, lod, chunk_saves, edits, torches, eye, focus }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
-/// place: light, sky, terrain, camera, HUD.
+/// place: light, terrain, camera, HUD.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_loading(
     mut commands: Commands,
@@ -185,10 +182,8 @@ pub(crate) fn finish_loading(
     mut screen: Query<(Entity, Option<&mut Text>), With<LoadingScreen>>,
     starting: Option<Res<Starting>>,
     lod: Option<Res<TerrainLod>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
-    mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut tree_materials: ResMut<Assets<crate::render::foliage::trees::TreeMaterial>>,
     mut card_materials: ResMut<Assets<crate::render::foliage::impostors::CardMaterial>>,
 ) {
@@ -231,13 +226,7 @@ pub(crate) fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { terrain, textures, mut lod, chunk_saves, edits, torches, eye, focus, time } = world;
-    // The saved time of day, unless ATLAS_TIME asks for another.
-    if let (Some(t), None) = (time, crate::dev::config::config().time) {
-        let mut cycle = day_cycle();
-        cycle.t = t;
-        commands.insert_resource(cycle);
-    }
+    let World0 { terrain, textures, mut lod, chunk_saves, edits, torches, eye, focus } = world;
     commands.insert_resource(chunk_saves);
     commands.insert_resource(Torches(torches));
 
@@ -248,7 +237,6 @@ pub(crate) fn finish_loading(
     }
     commands.spawn((
         DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
-        crate::render::sky::daylight::Sun,
         // Culled terrain still casts shadows: the sun sees its layer.
         RenderLayers::from_layers(&[0, CULLED_LAYER]),
         // Sharp near the camera, out to a few hundred units; farther terrain
@@ -262,7 +250,6 @@ pub(crate) fn finish_loading(
     ));
     // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
     commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
-    spawn_sky(&mut commands, &mut meshes, &mut sky_materials, SUN, FOG.0, Color::srgb(0.24, 0.47, 0.86));
 
     let climate = images.add(crate::render::terrain::climate::neutral_image());
     commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate.clone()));

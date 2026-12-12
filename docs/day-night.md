@@ -1,3 +1,5 @@
+> **Removed 2026-12-12** at the user's request. The day-night cycle no longer exist in the game; the code is at tag `before-sky-weather-removal`. This note describes it as it was.
+
 # Day and night
 
 Built 2026-12-06 (the user's goal: "more fun, more Minecraft").

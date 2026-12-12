@@ -16,6 +16,10 @@ use crate::{render::light::torches::Torches, play::camera::NoclipCamera, terrain
 /// Save slots: F6 picks one, F5 saves to it, F9 loads it.
 pub(crate) const SLOTS: u8 = 4;
 
+/// The time of day written into saves (format v14 still carries one): the
+/// mid-morning the day cycle started at, before it was removed.
+const SAVED_TIME: f32 = 0.12;
+
 /// The save slot F5 and F9 use, 1 to [`SLOTS`].
 #[derive(Resource)]
 pub(crate) struct SaveSlot(pub(crate) u8);
@@ -67,7 +71,6 @@ pub(crate) struct SaveSources<'w, 's> {
     pub(crate) edits: ResMut<'w, EditStore>,
     pub(crate) chunk_saves: ResMut<'w, ChunkSaves>,
     pub(crate) torches: Res<'w, Torches>,
-    pub(crate) cycle: Res<'w, crate::render::sky::daylight::DayCycle>,
     pub(crate) camera: Query<'w, 's, &'static Transform, MainCamera>,
 }
 
@@ -101,7 +104,7 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
     let started = std::time::Instant::now();
     let path = save_path(slot);
     let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |t| (t.translation, t.translation + *t.forward() * 10.0));
-    let save = SaveGame::capture(&w.lod.gen, WORLD_CHUNKS, w.lod.window.origin, camera, &w.lod.felled, &w.torches.0, w.cycle.t);
+    let save = SaveGame::capture(&w.lod.gen, WORLD_CHUNKS, w.lod.window.origin, camera, &w.lod.felled, &w.torches.0, SAVED_TIME);
     // The chunks: those changed since this slot last had them, or all of
     // them (every one the window has held, every one edited) for a slot
     // this session hasn't saved or loaded.
@@ -255,7 +258,6 @@ pub(crate) struct LoadTargets<'w, 's> {
     pub(crate) patch: ResMut<'w, FarPatch>,
     pub(crate) pending: ResMut<'w, WindowMove>,
     pub(crate) torches: ResMut<'w, Torches>,
-    pub(crate) cycle: ResMut<'w, crate::render::sky::daylight::DayCycle>,
     pub(crate) camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut NoclipCamera>), MainCamera>,
 }
 
@@ -303,7 +305,6 @@ pub(crate) fn load_on_key(
     }
     to.chunk_saves.visited = chunks;
     to.chunk_saves.new_world();
-    to.cycle.t = save.time;
     to.patch.0 = None;
     to.patch.1 = None;
     let window = LodWindow { chunks: WORLD_CHUNKS, origin: save.origin };

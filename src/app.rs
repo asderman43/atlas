@@ -11,7 +11,7 @@
 //! **Order within a frame** ([`Step`], in `Update`): loading, then the
 //! window follows the camera, then the player's actions (tools, saves),
 //! then the terrain (remeshing edits, streaming, culling), then what is
-//! shown (HUD, weather, day, lights, animals).
+//! shown (HUD, cave light, climate map).
 
 use bevy::{pbr::MaterialPlugin, prelude::*};
 
@@ -19,13 +19,12 @@ use atlas_world::edits::EditStore;
 
 use crate::{
     dev::{
-        config::config, day_cycle, fly, fly_velocity, press_scripted_keys, screenshot_and_exit, scripted_keys, toggle_culling, view_override,
-        weather, Fly, ScreenshotAfter,
+        config::config, fly, fly_velocity, press_scripted_keys, screenshot_and_exit, scripted_keys, toggle_culling, view_override, Fly,
+        ScreenshotAfter,
     },
     loading::{finish_loading, setup},
     persist::{finish_saves, load_on_key, save_on_exit, save_on_key, track_visited, SaveSlot, SaveStatus, Saving},
     play::{
-        animals,
         camera::NoclipPlugin,
         cursor::FarPatch,
         tools::{edit, pick_material, place_torch, show_brush, spawn_brush, BuildMaterial},
@@ -33,12 +32,6 @@ use crate::{
     render::{
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         light::{cave, torches::TorchPlugin},
-        sky::{
-            daylight::run_day,
-            dome::{follow_camera, SkyMaterial},
-            fireflies,
-            weather::{run_weather, spawn_precip, PrecipMaterial},
-        },
         terrain::{climate, material::TerrainMaterial},
     },
     terrain::{
@@ -52,10 +45,10 @@ use crate::{
 pub(crate) const SUN: Vec3 = Vec3::new(-0.55, 0.62, 0.55);
 
 /// Distance fog: colour, start, end. It ends inside the LOD view distance (`lod::VIEW`), so nothing pops at the
-/// horizon.
+/// horizon. The sky is the clear colour, the fog's, so far terrain fades into it without a seam.
 pub(crate) const FOG: (Color, f32, f32) = (Color::srgb(0.62, 0.77, 0.94), 260.0, 3200.0);
 
-/// The camera's far plane: beyond the fog and the sky dome.
+/// The camera's far plane: beyond the fog.
 pub(crate) const FAR: f32 = 12_000.0;
 
 /// Where the game is: building the world, or in it.
@@ -81,8 +74,7 @@ pub enum Step {
     Act,
     /// The terrain catches up: edits remeshed, LOD streamed, culling.
     Terrain,
-    /// What is shown: HUD, weather, daylight, cave light, fireflies,
-    /// climate map, animals.
+    /// What is shown: HUD, cave light, climate map.
     Show,
 }
 
@@ -93,11 +85,8 @@ impl Plugin for AtlasPlugin {
         let playing = in_state(AppState::Playing);
         app.add_plugins((
             MaterialPlugin::<TerrainMaterial>::default(),
-            MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<TreeMaterial>::default(),
             MaterialPlugin::<CardMaterial>::default(),
-            MaterialPlugin::<PrecipMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
-            MaterialPlugin::<fireflies::FireflyMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() },
             TorchPlugin,
             // A scripted view (ATLAS_VIEW) ignores input, so the shot
             // is the one asked for.
@@ -107,10 +96,8 @@ impl Plugin for AtlasPlugin {
         .configure_sets(Update, (Step::Load, Step::Window, Step::Act, Step::Terrain, Step::Show).chain())
         .configure_sets(Update, (Step::Window, Step::Act, Step::Show).run_if(playing.clone()))
         // Resources.
-        .insert_resource(ClearColor(Color::srgb(0.56, 0.74, 0.93)))
+        .insert_resource(ClearColor(FOG.0))
         .insert_resource(cave::DayFog(FOG, 1.0))
-        .insert_resource(day_cycle())
-        .insert_resource(weather())
         // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()
@@ -123,11 +110,7 @@ impl Plugin for AtlasPlugin {
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
-        .init_resource::<fireflies::Swarm>()
-        .add_systems(
-            Startup,
-            (setup, cave::spawn_lantern, spawn_brush, spawn_precip, fireflies::spawn_fireflies, animals::setup_herd),
-        )
+        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
@@ -147,18 +130,8 @@ impl Plugin for AtlasPlugin {
         )
         .add_systems(
             Update,
-            (
-                hud,
-                run_weather,
-                run_day.after(run_weather),
-                cave::cave_light.after(hud).after(run_day),
-                fireflies::run_fireflies.after(run_weather),
-                climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>),
-                (animals::spawn_animals, animals::move_animals).chain(),
-            )
-                .in_set(Step::Show),
+            (hud, cave::cave_light.after(hud), climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>)).in_set(Step::Show),
         )
-        .add_systems(PostUpdate, follow_camera.run_if(playing.clone()).before(TransformSystem::TransformPropagate))
         .add_systems(Last, save_on_exit.run_if(playing.clone()));
         // Scripted runs.
         if let Some(v) = fly_velocity() {

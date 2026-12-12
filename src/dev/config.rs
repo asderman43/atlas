@@ -17,8 +17,8 @@ pub const FPS_CAP: f32 = 80.0;
 pub struct Config {
     /// `ATLAS_SCREENSHOT=path`: take a shot (or [`frames`](Self::frames))
     /// after [`screenshot_secs`](Self::screenshot_secs), then exit.
-    /// Screenshot runs also hold time, weather and wind still, hide the
-    /// brush and the animals, and leave the user's saves alone.
+    /// Screenshot runs also hold the wind still, hide the brush, and leave
+    /// the user's saves alone.
     pub screenshot: Option<String>,
     /// `ATLAS_SCREENSHOT_SECS`: seconds after the world is ready (6).
     pub screenshot_secs: f32,
@@ -35,13 +35,6 @@ pub struct Config {
     pub press: Option<String>,
     /// `ATLAS_DIG=x,y,z,r;...`: spheres dug before the start.
     pub dig: Vec<(Vec3, f32)>,
-    /// `ATLAS_TIME`: time of day, 0..1 (0 sunrise); over the save's.
-    pub time: Option<f32>,
-    /// `ATLAS_WEATHER`: rain, clear, clearing, storm, or a strength 0..1.
-    pub weather: Option<String>,
-    /// `ATLAS_ANIMALS`: `0` off, anything else on (default: on but in
-    /// screenshot runs).
-    pub animals: Option<bool>,
     /// `ATLAS_SAVE=path`: slot 1's file (default `saves/world.bvs`).
     pub save: Option<PathBuf>,
     /// `ATLAS_FRESH`: neither load nor save.
@@ -115,9 +108,6 @@ impl Config {
                     })
                     .collect()
             }),
-            time: parse("ATLAS_TIME"),
-            weather: get("ATLAS_WEATHER"),
-            animals: get("ATLAS_ANIMALS").map(|v| v != "0"),
             save: get("ATLAS_SAVE").map(PathBuf::from),
             fresh: set("ATLAS_FRESH"),
             debug: set("ATLAS_DEBUG"),
@@ -177,16 +167,12 @@ mod tests {
             ("ATLAS_FLY", "60,25"),
             ("ATLAS_DIG", "160,21,145,6;1,2,3,4"),
             ("ATLAS_FRAMES", "0"),
-            ("ATLAS_ANIMALS", "0"),
-            ("ATLAS_TIME", "0.75"),
         ]);
         assert!(c.scripted());
         assert_eq!(c.view, Some((Vec3::new(60.0, 100.0, 85.0), Vec3::new(22.0, 48.0, 30.0))));
         assert_eq!(c.fly, Some(Vec3::new(60.0, 0.0, 25.0)));
         assert_eq!(c.dig.len(), 2);
         assert_eq!(c.frames, 1);
-        assert_eq!(c.animals, Some(false));
-        assert_eq!(c.time, Some(0.75));
         assert_eq!(with(&[("ATLAS_FLY", "1,2,3")]).fly, Some(Vec3::new(1.0, 3.0, 2.0)));
         assert_eq!(with(&[("ATLAS_VIEW", "1,2")]).view, None);
     }

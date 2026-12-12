@@ -10,7 +10,7 @@
 //! "BVSV" version:u32 seed:u32 chunks:3×u32 origin:3×i32 camera:6×f32
 //! felled:u32   (x:i32 z:i32)*      felled trees' cells
 //! torches:u32  (x:f32 y:f32 z:f32)*  torches' feet
-//! time:f32     the time of day, 0..1 (`render/daylight.rs`)
+//! time:f32     the time of day, 0..1 (unused: the day cycle was removed)
 //! ```
 //!
 //! Writes go to a temporary file renamed over the old one, so a crash mid

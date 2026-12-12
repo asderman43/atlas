@@ -115,7 +115,6 @@ streamed around the camera.
 | **R** | build (never into the camera or the character) |
 | **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
-| **N** | hold: time runs 60× as fast (a day is 20 minutes; the HUD shows the clock) |
 | **M** | sound on/off (all synthesised: rain, wind, birds, crickets, cave drips, steps, digging; `docs/sound.md`) |
 | **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F7, F8, F10–F12 open pages not bound yet |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
@@ -197,14 +196,11 @@ src/                            atlas: the game (Bevy)
     camera.rs                   the noclip camera
     cursor.rs                   where the cursor points: window raycast, far height-field march + patch
     tools.rs                    dig, build, torches, the brush preview
-    animals.rs                  sheep, cows, pigs, chickens
   render/
     terrain/                    material.rs (ExtendedMaterial, packed vertices), textures.rs (pixel-art array), climate.rs (climate map)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
-    sky/                        dome.rs (the sky), daylight.rs (day cycle), weather.rs (rain, snow, lightning), fireflies.rs
     light/                      cave.rs (lantern, cave fog), torches.rs
 assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
-assets/shaders/sky/sky.wgsl         the sky
 assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered off the line of sight
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- culling`: culling alone)
@@ -481,7 +477,7 @@ changes.
 The save file beside it holds the rest:
 - felled trees;
 - placed torches;
-- the time of day;
+- the time of day (unused since the day cycle was removed; kept so saves stay v14);
 - where the window is, and the camera.
 
 The format (version 14; older versions are refused) is a small
@@ -675,13 +671,13 @@ Alpha is a height map. `terrain.wgsl` samples them triplanar and:
   since clustered lighting copes with dozens of point lights, not
   hundreds. Digging takes the torches in the brush; saves keep them.
 
-### Sky (`render/sky/dome.rs`, `sky.wgsl`)
+### Sky
 
-A dome that follows the camera: a horizon-to-zenith gradient whose horizon
-is the fog colour, a hard sun disc with a halo, and toon clouds (one fbm
-field, posterised into two tones). The noise hashes integers, not
-`fract(sin(..))`: that loses precision at the large coordinates the cloud
-plane reaches near the horizon and breaks the clouds into shards.
+There is no sky dome: the clear colour is the fog's (`app.rs` `FOG`), so far
+terrain fades into it without a seam. The sun is fixed (mid-morning,
+`app.rs` `SUN`). The dome, the day-night cycle, weather, fireflies and
+animals were removed on 2026-12-12 at the user's request; the last version
+is at tag `before-sky-weather-removal`.
 
 ---
 

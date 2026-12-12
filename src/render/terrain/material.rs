@@ -102,14 +102,6 @@ pub struct TerrainExtension {
     #[texture(103)]
     #[sampler(104)]
     pub climate: Handle<Image>,
-    /// The hemisphere fill: tint (rgb) and strength (w), dimmed at night
-    /// (`render/daylight.rs`).
-    #[uniform(105)]
-    pub fill: Vec4,
-    /// x: how wet the ground is (rain; `render/weather.rs` `Weather::wet`);
-    /// y: snow lying (`Weather::cover`); z: the snow line it lies above.
-    #[uniform(106)]
-    pub weather: Vec4,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -179,8 +171,6 @@ pub fn terrain_material(textures: Handle<Image>, climate: Handle<Image>) -> Terr
             textures,
             params: Vec4::new(0.5, 0.0, 0.0, 0.0),
             climate,
-            fill: Vec4::ONE,
-            weather: Vec4::ZERO,
         },
     }
 }

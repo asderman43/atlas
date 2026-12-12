@@ -1,3 +1,5 @@
+> **Removed 2026-12-12** at the user's request. Weather and fireflies no longer exist in the game; the code is at tag `before-sky-weather-removal`. This note describes it as it was.
+
 # Weather
 
 Built 2026-12-06 (the user's goal: "more fun, more Minecraft").

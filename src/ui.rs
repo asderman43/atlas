@@ -62,7 +62,6 @@ pub(crate) type HudExtras<'w, 's> = (
     Res<'w, bevy::diagnostic::DiagnosticsStore>,
     Query<'w, 's, &'static ViewVisibility>,
     Res<'w, BuildMaterial>,
-    Res<'w, crate::render::sky::daylight::DayCycle>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -72,7 +71,7 @@ pub(crate) fn hud(
     status: Res<SaveStatus>,
     slot: Res<SaveSlot>,
     camera: Query<&GlobalTransform, MainCamera>,
-    (menus, diagnostics, seen, build, cycle): HudExtras,
+    (menus, diagnostics, seen, build): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -82,11 +81,9 @@ pub(crate) fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   N time ({:02}:{:02})   F5 save / F9 load slot {} (F6)   F1 debug",
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F1 debug",
         build.0,
         if lod.culling { "on" } else { "off" },
-        ((6.0 + cycle.t * 24.0) as u32) % 24,
-        ((cycle.t * 24.0 * 60.0) as u32) % 60,
         slot.0,
     );
     if time.elapsed_secs() < status.shown_until {

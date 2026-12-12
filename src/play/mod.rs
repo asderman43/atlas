@@ -1,7 +1,5 @@
-//! What the player does: the camera, the cursor, the tools, and the
-//! animals walking about.
+//! What the player does: the camera, the cursor, the tools.
 
-pub mod animals;
 pub mod camera;
 pub mod cursor;
 pub mod tools;

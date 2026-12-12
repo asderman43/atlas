@@ -435,8 +435,7 @@ pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 pub struct TreeExtension {
     /// x: the wind's strength (0 holds still: screenshot runs, so two runs
     /// compare pixel for pixel); y: seconds a level change's crossfade
-    /// takes ([`tree_fade`]); z: snow lying, w: the snow line it lies above
-    /// (`sky::weather::run_weather`).
+    /// takes ([`tree_fade`]); zw unused.
     #[uniform(101)]
     pub wind: Vec4,
 }

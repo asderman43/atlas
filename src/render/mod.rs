@@ -1,8 +1,7 @@
-//! Everything drawn: terrain, foliage, sky and weather, lights.
+//! Everything drawn: terrain, foliage, lights.
 
 pub mod foliage;
 pub mod light;
-pub mod sky;
 pub mod terrain;
 
 use bevy::prelude::{Camera3d, With};

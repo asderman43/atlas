@@ -45,8 +45,7 @@
 #endif
 
 // xyz: the point the camera looks at (the character); w: 1 to fade.
-// x: the wind's strength; y: seconds a crossfade takes; z: snow lying
-// (0 to 1); w: the snow line it lies above.
+// x: the wind's strength; y: seconds a crossfade takes; zw unused.
 @group(2) @binding(101) var<uniform> wind: vec4<f32>;
 
 // `globals.time` wraps after this many seconds.
@@ -158,16 +157,7 @@ fn keep(p: vec3<f32>, grass: bool) -> f32 {
 
 fn discarded(in: VertexOutput) -> bool {
     let b = bayer(in.position.xy);
-    return faded(in.uv.y, b) || keep(in.world_position.xyz, in.uv.x > 0.5) <= b || buried(in) > b;
-}
-
-// How far grass is buried under lying snow (`wind.z`, above `wind.w`):
-// it thins out as the cover deepens.
-fn buried(in: VertexOutput) -> f32 {
-    if in.uv.x < 0.5 || in.uv.x > 1.5 {
-        return 0.0;
-    }
-    return smoothstep(0.2, 0.9, wind.z) * smoothstep(wind.w - 8.0, wind.w + 8.0, in.world_position.y);
+    return faded(in.uv.y, b) || keep(in.world_position.xyz, in.uv.x > 0.5) <= b;
 }
 
 #ifdef PREPASS_PIPELINE
@@ -218,12 +208,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5 && in.uv.x < 1.5);
     pbr_input.world_normal = n;
     pbr_input.N = n;
-    // Snow on what faces up, above the snow line, while it lies
-    // (`wind.z` the cover, `wind.w` the line; not on glowing mushrooms).
-    if wind.z > 0.0 && in.uv.x < 1.5 {
-        let lies = 0.65 * wind.z * smoothstep(0.35, 0.8, face.y) * smoothstep(wind.w - 8.0, wind.w + 8.0, world.y);
-        pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.86, 0.88, 0.93), lies), pbr_input.material.base_color.a);
-    }
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
