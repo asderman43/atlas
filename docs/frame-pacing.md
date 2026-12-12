@@ -85,3 +85,18 @@ fewer pixels: `ATLAS_FPS_CAP=60` (0 bursts in 5/5), or ~2 ms less GPU work
 in those views (the terrain texturing is ~2.2 ms of the main pass there;
 trees, one triplanar projection and the snow/dry-grass noise skips
 measured 0–0.25 ms each).
+
+## Pool sizes, measured again (2026-12-12, native resolution, all fixes in)
+
+`scripts/fps_bench.py`, 5 alternating flights each (`bench/pools-2026-12-12`):
+
+| async compute pool | start-up (median) | fps (mean) | p99 worst run | bursts |
+|---|---|---|---|---|
+| Bevy's default (4) | 1.58 s | 113.5 | 16.2 ms | 4 of 5 flights |
+| 8 | 1.15 s | 113.8 | 23.3 ms | 4 of 5 |
+| 10 (kept) | 1.02 s | 113.7 | 17.3 ms | 5 of 5 |
+
+Flying is the same with any of them; the one burst a flight comes at the
+same place in every setup (the heavy forest view, 12.4–13.5 s), the GPU
+burst above, not the pools. The pools only change how fast the world
+streams in: 10 is the fastest, so it stays.
