@@ -98,6 +98,13 @@ terraces with one step height.
     1300 leaves instead of about 600.
   - Nodes touching the window always split down to `L = 0`: edits need
     full resolution there.
+  - Balanced: leaves sharing a face are at most one level apart
+    (`lod::balance`, after the split; transition cells need it). Round a
+    camera near the window distance alone keeps to it, so it adds no nodes
+    there (7700 leaves over 12 cameras either way, `select` 17 → 65 µs);
+    the window's forced splits seen from far off and the merge hysteresis
+    broke it (a level-0 node beside a level-2 or 3 one). Edges and corners
+    too would add 13 % coarse nodes, so they aren't balanced.
 - **Empty nodes.** Each node's column heights give a height range, cached
   per `(L, x, z)` so a vertical stack shares it. A node wholly above the
   terrain (plus the overhang margin), or wholly below the deepest cave, is

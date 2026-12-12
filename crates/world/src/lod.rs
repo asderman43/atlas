@@ -247,7 +247,8 @@ pub struct Selection {
 }
 
 /// Selects the nodes to draw around `camera`. Nodes touching the window
-/// always split down to level 0.
+/// always split down to level 0. Leaves sharing a face are at most one
+/// level apart ([`balance`]).
 pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Selection {
     let top = LEVELS - 1;
     let size = (STRIDE as i32) << top;
@@ -273,14 +274,21 @@ pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Sele
             visit(NodeKey { level: top, index: IVec3::new(r.x, y, r.y) }, camera, window, previous, &mut out);
         }
     }
+    balance(&mut out, camera, window);
     out
 }
 
+/// Whether a node is drawn at all: in view and under [`WORLD_TOP`], or
+/// touching the window.
+fn in_view(key: NodeKey, camera: Vec3, window: Window) -> bool {
+    (key.distance(camera) <= VIEW && key.min().y < WORLD_TOP) || window.touches(key)
+}
+
 fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>, out: &mut Selection) {
-    let d = key.distance(camera);
-    if (d > VIEW || key.min().y >= WORLD_TOP) && !window.touches(key) {
+    if !in_view(key, camera, window) {
         return;
     }
+    let d = key.distance(camera);
     let reach = SPLIT * key.size() as f32 * if previous.contains(&key) { MERGE } else { 1.0 };
     if key.level > 0 && (d < reach || window.touches(key)) {
         out.split.insert(key);
@@ -290,6 +298,57 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>
     } else {
         out.leaves.push(key);
     }
+}
+
+/// Splits leaves until no two sharing a face are more than one level
+/// apart, as transition cells need (they join a node to one a level finer
+/// across a face). Splitting by distance alone keeps to that round a camera
+/// near the window, but not by the window's forced splits when the camera
+/// is far from it, nor always with the merge hysteresis: a level-0 node
+/// could meet a level-2 or 3 one. (Edges and corners too would add 13 %
+/// coarse nodes round the window.)
+///
+/// Every split node's 6 face neighbours of its own level must be in the
+/// tree (split, or a leaf); where one is inside a coarser leaf, that leaf
+/// is split down to it, and the nodes split so are checked in turn. Regions
+/// with nothing drawn (out of view, over [`WORLD_TOP`]) stay so.
+fn balance(out: &mut Selection, camera: Vec3, window: Window) {
+    let mut leaves: HashSet<NodeKey> = out.leaves.drain(..).collect();
+    let mut work: Vec<NodeKey> = out.split.iter().copied().collect();
+    while let Some(node) = work.pop() {
+        for n in face_neighbours(node) {
+            if out.split.contains(&n) || leaves.contains(&n) {
+                continue;
+            }
+            // The leaf over `n`, if a coarser one is (none: nothing drawn
+            // there, or finer leaves already).
+            let Some(mut leaf) = (n.level + 1..LEVELS).map(|l| ancestor(n, l)).find(|a| leaves.contains(a)) else {
+                continue;
+            };
+            while leaf.level > n.level {
+                leaves.remove(&leaf);
+                out.split.insert(leaf);
+                work.push(leaf);
+                leaves.extend(leaf.children().into_iter().filter(|c| in_view(*c, camera, window)));
+                leaf = ancestor(n, leaf.level - 1);
+                if !leaves.contains(&leaf) {
+                    break;
+                }
+            }
+        }
+    }
+    out.leaves = leaves.into_iter().collect();
+    out.leaves.sort_unstable_by_key(|k| (k.level, k.index.to_array()));
+}
+
+/// The node at `level` holding `key` (`level` at least `key.level`).
+fn ancestor(key: NodeKey, level: u8) -> NodeKey {
+    NodeKey { level, index: key.index >> (level - key.level) as i32 }
+}
+
+/// The 6 nodes of `key`'s level across its faces.
+fn face_neighbours(key: NodeKey) -> impl Iterator<Item = NodeKey> {
+    [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().map(move |d| NodeKey { level: key.level, index: key.index + d })
 }
 
 /// How long a level-0 node stays wanted built after the cave walk last came
@@ -460,6 +519,46 @@ mod tests {
                 assert!(key.contains(k) && !k.contains(key) && k.overlaps(key));
             }
             assert!(!kids[0].overlaps(kids[1]));
+        }
+    }
+
+    /// Leaves sharing a face are at most a level apart.
+    fn assert_balanced(selection: &Selection, what: &str) {
+        let leaves: HashSet<NodeKey> = selection.leaves.iter().copied().collect();
+        for &leaf in &leaves {
+            for n in face_neighbours(leaf) {
+                if let Some(coarse) = (n.level + 1..LEVELS).map(|l| ancestor(n, l)).find(|a| leaves.contains(a)) {
+                    assert!(coarse.level <= leaf.level + 1, "{what}: {leaf:?} touches {coarse:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_sharing_a_face_are_at_most_a_level_apart() {
+        let centre = WINDOW.centre();
+        let mid = (WINDOW.min().y + WINDOW.max().y) as f32 * 0.5;
+        // Round the window (where its forced splits meet the distance
+        // rule), and far from it.
+        for dx in [-90.0, -45.0, 0.0, 45.0, 90.0] {
+            for dz in [-90.0, 0.0, 90.0] {
+                for dy in [-60.0, 0.0, 80.0] {
+                    let camera = Vec3::new(centre.x + dx, mid + dy, centre.y + dz);
+                    assert_balanced(&select(camera, WINDOW, &HashSet::default()), &format!("camera {camera}"));
+                }
+            }
+        }
+        for far in [Vec3::new(700.0, 60.0, 0.0), Vec3::new(-300.0, 400.0, 900.0)] {
+            assert_balanced(&select(Vec3::new(centre.x, mid, centre.y) + far, WINDOW, &HashSet::default()), &format!("far {far}"));
+        }
+        // A moving camera, with the merge hysteresis.
+        let mut split = HashSet::default();
+        for i in 0..200 {
+            let t = i as f32;
+            let camera = Vec3::new(centre.x + 6.0 * t, mid + 40.0 * (t * 0.05).sin(), centre.y - 3.0 * t);
+            let s = select(camera, WINDOW, &split);
+            assert_balanced(&s, &format!("step {i}"));
+            split = s.split;
         }
     }
 
