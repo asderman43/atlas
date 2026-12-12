@@ -44,6 +44,9 @@ pub struct Config {
     pub replay: Option<PathBuf>,
     /// `ATLAS_DEBUG`: start with the F1 page open.
     pub debug: bool,
+    /// `ATLAS_CMD="trees off;culling off"`: console commands run once the
+    /// world is ready (`dev/console.rs`), separated by `;`.
+    pub commands: Vec<String>,
     /// `ATLAS_NOVSYNC`: present without vsync.
     pub novsync: bool,
     /// `ATLAS_GPU_TIMES`: time each render pass on the GPU.
@@ -122,6 +125,7 @@ impl Config {
             fresh: set("ATLAS_FRESH") || set("ATLAS_REPLAY"),
             replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),
+            commands: get("ATLAS_CMD").map_or_else(Vec::new, |c| c.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
             novsync: set("ATLAS_NOVSYNC"),
             gpu_times: set("ATLAS_GPU_TIMES"),
             gpu_cull: set("ATLAS_GPU_CULL"),

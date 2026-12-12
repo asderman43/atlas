@@ -7,7 +7,7 @@ Bevy 0.16 voxel-terrain prototype: marching cubes terrain walked the flying-edge
 ## Commands
 
 ```bash
-cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F8 record, F1 debug view)
+cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F8 record, F1 debug view, ` console: `help` lists its commands)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over ATLAS_PROFILE_MS (25); render_system includes the GPU wait
 cargo run --release --features tracy             # Tracy (docs/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
@@ -35,6 +35,7 @@ ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
 ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
+ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, tp, speed, where), run once the world is ready
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
 ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt, threads.csv (run and runqueue wait per thread, 250 ms); frames also carry getrusage CPU/switches/faults (os_ms is the main thread's interval: frame_ms is the render thread's) and an nvidia-smi sidecar's GPU use, clocks, temperature, throttle reasons; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
@@ -67,7 +68,7 @@ The pure crates never use `bevy` (voxel, mesh and world use `bevy_math`, world a
 
 - `src/` (`atlas`, the game):
   - `app.rs`: `AtlasPlugin`, all wiring. `AppState` (`Loading`, `Playing`) gates the world's systems. `Update` runs in `Step` sets, chained: `Load`, `Window`, `Act`, `Terrain`, `Show`. A new system goes in the step it belongs to, rather than getting its own `.after()`;
-  - `loading.rs`, `persist.rs` (save/load systems), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `config.rs` reads every `ATLAS_*` variable once: use `dev::config::config()`, never `std::env`; `profile.rs`);
+  - `loading.rs`, `persist.rs` (save/load systems), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs` reads every `ATLAS_*` variable once: use `dev::config::config()`, never `std::env`; `profile.rs`);
   - `terrain/` (`stream.rs`: LOD streaming and culling; `window.rs`: the moving window and remeshing);
   - `play/` (`camera`, `cursor`, `tools`);
   - `render/` (`terrain/`, `foliage/`, `light/`).

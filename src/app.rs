@@ -88,6 +88,7 @@ impl Plugin for AtlasPlugin {
             MaterialPlugin::<TreeMaterial>::default(),
             MaterialPlugin::<CardMaterial>::default(),
             TorchPlugin,
+            crate::dev::console::ConsolePlugin,
             // A scripted view (ATLAS_VIEW) ignores input, so the shot
             // is the one asked for.
             NoclipPlugin { enabled: view_override().is_none() && config().replay.is_none() },

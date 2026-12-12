@@ -8,6 +8,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 
 pub mod config;
+pub mod console;
 pub mod record;
 pub mod replay;
 

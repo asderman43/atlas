@@ -82,7 +82,7 @@ pub(crate) fn hud(
     }
     *next = time.elapsed_secs() + 0.25;
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F1 debug",
+        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F1 debug   ` console",
         build.0,
         if lod.culling { "on" } else { "off" },
         slot.0,
