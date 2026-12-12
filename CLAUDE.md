@@ -45,7 +45,7 @@ scripts/record_report.py dir                # a recording's report: percentiles,
 ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
 ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/frame-pacing.md); 0 runs flat out
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)
-ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees, terrain shader flatterrain nonoise stone1 tri1 plaintap
+ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (skirts alone), terrain shader flatterrain nonoise stone1 tri1 plaintap
 ATLAS_FRAME_LATENCY=1 ...                   # frames the GPU may queue (wgpu desired_maximum_frame_latency, 1-3; Bevy's default 2)
 scripts/perf.py run [--setup a --setup b:VAR=1+features=x+bin=path] [--replay DIR] [--tracy]   # runs under fixed conditions (X11, novsync, no cap, fresh, cage, GPU cooled), alternating, recorded to bench/<label>/; medians + bootstrap intervals vs the first setup (summary.txt/.json); `compare bench/x [--json]` again
 scripts/perf.py bench --setup before:rev=HEAD~1 --setup after   # the microbenchmarks per build, compared (rev= builds a commit in bench/.trees into bench/.target, never target/: cargo would take the other checkout's artifacts as this tree's)

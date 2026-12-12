@@ -249,14 +249,19 @@ impl Overlay {
     /// Saved chunks go first (at level 0 all of them, coarser only those
     /// holding edits), this session's edits over them.
     pub fn lay_over_step(&self, samples: &mut [Sample], origin: IVec3, n: usize, step: i32) {
+        self.lay_over_block(samples, origin, [n; 3], step);
+    }
+
+    /// The same for a block of `dims` samples (X-major), not a cube.
+    pub fn lay_over_block(&self, samples: &mut [Sample], origin: IVec3, dims: [usize; 3], step: i32) {
         if let Some(saved) = &self.saved {
             for &(c, edited) in &self.chunks {
                 if step == 1 || edited {
-                    saved.lay_over(c, samples, origin, [n; 3], step);
+                    saved.lay_over(c, samples, origin, dims, step);
                 }
             }
         }
-        let n = n as i32;
+        let n = IVec3::new(dims[0] as i32, dims[1] as i32, dims[2] as i32);
         for (b, brick) in &self.bricks {
             for (i, s) in brick.iter().enumerate() {
                 let Some(s) = s else { continue };
@@ -266,8 +271,8 @@ impl Overlay {
                     continue;
                 }
                 let l = w / step;
-                if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(n)).all() {
-                    samples[(l.x + n * (l.y + n * l.z)) as usize] = at_step(*s, step);
+                if l.cmpge(IVec3::ZERO).all() && l.cmplt(n).all() {
+                    samples[(l.x + n.x * (l.y + n.y * l.z)) as usize] = at_step(*s, step);
                 }
             }
         }

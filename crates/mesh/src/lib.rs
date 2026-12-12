@@ -13,6 +13,7 @@ pub mod flying_edges;
 pub mod skirt;
 pub mod tables;
 pub mod test_maps;
+pub mod transition;
 
 #[cfg(test)]
 mod tests;

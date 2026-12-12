@@ -19,6 +19,7 @@ use super::{
 use atlas_mesh::{
     flying_edges,
     skirt::{add_skirts, ALL_FACES},
+    transition::{plane_axes, Sheet},
     Surface,
 };
 use atlas_voxel::{VoxelBuffer, APRON};
@@ -342,7 +343,7 @@ fn balance(out: &mut Selection, camera: Vec3, window: Window) {
 }
 
 /// The node at `level` holding `key` (`level` at least `key.level`).
-fn ancestor(key: NodeKey, level: u8) -> NodeKey {
+pub fn ancestor(key: NodeKey, level: u8) -> NodeKey {
     NodeKey { level, index: key.index >> (level - key.level) as i32 }
 }
 
@@ -441,6 +442,41 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
     Some(VoxelBuffer::from_samples(samples, CHUNK))
 }
 
+/// The samples the node a level coarser than `key` has on `key`'s face
+/// `face` (`-x, +x, -y, +y, -z, +z`), over `key`'s owned face: on every
+/// other sample of `key`'s, 31 a side. A transition patch
+/// (`atlas_mesh::transition`) needs them; generated at the coarse step, the
+/// edits laid on as that node lays them (`edits`: `key`'s, which reach its
+/// faces), so they are that node's buffer's samples there
+/// (`coarse_faces_are_the_coarse_nodes_samples`).
+pub fn coarse_face(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay) -> Sheet {
+    let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
+    let n = STRIDE / 2 + 1;
+    let (step, coarse) = (key.step(), key.step() * 2);
+    // The block's first sample, in `key`'s buffer: on the face's plane, at
+    // the owned face's corner.
+    let mut first = IVec3::splat(APRON as i32);
+    first[axis] = if face % 2 == 0 { APRON as i32 } else { (CHUNK - APRON) as i32 };
+    let origin = key.sample_origin() + first * step;
+    let mut dims = [n; 3];
+    dims[axis] = 1;
+    let columns = gen.columns(origin.xz(), coarse, [dims[0], dims[2]]);
+    let mut block = gen.fill(&columns, origin.y, dims[1]);
+    if edits.lays(coarse) {
+        edits.lay_over_block(&mut block, origin, dims, coarse);
+    }
+    let mut samples = Vec::with_capacity(n * n);
+    for j in 0..n {
+        for i in 0..n {
+            let mut p = [0usize; 3];
+            p[u] = i;
+            p[v] = j;
+            samples.push(block[p[0] + dims[0] * (p[1] + dims[1] * p[2])]);
+        }
+    }
+    Sheet { n, samples }
+}
+
 /// Meshes a node's buffer and hangs its skirts; `None` if nothing shows.
 pub fn node_surface(buffer: &VoxelBuffer, faces: u8) -> Option<Surface> {
     let mut surface = flying_edges::mesh_chunk(buffer);
@@ -519,6 +555,51 @@ mod tests {
                 assert!(key.contains(k) && !k.contains(key) && k.overlaps(key));
             }
             assert!(!kids[0].overlaps(kids[1]));
+        }
+    }
+
+    #[test]
+    fn coarse_faces_are_the_coarse_nodes_samples() {
+        use crate::edits::EditStore;
+        use atlas_voxel::{Material, Sample};
+        let gen = WorldGen::default();
+        for key in [NodeKey { level: 0, index: IVec3::new(-13, 0, -4) }, NodeKey { level: 1, index: IVec3::new(2, 0, -3) }] {
+            // An edit on the +x face's plane, on the coarse lattice.
+            let mut store = EditStore::default();
+            let on_face = key.max() * IVec3::X + (key.min() + key.step() * 2 * 7) * IVec3::new(0, 1, 1);
+            store.set(on_face, Sample::new(250, Material::Gravel));
+            let reach = |k: NodeKey| store.overlay(k.sample_origin(), k.sample_origin() + CHUNK as i32 * k.step());
+            for face in 0..6 {
+                let sheet = coarse_face(key, face, &gen, &reach(key));
+                let mut across = key.index;
+                across[face / 2] += if face % 2 == 0 { -1 } else { 1 };
+                let coarse = NodeKey { level: key.level + 1, index: across >> 1 };
+                let buffer = node_buffer(coarse, &gen, &reach(coarse), &BoundsCache::default());
+                let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
+                let mut plane = key.min()[axis];
+                if face % 2 == 1 {
+                    plane = key.max()[axis];
+                }
+                let mut checked = 0;
+                for j in 0..sheet.n {
+                    for i in 0..sheet.n {
+                        let mut w = IVec3::ZERO;
+                        w[axis] = plane;
+                        w[u] = key.min()[u] + 2 * key.step() * i as i32;
+                        w[v] = key.min()[v] + 2 * key.step() * j as i32;
+                        let l = (w - coarse.sample_origin()) / coarse.step();
+                        assert_eq!((w - coarse.sample_origin()) % coarse.step(), IVec3::ZERO, "on the coarse lattice");
+                        let got = sheet.get(i, j);
+                        match &buffer {
+                            Some(b) => assert_eq!(got, b.get(l.x as usize, l.y as usize, l.z as usize), "{key:?} face {face} at {w}"),
+                            // Uniform: all one side.
+                            None => assert_eq!(got.is_solid(), sheet.get(0, 0).is_solid()),
+                        }
+                        checked += 1;
+                    }
+                }
+                assert_eq!(checked, 31 * 31);
+            }
         }
     }
 
