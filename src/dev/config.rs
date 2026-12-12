@@ -37,8 +37,11 @@ pub struct Config {
     pub dig: Vec<(Vec3, f32)>,
     /// `ATLAS_SAVE=path`: slot 1's file (default `saves/world.bvs`).
     pub save: Option<PathBuf>,
-    /// `ATLAS_FRESH`: neither load nor save.
+    /// `ATLAS_FRESH`: neither load nor save. Set by `ATLAS_REPLAY` too.
     pub fresh: bool,
+    /// `ATLAS_REPLAY=dir`: play a recording back (`dev/replay.rs`): its
+    /// camera path and keys, on a fresh world; exits at its end.
+    pub replay: Option<PathBuf>,
     /// `ATLAS_DEBUG`: start with the F1 page open.
     pub debug: bool,
     /// `ATLAS_NOVSYNC`: present without vsync.
@@ -115,7 +118,8 @@ impl Config {
                     .collect()
             }),
             save: get("ATLAS_SAVE").map(PathBuf::from),
-            fresh: set("ATLAS_FRESH"),
+            fresh: set("ATLAS_FRESH") || set("ATLAS_REPLAY"),
+            replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),
             novsync: set("ATLAS_NOVSYNC"),
             gpu_times: set("ATLAS_GPU_TIMES"),
@@ -183,5 +187,8 @@ mod tests {
         assert_eq!(c.frames, 1);
         assert_eq!(with(&[("ATLAS_FLY", "1,2,3")]).fly, Some(Vec3::new(1.0, 3.0, 2.0)));
         assert_eq!(with(&[("ATLAS_VIEW", "1,2")]).view, None);
+        // A replay runs on a fresh world.
+        let r = with(&[("ATLAS_REPLAY", "recordings/x")]);
+        assert!(r.fresh && r.replay.is_some());
     }
 }

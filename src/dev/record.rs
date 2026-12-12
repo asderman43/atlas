@@ -59,7 +59,7 @@ use crate::{
 const FRAME_COLUMNS: &str = "frame,t_s,frame_ms,building,playing,installed,installed_tris,retired,despawned,window_moved,queue,cull_changes,select_ms,install_ms,queue_ms,swap_ms,window_ms,top_systems,gpu_passes";
 
 /// What a recording adds after them.
-const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_cold,nodes_hot,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys,allocs,frees,alloc_mb,heap_mb,os_ms,cpu_ms,sys_ms,vol_cs,invol_cs,minor_faults,major_faults,gpu_util,vram_mb,gpu_c,gpu_mhz,gpu_mem_mhz,gpu_w,gpu_pstate,gpu_reasons";
+const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_cold,nodes_hot,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys,allocs,frees,alloc_mb,heap_mb,os_ms,cpu_ms,sys_ms,vol_cs,invol_cs,minor_faults,major_faults,gpu_util,vram_mb,gpu_c,gpu_mhz,gpu_mem_mhz,gpu_w,gpu_pstate,gpu_reasons,cam_yaw,cam_pitch,held";
 
 /// Threads are sampled this often (`threads.csv`).
 const THREAD_PERIOD_MS: u64 = 250;
@@ -365,6 +365,13 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
     // The camera's speed; a jump (a load, a scripted view) is an event, not
     // a speed.
     let eye = w.camera.single().map(|t| t.translation()).ok();
+    // Where the camera looks, and the keys that act while held: what a
+    // replay needs (`dev/replay.rs`).
+    let (yaw, pitch) = w.camera.single().map_or((f32::NAN, f32::NAN), |t| {
+        let (yaw, pitch, _) = t.rotation().to_euler(EulerRot::YXZ);
+        (yaw, pitch)
+    });
+    let held: Vec<&str> = [(KeyCode::KeyE, "E"), (KeyCode::KeyR, "R")].into_iter().filter(|(k, _)| w.keys.pressed(*k)).map(|(_, n)| n).collect();
     let speed = match (eye, rec.last_eye) {
         (Some(a), Some(b)) if a.distance(b) > JUMP => {
             events.push((t_s, "camera", format!("jumped {:.0} units to {:.0} {:.0} {:.0}", a.distance(b), a.x, a.y, a.z)));
@@ -423,7 +430,7 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
     let ready_mb = w.chunk_saves.as_ref().map_or(0.0, |c| c.ready_bytes() as f32 / (1 << 20) as f32);
     let _ = writeln!(
         rec.frames,
-        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{cold},{hot},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\",{},{os_columns},{gpu_columns}",
+        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{cold},{hot},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\",{},{os_columns},{gpu_columns},{yaw:.4},{pitch:.4},\"{}\"",
         rec.memory.0,
         rec.memory.1,
         eye.x,
@@ -446,6 +453,7 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
             a.allocated as f64 / (1 << 20) as f64,
             atlas_perf::alloc::counts().live as f64 / (1 << 20) as f64
         )),
+        held.join(" "),
     );
     rec.rows += 1;
     rec.worst_ms = rec.worst_ms.max(frame_ms);

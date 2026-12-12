@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 pub mod config;
 pub mod record;
+pub mod replay;
 
 /// Times the rest of the enclosing block as a span named `$name` (with
 /// optional `tracing` fields), for Tracy and the profile layer
@@ -194,32 +195,14 @@ pub(crate) struct ScriptedKeys {
 }
 
 pub(crate) fn scripted_keys() -> Option<ScriptedKeys> {
-    let v = config().press.as_deref()?;
-    let script = v
+    let mut script: Vec<(KeyCode, f32, Option<f32>)> = config()
+        .press
+        .as_deref()
+        .unwrap_or("")
         .split(',')
         .filter_map(|k| {
             let (name, at) = k.split_once('@')?;
-            let code = match name.trim() {
-                "F1" => KeyCode::F1,
-                "F5" => KeyCode::F5,
-                "F6" => KeyCode::F6,
-                "F8" => KeyCode::F8,
-                "F9" => KeyCode::F9,
-                "C" => KeyCode::KeyC,
-                "E" => KeyCode::KeyE,
-                "R" => KeyCode::KeyR,
-                "Q" => KeyCode::KeyQ,
-                "M" => KeyCode::KeyM,
-                "Tab" => KeyCode::Tab,
-                "W" => KeyCode::KeyW,
-                "A" => KeyCode::KeyA,
-                "S" => KeyCode::KeyS,
-                "D" => KeyCode::KeyD,
-                "Space" => KeyCode::Space,
-                "Shift" => KeyCode::ShiftLeft,
-                d if d.len() == 1 && ("1"..="8").contains(&d) => DIGITS[d.parse::<usize>().ok()? - 1],
-                _ => return None,
-            };
+            let code = key_code(name.trim())?;
             let (from, to) = match at.split_once('-') {
                 Some((a, b)) => (a.trim().parse().ok()?, Some(b.trim().parse().ok()?)),
                 None => (at.trim().parse().ok()?, None),
@@ -227,7 +210,36 @@ pub(crate) fn scripted_keys() -> Option<ScriptedKeys> {
             Some((code, from, to))
         })
         .collect();
-    Some(ScriptedKeys { script, tapped: Vec::new() })
+    // A replay's keys join the script.
+    script.extend(replay::keys());
+    (!script.is_empty() || config().press.is_some()).then_some(ScriptedKeys { script, tapped: Vec::new() })
+}
+
+/// A key by the name `ATLAS_PRESS` uses, or the recorder writes (Bevy's
+/// name less `Key`: `E`, `Digit3`, `ShiftLeft`).
+pub(crate) fn key_code(name: &str) -> Option<KeyCode> {
+    Some(match name {
+        "F1" => KeyCode::F1,
+        "F5" => KeyCode::F5,
+        "F6" => KeyCode::F6,
+        "F8" => KeyCode::F8,
+        "F9" => KeyCode::F9,
+        "C" => KeyCode::KeyC,
+        "E" => KeyCode::KeyE,
+        "R" => KeyCode::KeyR,
+        "Q" => KeyCode::KeyQ,
+        "M" => KeyCode::KeyM,
+        "Tab" => KeyCode::Tab,
+        "W" => KeyCode::KeyW,
+        "A" => KeyCode::KeyA,
+        "S" => KeyCode::KeyS,
+        "D" => KeyCode::KeyD,
+        "Space" => KeyCode::Space,
+        "Shift" | "ShiftLeft" => KeyCode::ShiftLeft,
+        d if d.len() == 1 && ("1"..="8").contains(&d) => DIGITS[d.parse::<usize>().ok()? - 1],
+        d if d.len() == 6 && d.starts_with("Digit") && ("1"..="8").contains(&&d[5..]) => DIGITS[d[5..].parse::<usize>().ok()? - 1],
+        _ => return None,
+    })
 }
 
 /// Presses each scripted key once its time comes: for a frame, or held

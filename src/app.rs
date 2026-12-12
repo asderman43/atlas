@@ -90,7 +90,7 @@ impl Plugin for AtlasPlugin {
             TorchPlugin,
             // A scripted view (ATLAS_VIEW) ignores input, so the shot
             // is the one asked for.
-            NoclipPlugin { enabled: view_override().is_none() },
+            NoclipPlugin { enabled: view_override().is_none() && config().replay.is_none() },
         ))
         .init_state::<AppState>()
         .configure_sets(Update, (Step::Load, Step::Window, Step::Act, Step::Terrain, Step::Show).chain())
@@ -137,6 +137,9 @@ impl Plugin for AtlasPlugin {
         if let Some(v) = fly_velocity() {
             app.insert_resource(Fly { velocity: v, worst: 0.0, frames: 0, slow: 0 })
                 .add_systems(Update, fly.before(follow_camera_with_window).in_set(Step::Window));
+        }
+        if crate::dev::replay::track().is_some() {
+            app.add_systems(Update, crate::dev::replay::replay_camera.before(follow_camera_with_window).in_set(Step::Window).run_if(playing.clone()));
         }
         if let Some(script) = scripted_keys() {
             app.insert_resource(script)

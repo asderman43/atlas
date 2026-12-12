@@ -85,7 +85,10 @@ def has(rows, col):
 
 REASONS = {0x1: "idle", 0x2: "app clocks", 0x4: "power cap", 0x8: "hw slowdown", 0x10: "sync boost",
            0x20: "sw thermal", 0x40: "hw thermal", 0x80: "power brake", 0x100: "display clocks"}
-THROTTLE = 0x4 | 0x8 | 0x20 | 0x40 | 0x80
+# Held back by heat or a hardware/power-brake signal: a degraded run. The
+# power cap (0x4) is the laptop GPU's normal limit under load: not a fault.
+THROTTLE = 0x8 | 0x20 | 0x40 | 0x80
+POWER_CAP = 0x4
 
 
 def reasons(r):
@@ -263,7 +266,9 @@ def analyse(dir_, hitch_ms, top_n):
                         seen[n] += 1
             p("clocks held back by: " + (", ".join(f"{n} {100 * k / len(gpu_rows):.0f}% of frames" for n, k in sorted(seen.items(), key=lambda kv: -kv[1])) or "nothing"))
             if any(seen.get(REASONS[b]) for b in REASONS if b & THROTTLE):
-                p("  <- thermal or power throttling: timings from this run are slower than the GPU can do; let it cool and rerun")
+                p("  <- thermal throttling or a slowdown signal: timings from this run are slower than the GPU can do; let it cool and rerun")
+            elif seen.get("power cap"):
+                p("  (the power cap is the laptop GPU's normal limit under load, not throttling)")
 
         threads = load_threads(dir_ / "threads.csv")
         if threads and play:
@@ -325,7 +330,8 @@ def analyse(dir_, hitch_ms, top_n):
                 tests += [
                     ("GPU over 95% busy", lambda r: r.get("gpu_util", 0) > 95),
                     (f"GPU clock under {0.8 * med:.0f} MHz", lambda r: r.get("gpu_mhz", med) < 0.8 * med),
-                    ("GPU throttled (power/thermal)", lambda r: bool(reasons(r) & THROTTLE)),
+                    ("GPU at its power cap", lambda r: bool(reasons(r) & POWER_CAP)),
+                    ("GPU throttled (thermal etc.)", lambda r: bool(reasons(r) & THROTTLE)),
                 ]
             p(f"{'':32} {'hitches':>8} {'all':>8} {'lift':>6}")
             for name, f in tests:

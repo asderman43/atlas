@@ -47,9 +47,33 @@ them short unless the user has said the machine is free.
 1. Tracy features, task spans, Tracy messages and plots, `tools/` setup,
    `crates/perf` with the counting allocator.
 2. OS and GPU counters in the recorder (done, below).
-3. Replay, `scripts/perf.py`, a Tracy capture analyser (`tracy-csvexport` →
+3. Replay (done, below), `scripts/perf.py`, a Tracy capture analyser (`tracy-csvexport` →
    per-frame thread breakdown of the hitch frames).
 4. Microbenchmark JSON in `perf.py compare`.
+
+## Replay (step 3)
+
+`ATLAS_REPLAY=dir` plays a recording back (`src/dev/replay.rs`, the format
+`atlas_perf::replay`): the recording's `frames.csv` itself, read by its
+header. Recordings carry `cam_yaw`, `cam_pitch` and `held` (E and R, which
+act while held) for it. The replay starts a fresh world (it implies
+`ATLAS_FRESH`: no load, no save) with the start-up window where the path
+starts, sets the camera from the path each frame (interpolated between the
+recorded frames, yaw the short way round; the noclip camera is off), holds
+E and R as recorded and presses Q, C, F1, F5, F6, F9 and 1-8 when they were
+pressed, through the same scripted-key system as `ATLAS_PRESS`. Movement
+keys aren't replayed (the path is), nor F8. At the path's end the game
+exits (a screenshot run ends it instead).
+
+Checked: a scripted session (fly, climb, dig 1.5 s, torch, build, pick a
+material) replayed with a recording of its own: the camera within 0.7
+units of the original at the same time (one frame's motion), the same keys
+at the same times, E/R held the same 168 frames, the same 9 edit bricks;
+the last screenshots differ in 0.5% of pixels (streaming state).
+
+A recording started with F8 mid-session holds only what came after: edits
+made before it aren't in the replay's fresh world, and the window starts
+where the recording did, without the session's history.
 
 ## Tracy versions
 
@@ -118,9 +142,16 @@ marked), lift tests for high CPU, involuntary switches, major faults, many
 allocations, GPU busy, GPU clock dropped and throttling, and charts of CPU
 cores busy, GPU busy and temperature, and GPU clock.
 
-A 13 s flight (60 u/s, `--features tracy,perf`): 4.2 of 16 cores busy
-(async compute pool 3.8 of them, compute pool 0.4, main 0.2), runqueue wait
-near 0: the CPU is not contended. ~30 000 voluntary switches/s (pool
-threads parking and waking), ~4 500 allocations per frame (p99 29 000). GPU
-34% busy at 990 MHz, 55-58 °C, held back only by "idle".
+A 12 s flight (60 u/s, `--features perf`, 80 fps cap): 4.2 of 16 cores busy
+(async compute pool 3.6 of them, compute pool 0.4, main 0.2), runqueue wait
+near 0: the CPU is not contended. ~27 000 voluntary switches/s (pool threads
+parking and waking), ~3 900 allocations per frame (p99 26 000). GPU 72% busy
+(p95 86) at ~1690 MHz, 54-66 °C, 17-44 W, at its power cap in 86% of frames
+(the laptop GPU's normal limit under load; the report treats only thermal,
+hardware-slowdown and power-brake reasons as throttling).
 
+**Trap:** a binary started directly (`target/release/atlas`) used to look
+for `assets/` beside itself and draw no terrain at all (sky only), with
+nothing but a "Path not found" warning; `main.rs` `asset_path` now falls
+back to the repository's `assets`. The first numbers above were taken that
+way and were wrong (GPU 34% busy at 990 MHz).

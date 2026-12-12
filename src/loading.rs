@@ -132,10 +132,19 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
         }
     });
     // The save's time of day is left: there is no day cycle now.
-    let (origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
+    let (mut origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
         None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
     };
+    // A replay starts with the window where its path starts, as
+    // `follow_camera_with_window` would put it.
+    let replay = crate::dev::replay::start_view();
+    if let Some((eye, _)) = replay {
+        let height = generator.shape(eye.x, eye.z).height;
+        let focus = Vec3::new(eye.x, eye.y.min(height + 8.0), eye.z);
+        let around = LodWindow { chunks: WORLD_CHUNKS, origin };
+        origin = around.follow(focus, Some(height)).unwrap_or(around).origin;
+    }
     // Slot 1 holds these chunks as they are (if it was loaded, and in the
     // current region format: an old one is written whole next time).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
@@ -160,7 +169,7 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
 
     let [nx, _, nz] = terrain.dims();
     let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
-    let (eye, focus) = view_override().or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
+    let (eye, focus) = view_override().or(replay).or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
 
     // Terrain: built round the camera once this is in place. The material
     // is set then.

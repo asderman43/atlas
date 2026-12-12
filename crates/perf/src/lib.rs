@@ -8,7 +8,9 @@
 //!   waited for a core (sampled on a thread of its own).
 //! - [`gpu`]: an `nvidia-smi` sidecar: GPU use, VRAM, temperature, clocks,
 //!   power, and why the clocks are held back.
+//! - [`replay`]: a recording's camera path and keys, to play back.
 
 pub mod alloc;
 pub mod gpu;
 pub mod os;
+pub mod replay;
