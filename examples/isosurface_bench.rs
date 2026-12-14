@@ -20,7 +20,8 @@ use bevy::{
 };
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
-use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree}, terrain::{Terrain, CHUNK}};
+use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
+use atlas_visibility::occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -261,7 +262,7 @@ fn culling(generator: &WorldGen, window: Window) {
         println!("  meshes: {} k vertices ({} MB at 40 B, 32-bit indices {} MB) -> packed {} k vertices, {} MB with indices", v / 1000, (v * 40) >> 20, (tris_total * 12) >> 20, pv / 1000, bytes >> 20);
         let spaces: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
         let most = data.values().map(|d| d.occlusion.spaces.len()).max().unwrap_or(0);
-        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas_world::occlusion::Space>()) >> 20);
+        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas_visibility::occlusion::Space>()) >> 20);
         let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
         let tree = Tree { split: &s.split, leaves: &leaves };
         // The walk starts in the eye's open space (from its node's buffer).

@@ -154,12 +154,14 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     generator.rs                WorldGen: pure world-position generator, any LOD step
     noise.rs                    gradient noise 2D/3D, fbm, ridged multifractal
     lod.rs                      LOD nodes, selection, swap rule, node buffers, bounds cache
-    occlusion.rs                culling from chunk data: face connectivity, cave walk, occluder horizon
     light.rs                    sky light per node buffer (Minecraft-like spread), baked per vertex
     foliage.rs                  where trees, grass and mushrooms grow: pure functions of position
     regions.rs                  chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
+  visibility/                   atlas-visibility: what can be seen, from the chunks' own data (docs/visibility.md)
+    occlusion.rs                open spaces per node, cave walk, occluder horizon
+    occluder.rs                 occlusion by rock: rock cells, the depth cube round the eye
   perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
@@ -177,8 +179,9 @@ src/                            atlas: the game (Bevy)
     record.rs                   recordings (F8, ATLAS_RECORD): frames, events, hitches, threads
     replay.rs                   ATLAS_REPLAY: a recording played back
   terrain/
-    stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, culls, remeshes edits, fells trees
+    stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
+  visibility/mod.rs             Culling: each node's cull data, the cull pass, what is hidden
   play/
     camera.rs                   the noclip camera
     cursor.rs                   where the cursor points: window raycast, far height-field march + patch
@@ -395,7 +398,7 @@ window is filled by the same function, and
   the batch is built. One batch is in flight at a time; while digging, the
   next takes everything dug meanwhile.
 
-### Culling (`world/occlusion.rs`, `terrain/stream.rs`)
+### Culling (`crates/visibility`, `src/visibility/`)
 
 Drawn nodes the camera can't see are hidden, from the chunks' own data
 (`docs/culling.md`):

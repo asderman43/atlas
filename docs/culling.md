@@ -166,7 +166,7 @@ anyway.
 
 ## As built
 
-- `world/occlusion.rs`: `Occlusion` (spaces, tops), `CullData`, `Tree`
+- `visibility/occlusion.rs` (`atlas-visibility`; `world/occlusion.rs` until 2026-12-14): `Occlusion` (spaces, tops), `CullData`, `Tree`
   (the selection's split set and leaves: leaf at a point, leaves in a box),
   `cave_walk`, `sky_spaces`, `horizon_hidden`, `built_walk`,
   `cave_frontier`. Eight tests, including a brute-force ray check that a
@@ -179,7 +179,7 @@ anyway.
   (`deep`), and a whole node over them skips the per-box search.
 - Margin: `SLOPE_MARGIN` 0.01 plus `2·EYE_SLACK / distance`, since the pass
   reruns only after the eye moves `EYE_SLACK` (0.25).
-- `stream::cull_terrain`, after `stream_terrain`: copies the tree and the
+- `visibility::cull_terrain` (`src/visibility/`), after `stream_terrain`: copies the tree and the
   cull data, runs both on the async pool, applies the result when it lands
   to the nodes then drawn (a node it didn't know stays drawn). C toggles it.
 - **Measured** (`isosurface_bench -- culling`, demo HUD): cave walk 0.7 ms,
@@ -222,7 +222,7 @@ blocks into one. Bevy's GPU occlusion culling (option A) is slower here.
 Mesh simplification (meshoptimizer with locked borders) would change
 vertices, which this project doesn't allow.
 
-**Design** (`world/occluder.rs`).
+**Design** (`visibility/occluder.rs`).
 - `Rock`: per level-0 node, a bitset of its cells with all eight corners
   solid, plus 4³-brick summaries (air, some, full). Such a cell holds no
   surface and lies on the solid side of it, so a line of sight that

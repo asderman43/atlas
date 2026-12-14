@@ -57,6 +57,7 @@ pub(crate) fn screenshot_and_exit(
     mut exit: EventWriter<AppExit>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     lod: Res<TerrainLod>,
+    culling: Res<crate::visibility::Culling>,
     seen: Query<&bevy::render::view::VisibleEntities, MainCamera>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
@@ -76,12 +77,12 @@ pub(crate) fn screenshot_and_exit(
                 for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
                     info!("  {path}: {v:.3} ms");
                 }
-                for (level, c) in lod.census().iter().enumerate().filter(|(_, c)| c[0] > 0) {
+                for (level, c) in culling.census(&lod).iter().enumerate().filter(|(_, c)| c[0] > 0) {
                     info!("census L{level}: {} nodes, {} parts, {} k ground triangles ({} k sky-joined, {} k no space, {} k dark, {} k hidden), {} k tree triangles", c[0], c[1], c[2] / 1000, c[3] / 1000, c[4] / 1000, c[5] / 1000, c[6] / 1000, c[7] / 1000);
                 }
                 let (trees, triangles) = lod.tree_counts();
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
-                let c = lod.cull_stats;
+                let c = culling.stats;
                 info!(
                     "culling: {} k of {} k triangles hidden; {} parts ({} by caves, {} behind ground, {} behind rock); pass {} us",
                     c.hidden_triangles / 1000,
@@ -305,11 +306,11 @@ pub(crate) fn dig_override() -> Vec<(Vec3, f32)> {
 }
 
 /// C: culling hidden terrain on or off (`docs/culling.md`), to compare.
-pub(crate) fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut lod: ResMut<TerrainLod>) {
+pub(crate) fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut culling: ResMut<crate::visibility::Culling>) {
     if keys.just_pressed(KeyCode::KeyC) {
-        let on = !lod.culling;
-        lod.set_culling(on);
-        let c = lod.cull_stats;
-        info!("culling {}: last pass hid {} nodes ({} k of {} k triangles) in {} µs", if lod.culling { "on" } else { "off" }, c.hidden, c.hidden_triangles / 1000, c.triangles / 1000, c.micros);
+        let on = !culling.on;
+        culling.set_on(on);
+        let c = culling.stats;
+        info!("culling {}: last pass hid {} nodes ({} k of {} k triangles) in {} µs", if culling.on { "on" } else { "off" }, c.hidden, c.hidden_triangles / 1000, c.triangles / 1000, c.micros);
     }
 }

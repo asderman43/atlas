@@ -23,7 +23,7 @@ use std::sync::Arc;
 use bevy_math::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
 
-use super::{
+use atlas_world::{
     generator::GROUND_FLOOR,
     lod::{NodeKey, LEVELS},
     terrain::STRIDE,
@@ -909,7 +909,7 @@ mod tests {
     use super::*;
     use atlas_voxel::{Material, Sample};
 
-    use crate::terrain::CHUNK;
+    use atlas_world::terrain::CHUNK;
 
     const ROCK: Sample = Sample::new(255, Material::Stone);
 

@@ -273,6 +273,7 @@ fn tracy_plots(frame: u64, stats: &crate::terrain::stream::StreamStats, w: &Fram
 #[derive(SystemParam)]
 pub(crate) struct FrameState<'w, 's> {
     lod: Option<ResMut<'w, TerrainLod>>,
+    culling: ResMut<'w, crate::visibility::Culling>,
     state: Res<'w, State<AppState>>,
     diagnostics: Res<'w, bevy::diagnostic::DiagnosticsStore>,
     camera: Query<'w, 's, &'static GlobalTransform, MainCamera>,
@@ -296,7 +297,8 @@ pub(crate) struct FrameState<'w, 's> {
 pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder>, log: Option<ResMut<FrameLog>>, mut w: FrameState) {
     STARTUP.get_or_init(|| time.first_update().unwrap_or_else(|| time.startup()));
     recorder.frame += 1;
-    let stats = w.lod.as_mut().map(|l| std::mem::take(&mut l.stats)).unwrap_or_default();
+    let mut stats = w.lod.as_mut().map(|l| std::mem::take(&mut l.stats)).unwrap_or_default();
+    stats.cull_changes = std::mem::take(&mut w.culling.changes);
     // This frame's allocations (`perf` builds count them).
     let alloc = cfg!(feature = "perf").then(|| {
         let now = atlas_perf::alloc::counts();
@@ -429,7 +431,8 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
         format!("{},{},{},{},{},{},{},{:#x}", g.util, g.vram_mb, g.temp_c, g.sm_mhz, g.mem_mhz, g.power_w, g.pstate, g.reasons)
     });
     let eye = eye.unwrap_or(Vec3::NAN);
-    let (drawn, (cold, hot), cull) = w.lod.as_ref().map_or((0, (0, 0), Default::default()), |l| (l.counts().0, l.cave_counts(), l.cull_stats));
+    let (drawn, cold) = w.lod.as_ref().map_or((0, 0), |l| (l.counts().0, l.stand_in_count()));
+    let (hot, cull) = (w.culling.hot_count(), w.culling.stats);
     let remeshing = w.lod.as_ref().is_some_and(|l| l.remeshing());
     let bricks = w.edits.as_ref().map_or(0, |e| e.brick_count());
     let ready_mb = w.chunk_saves.as_ref().map_or(0.0, |c| c.ready_bytes() as f32 / (1 << 20) as f32);

@@ -166,12 +166,13 @@ pub(crate) fn remesh_dirty_chunks(
     mut commands: Commands,
     mut dirty: ResMut<DirtyChunks>,
     mut lod: ResMut<TerrainLod>,
+    mut culling: ResMut<crate::visibility::Culling>,
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
     mut meshes: ResMut<Assets<Mesh>>,
     handles: Query<&Mesh3d>,
 ) {
-    lod.finish_remeshes(&mut commands, &mut meshes, &handles);
+    lod.finish_remeshes(&mut commands, &mut meshes, &handles, &mut culling);
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }

@@ -2,7 +2,7 @@
 name = "atlas-world"
 version = "0.1.0"
 edition = "2021"
-description = "The world without the engine: generator, the editable window, edits, LOD, culling, light, foliage placement, saves"
+description = "The world without the engine: generator, the editable window, edits, LOD, light, foliage placement, saves"
 
 [features]
 # Resource derives for the types the game keeps as resources.

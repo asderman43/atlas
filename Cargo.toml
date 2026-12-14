@@ -20,6 +20,7 @@ libc = "0.2"
 atlas-voxel = { path = "crates/voxel" }
 atlas-mesh = { path = "crates/mesh" }
 atlas-world = { path = "crates/world", features = ["ecs"] }
+atlas-visibility = { path = "crates/visibility" }
 atlas-perf = { path = "crates/perf" }
 
 [dependencies]
@@ -28,6 +29,7 @@ mimalloc = "0.1.52"
 atlas-voxel = { workspace = true }
 atlas-mesh = { workspace = true }
 atlas-world = { workspace = true }
+atlas-visibility = { workspace = true }
 atlas-perf = { workspace = true }
 # With `--features tracy`: the version Bevy's tracing-tracy uses (they must
 # match, and match the Tracy tools: scripts/setup_tracy.sh).

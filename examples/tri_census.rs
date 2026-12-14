@@ -5,7 +5,8 @@
 //! culling by parts can hide. `cargo run --release --example tri_census -- x y z`
 use atlas_mesh::flying_edges;
 use atlas_voxel::{VoxelBuffer, APRON, ISO};
-use atlas_world::{edits::Overlay, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, occlusion::CullData, terrain::STRIDE};
+use atlas_world::{edits::Overlay, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::STRIDE};
+use atlas_visibility::occlusion::CullData;
 use bevy::math::{IVec3, Vec3};
 use bevy::platform::collections::HashMap;
 
@@ -124,13 +125,13 @@ fn main() {
                 let o = blk8.entry((labels[t], (mid.x + 4 * (mid.y + 4 * mid.z)) as u32)).or_default();
                 o.0 += 1; o.1.extend(t8.iter().copied());
             }
-            let occ = atlas_world::occluder::Rock::of_buffer(b);
+            let occ = atlas_visibility::occluder::Rock::of_buffer(b);
             (k, surface.triangle_count(), seen, parts, finer.map(|f| f.values().filter(|p| p.1).map(|p| p.0).sum::<usize>()), blocks, occ, oct, blk, oct8, blk8)
         }) }).collect();
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
     let mut fine_seen = [0usize; 3];
-    let mut all_occ: Vec<(NodeKey, std::sync::Arc<atlas_world::occluder::Rock>)> = Vec::new();
+    let mut all_occ: Vec<(NodeKey, std::sync::Arc<atlas_visibility::occluder::Rock>)> = Vec::new();
     let mut all_parts: Vec<(NodeKey, u64, usize, bool)> = Vec::new();
     let mut fine_parts: [Vec<(NodeKey, u64, usize)>; 2] = Default::default();
     let mut fine8: [Vec<(NodeKey, Vec<u32>, usize)>; 2] = Default::default();
@@ -155,8 +156,8 @@ fn main() {
     println!("eye {eye}: 5x5x5 level-0 nodes, {} k triangles", k(total));
     println!("middles in sight: {} k ({:.1}%); in parts with any in sight: {} k ({:.1}%)", k(in_sight), 100.0 * in_sight as f64 / total as f64, k(part_seen), 100.0 * part_seen as f64 / part_total as f64);
     println!("zero-area triangles {} k, area < 0.05 cell² {} k", k(DEGEN.load(std::sync::atomic::Ordering::Relaxed)), k(SMALL.load(std::sync::atomic::Ordering::Relaxed)));
-    for (k, (b, solid)) in &nodes { if b.is_none() && *solid { all_occ.push((*k, atlas_world::occluder::Rock::full())); } }
-    let map = atlas_world::occluder::RockMap::new(all_occ.iter().cloned());
+    for (k, (b, solid)) in &nodes { if b.is_none() && *solid { all_occ.push((*k, atlas_visibility::occluder::Rock::full())); } }
+    let map = atlas_visibility::occluder::RockMap::new(all_occ.iter().cloned());
     let fly = Vec3::new(-95.0, 0.0, -31.0) * 0.07;
     let reach: Vec<(String, (Vec3, Vec3))> = match std::env::var("REACH") {
         Ok(list) => list.split(',').filter_map(|r| r.parse::<f32>().ok()).map(|r| (format!("±{r}"), (Vec3::splat(-r), Vec3::splat(r)))).collect(),
@@ -165,7 +166,7 @@ fn main() {
     for (name, moves) in reach {
         let slack = &name;
         let t = std::time::Instant::now();
-        let mut cube = atlas_world::occluder::DepthCube::new(eye, moves, &map);
+        let mut cube = atlas_visibility::occluder::DepthCube::new(eye, moves, &map);
         let (mut hid, mut wrong) = (0usize, 0usize);
         let (mut blocks, mut blocks_hidden) = (0usize, 0usize);
         for (k, m, n, seen) in &all_parts {

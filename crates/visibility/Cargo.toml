@@ -1,0 +1,12 @@
+[package]
+name = "atlas-visibility"
+version = "0.1.0"
+edition = "2021"
+description = "What the camera can see of the terrain, without the engine: open spaces and the cave walk, the horizon, occlusion by rock (docs/culling.md, docs/visibility.md)"
+
+[dependencies]
+atlas-voxel = { workspace = true }
+atlas-mesh = { workspace = true }
+atlas-world = { path = "../world" }
+bevy_math = { workspace = true }
+bevy_platform = { workspace = true }

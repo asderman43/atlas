@@ -25,8 +25,8 @@ use crate::{
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         MainCamera,
     },
-    terrain::stream::TerrainLod,
     ui::Menus,
+    visibility::Culling,
 };
 
 /// Lines of output kept and shown.
@@ -250,9 +250,9 @@ fn trees(world: &mut World, args: &[&str]) -> Result<String, String> {
 }
 
 fn culling(world: &mut World, args: &[&str]) -> Result<String, String> {
-    let mut lod = world.get_resource_mut::<TerrainLod>().ok_or("the terrain isn't loaded yet")?;
-    let on = switch(args, lod.culling)?;
-    lod.set_culling(on);
+    let mut culling = world.resource_mut::<Culling>();
+    let on = switch(args, culling.on)?;
+    culling.set_on(on);
     Ok(format!("culling {}", on_off(on)))
 }
 

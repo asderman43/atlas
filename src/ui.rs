@@ -63,6 +63,7 @@ pub(crate) type HudExtras<'w, 's> = (
     Res<'w, BuildMaterial>,
     Res<'w, crate::dev::record::Recorder>,
     Res<'w, crate::render::draw::DrawMode>,
+    Res<'w, crate::visibility::Culling>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -72,7 +73,7 @@ pub(crate) fn hud(
     status: Res<SaveStatus>,
     slot: Res<SaveSlot>,
     camera: Query<&GlobalTransform, MainCamera>,
-    (menus, diagnostics, seen, build, recorder, draw): HudExtras,
+    (menus, diagnostics, seen, build, recorder, draw, culling): HudExtras,
     mut next: Local<f32>,
     mut texts: Query<HudText, HudFilter>,
 ) {
@@ -84,7 +85,7 @@ pub(crate) fn hud(
     let mut controls = format!(
         "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F7 draw ({})   F1 debug   ` console",
         build.0,
-        if lod.culling { "on" } else { "off" },
+        if culling.on { "on" } else { "off" },
         slot.0,
         if recorder.on.is_some() { " (REC)" } else { "" },
         draw.name(),
@@ -95,7 +96,7 @@ pub(crate) fn hud(
 
     let page = match menus.open {
         None => None,
-        Some(KeyCode::F1) => Some(debug_page(&lod, &camera, &diagnostics, &seen)),
+        Some(KeyCode::F1) => Some(debug_page(&lod, &culling, &camera, &diagnostics, &seen)),
         Some(key) => {
             let name = MENU_KEYS.iter().find(|(k, _)| *k == key).map_or("?", |(_, n)| *n);
             Some(format!("{name}: nothing bound yet"))
@@ -115,6 +116,7 @@ pub(crate) fn hud(
 /// it, so a view can be taken again), frame times, and the world's counts.
 pub(crate) fn debug_page(
     lod: &TerrainLod,
+    culling: &crate::visibility::Culling,
     camera: &Query<&GlobalTransform, MainCamera>,
     diagnostics: &bevy::diagnostic::DiagnosticsStore,
     seen: &Query<&bevy::render::view::VisibleEntities, MainCamera>,
@@ -154,18 +156,18 @@ pub(crate) fn debug_page(
         "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} behind ground, {} behind rock)",
         lod.counts().0,
         lod.counts().1,
-        lod.cave_counts().0,
-        lod.cull_stats.hidden,
-        lod.cull_stats.by_caves,
-        lod.cull_stats.by_horizon,
-        lod.cull_stats.by_rock,
+        lod.stand_in_count(),
+        culling.stats.hidden,
+        culling.stats.by_caves,
+        culling.stats.by_horizon,
+        culling.stats.by_rock,
     );
     let _ = writeln!(
         out,
         "triangles {} k, {} k of them hidden; culling took {} us",
-        lod.cull_stats.triangles / 1000,
-        lod.cull_stats.hidden_triangles / 1000,
-        lod.cull_stats.micros,
+        culling.stats.triangles / 1000,
+        culling.stats.hidden_triangles / 1000,
+        culling.stats.micros,
     );
     // Triangles per level: resident, and in view (what the camera draws:
     // in its frustum and not culled, its `VisibleEntities`); trees apart.

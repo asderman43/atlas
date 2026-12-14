@@ -36,10 +36,11 @@ use crate::{
         terrain::{climate, material::TerrainMaterial},
     },
     terrain::{
-        stream::{cull_terrain, stream_terrain, TerrainLod},
+        stream::{stream_terrain, TerrainLod},
         window::{follow_camera_with_window, keep_left_chunks, remesh_dirty_chunks, DirtyChunks, LeftChunks, WindowMove},
     },
     ui::{hud, toggle_menus, Menus},
+    visibility::{cull_terrain, Culling},
 };
 
 /// Direction towards the sun.
@@ -105,6 +106,7 @@ impl Plugin for AtlasPlugin {
         // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()
+        .init_resource::<Culling>()
         .init_resource::<SaveStatus>()
         .init_resource::<Saving>()
         .init_resource::<EditStore>()

@@ -45,14 +45,16 @@ atlas/
     mesh/       (no Bevy)    flying edges, tables, skirts, Surface, test maps
                              [later: water sheet mesher, fall ribbons]
     world/      (no Bevy)    flat files: generator, noise, foliage placement, lod (NodeKey,
-                             selection and swaps), occlusion, light (sky light), terrain (the
+                             selection and swaps), light (sky light), terrain (the
                              window, CHUNK, STRIDE, brush), edits (EditStore), regions, save
+    visibility/ (no Bevy)    atlas-visibility: occlusion (spaces, walk, horizon), occluder (rock)
     perf/       (no deps)    atlas-perf: counting allocator, OS counters, GPU sidecar, replay format
   src/                       the game (Bevy)
     main.rs, app.rs          plugins assembled, AppState (Loading, Playing), Step sets
     loading.rs               build_world, loading screen, WorldReady
-    terrain/                 split out of stream.rs: stream.rs (streaming, build tasks, culling,
+    terrain/                 split out of stream.rs: stream.rs (streaming, build tasks,
                              remeshing), window.rs (window follow)
+    visibility/              Culling: cull data per node, the cull pass, hidden parts
     render/
       terrain/               material, textures, climate map
       foliage/               trees, grass, impostor cards
@@ -66,7 +68,7 @@ atlas/
   assets/shaders/            terrain/, foliage/ (+ water/)
   examples/                  benches and tools as they are; they use the pure crates
 ```
-The rule from Gregory: `voxel` ← `mesh` ← `world` ← game. Nothing points up. The `sim` crate planned here was never made (water's simulation goes in `atlas-world`, see "Water"). The pure crates use `bevy_math` (glam, Bevy's own math type, so nothing converts) and `bevy_platform` (its `HashMap`), never `bevy`; `atlas-perf` uses only `libc`.
+The rule from Gregory: `voxel` ← `mesh` ← `world` ← `visibility` ← game. Nothing points up. The `sim` crate planned here was never made (water's simulation goes in `atlas-world`, see "Water"). The pure crates use `bevy_math` (glam, Bevy's own math type, so nothing converts) and `bevy_platform` (its `HashMap`), never `bevy`; `atlas-perf` uses only `libc`.
 
 ### Why a workspace rather than folders
 

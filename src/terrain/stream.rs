@@ -15,13 +15,15 @@ use bevy::{
     pbr::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{mesh::MeshTag, primitives::Aabb, view::RenderLayers},
+    render::{mesh::MeshTag, primitives::Aabb},
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
-use atlas_voxel::{VoxelBuffer, ISO};
+use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, skirt::add_skirts, transition::{add_patch, plane_axes, Sheet}, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, HOT_SECS, LEVELS}, occluder::{Blocks, CubeMemory, DepthCube, Rock, RockMap}, occlusion::{built_walk, cave_frontier, cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, EyeCells, Reached, Space, Tree, EYE_SLACK, NO_SPACE}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_visibility::{occluder::{Blocks, Rock}, occlusion::{CullData, NO_SPACE}};
+use crate::visibility::Culling;
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
@@ -45,12 +47,6 @@ fn fade_tag(time: &Time, out: bool) -> MeshTag {
     let start = (time.elapsed_secs_wrapped() * 1000.0) as u32 + 1;
     MeshTag(start | if out { 1 << 31 } else { 0 })
 }
-
-/// The render layer culled nodes go to: the sun's shadows see it, the
-/// camera doesn't (`docs/culling.md`), so a ridge out of sight still
-/// shadows the valley in sight.
-pub const CULLED_LAYER: usize = 1;
-
 
 /// What is drawn for a node: built nodes have a mesh entity unless empty.
 #[derive(Clone, Copy, Debug)]
@@ -84,16 +80,16 @@ const PIECE: usize = 16;
 const PIECE_MIN: usize = 300;
 
 /// A drawn part of a node's mesh (a child of its entity).
-struct Part {
-    entity: Entity,
+pub(crate) struct Part {
+    pub(crate) entity: Entity,
     /// Its open space, or `NO_SPACE`: drawn whenever the node is.
-    space: u16,
-    triangles: usize,
+    pub(crate) space: u16,
+    pub(crate) triangles: usize,
     /// Its trees (`render/trees.rs`), not ground.
-    tree: bool,
+    pub(crate) tree: bool,
     /// The blocks its triangles touch, for the occlusion by rock (`None`:
     /// never hidden by it).
-    blocks: Option<Arc<Blocks>>,
+    pub(crate) blocks: Option<Arc<Blocks>>,
     /// What closes the seams to its neighbours, if that is what it is
     /// ([`Seam`]): shown only while needed ([`TerrainLod::update_seams`]);
     /// its visibility is its alone (the culling sets it only on parts with
@@ -207,42 +203,11 @@ pub struct TerrainLod {
     urgent: HashSet<NodeKey>,
     /// Edit remeshes in flight, oldest first.
     remeshes: VecDeque<EditBatch>,
-    /// Per built node, what the culling reads, and its mesh's parts.
-    cull: HashMap<NodeKey, CullData>,
+    /// Per built node, its mesh's parts.
     parts: HashMap<NodeKey, Vec<Part>>,
-    /// Culling on (C toggles it), the parts it hides, and the eye and
-    /// state it last worked from.
-    pub culling: bool,
-    culled: HashSet<Entity>,
-    /// Of those, the ones in spaces closed in rock: hidden from the sun
-    /// too.
-    dark: HashSet<Entity>,
-    cull_eye: Option<Vec3>,
-    /// The eye last frame, its speed and velocity (smoothed), for the
-    /// slack a pass needs ([`horizon_hidden`]) and where the eye may go
-    /// while the occlusion by rock holds.
-    eye_motion: Option<(Vec3, f32, Vec3)>,
-    /// The last pass applied, while its occlusion by rock hides anything:
-    /// dropped (applied again without it) once the eye leaves the box it
-    /// allowed for or rock it used changes.
-    last_cull: Option<CullResult>,
-    /// The rock test's cube memory between passes.
-    cubes: Vec<CubeMemory>,
-    /// The eye's node's spaces per cell (`EyeCells`), while it stays as
-    /// built: node, its culling data's spaces (as a pointer), the cells.
-    eye_cells: Option<(NodeKey, usize, Arc<EyeCells>)>,
-    cull_dirty: bool,
-    cull_task: Option<CullTask>,
-    pub cull_stats: CullStats,
     /// Caves built only where the cave walk can reach (`docs/cave-lod.md`);
     /// off (`ATLAS_ALL_CAVES`), every node is built.
     pub caves_on_demand: bool,
-    /// Level-0 nodes the cave walk came near, until when they stay built.
-    hot: HashMap<NodeKey, std::time::Instant>,
-    /// The last walk's frontier: kept hot while it stands, since the walk
-    /// runs only when the eye moves or nodes change (expiring meanwhile, a
-    /// still camera's caves went cold, were rebuilt and went cold again).
-    frontier: HashSet<NodeKey>,
     /// Wanted level-0 nodes under all but deep caves that the walk hasn't
     /// come near: drawn as solid stand-ins, nothing built.
     cold: HashSet<NodeKey>,
@@ -302,18 +267,6 @@ pub struct StreamStats {
     pub window_ms: f32,
 }
 
-/// What the last culling pass did.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CullStats {
-    pub hidden: usize,
-    pub by_caves: usize,
-    pub by_horizon: usize,
-    pub by_rock: usize,
-    pub triangles: usize,
-    pub hidden_triangles: usize,
-    pub micros: u128,
-}
-
 impl TerrainLod {
     pub fn new(gen: WorldGen, window: Window, material: Handle<TerrainMaterial>) -> Self {
         TerrainLod {
@@ -333,22 +286,8 @@ impl TerrainLod {
             stale: HashSet::default(),
             urgent: HashSet::default(),
             remeshes: VecDeque::new(),
-            cull: HashMap::default(),
             parts: HashMap::default(),
-            culling: true,
-            culled: HashSet::default(),
-            dark: HashSet::default(),
-            cull_eye: None,
-            eye_motion: None,
-            last_cull: None,
-            cubes: Vec::new(),
-            eye_cells: None,
-            cull_dirty: true,
-            cull_task: None,
-            cull_stats: CullStats::default(),
             caves_on_demand: !crate::dev::config::config().all_caves,
-            hot: HashMap::default(),
-            frontier: HashSet::default(),
             cold: HashSet::default(),
             stand_ins: HashSet::default(),
             reshaped: HashSet::default(),
@@ -361,10 +300,33 @@ impl TerrainLod {
         }
     }
 
-    /// Turns culling on or off; the next pass shows the difference.
-    pub fn set_culling(&mut self, on: bool) {
-        self.culling = on;
-        self.cull_dirty = true;
+    /// The selection's inner (split) nodes, and its leaves: the nodes wanted.
+    pub(crate) fn split(&self) -> &HashSet<NodeKey> {
+        &self.split
+    }
+
+    pub(crate) fn wanted(&self) -> &HashSet<NodeKey> {
+        &self.wanted
+    }
+
+    /// Whether a node is resident and shown (see [`swap`]).
+    pub(crate) fn is_shown(&self, key: NodeKey) -> bool {
+        self.resident.get(&key).is_some_and(|r| r.shown)
+    }
+
+    /// Whether a resident node is a cold node's solid stand-in.
+    pub(crate) fn is_stand_in(&self, key: NodeKey) -> bool {
+        self.stand_ins.contains(&key)
+    }
+
+    /// Every built node's parts.
+    pub(crate) fn parts(&self) -> &HashMap<NodeKey, Vec<Part>> {
+        &self.parts
+    }
+
+    /// The parts of every shown node with a mesh.
+    pub(crate) fn shown_parts(&self) -> impl Iterator<Item = (NodeKey, &[Part])> + '_ {
+        self.resident.iter().filter(|(_, r)| r.entity.is_some() && r.shown).map(|(&k, _)| (k, self.parts.get(&k).map_or(&[][..], |p| &p[..])))
     }
 
     /// Nodes drawn (with a mesh), and being built.
@@ -390,41 +352,6 @@ impl TerrainLod {
     pub fn tree_counts(&self) -> (usize, usize) {
         let trees = self.parts.values().flatten().filter(|p| p.tree);
         trees.fold((0, 0), |(n, t), p| (n + 1, t + p.triangles))
-    }
-
-    /// Per level of the shown nodes: nodes, ground parts, ground triangles,
-    /// those in spaces joined to the sky, in no space (small spaces,
-    /// skirts), hidden with no shadow (`dark`), hidden; tree triangles.
-    pub fn census(&self) -> Vec<[usize; 8]> {
-        let mut out = vec![[0usize; 8]; atlas_world::lod::LEVELS as usize];
-        let sky = self.last_cull.as_ref().map(|r| &r.sky);
-        for (key, r) in &self.resident {
-            if r.entity.is_none() || !r.shown {
-                continue;
-            }
-            let row = &mut out[key.level as usize];
-            row[0] += 1;
-            for p in self.parts.get(key).into_iter().flatten() {
-                if p.tree {
-                    row[7] += p.triangles;
-                    continue;
-                }
-                row[1] += 1;
-                row[2] += p.triangles;
-                if p.space == NO_SPACE {
-                    row[4] += p.triangles;
-                } else if sky.is_some_and(|s| s.contains(&(*key, p.space))) {
-                    row[3] += p.triangles;
-                }
-                if self.dark.contains(&p.entity) {
-                    row[5] += p.triangles;
-                }
-                if self.culled.contains(&p.entity) {
-                    row[6] += p.triangles;
-                }
-            }
-        }
-        out
     }
 
     /// Node builds in flight.
@@ -686,7 +613,7 @@ impl TerrainLod {
 
     /// Puts finished edit remeshes in place, oldest batch first, each only
     /// once all of its meshes are built.
-    pub fn finish_remeshes(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>) {
+    pub fn finish_remeshes(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling) {
         while self.remeshes.front().is_some_and(|b| b.tasks.iter().all(|(_, t)| t.is_finished())) {
             let batch = self.remeshes.pop_front().unwrap();
             crate::dev::record::event("remesh", || format!("{} chunks in place after {:.1} ms", batch.tasks.len(), batch.started.elapsed().as_secs_f64() * 1000.0));
@@ -696,7 +623,7 @@ impl TerrainLod {
                 if !self.is_resident(key) {
                     continue;
                 }
-                self.install(commands, meshes, handles, key, built);
+                self.install(commands, meshes, handles, culling, key, built);
                 // The window moved meanwhile: its skirts are the old window's.
                 // Or its grass: built for a window it was out of the ring of.
                 if batch.window != self.window
@@ -715,7 +642,7 @@ impl TerrainLod {
 
     /// Puts a built node in place: a new node is spawned hidden (the swap
     /// shows it); a rebuilt one keeps its visibility.
-    pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey, built: Built) {
+    pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
         let Built { parts, cull, buried, trees_mesh, cards, trees } = built;
         self.stats.installed += 1;
@@ -726,8 +653,6 @@ impl TerrainLod {
         } else {
             self.trees.insert(key, trees);
         }
-        self.cull.insert(key, cull);
-        self.cull_dirty = true;
         self.stale.remove(&key);
         self.urgent.remove(&key);
         self.reshaped.remove(&key);
@@ -737,9 +662,9 @@ impl TerrainLod {
         // The old parts go (a few frames later, so the new ones are drawn
         // by then); the new ones are spawned fresh (so each gets its mesh's
         // bounds) and drawn until the next culling pass says otherwise.
-        for part in self.parts.remove(&key).unwrap_or_default() {
-            self.culled.remove(&part.entity);
-            self.dark.remove(&part.entity);
+        let old_parts = self.parts.remove(&key).unwrap_or_default();
+        culling.node_built(key, cull, old_parts.iter().map(|p| p.entity));
+        for part in old_parts {
             if shown {
                 let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
                 self.doomed.push((part.entity, mesh, OVERLAP_FRAMES));
@@ -829,25 +754,25 @@ impl TerrainLod {
     /// Whether a wanted node can go unbuilt, a solid stand-in: level 0,
     /// outside the window and the ring round it, under all but deep caves,
     /// unedited, and not near where the cave walk reached.
-    fn is_cold(&self, key: NodeKey, edits: &EditStore) -> bool {
+    fn is_cold(&self, key: NodeKey, edits: &EditStore, culling: &Culling) -> bool {
         let lo = key.sample_origin();
         self.caves_on_demand
             && key.level == 0
             && !near(self.window, key)
-            && !self.hot.contains_key(&key)
+            && !culling.is_hot(key)
             && self.bounds.buried(key)
             && !edits.any_in(lo, lo + CHUNK as i32)
     }
 
     /// Puts a solid stand-in in place of a cold node.
-    fn install_stand_in(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, key: NodeKey) {
-        self.install(commands, meshes, handles, key, Built::uniform(true));
+    fn install_stand_in(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey) {
+        self.install(commands, meshes, handles, culling, key, Built::uniform(true));
         self.stand_ins.insert(key);
     }
 
-    /// Stand-ins resident, and nodes kept built for the cave walk.
-    pub fn cave_counts(&self) -> (usize, usize) {
-        (self.stand_ins.len(), self.hot.len())
+    /// Stand-ins resident.
+    pub fn stand_in_count(&self) -> usize {
+        self.stand_ins.len()
     }
 
     pub fn start_progress(&self) -> (usize, usize) {
@@ -1132,6 +1057,7 @@ fn split_by_space(surface: Surface, spaces: &[u16], seams: &[u8], by_octant: boo
 pub fn stream_terrain(
     mut commands: Commands,
     mut lod: ResMut<TerrainLod>,
+    mut culling: ResMut<Culling>,
     terrain: Res<Terrain>,
     edits: Res<EditStore>,
     camera: Query<&GlobalTransform, MainCamera>,
@@ -1179,12 +1105,8 @@ pub fn stream_terrain(
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
     // Caves out of the walk's reach: stand-ins, nothing built.
-    let now = std::time::Instant::now();
-    let until = now + std::time::Duration::from_secs_f32(HOT_SECS);
-    let TerrainLod { hot, frontier, .. } = &mut *lod;
-    hot.extend(frontier.iter().map(|&k| (k, until)));
-    lod.hot.retain(|_, until| *until > now);
-    let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits)).copied().collect();
+    culling.refresh_hot();
+    let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits, &culling)).copied().collect();
     lod.cold = cold;
     let (wanted, cold) = (&lod.wanted, &lod.cold);
     lod.pending.retain(|k, _| wanted.contains(k) && !cold.contains(k));
@@ -1192,7 +1114,7 @@ pub fn stream_terrain(
     // grown hot get built.
     let to_stand_in: Vec<NodeKey> = lod.cold.iter().filter(|k| !lod.stand_ins.contains(*k)).copied().collect();
     for key in to_stand_in {
-        lod.install_stand_in(&mut commands, &mut meshes, &handles, key);
+        lod.install_stand_in(&mut commands, &mut meshes, &handles, &mut culling, key);
     }
     let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !lod.cold.contains(*k)).copied().collect();
     lod.stale.extend(warmed);
@@ -1209,7 +1131,7 @@ pub fn stream_terrain(
         }
         let task = lod.pending.remove(&key).unwrap();
         let built = block_on(task);
-        lod.install(&mut commands, &mut meshes, &handles, key, built);
+        lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, built);
     }
     lod.stats.install_ms += ms(started);
 
@@ -1227,7 +1149,7 @@ pub fn stream_terrain(
             todo.into_iter().partition(|k| !lod.window.owns(*k) && lod.bounds.known_empty(*k) && edits_for(*k, &edits).is_empty());
         for key in empty {
             let solid = lod.bounds.known_uniform(key).unwrap_or(false);
-            lod.install(&mut commands, &mut meshes, &handles, key, Built::uniform(solid));
+            lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, Built::uniform(solid));
         }
         // Nearest first; the rock row below the surface last, by when its
         // footprints' bounds are cached (it is mostly known solid).
@@ -1259,9 +1181,9 @@ pub fn stream_terrain(
         // with it): what is shown in its place this frame is drawn only
         // from the next.
         let mut doomed_meshes = Vec::new();
-        for part in lod.parts.remove(&key).unwrap_or_default() {
-            lod.culled.remove(&part.entity);
-            lod.dark.remove(&part.entity);
+        let parts = lod.parts.remove(&key).unwrap_or_default();
+        culling.node_gone(key, parts.iter().map(|p| p.entity));
+        for part in parts {
             if part.tree && was_shown {
                 // Its trees stay a moment on their own, fading out while the
                 // new node's fade in.
@@ -1287,8 +1209,6 @@ pub fn stream_terrain(
         lod.stale.remove(&key);
         lod.urgent.remove(&key);
         lod.stand_ins.remove(&key);
-        lod.cull.remove(&key);
-        lod.cull_dirty = true;
     }
     for (key, show) in shown {
         let r = lod.resident.get_mut(&key).unwrap();
@@ -1399,293 +1319,10 @@ fn ray_cylinder(o: Vec3, d: Vec3, axis: Vec2, r: f32, y0: f32, y1: f32) -> Optio
     None
 }
 
-/// Threads the occlusion by rock runs its tests on, within a culling pass.
-const ROCK_THREADS: usize = 4;
-
-/// Half-angle (radians) of the cone round the view whose parts the
-/// occlusion by rock tests: the view's corners (38°) and 30° for turning.
-const TEST_CONE: f32 = 68.0 * std::f32::consts::PI / 180.0;
-
-/// A culling pass in flight: its inputs were copied, so it runs on the pool.
-pub struct CullTask(Task<CullResult>);
-
-struct CullResult {
-    /// The eye it worked from, and how far from it its horizon answer holds.
-    eye: Vec3,
-    slack: f32,
-    /// What the cave walk reached (`None`: the eye is in no node, so
-    /// everything).
-    reached: Option<Reached>,
-    /// The level-0 nodes to keep built for the caves ([`cave_frontier`]).
-    frontier: Option<HashSet<NodeKey>>,
-    /// The spaces joined to the sky ([`sky_spaces`]): a hidden part of any
-    /// other space casts no shadow worth drawing either.
-    sky: HashSet<(NodeKey, u16)>,
-    behind: HashSet<NodeKey>,
-    /// The parts the occlusion by rock hides (`atlas_world::occluder`):
-    /// right for an eye anywhere in `eye + moves`, while the rock it used
-    /// (node, which `Rock`) stays.
-    occluded: HashSet<Entity>,
-    moves: (Vec3, Vec3),
-    rocks: Vec<(NodeKey, usize)>,
-    /// The rock test's cube memory, back for the next pass.
-    cubes: Vec<CubeMemory>,
-    /// The eye node's spaces per cell, if worked out anew.
-    eye_cells: Option<(NodeKey, usize, Arc<EyeCells>)>,
-    micros: u128,
-}
-
-impl CullResult {
-    /// Whether its occlusion by rock still holds: the eye in its box, and
-    /// the rock it used still that of the nodes drawn.
-    fn occlusion_holds(&self, eye: Vec3, lod: &TerrainLod) -> bool {
-        let d = eye - self.eye;
-        d.cmpge(self.moves.0).all()
-            && d.cmple(self.moves.1).all()
-            && self.rocks.iter().all(|(k, rock)| lod.resident.get(k).is_some_and(|r| r.shown) && lod.cull.get(k).and_then(|c| c.rock.as_ref()).is_some_and(|r| Arc::as_ptr(r) as usize == *rock))
-    }
-}
-
-/// After streaming: hides the drawn nodes the camera can't see
-/// (`docs/culling.md`), by moving them to [`CULLED_LAYER`]. The pass runs on
-/// the async pool from copies whenever the camera has moved or the nodes
-/// changed, and is applied when it lands, to the nodes then drawn (one it
-/// never saw stays drawn).
-pub fn cull_terrain(mut commands: Commands, mut lod: ResMut<TerrainLod>, terrain: Res<Terrain>, camera: Query<&GlobalTransform, MainCamera>, time: Res<Time>) {
-    let Ok(camera) = camera.single() else { return };
-    let eye = camera.translation();
-    let lod = &mut *lod;
-    // The eye's speed: a pass takes a few frames to land, so its answer
-    // must hold that far along (faster rises at once, slower eases off).
-    let dt = time.delta_secs().max(1e-4);
-    let (speed, velocity) = match lod.eye_motion {
-        Some((last, v, vel)) => {
-            let now = (eye.distance(last) / dt).min(2000.0);
-            let now_vel = ((eye - last) / dt).clamp_length_max(2000.0);
-            (if now > v { now } else { v + (now - v) * (dt * 2.0).min(1.0) }, vel + (now_vel - vel) * (dt * 8.0).min(1.0))
-        }
-        None => (0.0, Vec3::ZERO),
-    };
-    lod.eye_motion = Some((eye, speed, velocity));
-    // The occlusion by rock applied holds only near where its pass allowed
-    // for, and over the rock it used: otherwise, apply that pass again
-    // without it.
-    if lod.last_cull.as_ref().is_some_and(|r| !r.occluded.is_empty() && !r.occlusion_holds(eye, lod)) {
-        let mut last = lod.last_cull.take().expect("checked");
-        last.occluded.clear();
-        apply_culling(&mut commands, lod, last);
-    }
-    if let Some(task) = lod.cull_task.take() {
-        if !task.0.is_finished() {
-            lod.cull_task = Some(task);
-            return;
-        }
-        let mut result = block_on(task.0);
-        lod.cubes = std::mem::take(&mut result.cubes);
-        if let Some(cells) = result.eye_cells.take() {
-            lod.eye_cells = Some(cells);
-        }
-        // The eye went further than the pass allowed for (sped up): its
-        // horizon answer may hide what is in view now.
-        if eye.distance(result.eye) > result.slack {
-            result.behind.clear();
-        }
-        if !result.occlusion_holds(eye, lod) {
-            result.occluded.clear();
-        }
-        apply_culling(&mut commands, lod, result);
-    }
-    let moved = lod.cull_eye.is_none_or(|e| e.distance(eye) > EYE_SLACK);
-    if !moved && !lod.cull_dirty {
-        return;
-    }
-    lod.cull_eye = Some(eye);
-    lod.cull_dirty = false;
-    // The walk runs with culling off too: it also says which caves to build.
-    let (split, leaves, data) = (lod.split.clone(), lod.wanted.clone(), lod.cull.clone());
-    // The eye's node's buffer, when the window holds it (it nearly always
-    // does): the walk starts from the open space the eye is in.
-    let cell = eye.floor().as_ivec3();
-    // Its spaces per cell are kept while that node stays as built (its
-    // culling data the same): the flood fill and the buffer copy only when
-    // the eye enters a node or it is rebuilt.
-    let start = Tree { split: &split, leaves: &leaves }.leaf_at(cell).filter(|k| lod.window.owns(*k)).map(|k| {
-        let built = lod.cull.get(&k).map(|c| Arc::as_ptr(&c.occlusion.spaces) as *const Space as usize);
-        let cells = match &lod.eye_cells {
-            Some((key, ptr, cells)) if *key == k && built == Some(*ptr) => Ok(cells.clone()),
-            _ => Err((terrain.chunk_buffer(lod.window.local(k)), built.map(|p| (k, p)))),
-        };
-        (cells, (cell - k.min()).as_uvec3())
-    });
-    // Enough for the pass and a few frames after it at this speed.
-    let ahead = lod.cull_stats.micros as f32 * 1e-6 + 4.0 * dt;
-    let slack = EYE_SLACK + speed * ahead;
-    // The occlusion by rock allows for the eye going on as it goes, a
-    // quarter further, and a little either side; turning drops it.
-    let along = velocity * ahead * 1.25;
-    let margin = EYE_SLACK + 0.15 * along.length();
-    let moves = (along.min(Vec3::ZERO) - margin, along.max(Vec3::ZERO) + margin);
-    // The rock of the level-0 nodes drawn (not stand-ins: they draw
-    // nothing), and the parts to test.
-    let shown = |k: &NodeKey| lod.wanted.contains(k) && lod.resident.get(k).is_some_and(|r| r.shown);
-    let rocks: Vec<(NodeKey, Arc<Rock>)> = lod.cull.iter().filter(|(k, _)| k.level == 0 && shown(k) && !lod.stand_ins.contains(*k)).filter_map(|(k, c)| c.rock.clone().map(|r| (*k, r))).collect();
-    // Only parts within a cone round the view (Bevy's 45° field, 16:10,
-    // reaches 38° off centre; the rest allows for turning): those outside
-    // are out of view, and an untested part is never hidden, so turning
-    // further only draws more for a pass.
-    let forward = camera.forward().as_vec3();
-    let in_cone = |k: &NodeKey| {
-        let r = k.size() as f32 * 0.87;
-        let to = (k.min() + k.max()).as_vec3() * 0.5 - eye;
-        let d = to.length();
-        d <= r || to.dot(forward) / d >= (TEST_CONE - (r / d).min(1.0).asin()).max(0.0).cos().min(1.0) || TEST_CONE - (r / d).min(1.0).asin() >= std::f32::consts::PI
-    };
-    // Every test here holds only for an eye in open space: a line of sight
-    // from inside rock (even just under a surface) leaves it through a back
-    // face, which isn't drawn, and goes on to whatever lies beyond. So an
-    // answer is used only if every eye it allows for is in cells with no
-    // solid corner: from the window's samples, or outside it from the
-    // leaves' roofs (`surely_open`) in the pass.
-    let cells = |lo: Vec3, hi: Vec3| (lo.floor().as_ivec3(), hi.floor().as_ivec3());
-    let in_window = |(lo, hi): (IVec3, IVec3)| {
-        let (lo, hi) = (lo - terrain.origin(), hi + IVec3::ONE - terrain.origin());
-        let samples = (hi - lo).cmplt(IVec3::splat(64)).all().then(|| (lo.z..=hi.z).flat_map(move |z| (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z)))))?;
-        let mut open = true;
-        for p in samples {
-            open &= terrain.get_i(p)?.density() <= ISO;
-        }
-        Some(open)
-    };
-    let eye_box = cells(eye - slack, eye + slack);
-    let eye_known = in_window(eye_box);
-    let rock_box = cells(eye + moves.0, eye + moves.1);
-    let rock_known = in_window(rock_box);
-    let tests: Vec<(Entity, NodeKey, u16, Arc<Blocks>)> = lod
-        .parts
-        .iter()
-        .filter(|(k, _)| rock_known != Some(false) && lod.culling && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
-        .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.space, b))))
-        .collect();
-    let mut cubes = std::mem::take(&mut lod.cubes);
-    lod.cull_task = Some(CullTask(AsyncComputeTaskPool::get().spawn(async move {
-        span!("cull pass");
-        let started = std::time::Instant::now();
-        let tree = Tree { split: &split, leaves: &leaves };
-        let (start, eye_cells) = match start {
-            Some((Ok(cells), cell)) => (Some(cells.space_at(cell)), None),
-            Some((Err((buffer, key)), cell)) => {
-                let cells = Arc::new(EyeCells::of_buffer(&buffer));
-                (Some(cells.space_at(cell)), key.map(|(k, p)| (k, p, cells)))
-            }
-            None => (None, None),
-        };
-        let space = start.flatten();
-        // An eye that may be in rock sees the far walls of any cave, joined
-        // or not: the walk and the horizon hide nothing then. (What to
-        // build still follows the walk.)
-        let eye_open = eye_known.unwrap_or_else(|| surely_open(&tree, &data, eye_box.0, eye_box.1));
-        let reached = if eye_open { cave_walk(eye, &tree, &data, space) } else { None };
-        let built = built_walk(eye, &tree, &data, space);
-        let frontier = built.map(|b| cave_frontier(&b, &data));
-        let sky = sky_spaces(&tree, &data);
-        let behind = if eye_open { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
-        let occluded = {
-            span!("cull: rock");
-            let used = rocks.iter().map(|(k, r)| (*k, Arc::as_ptr(r) as usize)).collect();
-            let map = RockMap::new(rocks);
-            // On a few threads, each with its own cube, the parts split by
-            // node (nearby parts share the cube's pixels).
-            // Parts the walk or the horizon already hide need no test.
-            let mut tests = tests;
-            if !rock_known.unwrap_or_else(|| surely_open(&tree, &data, rock_box.0, rock_box.1)) {
-                tests.clear();
-            }
-            tests.retain(|(_, k, space, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| r.sees(*k, *space)));
-            tests.sort_by_key(|(_, k, _, _)| (k.level, k.index.x, k.index.z, k.index.y));
-            let per = tests.len().div_ceil(ROCK_THREADS).max(1);
-            let map = &map;
-            // On the pool (a thread per pass cost a thread and an allocator
-            // heap a frame), each in the memory of an earlier pass's cube.
-            let jobs: Vec<_> = tests.chunks(per).zip(cubes.drain(..).chain(std::iter::repeat_with(CubeMemory::default))).collect();
-            let done: Vec<(Vec<Entity>, CubeMemory)> = AsyncComputeTaskPool::get().scope(|scope| {
-                for (chunk, memory) in jobs {
-                    scope.spawn(async move {
-                        let mut cube = DepthCube::reusing(eye, moves, map, memory);
-                        let hidden = chunk.iter().filter(|(_, k, _, b)| cube.hides_part(*k, b)).map(|(e, ..)| *e).collect::<Vec<_>>();
-                        (hidden, cube.memory())
-                    });
-                }
-            });
-            let mut hidden = HashSet::default();
-            for (h, memory) in done {
-                hidden.extend(h);
-                cubes.push(memory);
-            }
-            (hidden, used)
-        };
-        CullResult { eye, slack, reached, frontier, sky, behind, occluded: occluded.0, moves, rocks: occluded.1, cubes, eye_cells, micros: started.elapsed().as_micros() }
-    })));
-}
-
-fn apply_culling(commands: &mut Commands, lod: &mut TerrainLod, result: CullResult) {
-    // The caves the walk reached, and round them, stay or get built.
-    if let Some(frontier) = result.frontier.clone() {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs_f32(HOT_SECS);
-        for &key in &frontier {
-            lod.hot.insert(key, until);
-        }
-        lod.frontier = frontier;
-    }
-    let (mut hidden, mut dark, mut by_caves, mut by_horizon, mut by_rock) = (HashSet::default(), HashSet::default(), 0, 0, 0);
-    let (mut triangles, mut hidden_triangles) = (0, 0);
-    for (&key, r) in &lod.resident {
-        if r.entity.is_none() || !r.shown {
-            continue;
-        }
-        let behind = lod.culling && lod.wanted.contains(&key) && result.behind.contains(&key);
-        for part in lod.parts.get(&key).into_iter().flatten() {
-            triangles += part.triangles;
-            if !lod.culling || !lod.wanted.contains(&key) {
-                continue;
-            }
-            let cave = result.reached.as_ref().is_some_and(|r| !r.sees(key, part.space));
-            let rock = result.occluded.contains(&part.entity);
-            by_caves += cave as usize;
-            by_horizon += behind as usize;
-            by_rock += rock as usize;
-            if cave || behind || rock {
-                hidden.insert(part.entity);
-                hidden_triangles += part.triangles;
-                // Closed in rock: no shadow either.
-                if part.space != NO_SPACE && !result.sky.contains(&(key, part.space)) {
-                    dark.insert(part.entity);
-                }
-            }
-        }
-    }
-    lod.stats.cull_changes += (hidden.symmetric_difference(&lod.culled).count() + dark.symmetric_difference(&lod.dark).count()) as u32;
-    for &e in hidden.difference(&lod.culled) {
-        commands.entity(e).try_insert(RenderLayers::layer(CULLED_LAYER));
-    }
-    for &e in lod.culled.difference(&hidden) {
-        commands.entity(e).try_remove::<RenderLayers>();
-    }
-    for &e in dark.difference(&lod.dark) {
-        commands.entity(e).try_insert(Visibility::Hidden);
-    }
-    for &e in lod.dark.difference(&dark) {
-        commands.entity(e).try_insert(Visibility::Inherited);
-    }
-    lod.dark = dark;
-    lod.cull_stats = CullStats { hidden: hidden.len(), by_caves, by_horizon, by_rock, triangles, hidden_triangles, micros: result.micros };
-    lod.culled = hidden;
-    lod.last_cull = Some(result);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_world::occlusion::CullData;
+    use atlas_visibility::occlusion::CullData;
 
     /// The old way: each part cut out of the whole on its own.
     fn split_reference(surface: &Surface, key: &[(u16, u8)], keys: &[(u16, u8)]) -> Vec<Surface> {

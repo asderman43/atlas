@@ -262,6 +262,7 @@ version = "0.1.0"
 dependencies = [
  "atlas-mesh",
  "atlas-perf",
+ "atlas-visibility",
  "atlas-voxel",
  "atlas-world",
  "bevy",
@@ -283,6 +284,17 @@ name = "atlas-perf"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "atlas-visibility"
+version = "0.1.0"
+dependencies = [
+ "atlas-mesh",
+ "atlas-voxel",
+ "atlas-world",
+ "bevy_math",
+ "bevy_platform",
 ]
 
 [[package]]

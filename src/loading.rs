@@ -33,7 +33,7 @@ use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::textures::terrain_textures,
         light::torches::Torches,
-    }, play::camera::NoclipCamera, terrain::stream::{TerrainLod, CULLED_LAYER}};
+    }, play::camera::NoclipCamera, terrain::stream::TerrainLod, visibility::CULLED_LAYER};
 
 /// The world being built at startup, on the async pool, so the window
 /// opens and draws at once (a progress line) instead of a black screen

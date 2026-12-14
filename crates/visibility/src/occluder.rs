@@ -29,7 +29,7 @@ use bevy_math::prelude::*;
 
 use atlas_voxel::{VoxelBuffer, APRON, ISO};
 
-use crate::{lod::NodeKey, terrain::STRIDE};
+use atlas_world::{lod::NodeKey, terrain::STRIDE};
 
 /// Pixels per side of each cube face, at its finest.
 pub const RES: usize = 128;
@@ -231,7 +231,7 @@ impl RockMap {
 
 /// Samples per side of the blocks a part is tested by.
 pub const BLOCK: usize = 8;
-const BLOCKS: usize = crate::terrain::CHUNK / BLOCK;
+const BLOCKS: usize = atlas_world::terrain::CHUNK / BLOCK;
 
 /// The blocks of a node's buffer (8 samples a side, over all 64 of it)
 /// that some of a part's triangles touch: what [`DepthCube::hides_part`]
@@ -245,7 +245,7 @@ impl Blocks {
     /// part is never hidden.
     pub fn touched(positions: &[Vec3], indices: &[u32]) -> Option<Blocks> {
         let mut bits = [0u64; BLOCKS * BLOCKS * BLOCKS / 64];
-        let size = crate::terrain::CHUNK as f32;
+        let size = atlas_world::terrain::CHUNK as f32;
         for tri in indices.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|i| positions[tri[i] as usize]);
             let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
@@ -518,7 +518,7 @@ mod tests {
                 for x in lo.x..hi.x {
                     let key = NodeKey { level: 0, index: IVec3::new(x, y, z) };
                     // A sample is solid if a rock cell has it as a corner.
-                    let buffer = VoxelBuffer::from_fn(crate::terrain::CHUNK, |i, j, k| {
+                    let buffer = VoxelBuffer::from_fn(atlas_world::terrain::CHUNK, |i, j, k| {
                         let p = key.sample_origin() + IVec3::new(i as i32, j as i32, k as i32);
                         let rock = (0..8).any(|c| solid(p - IVec3::new(c & 1, c >> 1 & 1, c >> 2 & 1)));
                         if rock { atlas_voxel::Sample::new(255, atlas_voxel::Material::Stone) } else { atlas_voxel::Sample::AIR }
