@@ -1138,7 +1138,9 @@ mod tests {
     #[test]
     fn coarse_chunks_show_the_top_layer() {
         // Grass at every step: the solid sample next to the surface takes the
-        // top material, however far down the step puts it.
+        // top material, however far down the step puts it. Caves are carved
+        // at every step, so a coarse lattice can sample a cave mouth there:
+        // its floor (gravel, moss) is the top then.
         let gen = WorldGen::default();
         for step in [1, 2, 4, 8] {
             let columns = gen.columns(IVec2::new(1000, -800), step, [16, 16]);
@@ -1149,7 +1151,7 @@ mod tests {
                     continue;
                 }
                 let first_solid = (0..12).rev().map(|j| block[c % 16 + 16 * (j + 12 * (c / 16))]).find(|s| s.is_solid());
-                if let Some(s) = first_solid {
+                if let Some(s) = first_solid.filter(|s| !matches!(s.material(), Material::Gravel | Material::Moss)) {
                     assert_eq!(s.material(), Material::Grass, "step {step}");
                 }
             }
