@@ -60,20 +60,13 @@ const CAVE_FLOOR: f32 = 6.0;
 /// the noise's typical slope).
 const CAVE_SCALE: f32 = 45.0;
 const CAVE_DISTANCE: f32 = CAVE_SCALE / 1.6;
-/// Caves are left out of chunks sampled coarser than this: they're
-/// underground, and their tunnels would alias.
-const CAVE_MAX_STEP: i32 = 2;
 
 /// Deep caves (`docs/caves-and-mountains.md`): caverns are big blobs of a
 /// squashed noise above a threshold, with pillars where a tall thin noise
 /// is high; tunnels and crawlways are the two-noise kind, long and wide or
 /// short and narrow. Wavelengths (x/z, y), and distance per noise unit.
-/// They are in level-0 chunks only (step 1, about 90 to 180 units round
-/// the camera): further out they would only be walls hidden underground,
-/// millions of triangles of them.
 const CAVERN_SCALE: (f32, f32) = (90.0, 45.0);
 const CAVERN_DISTANCE: f32 = CAVERN_SCALE.1 / 1.6;
-const DEEP_MAX_STEP: i32 = 1;
 const PILLAR_SCALE: (f32, f32) = (16.0, 70.0);
 const PILLAR_DISTANCE: f32 = PILLAR_SCALE.0 / 1.6;
 const TUNNEL_SCALE: f32 = 70.0;
@@ -638,8 +631,8 @@ impl WorldGen {
             columns,
             min,
             max,
-            any_caves: any_caves && step <= CAVE_MAX_STEP,
-            any_deep: any_deep && step <= DEEP_MAX_STEP,
+            any_caves,
+            any_deep,
             ravine,
         }
     }
@@ -661,7 +654,7 @@ impl WorldGen {
             distance += rock_amplitude * perlin3(q.x, q.y, q.z, s + 71);
         }
         let base = distance;
-        distance = self.carve(column, p, step, depth, distance, margin, proof);
+        distance = self.carve(column, p, depth, distance, margin, proof);
         let carved = distance;
         if distance < base {
             let v = p.as_vec3();
@@ -699,11 +692,11 @@ impl WorldGen {
     /// Caves of every kind carved into `distance` at `p` (`depth` below the
     /// column's surface).
     #[allow(clippy::too_many_arguments)]
-    fn carve(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
+    fn carve(&self, column: &Column, p: IVec3, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
         let shape = column;
         let y = p.y as f32;
-        if shape.cave > 0.0 && step <= CAVE_MAX_STEP && depth > CAVE_DEPTH.0 && depth < CAVE_DEPTH.1 && y > CAVE_FLOOR && distance > -margin {
+        if shape.cave > 0.0 && depth > CAVE_DEPTH.0 && depth < CAVE_DEPTH.1 && y > CAVE_FLOOR && distance > -margin {
             // Narrowing to nothing at the band's ends and toward the floor.
             let band = smoothstep(CAVE_DEPTH.0, CAVE_DEPTH.0 + 5.0, depth)
                 * smoothstep(CAVE_DEPTH.1, CAVE_DEPTH.1 - 8.0, depth)
@@ -722,7 +715,7 @@ impl WorldGen {
             }
         }
         if shape.deep > 0.0 && distance > -margin {
-            distance = self.carve_deep(column, p, step, depth, distance, margin, proof);
+            distance = self.carve_deep(column, p, depth, distance, margin, proof);
         }
         distance
     }
@@ -825,9 +818,9 @@ impl WorldGen {
     }
 
     /// The formations a column at world `xz` may meet: its cell's, where
-    /// deep caves are carved at this step.
-    fn column_formations(&self, column: &Column, xz: IVec2, step: i32) -> std::sync::Arc<[Formation]> {
-        if step > DEEP_MAX_STEP || column.deep <= 0.0 {
+    /// there are deep caves.
+    fn column_formations(&self, column: &Column, xz: IVec2) -> std::sync::Arc<[Formation]> {
+        if column.deep <= 0.0 {
             return std::sync::Arc::new([]);
         }
         self.formations((xz.as_vec2() / FORM_CELL).floor().as_ivec2())
@@ -884,7 +877,7 @@ impl WorldGen {
     /// Carves the deep caves and ravines into `distance` at `p` (`depth`
     /// below the column's surface).
     #[allow(clippy::too_many_arguments)]
-    fn carve_deep(&self, column: &Column, p: IVec3, step: i32, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
+    fn carve_deep(&self, column: &Column, p: IVec3, depth: f32, mut distance: f32, margin: f32, proof: &mut Proof) -> f32 {
         let s = self.seed;
         let shape = column;
         let y = p.y as f32;
@@ -900,11 +893,8 @@ impl WorldGen {
             let w = half * allow * (1.0 - t * t);
             distance = distance.min(off - w);
         }
-        if step <= DEEP_MAX_STEP && depth > CAVERN_COVER {
+        if depth > CAVERN_COVER {
             distance = self.cavern(v, depth, allow, margin, distance, &mut proof.cavern);
-        }
-        if step > DEEP_MAX_STEP {
-            return distance;
         }
         // Tunnels and crawlways stay under the ground, but at entrances.
         let open = smoothstep(3.0, 8.0, depth).max(shape.entrance) * allow;
@@ -963,7 +953,7 @@ impl WorldGen {
                 let x = columns.origin.x + i as i32 * step;
                 let z = columns.origin.y + k as i32 * step;
                 let at = |j: i32| IVec3::new(x, y0 + j * step, z);
-                let forms = self.column_formations(column, IVec2::new(x, z), step);
+                let forms = self.column_formations(column, IVec2::new(x, z));
                 distances.clear();
                 let mut proof = Proof::default();
                 distances.extend((0..ny as i32).map(|j| {
@@ -1296,7 +1286,7 @@ mod material_tests {
             for y0 in [y0, y0 - 40] {
                 for (n, column) in columns.columns.iter().enumerate() {
                     let xz = at + IVec2::new((n % 64) as i32, (n / 64) as i32);
-                    let forms = gen.column_formations(column, xz, 1);
+                    let forms = gen.column_formations(column, xz);
                     for j in 0..64 {
                         let (_, base, _) = gen.distance_at(column, IVec3::new(xz.x, y0 + j, xz.y), 1, &forms, &mut Proof::default());
                         assert!(base > 0.0, "open before caves at {xz} y {} (ground {})", y0 + j, column.height);

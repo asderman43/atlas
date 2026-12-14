@@ -7,7 +7,8 @@ keeps the level-0 tiling and uses solid stand-ins, not coarse nodes.
 
 `lod::select` splits nodes by 3D distance to the camera. Underground
 nodes near the camera split to level 0 like the surface does, and level 0
-is the only level with caverns and tunnels (`DEEP_MAX_STEP` = 1).
+was then the only level with caverns and tunnels (caves are carved at
+every step since 2026-12-14).
 
 The bench's whole view (2026-12-05) shows the cost: 13 M triangles, 8 M
 of them caves below y 2, built in about 1.9 s on all cores. The cave walk
@@ -63,7 +64,9 @@ few seconds", so turning round doesn't thrash.
 ### B. Coarse caverns
 
 Carve caverns at steps 2–4 too, so coarse buried nodes show something.
-That costs more generation everywhere and doesn't save triangles: rejected.
+That costs more generation everywhere and doesn't save triangles: rejected
+then. Built 2026-12-14 after all, at the user's request: the generator
+no longer decides what is shown far away.
 
 ### C. Build on demand only from the eye's own space
 

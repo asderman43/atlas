@@ -77,8 +77,8 @@ A temporary integration test called the real `select` and checked every leaf's f
 The generator causes the second problem. Transvoxel's watertightness rests on three conditions. Both tables must resolve ambiguous faces the same way. The fine face samples must equal, bit for bit, the ones the fine neighbour meshed. And coarse samples must have **the same sign** as fine samples at the coincident points, since the half-resolution corners are defined as copies of the fine ones ([godot_voxel issue #60](https://github.com/Zylann/godot_voxel/issues/60)). Atlas's ramp rescale `density_from_distance(distance / step)` keeps the sign, so it is harmless. Other parts of the generator break the third condition:
 
 - **Tunnels.** They are dropped above step 2 (`crates/world/src/generator.rs:65`, `:706`).
-- **Deep caves.** Caverns, tunnels and crawlways exist only at step 1 (`generator.rs:76`, `:830`, `:903–906`).
-- **Formations.** Stalactites and stalagmites are added only at step 1.
+- **Deep caves.** Caverns, tunnels and crawlways exist only at step 1 (`generator.rs:76`, `:830`, `:903–906`). (The gates were removed 2026-12-14: every cave kind is carved at every step.)
+- **Formations.** Stalactites and stalagmites are added only at step 1 (until 2026-12-14).
 - **Saved chunks.** Coarse nodes lay only the edited samples of saved chunks.
 
 Every level-0/level-1 face that a deep cave crosses therefore has a hole on one side and rock on the other. Even a perfect seam must cap that hole at the face. The "slab across a cave mouth" is in part the correct appearance of a coarse level with no cave. Making it invisible is a selection problem. Today the cave walk's `hot` set only stops nodes from becoming solid stand-ins (`src/terrain/stream.rs:773`), and `select` ignores it.

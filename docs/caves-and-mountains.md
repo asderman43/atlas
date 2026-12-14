@@ -56,11 +56,13 @@ carves it, written as ramps like everything else
 - **At distance.** Caverns and ravines show at LOD steps up to 4: they are
   big enough to see from afar. Tunnels and crawlways show at steps 1–2, as
   now.
-  - As built: ravines show at every step. Caverns, tunnels and crawlways
-    are carved at step 1 only (`DEEP_MAX_STEP` in `generator.rs`, level-0
-    nodes); further out they would only be walls hidden underground. The
-    shallow two-noise caves round the start keep steps 1–2
-    (`CAVE_MAX_STEP`).
+  - As built: every cave kind (ravines, caverns, tunnels, crawlways,
+    formations, the start's shallow caves) is carved at every step since
+    2026-12-14; a coarse lattice samples them, so features thinner than its
+    step alias. Until then caverns, tunnels and crawlways were step 1 only
+    and the shallow caves steps 1–2, which the user rejected: hiding caves
+    is the culling's job, and the gate broke digging into caves and large
+    underground spaces seen from afar.
 - **Round the start.** The `near` blend keeps the start valley's caves as
   they are, so its tests don't move.
 
