@@ -62,28 +62,18 @@ pub fn node_transform(key: NodeKey) -> Transform {
 }
 
 /// The node a terrain entity draws: a parent (shown or hidden by the swap)
-/// whose children are its mesh's parts, one per open space it has enough
-/// triangles of, and one for the rest, so the cave walk hides the caves in
-/// a node without the ground over them.
+/// whose children are its mesh's parts: the ground, one mesh for the whole
+/// node; what closes its seams, a part per face; its trees.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Chunk(pub NodeKey);
-
-/// A space with fewer triangles than this shares the node's last part.
-const PART_MIN: usize = 1500;
-
-/// A level-0 part is split into pieces of the node, this many samples a
-/// side, so the occlusion by rock can hide the pieces behind rock while
-/// others show (`docs/culling.md`).
-const PIECE: usize = 16;
-
-/// A piece smaller than this joins its space's rest.
-const PIECE_MIN: usize = 300;
 
 /// A drawn part of a node's mesh (a child of its entity).
 pub(crate) struct Part {
     pub(crate) entity: Entity,
-    /// Its open space, or `NO_SPACE`: drawn whenever the node is.
-    pub(crate) space: u16,
+    /// The open spaces its triangles lie in, sorted (`NO_SPACE`: in none,
+    /// a sealed pocket). Seams and trees are `[NO_SPACE]`: seen whenever
+    /// their node is.
+    pub(crate) spaces: Box<[u16]>,
     pub(crate) triangles: usize,
     /// Its trees (`render/trees.rs`), not ground.
     pub(crate) tree: bool,
@@ -127,11 +117,24 @@ impl Seam {
     }
 }
 
+/// A built part of a node's mesh: the ground, or one face's seam.
+struct BuiltPart {
+    /// The open spaces its triangles lie in ([`Part::spaces`]).
+    spaces: Box<[u16]>,
+    /// What it closes ([`Seam`]; 0: the ground).
+    seam: u8,
+    /// GPU only.
+    mesh: Mesh,
+    aabb: Aabb,
+    triangles: usize,
+    /// The blocks its triangles touch, for the occlusion by rock.
+    blocks: Option<Arc<Blocks>>,
+}
+
 /// A built node: its mesh parts, culling data and trees.
 pub struct Built {
-    /// The mesh's parts: space, seam ([`Seam`]; 0: ground), mesh (GPU
-    /// only), its box, triangles, the blocks they touch.
-    parts: Vec<(u16, u8, Mesh, Aabb, usize, Option<Arc<Blocks>>)>,
+    /// The ground first, then the seams.
+    parts: Vec<BuiltPart>,
     /// What the culling needs: open spaces, occluders, the mesh's box.
     cull: CullData,
     /// All of it under the ground: it casts no shadow (the ground above it
@@ -646,7 +649,7 @@ impl TerrainLod {
         span!("install node");
         let Built { parts, cull, buried, trees_mesh, cards, trees } = built;
         self.stats.installed += 1;
-        self.stats.installed_triangles += parts.iter().map(|p| p.4 as u32).sum::<u32>();
+        self.stats.installed_triangles += parts.iter().map(|p| p.triangles as u32).sum::<u32>();
         self.stand_ins.remove(&key);
         if trees.is_empty() {
             self.trees.remove(&key);
@@ -697,14 +700,14 @@ impl TerrainLod {
                 let (closed, patched) = (self.closed(key), self.patched(key));
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|(space, seam, mesh, aabb, triangles, blocks)| {
+                    .map(|BuiltPart { spaces, seam, mesh, aabb, triangles, blocks }| {
                         let seam_shown = seam != 0 && Seam::needed(seam, closed, patched);
                         let visibility = if seam == 0 || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
                         let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), space, triangles, tree: false, blocks, seam, seam_shown }
+                        Part { entity: child.id(), spaces, triangles, tree: false, blocks, seam, seam_shown }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -718,7 +721,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), space: NO_SPACE, triangles, tree: true, blocks: None, seam: 0, seam_shown: false });
+                    parts.push(Part { entity: child.id(), spaces: Box::new([NO_SPACE]), triangles, tree: true, blocks: None, seam: 0, seam_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -913,14 +916,16 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     };
     let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = split_by_space(surface, &spaces, &seams, key.level == 0)
+    let ground_spaces = spaces_of_ground(&spaces, &seams);
+    let parts = split_seams(surface, &seams)
         .into_iter()
-        .filter_map(|(space, seam, s)| {
-            let n = s.triangle_count();
+        .filter_map(|(seam, s)| {
+            let triangles = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
             let blocks = Blocks::touched(&s.positions, &s.indices).map(Arc::new);
-            Some((space, seam, terrain_mesh(s, |p| light_at(&light, &buffer, p)), Aabb::from_min_max(lo, hi), n, blocks))
+            let spaces = if seam == 0 { ground_spaces.clone() } else { Box::new([NO_SPACE]) as Box<[u16]> };
+            Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles, blocks })
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
@@ -941,114 +946,72 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
     Some(coarse_face(key, face, gen, edits))
 }
 
-/// The surface's triangles in parts by open space (`spaces`, per
-/// triangle): one per space with at least [`PART_MIN`] of them, the rest
-/// together as [`NO_SPACE`] (last). With `by_octant` (level 0), each of
-/// those split again by the octant of the node holding the triangle's
-/// middle, pieces under [`PIECE_MIN`] kept together as the space's rest.
-/// Seams (`seams`, per triangle: [`Seam`], 0 for ground) go apart, in
-/// [`NO_SPACE`] parts: skirts by the first face they hang by, patches by
-/// their face, so each face's can be shown alone; a skirt part's mask is
-/// all its triangles' faces.
-fn split_by_space(surface: Surface, spaces: &[u16], seams: &[u8], by_octant: bool) -> Vec<(u16, u8, Surface)> {
+/// The open spaces the ground's triangles lie in (`spaces` per triangle,
+/// `seams` per triangle: 0 for ground), sorted and distinct.
+fn spaces_of_ground(spaces: &[u16], seams: &[u8]) -> Box<[u16]> {
+    let mut out: Vec<u16> = spaces.iter().zip(seams).filter(|(_, m)| **m == 0).map(|(s, _)| *s).collect();
+    out.sort_unstable();
+    out.dedup();
+    out.into()
+}
+
+/// The surface in parts: the ground (seam 0) whole, then what closes the
+/// seams (`seams`, per triangle: [`Seam`], 0 for ground) apart, skirts by
+/// the first face they hang by, patches by their face, so each face's can
+/// be shown alone. A skirt part's mask is all its triangles' faces.
+/// Triangles keep their order within a part.
+fn split_seams(surface: Surface, seams: &[u8]) -> Vec<(u8, Surface)> {
     if surface.is_empty() {
         return Vec::new();
     }
-    let mut count: HashMap<u16, usize> = HashMap::default();
-    for (&s, _) in spaces.iter().zip(seams).filter(|(_, m)| **m == 0) {
-        *count.entry(s).or_default() += 1;
-    }
-    let part_of = |s: u16| if s != NO_SPACE && count[&s] >= PART_MIN { s } else { NO_SPACE };
-    // Per triangle, its part: space, and piece of the node ([`PIECE`]
-    // samples a side; `u8::MAX`: the space's rest).
-    let per = CHUNK / PIECE;
-    let tris = surface.indices.as_chunks::<3>().0;
-    // Seams after the pieces: skirts (NO_SPACE, u8::MAX - 1 - first face),
-    // patches (NO_SPACE, u8::MAX - 7 - face).
-    let mut key: Vec<(u16, u8)> = tris
+    // Per triangle, its part: 0 the ground, 1 + face skirts, 7 + face
+    // patches.
+    let key: Vec<u8> = seams
         .iter()
-        .enumerate()
-        .map(|(t, tri)| {
-            if let Some(face) = Seam::patch_face(seams[t]) {
-                return (NO_SPACE, u8::MAX - 7 - face as u8);
-            }
-            if seams[t] != 0 {
-                return (NO_SPACE, u8::MAX - 1 - seams[t].trailing_zeros() as u8);
-            }
-            let octant = if by_octant {
-                let m = (surface.positions[tri[0] as usize] + surface.positions[tri[1] as usize] + surface.positions[tri[2] as usize]) / 3.0;
-                let c = (m / PIECE as f32).floor().as_uvec3().min(UVec3::splat(per as u32 - 1));
-                (c.x + per as u32 * (c.y + per as u32 * c.z)) as u8
-            } else {
-                0
-            };
-            (part_of(spaces[t]), octant)
+        .map(|&m| match Seam::patch_face(m) {
+            Some(face) => 7 + face as u8,
+            None if m != 0 => 1 + m.trailing_zeros() as u8,
+            None => 0,
         })
         .collect();
-    if by_octant {
-        let mut pieces: HashMap<(u16, u8), usize> = HashMap::default();
-        for k in &key {
-            *pieces.entry(*k).or_default() += 1;
-        }
-        for (k, &m) in key.iter_mut().zip(seams) {
-            if m == 0 && pieces[k] < PIECE_MIN {
-                k.1 = u8::MAX;
-            }
-        }
-    }
     let mut keys = key.clone();
     keys.sort_unstable();
     keys.dedup();
-    // Per part, its seam (skirts: the faces they hang by).
-    let mut masks = vec![0u8; keys.len()];
     if keys.len() == 1 {
-        return vec![(keys[0].0, seams.iter().fold(0, |a, m| a | m), surface)];
+        return vec![(seams.iter().fold(0, |a, m| a | m), surface)];
     }
     // One pass over the triangles grouped by part, in their order: the same
     // parts as cutting each out of the whole, without a remap the size of
-    // the node per part (with pieces, ~50 parts a node made that GBs a
-    // flight).
-    let index: HashMap<(u16, u8), usize> = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
-    let part_of_tri: Vec<u32> = key.iter().map(|k| index[k] as u32).collect();
+    // the node per part.
+    let mut index = [0u32; 13];
+    for (i, &k) in keys.iter().enumerate() {
+        index[k as usize] = i as u32;
+    }
+    let part_of_tri: Vec<u32> = key.iter().map(|&k| index[k as usize]).collect();
+    let mut masks = vec![0u8; keys.len()];
     for (&p, &m) in part_of_tri.iter().zip(seams) {
         masks[p as usize] |= m;
     }
-    let mut starts = vec![0usize; keys.len() + 1];
-    for &p in &part_of_tri {
-        starts[p as usize + 1] += 1;
-    }
-    for i in 0..keys.len() {
-        starts[i + 1] += starts[i];
-    }
-    let mut parts: Vec<Surface> = (0..keys.len())
-        .map(|p| {
-            let n = starts[p + 1] - starts[p];
-            Surface { indices: Vec::with_capacity(3 * n), ..Surface::default() }
-        })
-        .collect();
-    let mut order = vec![0u32; tris.len()];
-    let mut next = starts.clone();
-    for (t, &p) in part_of_tri.iter().enumerate() {
-        order[next[p as usize]] = t as u32;
-        next[p as usize] += 1;
-    }
+    let tris = surface.indices.as_chunks::<3>().0;
+    let mut parts: Vec<Surface> = vec![Surface::default(); keys.len()];
     // Per vertex: the part it was last given to, and its index there.
     let mut remap = vec![(u32::MAX, 0u32); surface.positions.len()];
-    for &t in &order {
-        let p = part_of_tri[t as usize];
+    for p in 0..keys.len() as u32 {
         let part = &mut parts[p as usize];
-        for &v in &tris[t as usize] {
-            let v = v as usize;
-            if remap[v].0 != p {
-                remap[v] = (p, part.positions.len() as u32);
-                part.positions.push(surface.positions[v]);
-                part.normals.push(surface.normals[v]);
-                part.weights.push(surface.weights[v]);
+        for (tri, _) in tris.iter().zip(&part_of_tri).filter(|(_, q)| **q == p) {
+            for &v in tri {
+                let v = v as usize;
+                if remap[v].0 != p {
+                    remap[v] = (p, part.positions.len() as u32);
+                    part.positions.push(surface.positions[v]);
+                    part.normals.push(surface.normals[v]);
+                    part.weights.push(surface.weights[v]);
+                }
+                part.indices.push(remap[v].1);
             }
-            part.indices.push(remap[v].1);
         }
     }
-    keys.into_iter().zip(masks).zip(parts).map(|((k, mask), part)| (k.0, mask, part)).collect()
+    masks.into_iter().zip(parts).collect()
 }
 
 /// Each frame: select around the camera, collect finished builds, start new
@@ -1324,82 +1287,26 @@ mod tests {
     use super::*;
     use atlas_visibility::occlusion::CullData;
 
-    /// The old way: each part cut out of the whole on its own.
-    fn split_reference(surface: &Surface, key: &[(u16, u8)], keys: &[(u16, u8)]) -> Vec<Surface> {
-        let tris = surface.indices.as_chunks::<3>().0;
-        keys.iter()
-            .map(|k| {
-                let mut part = Surface::default();
-                let mut remap = vec![u32::MAX; surface.positions.len()];
-                for (t, tri) in tris.iter().enumerate() {
-                    if key[t] != *k {
-                        continue;
-                    }
-                    for &v in tri {
-                        let v = v as usize;
-                        if remap[v] == u32::MAX {
-                            remap[v] = part.positions.len() as u32;
-                            part.positions.push(surface.positions[v]);
-                            part.normals.push(surface.normals[v]);
-                            part.weights.push(surface.weights[v]);
-                        }
-                        part.indices.push(remap[v]);
-                    }
-                }
-                part
-            })
-            .collect()
-    }
-
     #[test]
-    fn splitting_by_space_and_piece_keeps_every_triangle_as_it_was() {
-        // A node with caves under a slope: many spaces and pieces.
+    fn the_ground_is_one_part_with_all_its_spaces() {
+        // A node with caves under a slope: many open spaces, one mesh.
         let gen = WorldGen::default();
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
         let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
         let surface = flying_edges::mesh_chunk(&buffer);
-        let (_, spaces) = CullData::labelled(key, &buffer, &surface);
-        let parts = split_by_space(surface.clone(), &spaces, &vec![0; spaces.len()], true);
-        assert!(parts.len() > 10, "{} parts", parts.len());
-        assert!(parts.iter().all(|(_, mask, _)| *mask == 0));
-        assert_eq!(parts.iter().map(|(_, _, p)| p.indices.len()).sum::<usize>(), surface.indices.len());
-        // Against cutting each part out alone, with the same keys.
-        let tris = surface.indices.as_chunks::<3>().0;
-        let mut count: HashMap<u16, usize> = HashMap::default();
-        for &s in &spaces {
-            *count.entry(s).or_default() += 1;
-        }
-        let part_of = |s: u16| if s != NO_SPACE && count[&s] >= PART_MIN { s } else { NO_SPACE };
-        let per = CHUNK / PIECE;
-        let mut keys_of: Vec<(u16, u8)> = tris
-            .iter()
-            .enumerate()
-            .map(|(t, tri)| {
-                let m = (surface.positions[tri[0] as usize] + surface.positions[tri[1] as usize] + surface.positions[tri[2] as usize]) / 3.0;
-                let c = (m / PIECE as f32).floor().as_uvec3().min(UVec3::splat(per as u32 - 1));
-                (part_of(spaces[t]), (c.x + per as u32 * (c.y + per as u32 * c.z)) as u8)
-            })
-            .collect();
-        let mut pieces: HashMap<(u16, u8), usize> = HashMap::default();
-        for k in &keys_of {
-            *pieces.entry(*k).or_default() += 1;
-        }
-        for k in &mut keys_of {
-            if pieces[k] < PIECE_MIN {
-                k.1 = u8::MAX;
-            }
-        }
-        let mut keys: Vec<(u16, u8)> = keys_of.iter().copied().collect::<HashSet<_>>().into_iter().collect();
-        keys.sort();
-        let reference = split_reference(&surface, &keys_of, &keys);
-        assert_eq!(parts.len(), reference.len());
-        for ((space, _, part), (k, want)) in parts.iter().zip(keys.iter().zip(&reference)) {
-            assert_eq!(*space, k.0);
-            assert_eq!(part.indices, want.indices);
-            assert_eq!(part.positions, want.positions);
-            assert_eq!(part.normals, want.normals);
-            assert_eq!(part.weights, want.weights);
-        }
+        let (cull, spaces) = CullData::labelled(key, &buffer, &surface);
+        let seams = vec![0; spaces.len()];
+        let parts = split_seams(surface.clone(), &seams);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].0, 0);
+        assert_eq!(parts[0].1.indices, surface.indices);
+        assert_eq!(parts[0].1.positions, surface.positions);
+        // Its spaces: every space a triangle lies in, once each.
+        let ground = spaces_of_ground(&spaces, &seams);
+        assert!(ground.len() > 3, "{} spaces", ground.len());
+        assert!(ground.windows(2).all(|w| w[0] < w[1]));
+        assert!(spaces.iter().all(|s| ground.contains(s)));
+        assert!(ground.iter().all(|&s| s == NO_SPACE || (s as usize) < cull.occlusion.spaces.len()));
     }
 
     #[test]
@@ -1435,12 +1342,11 @@ mod tests {
             seams.extend(std::iter::repeat_n(Seam::patch(face), per_face[face]));
         }
         assert!(per_face.iter().any(|&n| n > 0), "the coarser samples cut the faces somewhere");
-        let (_, spaces) = CullData::labelled(key, &buffer, &surface);
-        let parts = split_by_space(surface, &spaces, &seams, true);
+        let parts = split_seams(surface, &seams);
         for face in 0..6 {
-            let mine: Vec<_> = parts.iter().filter(|(_, seam, _)| Seam::patch_face(*seam) == Some(face)).collect();
+            let mine: Vec<_> = parts.iter().filter(|(seam, _)| Seam::patch_face(*seam) == Some(face)).collect();
             assert_eq!(mine.len(), (per_face[face] > 0) as usize, "face {face}");
-            assert!(mine.iter().all(|(space, seam, p)| *space == NO_SPACE && *seam == Seam::patch(face) && p.triangle_count() == per_face[face]));
+            assert!(mine.iter().all(|(seam, p)| *seam == Seam::patch(face) && p.triangle_count() == per_face[face]));
         }
         // Patches show only toward a drawn coarser node; skirts only where
         // no face is closed.
@@ -1457,29 +1363,22 @@ mod tests {
         let mut skirted = ground.clone();
         let hung_by = add_skirts(&mut skirted, &buffer, atlas_mesh::skirt::ALL_FACES);
         assert!(!hung_by.is_empty());
-        let (_, spaces) = CullData::labelled(key, &buffer, &skirted);
         let mut skirts = vec![0u8; ground.triangle_count()];
         skirts.extend(&hung_by);
-        let parts = split_by_space(skirted.clone(), &spaces, &skirts, true);
-        assert_eq!(parts.iter().map(|(_, _, p)| p.indices.len()).sum::<usize>(), skirted.indices.len());
-        // Skirt parts: no space, at most one per face, each hanging by its
-        // first face (and maybe others, by the node's edges).
-        let skirt_parts: Vec<_> = parts.iter().filter(|(_, mask, _)| *mask != 0).collect();
+        let parts = split_seams(skirted.clone(), &skirts);
+        assert_eq!(parts.iter().map(|(_, p)| p.indices.len()).sum::<usize>(), skirted.indices.len());
+        // Skirt parts: at most one per face, each hanging by its first face
+        // (and maybe others, by the node's edges).
+        let skirt_parts: Vec<_> = parts.iter().filter(|(mask, _)| *mask != 0).collect();
         assert!(!skirt_parts.is_empty() && skirt_parts.len() <= 6);
-        let mut firsts: Vec<u32> = skirt_parts.iter().map(|(_, mask, _)| mask.trailing_zeros()).collect();
+        let mut firsts: Vec<u32> = skirt_parts.iter().map(|(mask, _)| mask.trailing_zeros()).collect();
         firsts.dedup();
         assert_eq!(firsts.len(), skirt_parts.len());
-        assert!(skirt_parts.iter().all(|(space, _, _)| *space == NO_SPACE));
-        assert_eq!(skirt_parts.iter().map(|(_, _, p)| p.triangle_count()).sum::<usize>(), hung_by.len());
-        // The ground parts are those of the ground alone.
-        let ground_spaces = &spaces[..ground.triangle_count()];
-        let alone = split_by_space(ground.clone(), ground_spaces, &vec![0; ground_spaces.len()], true);
-        let with: Vec<_> = parts.iter().filter(|(_, mask, _)| *mask == 0).collect();
-        assert_eq!(with.len(), alone.len());
-        for ((s1, _, a), (s2, _, b)) in with.iter().copied().zip(&alone) {
-            assert_eq!(s1, s2);
-            assert_eq!(a.indices, b.indices);
-            assert_eq!(a.positions, b.positions);
-        }
+        assert_eq!(skirt_parts.iter().map(|(_, p)| p.triangle_count()).sum::<usize>(), hung_by.len());
+        // The ground part is the ground alone, as meshed.
+        assert_eq!(parts[0].0, 0);
+        assert_eq!(parts[0].1.indices, ground.indices);
+        assert_eq!(parts[0].1.positions, ground.positions);
+        assert_eq!(parts[0].1.normals, ground.normals);
     }
 }

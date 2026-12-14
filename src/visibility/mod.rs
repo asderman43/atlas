@@ -168,9 +168,10 @@ impl Culling {
         hot.retain(|_, until| *until > now);
     }
 
-    /// Per level of the shown nodes: nodes, ground parts, ground triangles,
-    /// those in spaces joined to the sky, in no space (small spaces,
-    /// skirts), hidden with no shadow (`dark`), hidden; tree triangles.
+    /// Per level of the shown nodes: nodes, ground and seam parts, their
+    /// triangles, those in parts with a space joined to the sky, in parts
+    /// with no space (seams), hidden with no shadow (`dark`), hidden; tree
+    /// triangles.
     pub fn census(&self, lod: &TerrainLod) -> Vec<[usize; 8]> {
         let mut out = vec![[0usize; 8]; atlas_world::lod::LEVELS as usize];
         let sky = self.last.as_ref().map(|r| &r.sky);
@@ -184,9 +185,9 @@ impl Culling {
                 }
                 row[1] += 1;
                 row[2] += p.triangles;
-                if p.space == NO_SPACE {
+                if p.spaces[..] == [NO_SPACE] {
                     row[4] += p.triangles;
-                } else if sky.is_some_and(|s| s.contains(&(key, p.space))) {
+                } else if sky.is_some_and(|s| p.spaces.iter().any(|&space| s.contains(&(key, space)))) {
                     row[3] += p.triangles;
                 }
                 if self.dark.contains(&p.entity) {
@@ -352,11 +353,11 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let eye_known = in_window(eye_box);
     let rock_box = cells(eye + moves.0, eye + moves.1);
     let rock_known = in_window(rock_box);
-    let tests: Vec<(Entity, NodeKey, u16, Arc<Blocks>)> = lod
+    let tests: Vec<(Entity, NodeKey, Box<[u16]>, Arc<Blocks>)> = lod
         .parts()
         .iter()
         .filter(|(k, _)| rock_known != Some(false) && culling.on && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
-        .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.space, b))))
+        .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.spaces.clone(), b))))
         .collect();
     let mut cubes = std::mem::take(&mut culling.cubes);
     culling.task = Some(AsyncComputeTaskPool::get().spawn(async move {
@@ -392,7 +393,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             if !rock_known.unwrap_or_else(|| surely_open(&tree, &data, rock_box.0, rock_box.1)) {
                 tests.clear();
             }
-            tests.retain(|(_, k, space, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| r.sees(*k, *space)));
+            tests.retain(|(_, k, spaces, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| seen(r, *k, spaces)));
             tests.sort_by_key(|(_, k, _, _)| (k.level, k.index.x, k.index.z, k.index.y));
             let per = tests.len().div_ceil(ROCK_THREADS).max(1);
             let map = &map;
@@ -419,6 +420,12 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     }));
 }
 
+/// Whether the walk may see any of a part's triangles (`spaces`: the
+/// spaces they lie in).
+fn seen(reached: &Reached, key: NodeKey, spaces: &[u16]) -> bool {
+    spaces.iter().any(|&s| reached.sees(key, s))
+}
+
 fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLod, result: CullResult) {
     // The caves the walk reached, and round them, stay or get built.
     if let Some(frontier) = result.frontier.clone() {
@@ -438,7 +445,7 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
             if !culling.on || !wanted {
                 continue;
             }
-            let cave = result.reached.as_ref().is_some_and(|r| !r.sees(key, part.space));
+            let cave = result.reached.as_ref().is_some_and(|r| !seen(r, key, &part.spaces));
             let rock = result.occluded.contains(&part.entity);
             by_caves += cave as usize;
             by_horizon += behind as usize;
@@ -447,7 +454,7 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
                 hidden.insert(part.entity);
                 hidden_triangles += part.triangles;
                 // Closed in rock: no shadow either.
-                if part.space != NO_SPACE && !result.sky.contains(&(key, part.space)) {
+                if part.spaces.iter().all(|&s| s != NO_SPACE && !result.sky.contains(&(key, s))) {
                     dark.insert(part.entity);
                 }
             }
