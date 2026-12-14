@@ -76,12 +76,12 @@ fn bands() {
         metric(format!("bands {name}: 1"), one);
         print!("{name:<24} 1: {one:>8.2?}");
         for k in [2, 4, 8, 16, 30] {
-            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, k));
+            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, &atlas_mesh::Masks::of_buffer(buffer), k));
             assert!(s == flying_edges::mesh_chunk(buffer), "bands differ");
             metric(format!("bands {name}: {k}"), t);
             print!("  {k}: {t:>8.2?}");
         }
-        let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &MeshOptions::chunk(64), 8, |f, k| (0..k).for_each(f)));
+        let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(64), 8, |f, k| (0..k).for_each(f)));
         println!("  8 bands on one thread: {serial:>8.2?}");
     }
 }
@@ -99,6 +99,37 @@ fn mesh_row(name: &str, buffer: &VoxelBuffer, options: &MeshOptions) {
     );
 }
 
+/// What a node build spends past its buffer, on one thread, summed over
+/// the nodes selected round a camera (`docs/visibility.md`): the mesh, and
+/// what the culling reads of the node. `-- build`: this section alone.
+fn node_build(generator: &WorldGen) {
+    println!("-- node build --");
+    let window = Window::at_origin(WORLD_CHUNKS);
+    let cache = BoundsCache::default();
+    let mut leaves: Vec<NodeKey> = select(Vec3::new(-400.0, 60.0, 500.0), window, &HashSet::default()).leaves.into_iter().collect();
+    leaves.sort_by_key(|k| (k.level, k.index.y, k.index.x, k.index.z));
+    let nodes: Vec<(NodeKey, VoxelBuffer)> = leaves.iter().filter_map(|&k| node_buffer(k, generator, &Overlay::default(), &cache).map(|b| (k, b))).collect();
+    let surfaces: Vec<_> = nodes.iter().map(|(_, b)| flying_edges::mesh_chunk(b)).collect();
+    let (mesh, _, _) = time(3, || nodes.iter().map(|(_, b)| flying_edges::mesh_chunk(b).triangle_count()).sum::<usize>());
+    let (cull, _, _) = time(3, || nodes.iter().zip(&surfaces).map(|((k, b), s)| CullData::of_node(*k, b, s).occlusion.spaces.len()).sum::<usize>());
+    metric("node build: mesh", mesh);
+    metric("node build: cull data", cull);
+    println!("{} nodes with a surface: mesh {mesh:.2?}, cull data {cull:.2?} ({:.1?} a node)", nodes.len(), (mesh + cull) / nodes.len() as u32);
+    // As a build does it: the masks once, read by the mesher and the culling.
+    let (once, _, _) = time(3, || {
+        nodes
+            .iter()
+            .map(|(k, b)| {
+                let masks = atlas_mesh::Masks::of_buffer(b);
+                let surface = flying_edges::mesh_chunk_masked(b, &masks);
+                CullData::of_masks(*k, &masks, &surface).1.len()
+            })
+            .sum::<usize>()
+    });
+    metric("node build: masks once", once);
+    println!("  masks once, mesh and cull data: {once:.2?} ({:.1?} a node)", once / nodes.len() as u32);
+}
+
 fn main() {
     // `-- culling`: that section alone.
     if std::env::args().any(|a| a == "culling") {
@@ -113,6 +144,11 @@ fn main() {
     }
     if std::env::args().any(|a| a == "foliage") {
         foliage(&WorldGen::default());
+        write_json();
+        return;
+    }
+    if std::env::args().any(|a| a == "build") {
+        node_build(&WorldGen::default());
         write_json();
         return;
     }
@@ -194,6 +230,7 @@ fn main() {
     println!("whole view, CPU threads: {mean:.2?}, {tris} tris");
 
     culling(&generator, window);
+    node_build(&generator);
 
     // Moving the window: what `follow_camera_with_window` builds on the
     // async pool, two chunks over (generate, edits).
@@ -241,10 +278,11 @@ fn culling(generator: &WorldGen, window: Window) {
                                 PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
                                 BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
                             }
-                            let (cull, spaces) = CullData::labelled(k, &b, &surface);
+                            let cull = CullData::of_node(k, &b, &surface);
+                            let regions = atlas_visibility::regions::Regions::of_buffer(&b);
                             let mut per: std::collections::BTreeMap<u16, usize> = Default::default();
-                            for s in spaces {
-                                *per.entry(s).or_default() += 1;
+                            for t in surface.triangles() {
+                                *per.entry(regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).or_default() += 1;
                             }
                             (k, cull, per.into_iter().collect())
                         }

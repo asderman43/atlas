@@ -253,22 +253,69 @@ Screenshots with culling on and off must still be identical.
 
 ## Order of work (a commit each)
 
+One mesh per chunk came before masks once: with the mesh never split, the
+masks need no region per triangle, so nothing is built to be thrown away.
+
 1. **Move, no change.** The crate and the plugin. The tests pass, the F1
    numbers at the ticket's view are the same, and screenshots are
    identical.
-2. **Masks once.** Masks and regions in the mesher, everything reads them.
-   Spaces are the same; node build time is measured.
-3. **Unseen caves never built.** The wanted mask in the mesher, the piece
+2. **One mesh per chunk.** The part split goes, and culling works per
+   chunk. Measure terrain entities, render-thread time and GPU memory.
+3. **Masks once.** Masks and regions, everything reads them. Spaces are
+   the same; node build time is measured.
+4. **Unseen caves never built.** The wanted mask in the mesher, the piece
    rule, the padding, rock for coarse nodes, warming stand-ins, rebuilds.
    - Measure resident triangles and memory at the ticket view and on the
      flight.
    - Measure pop-in with `examples/pops`.
-4. **One mesh per chunk.** The part split goes, and culling works per
-   chunk. Measure terrain entities, render-thread time and GPU memory
-   against step 3.
 5. **The debug view.**
 
-`scripts/perf.py` runs the flight after steps 3 and 4.
+`scripts/perf.py` runs the flight after steps 2 and 4.
+
+## As built
+
+**1. Move (d466d43).** `crates/visibility` and `src/visibility/`
+(`Culling`). Same numbers and pixels as before.
+
+**2. One mesh per chunk (87d50f7).** A node draws its ground as one mesh,
+one part per face for its seams, and its trees. The ground part lists the
+spaces it lies in and is hidden whole.
+
+| ticket view | parts | one mesh |
+|---|---|---|
+| terrain parts in view | 6,910 | 3,246 |
+| triangles hidden by culling | 5.54 M | 5.05 M |
+| triangles the camera draws | 650 k | 833 k |
+
+The flight (`scripts/perf.py run`, 5 runs each, bench/vis-one-mesh): GPU
+busy 100% in both, so the triangles cost more than the entities saved.
+
+| median | parts | one mesh |
+|---|---|---|
+| fps | 105.5 | 101.4 (−3.9%) |
+| p50 ms | 9.19 | 9.65 |
+| p95 ms | 12.31 | 12.90 |
+| p99 ms | 19.4 | 20.1 (noise) |
+| CPU cores busy | 8.00 | 7.46 |
+
+Step 4 removes most of what a chunk's mesh would have hidden: unseen
+caves are no longer in it.
+
+**3. Masks once.** `atlas_mesh::Masks` (one `u64` per sample row) is made
+once per build; the mesher, `Regions` (runs + union-find), rock, tops and
+roofs read it. `triangle_spaces`, the flood fill, `EyeCells` and their
+scratch arrays are gone. Tests check the regions, spaces, tops, roofs and
+rock against the old per-cell code on shapes, noise and generated nodes
+with caves. Same culling numbers and pixels as step 2.
+
+Node build past the buffer (`isosurface_bench -- build`, 405 nodes, one
+thread):
+
+| per node | before | masks once |
+|---|---|---|
+| mesh | 2.2 ms | 2.2 ms |
+| cull data (spaces, tops, roofs, rock) | 3.7 ms | 0.43 ms |
+| total | 5.9 ms | 2.6 ms |
 
 ## Future work: chunk data storage
 

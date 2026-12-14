@@ -324,7 +324,8 @@ size of the node (O(parts × node) once pieces made ~50 parts a node: 21 GB
 in a 25 s flight), the skirts hashing every edge of the node to find the
 open ones (they lie on the face planes: only those edges are counted
 now), and `eye_space` copying and flood-filling the eye's chunk every
-pass (now `EyeCells`, kept while that node stays as built). With the
+pass (then `EyeCells`, kept while that node stays as built; now its
+`Regions`, from masks: `docs/visibility.md`). With the
 rock test on the pool, the flood fill's and sky light's working arrays
 kept per thread: 24.6 MB a frame (median 20.8 → 5.4), CPU 5.2 → 4.25
 cores, cull pass 9.7 → 5.8 ms, the same pixels.

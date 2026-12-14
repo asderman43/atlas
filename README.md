@@ -403,13 +403,14 @@ window is filled by the same function, and
 Drawn nodes the camera can't see are hidden, from the chunks' own data
 (`docs/culling.md`):
 
-- **Per node, at build time** (in its pool task): its open **spaces**, a
-  cell flood fill split into separate parts (the air above the ground,
-  each cave system), each with a 60×60 bitmask per face of where it
-  touches it; and per sixteenth of its footprint how high its columns are
-  solid from its floor (occluder boxes). Uniform nodes are all-open or
-  all-solid. A node's mesh is split into a child per large space (and one
-  for the rest), so a cave's triangles hide apart from the surface's.
+- **Per node, at build time** (in its pool task), all from the masks the
+  mesher reads (a `u64` of solid bits per row, made once): its open
+  **spaces**, the open cells labelled by runs and union-find into separate
+  parts (the air above the ground, each cave system), each with a 60×60
+  bitmask per face of where it touches it; and per sixteenth of its
+  footprint how high its columns are solid from its floor (occluder
+  boxes). Uniform nodes are all-open or all-solid. A node's ground is one
+  mesh that lists the spaces it lies in, and is hidden whole.
 - **Cave walk:** from the space the eye is in, across faces where two
   spaces' masks meet (levels may differ), never back against a direction
   already taken; spaces it doesn't reach are hidden: caves from the

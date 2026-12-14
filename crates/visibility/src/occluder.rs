@@ -27,8 +27,9 @@ use std::sync::{Arc, LazyLock};
 
 use bevy_math::prelude::*;
 
-use atlas_voxel::{VoxelBuffer, APRON, ISO};
+use atlas_voxel::{VoxelBuffer, APRON};
 
+use atlas_mesh::Masks;
 use atlas_world::{lod::NodeKey, terrain::STRIDE};
 
 /// Pixels per side of each cube face, at its finest.
@@ -79,24 +80,18 @@ enum Fill {
 static FULL: LazyLock<Arc<Rock>> = LazyLock::new(|| Arc::new(Rock { rows: vec![(1u64 << C) - 1; C * C].into(), bricks: vec![Fill::Full; BRICKS.pow(3)].into() }));
 
 impl Rock {
-    /// From a node's buffer; `None` without a single rock cell.
+    /// From a node's buffer; `None` without a single rock cell. (For tests
+    /// and tools: a build calls [`Rock::of_masks`].)
     pub fn of_buffer(buffer: &VoxelBuffer) -> Option<Arc<Rock>> {
+        Rock::of_masks(&Masks::of_buffer(buffer))
+    }
+
+    /// From a chunk buffer's masks: per owned row, the cells with all eight
+    /// corners solid.
+    pub fn of_masks(masks: &Masks) -> Option<Arc<Rock>> {
         let a = APRON;
-        let n = C + 1;
-        let solid: Vec<bool> = (0..n * n * n).map(|i| buffer.get(a + i % n, a + i / n % n, a + i / (n * n)).density() > ISO).collect();
-        let s = |x: usize, y: usize, z: usize| solid[x + n * (y + n * z)];
-        let mut rows = vec![0u64; C * C];
-        for z in 0..C {
-            for y in 0..C {
-                let mut row = 0;
-                for x in 0..C {
-                    if (0..8).all(|c| s(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1))) {
-                        row |= 1 << x;
-                    }
-                }
-                rows[y + C * z] = row;
-            }
-        }
+        let row = (1u64 << C) - 1;
+        let rows: Vec<u64> = (0..C * C).map(|i| masks.rock(a + i % C, a + i / C) >> a & row).collect();
         if rows.iter().all(|&r| r == 0) {
             return None;
         }
@@ -530,6 +525,32 @@ mod tests {
             }
         }
         RockMap::new(nodes)
+    }
+
+    #[test]
+    fn rock_cells_have_eight_solid_corners() {
+        // Noise and a generated node with caves.
+        let noise = VoxelBuffer::from_fn(atlas_world::terrain::CHUNK, |x, y, z| {
+            let solid = ((x * 73_856_093) ^ (y * 19_349_663) ^ (z * 83_492_791)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 61 != 0;
+            if solid { atlas_voxel::Sample::new(255, atlas_voxel::Material::Stone) } else { atlas_voxel::Sample::AIR }
+        });
+        let key = NodeKey { level: 0, index: IVec3::new(24, -1, 20) };
+        let gen = atlas_world::generator::WorldGen::default();
+        let cave = atlas_world::lod::node_buffer(key, &gen, &atlas_world::edits::Overlay::default(), &atlas_world::lod::BoundsCache::default()).expect("a node with caves");
+        for b in [noise, cave] {
+            let rock = Rock::of_buffer(&b).expect("some rock");
+            let mut count = 0;
+            for z in 0..C {
+                for y in 0..C {
+                    for x in 0..C {
+                        let want = (0..8).all(|c| b.get(APRON + x + (c & 1), APRON + y + (c >> 1 & 1), APRON + z + (c >> 2)).density() > atlas_voxel::ISO);
+                        assert_eq!(rock.rows[y + C * z] >> x & 1 == 1, want, "cell {x} {y} {z}");
+                        count += want as usize;
+                    }
+                }
+            }
+            assert!(count > 0 && count < C * C * C);
+        }
     }
 
     #[test]

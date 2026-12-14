@@ -47,6 +47,7 @@ use bevy_math::Vec3;
 use atlas_voxel::{Sample, VoxelBuffer, Weights, CHANNELS, ISO};
 
 use crate::{
+    masks::Masks,
     tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE},
     Surface,
 };
@@ -84,6 +85,11 @@ pub fn case_index(corners: &[Sample; 8]) -> usize {
 /// Meshes a chunk buffer: the cells it owns ([`MeshOptions::chunk`]).
 pub fn mesh_chunk(buffer: &VoxelBuffer) -> Surface {
     mesh(buffer, &MeshOptions::chunk(buffer.size()))
+}
+
+/// [`mesh_chunk`] from the buffer's masks, made already.
+pub fn mesh_chunk_masked(buffer: &VoxelBuffer, masks: &Masks) -> Surface {
+    mesh_masked(buffer, masks, &MeshOptions::chunk(buffer.size()))
 }
 
 /// The largest buffer [`mesh`] takes: a row of solid bits is one `u64`.
@@ -166,7 +172,13 @@ impl Slab {
 /// # Panics
 /// If `buffer.size()` exceeds [`MAX_SIZE`].
 pub fn mesh(buffer: &VoxelBuffer, options: &MeshOptions) -> Surface {
-    match Plan::new(buffer, options) {
+    mesh_masked(buffer, &Masks::of_buffer(buffer), options)
+}
+
+/// [`mesh`] from the buffer's masks ([`Masks::of_buffer`]), made already:
+/// a build makes them once, for the mesher and the culling alike.
+pub fn mesh_masked(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions) -> Surface {
+    match Plan::new(masks, options) {
         Some(plan) => mesh_band(buffer, &plan, plan.rz.clone()).surface,
         None => Surface::default(),
     }
@@ -196,14 +208,14 @@ pub const BAND_CELLS: usize = 1500;
 ///
 /// # Panics
 /// If `buffer.size()` exceeds [`MAX_SIZE`].
-pub fn mesh_parallel(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
-    mesh_bands(buffer, options, bands, BAND_CELLS, run)
+pub fn mesh_parallel(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions, bands: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
+    mesh_bands(buffer, masks, options, bands, BAND_CELLS, run)
 }
 
 /// [`mesh_parallel`] with bands of at least `min_cells` cut cells (the
 /// tests split small maps finely).
-pub(crate) fn mesh_bands(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize, min_cells: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
-    let Some(plan) = Plan::new(buffer, options) else { return Surface::default() };
+pub(crate) fn mesh_bands(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions, bands: usize, min_cells: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
+    let Some(plan) = Plan::new(masks, options) else { return Surface::default() };
     // Cut cells per slab, and the slab where each band starts.
     let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(y, z).count_ones() as usize).sum()).collect();
     let total: usize = per_slab.iter().sum();
@@ -238,22 +250,19 @@ pub struct Band {
     upper: Vec<u32>,
 }
 
-/// What every band reads: the cell ranges and the solid bits, one `u64`
-/// per sample row (y, z).
-struct Plan {
-    n: usize,
+/// What every band reads: the cell ranges and the solid bits ([`Masks`]).
+struct Plan<'a> {
+    masks: &'a Masks,
     ry: Range<usize>,
     rz: Range<usize>,
-    rows: Vec<u64>,
     /// The bits of the x cell bases walked.
     x_cells: u64,
 }
 
-impl Plan {
+impl<'a> Plan<'a> {
     /// `None` if there are no cells to walk.
-    fn new(buffer: &VoxelBuffer, options: &MeshOptions) -> Option<Plan> {
-        let n = buffer.size();
-        assert!(n <= MAX_SIZE, "buffer of {n} samples: at most {MAX_SIZE}");
+    fn new(masks: &'a Masks, options: &MeshOptions) -> Option<Plan<'a>> {
+        let n = masks.size();
         if n < 2 {
             return None;
         }
@@ -264,40 +273,26 @@ impl Plan {
         if rx.is_empty() || ry.is_empty() || rz.is_empty() {
             return None;
         }
-        let samples = buffer.samples();
-        let mut rows = vec![0u64; n * n];
-        for z in rz.start..=rz.end {
-            for y in ry.start..=ry.end {
-                let line = &samples[buffer.index(rx.start, y, z)..=buffer.index(rx.end, y, z)];
-                let bits = line.iter().enumerate().fold(0u64, |b, (i, s)| b | (s.is_solid() as u64) << i);
-                rows[y + n * z] = bits << rx.start;
-            }
-        }
         let x_cells = (u64::MAX >> (64 - rx.len())) << rx.start;
-        Some(Plan { n, ry, rz, rows, x_cells })
+        Some(Plan { masks, ry, rz, x_cells })
     }
 
     /// The four sample rows the cells of row (y, z) read.
     fn quad(&self, y: usize, z: usize) -> [u64; 4] {
-        let row = |y: usize, z: usize| self.rows[y + self.n * z];
-        [row(y, z), row(y + 1, z), row(y, z + 1), row(y + 1, z + 1)]
+        self.masks.quad(y, z)
     }
 
-    /// The cut cells of row (y, z), as bits by x: a cell is uncut when all
-    /// eight corners are solid, or all empty.
+    /// The cut cells of row (y, z) walked, as bits by x: a cell is uncut
+    /// when all eight corners are solid, or all empty.
     fn cut(&self, y: usize, z: usize) -> u64 {
-        let r = self.quad(y, z);
-        let (all, any) = (r[0] & r[1] & r[2] & r[3], r[0] | r[1] | r[2] | r[3]);
-        let full = all & (all >> 1);
-        let none = !any & !(any >> 1);
-        !(full | none) & self.x_cells
+        self.masks.cut(y, z) & self.x_cells
     }
 }
 
 /// Meshes the plan's cells based in `rz`.
 fn mesh_band(buffer: &VoxelBuffer, plan: &Plan, rz: Range<usize>) -> Band {
     let mut verts: Vec<Vertex> = Vec::new();
-    let mut slab = Slab::new(plan.n);
+    let mut slab = Slab::new(plan.masks.size());
     let mut surface = Surface::default();
     let mut lower = Vec::new();
     for z in rz.clone() {

@@ -6,7 +6,6 @@
 use atlas_mesh::flying_edges;
 use atlas_voxel::{VoxelBuffer, APRON, ISO};
 use atlas_world::{edits::Overlay, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::STRIDE};
-use atlas_visibility::occlusion::CullData;
 use bevy::math::{IVec3, Vec3};
 use bevy::platform::collections::HashMap;
 
@@ -66,7 +65,8 @@ fn main() {
     let results: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = meshes.iter().map(|&(k, b)| { let clear = &clear; s.spawn(move || {
             let surface = flying_edges::mesh_chunk(b);
-            let (_, labels) = CullData::labelled(k, b, &surface);
+            let regions = atlas_visibility::regions::Regions::of_buffer(b);
+            let labels: Vec<u16> = surface.triangles().map(|t| regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).collect();
             let mut parts: HashMap<u16, (usize, bool)> = HashMap::default();
             // Finer parts: the node's space split by sub-blocks of 30, 20, 15 cells.
             let mut finer: [HashMap<(u16, u32), (usize, bool)>; 3] = Default::default();

@@ -4,7 +4,7 @@
 //! - **Open spaces** ([`Occlusion::spaces`]): a node's open space split into
 //!   its separate parts (the air above the ground, each cave system), each
 //!   with where it touches the node's six faces (a 60×60 bitmask per face), from
-//!   a flood fill of its buffer. The **cave walk** ([`cave_walk`]) goes from
+//!   its masks ([`crate::regions`]). The **cave walk** ([`cave_walk`]) goes from
 //!   the space the eye is in to the spaces of neighbouring nodes that touch
 //!   it across a face, never stepping back against a direction it already
 //!   took: nodes none of whose spaces it reaches are hidden (caves from the
@@ -28,14 +28,16 @@ use atlas_world::{
     lod::{NodeKey, LEVELS},
     terrain::STRIDE,
 };
-use atlas_voxel::{VoxelBuffer, APRON, ISO};
-use atlas_mesh::Surface;
+use atlas_voxel::{VoxelBuffer, APRON};
+use atlas_mesh::{Masks, Surface};
+
+use crate::regions::Regions;
 
 /// Faces, in order: −x, +x, −y, +y, −z, +z.
-const FACES: usize = 6;
+pub(crate) const FACES: usize = 6;
 
 /// A node's cells per axis.
-const CELLS: usize = STRIDE;
+pub(crate) const CELLS: usize = STRIDE;
 
 /// Where a space touches a face: a row per cell along the face's second
 /// axis, a bit per cell along its first (the other two axes in x, y, z
@@ -117,14 +119,16 @@ impl Occlusion {
     }
 
     /// From a node's buffer (`CHUNK` samples, owned cells from `APRON`).
+    /// From a chunk buffer (for tests and tools: a build makes its masks
+    /// once and calls [`Occlusion::of_regions`]).
     pub fn of_buffer(buffer: &VoxelBuffer) -> Occlusion {
-        Occlusion::labelled(buffer).0
+        let masks = Masks::of_buffer(buffer);
+        Occlusion::of_regions(&Regions::of_masks(&masks), &masks)
     }
 
-    /// With its spaces' labels per owned cell ([`Spaces::labels`]).
-    pub fn labelled(buffer: &VoxelBuffer) -> (Occlusion, Vec<u16>) {
-        let Spaces { spaces, labels, .. } = spaces_of(buffer, None);
-        (Occlusion { spaces: Arc::from(spaces), tops: tops_of(buffer), roofs: roofs_of(buffer) }, labels)
+    /// From a chunk buffer's masks and its regions.
+    pub fn of_regions(regions: &Regions, masks: &Masks) -> Occlusion {
+        Occlusion { spaces: regions.spaces.clone(), tops: tops_of(masks), roofs: roofs_of(masks) }
     }
 }
 
@@ -137,188 +141,38 @@ fn face_axes(f: usize) -> (usize, usize) {
     }
 }
 
-/// Marks owned cell `c` on face `f` (which it must lie on).
-fn mark(face: &mut Face, c: [usize; 3], f: usize) {
-    let (u, v) = face_axes(f);
-    face[c[v]] |= 1 << c[u];
-}
-
-/// A buffer's open spaces that reach a face: a flood fill over its owned
-/// cells, a cell being open if any of its corners is empty (so the surface
-/// counts as open: never too tight). With `at`, also the space holding that
-/// owned cell, sealed or not (`None` if the cell is solid).
-/// [`spaces_of`]'s working arrays, kept per thread: about 1.5 MB a build
-/// otherwise, allocated and freed a few times a frame while streaming.
-#[derive(Default)]
-struct FillScratch {
-    empty: Vec<bool>,
-    open: Vec<bool>,
-    component: Vec<u32>,
-    stack: Vec<usize>,
-}
-
-thread_local!(static FILL: std::cell::RefCell<FillScratch> = std::cell::RefCell::new(FillScratch::default()));
-
-fn spaces_of(buffer: &VoxelBuffer, at: Option<UVec3>) -> Spaces {
-    let mut scratch = FILL.with(|f| std::mem::take(&mut *f.borrow_mut()));
-    let spaces = fill_spaces(buffer, at, &mut scratch);
-    FILL.with(|f| *f.borrow_mut() = scratch);
-    spaces
-}
-
-fn fill_spaces(buffer: &VoxelBuffer, at: Option<UVec3>, scratch: &mut FillScratch) -> Spaces {
-    let a = APRON;
-    let n = CELLS + 1;
-    // Empty owned samples (and the one past), then open cells.
-    let FillScratch { empty, open, component, stack } = scratch;
-    empty.clear();
-    empty.extend((0..n * n * n).map(|i| buffer.get(a + i % n, a + i / n % n, a + i / (n * n)).density() <= ISO));
-    let e = |x: usize, y: usize, z: usize| empty[x + n * (y + n * z)];
-    open.clear();
-    open.extend((0..CELLS.pow(3)).map(|i| {
-        let (x, y, z) = (i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS));
-        (0..8).any(|c| e(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)))
-    }));
-    let at = at.map(|c| c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize));
-    // Per cell its component, numbered as found; then per component its
-    // space (`NO_SPACE` for sealed ones).
-    const UNSEEN: u32 = u32::MAX;
-    component.clear();
-    component.resize(open.len(), UNSEEN);
-    let mut of_component = Vec::new();
-    let mut spaces = Vec::new();
-    let mut eye = None;
-    stack.clear();
-    let stride = [1, CELLS, CELLS * CELLS];
-    for start in 0..open.len() {
-        if !open[start] || component[start] != UNSEEN {
-            continue;
-        }
-        let c = of_component.len() as u32;
-        component[start] = c;
-        stack.push(start);
-        let mut space = Space::NONE;
-        let mut holds_eye = false;
-        while let Some(i) = stack.pop() {
-            holds_eye |= Some(i) == at;
-            let p = [i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS)];
-            for axis in 0..3 {
-                if p[axis] == 0 {
-                    mark(&mut space.faces[2 * axis], p, 2 * axis);
-                }
-                if p[axis] == CELLS - 1 {
-                    mark(&mut space.faces[2 * axis + 1], p, 2 * axis + 1);
-                }
-                for (ok, j) in [(p[axis] > 0, i.wrapping_sub(stride[axis])), (p[axis] + 1 < CELLS, i + stride[axis])] {
-                    if ok && open[j] && component[j] == UNSEEN {
-                        component[j] = c;
-                        stack.push(j);
-                    }
-                }
-            }
-        }
-        if holds_eye {
-            eye = Some(space);
-        }
-        if (0..FACES).any(|f| space.touches(f)) && spaces.len() < NO_SPACE as usize {
-            of_component.push(spaces.len() as u16);
-            spaces.push(space);
-        } else {
-            of_component.push(NO_SPACE);
-        }
-    }
-    let labels = component.iter().map(|&c| if c == UNSEEN { NO_SPACE } else { of_component[c as usize] }).collect();
-    Spaces { spaces, eye, labels }
-}
-
-/// A buffer's open spaces ([`spaces_of`]).
-struct Spaces {
-    spaces: Vec<Space>,
-    /// The space holding the cell asked for.
-    eye: Option<Space>,
-    /// Per owned cell (`x + CELLS (y + CELLS z)`), its space's index, or
-    /// [`NO_SPACE`] (solid, or a sealed pocket).
-    labels: Vec<u16>,
-}
-
 /// No space: a solid cell, a sealed pocket, a triangle outside the owned
 /// cells (skirts).
 pub const NO_SPACE: u16 = u16::MAX;
-
-/// Per triangle of `surface` (in buffer samples), the space its middle
-/// is in ([`NO_SPACE`] if none): a surface triangle's corners lie in the
-/// four cells round its edge, all open (the edge has an empty end) and
-/// joined, so its middle is in one of them.
-pub fn triangle_spaces(surface: &Surface, labels: &[u16]) -> Vec<u16> {
-    surface
-        .indices
-        .as_chunks::<3>().0.iter()
-        .map(|t| {
-            let c = (surface.positions[t[0] as usize] + surface.positions[t[1] as usize] + surface.positions[t[2] as usize]) / 3.0 - APRON as f32;
-            let c = c.floor().as_ivec3();
-            if c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(CELLS as i32)).all() {
-                labels[c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize)]
-            } else {
-                NO_SPACE
-            }
-        })
-        .collect()
-}
 
 /// The open space the eye is in, from its node's buffer (`cell`: the
 /// owned cell holding it). `None` if that cell is solid (the eye is in
 /// rock): then the walk starts from every face.
 pub fn eye_space(buffer: &VoxelBuffer, cell: UVec3) -> Option<Space> {
-    spaces_of(buffer, Some(cell.min(UVec3::splat(CELLS as u32 - 1)))).eye
-}
-
-/// A node's open spaces with each owned cell's space, kept for the eye's
-/// node: [`eye_space`] in a lookup while the eye stays in it, rather than a
-/// flood fill of its buffer every pass.
-pub struct EyeCells {
-    spaces: Arc<[Space]>,
-    labels: Box<[u16]>,
-    /// Open cells (any corner empty), a bit per cell.
-    open: Box<[u64]>,
-}
-
-impl EyeCells {
-    pub fn of_buffer(buffer: &VoxelBuffer) -> EyeCells {
-        let Spaces { spaces, labels, .. } = spaces_of(buffer, None);
-        let mut open = vec![0u64; labels.len().div_ceil(64)];
-        for i in 0..labels.len() {
-            let (x, y, z) = (APRON + i % CELLS, APRON + i / CELLS % CELLS, APRON + i / (CELLS * CELLS));
-            if (0..8).any(|c| buffer.get(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)).density() <= ISO) {
-                open[i / 64] |= 1 << (i % 64);
-            }
-        }
-        EyeCells { spaces: Arc::from(spaces), labels: labels.into_boxed_slice(), open: open.into_boxed_slice() }
-    }
-
-    /// [`eye_space`] of the buffer it was made from.
-    pub fn space_at(&self, cell: UVec3) -> Option<Space> {
-        let c = cell.min(UVec3::splat(CELLS as u32 - 1));
-        let i = c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize);
-        match self.labels[i] {
-            // A sealed pocket touches no face.
-            NO_SPACE => (self.open[i / 64] >> (i % 64) & 1 == 1).then_some(Space::NONE),
-            s => Some(self.spaces[s as usize]),
-        }
-    }
+    Regions::of_buffer(buffer).space_at(cell)
 }
 
 /// Per occluder box, the cell up from the floor from which none in the
 /// box has a solid corner.
-fn roofs_of(buffer: &VoxelBuffer) -> [u8; BOXES * BOXES] {
+fn roofs_of(masks: &Masks) -> [u8; BOXES * BOXES] {
     let a = APRON;
     let n = CELLS + 1;
-    // Per sample column, one past its highest solid sample (0: none).
-    let high: Vec<usize> = (0..n * n)
-        .map(|i| {
-            let (x, z) = (a + i % n, a + i / n);
-            (0..=CELLS).rev().find(|&j| buffer.get(x, a + j, z).density() > ISO).map_or(0, |j| j + 1)
-        })
-        .collect();
+    let columns = (1u64 << n) - 1;
+    // Per sample column, one past its highest solid sample (0: none): from
+    // the top down, each column found at its first solid sample.
+    let mut high = vec![0usize; n * n];
+    for k in 0..n {
+        let mut unknown = columns;
+        for j in (0..n).rev() {
+            let row = masks.row(a + j, a + k) >> a;
+            let mut found = unknown & row;
+            unknown &= !row;
+            while found != 0 {
+                high[found.trailing_zeros() as usize + n * k] = j + 1;
+                found &= found - 1;
+            }
+        }
+    }
     let mut roofs = [0u8; BOXES * BOXES];
     for k in 0..CELLS {
         for i in 0..CELLS {
@@ -356,16 +210,25 @@ pub fn surely_open(tree: &Tree, data: &HashMap<NodeKey, CullData>, lo: IVec3, hi
 
 /// Per occluder box, the cells solid (all eight corners) up from the floor
 /// in every one of its columns.
-fn tops_of(buffer: &VoxelBuffer) -> [u8; BOXES * BOXES] {
+fn tops_of(masks: &Masks) -> [u8; BOXES * BOXES] {
     let a = APRON;
-    // Solid samples up from the floor, per sample column.
     let n = CELLS + 1;
-    let prefix: Vec<usize> = (0..n * n)
-        .map(|i| {
-            let (x, z) = (a + i % n, a + i / n);
-            (0..=CELLS).take_while(|&j| buffer.get(x, a + j, z).density() > ISO).count()
-        })
-        .collect();
+    let columns = (1u64 << n) - 1;
+    // Solid samples up from the floor, per sample column: each column ends
+    // at its first empty sample (all n if none).
+    let mut prefix = vec![n; n * n];
+    for k in 0..n {
+        let mut alive = columns;
+        for j in 0..n {
+            let row = masks.row(a + j, a + k) >> a;
+            let mut ended = alive & !row;
+            alive &= row;
+            while ended != 0 {
+                prefix[ended.trailing_zeros() as usize + n * k] = j;
+                ended &= ended - 1;
+            }
+        }
+    }
     let mut tops = [CELLS as u8; BOXES * BOXES];
     for k in 0..CELLS {
         for i in 0..CELLS {
@@ -658,19 +521,20 @@ pub struct CullData {
 
 impl CullData {
     /// A built node's: from its buffer, and its mesh (skirts included) in
-    /// node cells.
+    /// node cells. (For tests and tools: a build calls [`CullData::of_masks`].)
     pub fn of_node(key: NodeKey, buffer: &VoxelBuffer, surface: &Surface) -> CullData {
-        Self::labelled(key, buffer, surface).0
+        Self::of_masks(key, &Masks::of_buffer(buffer), surface).0
     }
 
-    /// With the space of each of the mesh's triangles ([`triangle_spaces`]).
-    pub fn labelled(key: NodeKey, buffer: &VoxelBuffer, surface: &Surface) -> (CullData, Vec<u16>) {
+    /// From the node's masks, made once for its build, and its mesh; with
+    /// the spaces the mesh's own cells lie in ([`Regions::meshed`]).
+    pub fn of_masks(key: NodeKey, masks: &Masks, surface: &Surface) -> (CullData, Box<[u16]>) {
         let bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
-        let (occlusion, labels) = Occlusion::labelled(buffer);
-        let triangles = triangle_spaces(surface, &labels);
-        let rock = if key.level == 0 { crate::occluder::Rock::of_buffer(buffer) } else { None };
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock }, triangles)
+        let regions = Regions::of_masks(masks);
+        let occlusion = Occlusion::of_regions(&regions, masks);
+        let rock = if key.level == 0 { crate::occluder::Rock::of_masks(masks) } else { None };
+        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock }, regions.meshed(masks))
     }
 
     /// A node with no surface. (No rock for the occlusion, even if solid:
@@ -988,15 +852,143 @@ mod tests {
         assert!(Occlusion::of_buffer(&buffer(|_, _, _| true)).full(5));
     }
 
+    /// The flood fill that made a node's spaces before the masks, per
+    /// owned cell (a cell open if a corner is empty): its spaces in order of
+    /// their first cell, and each cell's space ([`NO_SPACE`] for rock and
+    /// sealed pockets).
+    fn flood_fill(buffer: &VoxelBuffer) -> (Vec<Space>, Vec<u16>) {
+        let (a, n) = (APRON, CELLS + 1);
+        let empty: Vec<bool> = (0..n * n * n).map(|i| !buffer.get(a + i % n, a + i / n % n, a + i / (n * n)).is_solid()).collect();
+        let e = |x: usize, y: usize, z: usize| empty[x + n * (y + n * z)];
+        let open: Vec<bool> = (0..CELLS.pow(3))
+            .map(|i| {
+                let (x, y, z) = (i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS));
+                (0..8).any(|c| e(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2 & 1)))
+            })
+            .collect();
+        let mut component = vec![u32::MAX; open.len()];
+        let (mut of_component, mut spaces, mut stack) = (Vec::new(), Vec::new(), Vec::new());
+        let stride = [1, CELLS, CELLS * CELLS];
+        for start in 0..open.len() {
+            if !open[start] || component[start] != u32::MAX {
+                continue;
+            }
+            let c = of_component.len() as u32;
+            component[start] = c;
+            stack.push(start);
+            let mut space = Space::NONE;
+            while let Some(i) = stack.pop() {
+                let p = [i % CELLS, i / CELLS % CELLS, i / (CELLS * CELLS)];
+                for axis in 0..3 {
+                    for (f, at) in [(2 * axis, 0), (2 * axis + 1, CELLS - 1)] {
+                        if p[axis] == at {
+                            let (u, v) = face_axes(f);
+                            space.faces[f][p[v]] |= 1 << p[u];
+                        }
+                    }
+                    for (ok, j) in [(p[axis] > 0, i.wrapping_sub(stride[axis])), (p[axis] + 1 < CELLS, i + stride[axis])] {
+                        if ok && open[j] && component[j] == u32::MAX {
+                            component[j] = c;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+            if (0..FACES).any(|f| space.touches(f)) {
+                of_component.push(spaces.len() as u16);
+                spaces.push(space);
+            } else {
+                of_component.push(NO_SPACE);
+            }
+        }
+        (spaces, component.iter().map(|&c| if c == u32::MAX { NO_SPACE } else { of_component[c as usize] }).collect())
+    }
+
+    /// Buffers to compare on: shapes, noise, and generated nodes with caves
+    /// at several levels.
+    fn samples() -> Vec<VoxelBuffer> {
+        let mut out = vec![
+            buffer(|_, _, _| false),
+            buffer(|_, _, _| true),
+            buffer(|_, y, _| y < 30),
+            buffer(|x, y, z| [x, y, z].iter().any(|v| !(20..40).contains(v))),
+            buffer(|x, y, _| y < 40 && !((10..14).contains(&x) && (10..14).contains(&y))),
+        ];
+        // Noise: three in four samples solid, so caves of every size.
+        out.push(buffer(|x, y, z| ((x * 73_856_093) ^ (y * 19_349_663) ^ (z * 83_492_791)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 != 0));
+        let gen = atlas_world::generator::WorldGen::default();
+        let cache = atlas_world::lod::BoundsCache::default();
+        for (level, index) in [(0, IVec3::new(-13, 0, -4)), (0, IVec3::new(24, -1, 20)), (0, IVec3::new(-8, 0, 10)), (1, IVec3::new(3, -1, 2)), (2, IVec3::new(6, -1, 5)), (3, IVec3::new(1, 0, -1))] {
+            let key = NodeKey { level, index };
+            out.extend(atlas_world::lod::node_buffer(key, &gen, &atlas_world::edits::Overlay::default(), &cache));
+        }
+        out
+    }
+
     #[test]
-    fn eye_cells_give_the_eye_space() {
+    fn regions_are_the_flood_fills_spaces() {
+        for (k, b) in samples().iter().enumerate() {
+            let (spaces, labels) = flood_fill(b);
+            let regions = Regions::of_buffer(b);
+            assert_eq!(&*regions.spaces, &spaces[..], "buffer {k}: spaces");
+            for (i, &label) in labels.iter().enumerate() {
+                let c = UVec3::new((i % CELLS) as u32, (i / CELLS % CELLS) as u32, (i / (CELLS * CELLS)) as u32);
+                assert_eq!(regions.space_index_at(c).unwrap_or(NO_SPACE), label, "buffer {k}: cell {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn meshed_spaces_are_those_of_the_triangles() {
+        for (k, b) in samples().iter().enumerate() {
+            let (_, labels) = flood_fill(b);
+            let surface = atlas_mesh::flying_edges::mesh_chunk(b);
+            // Each triangle's space, by the cell its middle is in.
+            let mut want: Vec<u16> = surface
+                .triangles()
+                .map(|t| {
+                    let c = (((t[0] + t[1] + t[2]) / 3.0) - APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(CELLS as i32 - 1));
+                    labels[c.x as usize + CELLS * (c.y as usize + CELLS * c.z as usize)]
+                })
+                .collect();
+            want.sort_unstable();
+            want.dedup();
+            let masks = Masks::of_buffer(b);
+            assert_eq!(&*Regions::of_masks(&masks).meshed(&masks), &want[..], "buffer {k}");
+        }
+    }
+
+    #[test]
+    fn tops_and_roofs_are_the_columns() {
+        for (k, b) in samples().iter().enumerate() {
+            let (a, n) = (APRON, CELLS + 1);
+            let solid = |x: usize, y: usize, z: usize| b.get(a + x, a + y, a + z).is_solid();
+            let (mut tops, mut roofs) = ([CELLS as u8; BOXES * BOXES], [0u8; BOXES * BOXES]);
+            for kz in 0..CELLS {
+                for i in 0..CELLS {
+                    let corners = [(i, kz), (i + 1, kz), (i, kz + 1), (i + 1, kz + 1)];
+                    let prefix = corners.map(|(x, z)| (0..n).take_while(|&j| solid(x, j, z)).count());
+                    let high = corners.map(|(x, z)| (0..n).rev().find(|&j| solid(x, j, z)).map_or(0, |j| j + 1));
+                    let bx = i / BOX_CELLS + BOXES * (kz / BOX_CELLS);
+                    tops[bx] = tops[bx].min(prefix.into_iter().min().unwrap().saturating_sub(1).min(CELLS) as u8);
+                    roofs[bx] = roofs[bx].max(high.into_iter().max().unwrap().min(CELLS) as u8);
+                }
+            }
+            let o = Occlusion::of_buffer(b);
+            assert_eq!(o.tops, tops, "buffer {k}: tops");
+            assert_eq!(o.roofs, roofs, "buffer {k}: roofs");
+        }
+    }
+
+    #[test]
+    fn regions_give_the_eye_space() {
         // Ground with a tunnel through it and a sealed pocket in the rock.
         let b = buffer(|x, y, z| {
             let tunnel = (y as i32 - 12).abs() < 3 && (z as i32 - 20).abs() < 3;
             let pocket = (x as i32 - 40).abs() < 3 && (y as i32 - 8).abs() < 3 && (z as i32 - 40).abs() < 3;
             y <= APRON + 30 && !tunnel && !pocket
         });
-        let cells = EyeCells::of_buffer(&b);
+        let cells = Regions::of_buffer(&b);
         let mut kinds = [0; 3];
         for i in (0..CELLS.pow(3)).step_by(97) {
             let c = UVec3::new((i % CELLS) as u32, (i / CELLS % CELLS) as u32, (i / (CELLS * CELLS)) as u32);

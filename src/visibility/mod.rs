@@ -19,7 +19,8 @@ use bevy::{
 
 use atlas_visibility::{
     occluder::{Blocks, CubeMemory, DepthCube, Rock, RockMap},
-    occlusion::{built_walk, cave_frontier, cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, EyeCells, Reached, Space, Tree, EYE_SLACK, NO_SPACE},
+    occlusion::{built_walk, cave_frontier, cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, Reached, Space, Tree, EYE_SLACK, NO_SPACE},
+    regions::Regions,
 };
 use atlas_voxel::ISO;
 use atlas_world::{
@@ -78,9 +79,9 @@ pub struct Culling {
     last: Option<CullResult>,
     /// The rock test's cube memory between passes.
     cubes: Vec<CubeMemory>,
-    /// The eye's node's spaces per cell (`EyeCells`), while it stays as
+    /// The eye's node's regions ([`Regions`]), while it stays as
     /// built: node, its culling data's spaces (as a pointer), the cells.
-    eye_cells: Option<(NodeKey, usize, Arc<EyeCells>)>,
+    eye_cells: Option<(NodeKey, usize, Arc<Regions>)>,
     /// Nodes changed (or culling toggled) since the last pass started.
     dirty: bool,
     task: Option<Task<CullResult>>,
@@ -223,8 +224,8 @@ struct CullResult {
     rocks: Vec<(NodeKey, usize)>,
     /// The rock test's cube memory, back for the next pass.
     cubes: Vec<CubeMemory>,
-    /// The eye node's spaces per cell, if worked out anew.
-    eye_cells: Option<(NodeKey, usize, Arc<EyeCells>)>,
+    /// The eye node's regions, if worked out anew.
+    eye_cells: Option<(NodeKey, usize, Arc<Regions>)>,
     micros: u128,
 }
 
@@ -299,8 +300,8 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     // The eye's node's buffer, when the window holds it (it nearly always
     // does): the walk starts from the open space the eye is in.
     let cell = eye.floor().as_ivec3();
-    // Its spaces per cell are kept while that node stays as built (its
-    // culling data the same): the flood fill and the buffer copy only when
+    // Its regions are kept while that node stays as built (its
+    // culling data the same): the buffer copy and its regions only when
     // the eye enters a node or it is rebuilt.
     let start = Tree { split: &split, leaves: &leaves }.leaf_at(cell).filter(|k| lod.window.owns(*k)).map(|k| {
         let built = culling.data.get(&k).map(|c| Arc::as_ptr(&c.occlusion.spaces) as *const Space as usize);
@@ -367,7 +368,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         let (start, eye_cells) = match start {
             Some((Ok(cells), cell)) => (Some(cells.space_at(cell)), None),
             Some((Err((buffer, key)), cell)) => {
-                let cells = Arc::new(EyeCells::of_buffer(&buffer));
+                let cells = Arc::new(Regions::of_buffer(&buffer));
                 (Some(cells.space_at(cell)), key.map(|(k, p)| (k, p, cells)))
             }
             None => (None, None),

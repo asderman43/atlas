@@ -232,7 +232,7 @@ fn mixed_materials_meet_in_one_mesh() {
 
 /// `mesh_parallel` on real threads, `bands` of them.
 fn mesh_threads(buffer: &VoxelBuffer, options: &MeshOptions, bands: usize) -> Surface {
-    flying_edges::mesh_bands(buffer, options, bands, 1, |f, k| {
+    flying_edges::mesh_bands(buffer, &crate::Masks::of_buffer(buffer), options, bands, 1, |f, k| {
         std::thread::scope(|s| {
             for i in 0..k {
                 s.spawn(move || f(i));

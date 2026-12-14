@@ -20,7 +20,7 @@ use bevy::{
 };
 
 use atlas_voxel::VoxelBuffer;
-use atlas_mesh::{flying_edges, skirt::add_skirts, transition::{add_patch, plane_axes, Sheet}, Surface};
+use atlas_mesh::{flying_edges, skirt::add_skirts, transition::{add_patch, plane_axes, Sheet}, Masks, Surface};
 use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use atlas_visibility::{occluder::{Blocks, Rock}, occlusion::{CullData, NO_SPACE}};
 use crate::visibility::Culling;
@@ -825,9 +825,9 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: &mut Source, cache: &Bound
 /// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
 /// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
 /// bands while it waits.
-pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, bands: usize) -> Surface {
+pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, bands: usize) -> Surface {
     let pool = ComputeTaskPool::get();
-    flying_edges::mesh_parallel(buffer, &flying_edges::MeshOptions::chunk(buffer.size()), bands, |f, k| {
+    flying_edges::mesh_parallel(buffer, masks, &flying_edges::MeshOptions::chunk(buffer.size()), bands, |f, k| {
         pool.scope(|s| {
             for i in 0..k {
                 s.spawn(async move { f(i) });
@@ -857,9 +857,14 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         }
         return built;
     };
+    // Its solid samples as bits, once: the mesher and the culling read them.
+    let masks = {
+        span!("node: masks");
+        Masks::of_buffer(&buffer)
+    };
     let mut surface = {
         span!("node: mesh");
-        if bands > 1 { mesh_chunk_on_pool(&buffer, bands) } else { flying_edges::mesh_chunk(&buffer) }
+        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, bands) } else { flying_edges::mesh_chunk_masked(&buffer, &masks) }
     };
     let trees = {
         span!("node: trees");
@@ -881,9 +886,9 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         }
         seams
     };
-    let (mut cull, spaces) = {
+    let (mut cull, ground_spaces) = {
         span!("node: occlusion");
-        CullData::labelled(key, &buffer, &surface)
+        CullData::of_masks(key, &masks, &surface)
     };
     // Grass and cave mushrooms only near the camera: the window and the
     // ring round it.
@@ -916,7 +921,6 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     };
     let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let ground_spaces = spaces_of_ground(&spaces, &seams);
     let parts = split_seams(surface, &seams)
         .into_iter()
         .filter_map(|(seam, s)| {
@@ -944,15 +948,6 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
         }
     }
     Some(coarse_face(key, face, gen, edits))
-}
-
-/// The open spaces the ground's triangles lie in (`spaces` per triangle,
-/// `seams` per triangle: 0 for ground), sorted and distinct.
-fn spaces_of_ground(spaces: &[u16], seams: &[u8]) -> Box<[u16]> {
-    let mut out: Vec<u16> = spaces.iter().zip(seams).filter(|(_, m)| **m == 0).map(|(s, _)| *s).collect();
-    out.sort_unstable();
-    out.dedup();
-    out.into()
 }
 
 /// The surface in parts: the ground (seam 0) whole, then what closes the
@@ -1288,25 +1283,21 @@ mod tests {
     use atlas_visibility::occlusion::CullData;
 
     #[test]
-    fn the_ground_is_one_part_with_all_its_spaces() {
+    fn the_ground_is_one_part_as_meshed() {
         // A node with caves under a slope: many open spaces, one mesh.
         let gen = WorldGen::default();
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
         let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
-        let surface = flying_edges::mesh_chunk(&buffer);
-        let (cull, spaces) = CullData::labelled(key, &buffer, &surface);
-        let seams = vec![0; spaces.len()];
-        let parts = split_seams(surface.clone(), &seams);
+        let masks = Masks::of_buffer(&buffer);
+        let surface = flying_edges::mesh_chunk_masked(&buffer, &masks);
+        assert_eq!(surface, flying_edges::mesh_chunk(&buffer));
+        let parts = split_seams(surface.clone(), &vec![0; surface.triangle_count()]);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].0, 0);
-        assert_eq!(parts[0].1.indices, surface.indices);
-        assert_eq!(parts[0].1.positions, surface.positions);
-        // Its spaces: every space a triangle lies in, once each.
-        let ground = spaces_of_ground(&spaces, &seams);
-        assert!(ground.len() > 3, "{} spaces", ground.len());
-        assert!(ground.windows(2).all(|w| w[0] < w[1]));
-        assert!(spaces.iter().all(|s| ground.contains(s)));
-        assert!(ground.iter().all(|&s| s == NO_SPACE || (s as usize) < cull.occlusion.spaces.len()));
+        assert_eq!(parts[0].1, surface);
+        // It lists its spaces: several here.
+        let (_, spaces) = CullData::of_masks(key, &masks, &surface);
+        assert!(spaces.len() > 3, "{} spaces", spaces.len());
     }
 
     #[test]
