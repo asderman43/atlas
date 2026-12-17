@@ -402,6 +402,28 @@ fn culling(generator: &WorldGen, window: Window) {
             "{name:<14} eye {eye:.0}: {} k tris; eye space {space_t:.2?} (generate + fill), cave walk {walk_t:.2?} hides {} k, horizon {horizon_t:.2?} hides {} k ({} nodes); both {} k ({:.0}%)",
             total / 1000, caves / 1000, behind / 1000, hidden.len(), either / 1000, 100.0 * either as f64 / total.max(1) as f64
         );
+        // What a chunk holds for the culling, bytes, averaged over nodes with
+        // a buffer (uniform nodes share one static set).
+        {
+            use std::mem::size_of;
+            use atlas_visibility::occlusion::Space;
+            let full = atlas_visibility::occluder::Rock::full();
+            let with: Vec<&Node> = built.iter().filter(|n| n.sample_spaces.is_some()).collect();
+            let n = with.len().max(1) as f64;
+            let sum = |f: &dyn Fn(&Node) -> usize| with.iter().map(|x| f(x)).sum::<usize>() as f64 / n / 1024.0;
+            let rock_bytes = 60 * 60 * 8 + 15 * 15 * 15;
+            let cells = sum(&|x| x.cull.occlusion.spaces.len() * size_of::<Space>());
+            let samples = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len() * size_of::<Space>()));
+            let rock = sum(&|x| x.cull.rock.as_ref().filter(|r| !std::sync::Arc::ptr_eq(r, &full)).map_or(0, |_| rock_bytes));
+            let rest = size_of::<CullData>() as f64 / 1024.0;
+            let blocks = sum(&|x| x.blocks.as_ref().map_or(0, |_| size_of::<Blocks>()));
+            let spaces_n = sum(&|x| x.cull.occlusion.spaces.len() * 1024) ;
+            let samples_n = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len()) * 1024);
+            println!(
+                "  per node with a buffer ({} of {}): spaces by cells {cells:.1} KB ({spaces_n:.1} a node), by samples {samples:.1} KB ({samples_n:.1}), rock {rock:.1} KB, blocks {blocks:.2} KB, CullData itself {rest:.2} KB; Space {} B",
+                with.len(), built.len(), size_of::<Space>()
+            );
+        }
         // Labelling by cells and by samples, one thread, nodes with ground.
         let sample_nodes: Vec<atlas_mesh::Masks> = built.iter().filter(|n| n.ground > 0).take(60).filter_map(|n| node_buffer(n.key, generator, &Overlay::default(), &cache)).map(|b| atlas_mesh::Masks::of_buffer(&b)).collect();
         let (by_cells_t, _, _) = time(5, || sample_nodes.iter().map(|m| Regions::of_masks(m).spaces.len()).sum::<usize>());
