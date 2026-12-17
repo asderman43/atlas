@@ -20,11 +20,13 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, Task},
 };
 
+use atlas_mesh::Masks;
 use atlas_visibility::{
+    graph::SpaceGraph,
     occluder::{Blocks, CubeMemory, DepthCube, Rock, RockMap},
-    occlusion::{cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, Reached, Space, Tree, EYE_SLACK, NO_SPACE},
+    occlusion::{horizon_hidden, surely_open, CullData, Tree, EYE_SLACK, NO_SPACE},
     pieces::{piece_bit, piece_box, pieces_in, pieces_meeting, stand_in_faces, unseen, PieceSet, SeenPieces},
-    regions::Regions,
+    regions::SampleSpaces,
 };
 use atlas_voxel::ISO;
 use atlas_world::{lod::NodeKey, terrain::Terrain};
@@ -86,9 +88,13 @@ pub struct Culling {
     last: Option<CullResult>,
     /// The rock test's cube memory between passes.
     cubes: Vec<CubeMemory>,
-    /// The eye's node's regions ([`Regions`]), while it stays as
-    /// built: node, its culling data's spaces (as a pointer), the cells.
-    eye_cells: Option<(NodeKey, usize, Arc<Regions>)>,
+    /// The eye's node's spaces by samples ([`SampleSpaces`]), while it
+    /// stays as built: node, its culling data's spaces (as a pointer), the
+    /// spaces.
+    eye_cells: Option<(NodeKey, usize, Arc<SampleSpaces>)>,
+    /// Which spaces meet (`atlas_visibility::graph`): updated and walked in
+    /// each pass, away while one is in flight.
+    graph: Option<SpaceGraph>,
     /// Nodes changed (or culling toggled) since the last pass started.
     dirty: bool,
     task: Option<Task<CullResult>>,
@@ -117,6 +123,7 @@ impl Default for Culling {
             last: None,
             cubes: Vec::new(),
             eye_cells: None,
+            graph: Some(SpaceGraph::default()),
             dirty: true,
             task: None,
             stats: CullStats::default(),
@@ -216,7 +223,7 @@ impl Culling {
                 row[2] += p.triangles;
                 if p.spaces[..] == [NO_SPACE] {
                     row[4] += p.triangles;
-                } else if sky.is_some_and(|s| p.spaces.iter().any(|&space| s.contains(&(key, space)))) {
+                } else if sky.is_some_and(|s| s.contains(&p.entity)) {
                     row[3] += p.triangles;
                 }
                 if self.dark.contains(&p.entity) {
@@ -235,9 +242,9 @@ struct CullResult {
     /// The eye it worked from, and how far from it its horizon answer holds.
     eye: Vec3,
     slack: f32,
-    /// What the cave walk reached (`None`: the eye is in no node, so
-    /// everything).
-    reached: Option<Reached>,
+    /// The ground parts the cave walk hides: none of the spaces they lie in
+    /// reached.
+    caves: HashSet<Entity>,
     /// Pieces of caves left unbuilt that are in sight, and stand-ins seen
     /// into (with the pieces on the faces seen).
     seen: Vec<(NodeKey, PieceSet)>,
@@ -245,9 +252,10 @@ struct CullResult {
     pieces_tested: usize,
     pieces_seen: usize,
     rock_micros: u128,
-    /// The spaces joined to the sky ([`sky_spaces`]): a hidden part of any
-    /// other space casts no shadow worth drawing either.
-    sky: HashSet<(NodeKey, u16)>,
+    /// Ground parts with a space joined to the sky, and those with none
+    /// (closed in rock: hidden, they cast no shadow worth drawing either).
+    sky: HashSet<Entity>,
+    closed: HashSet<Entity>,
     behind: HashSet<NodeKey>,
     /// The parts the occlusion by rock hides (`atlas_visibility::occluder`):
     /// right for an eye anywhere in `eye + moves`, while the rock it used
@@ -257,8 +265,10 @@ struct CullResult {
     rocks: Vec<(NodeKey, usize)>,
     /// The rock test's cube memory, back for the next pass.
     cubes: Vec<CubeMemory>,
-    /// The eye node's regions, if worked out anew.
-    eye_cells: Option<(NodeKey, usize, Arc<Regions>)>,
+    /// The eye node's spaces, if worked out anew.
+    eye_cells: Option<(NodeKey, usize, Arc<SampleSpaces>)>,
+    /// The graph, back for the next pass.
+    graph: Option<SpaceGraph>,
     micros: u128,
 }
 
@@ -309,6 +319,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         }
         let mut result = block_on(task);
         culling.cubes = std::mem::take(&mut result.cubes);
+        culling.graph = result.graph.take();
         culling.found(std::mem::take(&mut result.seen), std::mem::take(&mut result.warm));
         if let Some(cells) = result.eye_cells.take() {
             culling.eye_cells = Some(cells);
@@ -338,7 +349,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     // culling data the same): the buffer copy and its regions only when
     // the eye enters a node or it is rebuilt.
     let start = Tree { split: &split, leaves: &leaves }.leaf_at(cell).filter(|k| lod.window.owns(*k)).map(|k| {
-        let built = culling.data.get(&k).map(|c| Arc::as_ptr(&c.occlusion.spaces) as *const Space as usize);
+        let built = culling.data.get(&k).map(|c| Arc::as_ptr(&c.occlusion.spaces) as usize);
         let cells = match &culling.eye_cells {
             Some((key, ptr, cells)) if *key == k && built == Some(*ptr) => Ok(cells.clone()),
             _ => Err((terrain.chunk_buffer(lod.window.local(k)), built.map(|p| (k, p)))),
@@ -397,7 +408,11 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         .filter(|(k, _)| rock_known != Some(false) && culling.on && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
         .flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).filter_map(move |p| p.blocks.clone().map(|b| (p.entity, *k, p.spaces.clone(), b))))
         .collect();
+    // Every ground part, with the spaces it lies in: the pass answers for
+    // these (a part made after it stays drawn).
+    let parts: Vec<(Entity, NodeKey, Arc<[u16]>)> = lod.parts().iter().flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).map(move |p| (p.entity, *k, p.spaces.clone()))).collect();
     let mut cubes = std::mem::take(&mut culling.cubes);
+    let graph = culling.graph.take();
     culling.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
@@ -405,7 +420,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         let (start, eye_cells) = match start {
             Some((Ok(cells), cell)) => (Some(cells.space_at(cell)), None),
             Some((Err((buffer, key)), cell)) => {
-                let cells = Arc::new(Regions::of_buffer(&buffer));
+                let cells = Arc::new(SampleSpaces::of_masks(&Masks::of_buffer(&buffer)));
                 (Some(cells.space_at(cell)), key.map(|(k, p)| (k, p, cells)))
             }
             None => (None, None),
@@ -415,9 +430,31 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         // or not: the walk and the horizon hide nothing then. (What to
         // build still follows the walk.)
         let eye_open = eye_known.unwrap_or_else(|| surely_open(&tree, &data, eye_box.0, eye_box.1));
-        let reached = if eye_open { cave_walk(eye, &tree, &data, space) } else { None };
-        let sky = sky_spaces(&tree, &data);
+        // The graph brought to this pass's nodes (the nodes new, rebuilt or
+        // gone, and those round them), then the walks on it.
+        let mut graph = graph.unwrap_or_default();
+        {
+            span!("cull: graph");
+            graph.update(&tree, &data);
+        }
+        let reached = if eye_open { graph.cave_walk(eye, space) } else { None };
+        let sky = graph.sky_walk();
         let behind = if eye_open { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
+        // Per ground part: hidden by the walk; a space joined to the sky;
+        // none (closed in rock).
+        let (mut caves, mut sky_parts, mut closed) = (HashSet::default(), HashSet::default(), HashSet::default());
+        for (e, k, spaces) in &parts {
+            if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *k, spaces)) {
+                caves.insert(*e);
+            }
+            let joined = |s: u16| s != NO_SPACE && graph.space_entered(&sky, *k, s);
+            if spaces.iter().any(|&s| joined(s)) {
+                sky_parts.insert(*e);
+            }
+            if spaces.iter().all(|&s| s != NO_SPACE && !joined(s)) {
+                closed.insert(*e);
+            }
+        }
         // Every rock test runs on a cube for one box of eyes, each of them
         // in open space: the parts' tests need the box the eye may go to
         // while the answer is kept; what isn't built is looked for each
@@ -427,15 +464,15 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         let mut jobs: Vec<Job> = Vec::new();
         if rock_open {
             // Parts the walk or the horizon already hide need no test.
-            jobs.extend(tests.into_iter().filter(|(_, k, spaces, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| seen(r, *k, spaces))).map(|(e, k, _, b)| Job::Part(e, k, b)));
+            jobs.extend(tests.into_iter().filter(|(_, k, spaces, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| graph.sees_any(r, *k, spaces))).map(|(e, k, _, b)| Job::Part(e, k, b)));
         }
         // From an eye in open space, the unbuilt pieces of the spaces the
         // walk reached, and the faces of stand-ins those spaces meet.
         if eye_open {
-            for (key, set) in unseen(leaves.iter().copied().filter(|k| !behind.contains(k)), &data, reached.as_ref()) {
+            for (key, set) in unseen(leaves.iter().copied().filter(|k| !behind.contains(k)), &data, &graph, reached.as_ref()) {
                 jobs.extend(pieces_in(set).map(|p| Job::Piece(key, p)));
             }
-            for (key, faces) in stand_in_faces(&tree, &data, reached.as_ref(), stand_ins) {
+            for (key, faces) in stand_in_faces(&tree, &data, &graph, reached.as_ref(), stand_ins) {
                 jobs.extend(faces.into_iter().map(|(lo, hi)| Job::Face(key, lo, hi)));
             }
         }
@@ -504,19 +541,21 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         CullResult {
             eye,
             slack,
-            reached,
+            caves,
             seen: seen_pieces,
             warm,
             pieces_tested,
             pieces_seen,
             rock_micros: rock_started.elapsed().as_micros(),
-            sky,
+            sky: sky_parts,
+            closed,
             behind,
             occluded,
             moves,
             rocks: used,
             cubes,
             eye_cells,
+            graph: Some(graph),
             micros: started.elapsed().as_micros(),
         }
     }));
@@ -546,12 +585,6 @@ impl Job {
     }
 }
 
-/// Whether the walk may see any of a part's triangles (`spaces`: the
-/// spaces they lie in).
-fn seen(reached: &Reached, key: NodeKey, spaces: &[u16]) -> bool {
-    reached.sees_any(key, spaces)
-}
-
 fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLod, result: CullResult) {
     let (mut hidden, mut dark, mut by_caves, mut by_horizon, mut by_rock) = (HashSet::default(), HashSet::default(), 0, 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
@@ -563,7 +596,7 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
             if !culling.on || !wanted {
                 continue;
             }
-            let cave = result.reached.as_ref().is_some_and(|r| !seen(r, key, &part.spaces));
+            let cave = result.caves.contains(&part.entity);
             let rock = result.occluded.contains(&part.entity);
             by_caves += cave as usize;
             by_horizon += behind as usize;
@@ -572,7 +605,7 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
                 hidden.insert(part.entity);
                 hidden_triangles += part.triangles;
                 // Closed in rock: no shadow either.
-                if part.spaces.iter().all(|&s| s != NO_SPACE && !result.sky.contains(&(key, s))) {
+                if result.closed.contains(&part.entity) {
                     dark.insert(part.entity);
                 }
             }

@@ -108,7 +108,7 @@ fn a_diagonal_seam_splits_what_cells_join() {
     assert_eq!(Regions::of_masks(&masks).spaces.len(), 1, "cells join both sides");
     let samples = crate::regions::SampleSpaces::of_masks(&masks);
     assert_eq!(samples.spaces.len(), 2, "samples keep them apart");
-    assert_eq!(&*samples.meshed(&masks), &[0, 1], "the wall's triangles face both");
+    assert_eq!(&*samples.meshed(&masks, crate::pieces::ALL_PIECES), &[0, 1], "the wall's triangles face both");
     // An eye's cell on the wall has corners on both sides: both spaces.
     let eye = samples.space_at(UVec3::new(10, 19, 5)).unwrap();
     assert!(eye.touches(0) && eye.touches(1));
@@ -462,19 +462,14 @@ fn spaces_by_samples_hide_only_what_is_hidden() {
             .map(|(k, b)| {
                 let masks = Masks::of_buffer(b);
                 let s = SampleSpaces::of_masks(&masks);
-                let m = s.meshed(&masks);
+                let m = s.meshed(&masks, crate::pieces::ALL_PIECES);
                 (*k, (s, m, Regions::of_masks(&masks).meshed(&masks, crate::pieces::ALL_PIECES)))
             })
             .collect();
-        let by_samples: HashMap<NodeKey, crate::occlusion::CullData> = scene
-            .data
-            .iter()
-            .map(|(k, d)| {
-                let mut d = d.clone();
-                d.occlusion.spaces = samples[k].0.spaces.clone();
-                (*k, d)
-            })
-            .collect();
+        // Today's spaces by cells and spaces by samples, dense, for the
+        // reference walk.
+        let by_cells: crate::occlusion::DenseSpaces = scene.nodes.iter().map(|(k, b)| (*k, Regions::of_buffer(b).spaces.clone())).collect();
+        let by_samples: crate::occlusion::DenseSpaces = samples.iter().map(|(k, s)| (*k, s.0.spaces.clone())).collect();
         for round in 0..10 {
             let Some(eye) = (0..400).map(|_| Vec3::new(r(), r(), r()) * (extent - 20.0) + 10.0).find(|&e| {
                 let a = e.floor().as_ivec3();
@@ -485,7 +480,7 @@ fn spaces_by_samples_hide_only_what_is_hidden() {
             let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
             let cell = (eye.floor().as_ivec3() - home.min()).as_uvec3();
             let cells_start = Regions::of_buffer(&scene.nodes.iter().find(|n| n.0 == home).unwrap().1).space_at(cell);
-            let walk_cells = cave_walk(eye, &tree, &scene.data, cells_start).expect("in the scene");
+            let walk_cells = cave_walk(eye, &tree, &by_cells, cells_start).expect("in the scene");
             let walk_samples = cave_walk(eye, &tree, &by_samples, samples[&home].0.space_at(cell)).expect("in the scene");
             for (k, (_, by_s, by_c)) in &samples {
                 let hidden_s = !walk_samples.sees_any(*k, by_s);

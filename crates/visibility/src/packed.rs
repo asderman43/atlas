@@ -264,8 +264,8 @@ impl<P: PackedSpace> FlatSpaces<P> {
             first.push(spaces.len() as u32);
             match data.get(k) {
                 Some(d) => {
-                    spaces.extend(d.occlusion.spaces.iter().map(P::pack));
-                    if d.bounds.is_none() && d.occlusion.spaces.len() == 1 && d.occlusion.spaces[0] == Space::ALL {
+                    spaces.extend((0..d.occlusion.spaces.len()).map(|s| P::pack(&d.occlusion.spaces.space(s))));
+                    if d.bounds.is_none() && d.occlusion.spaces.is_open() {
                         sky.push(n as u32);
                     }
                 }

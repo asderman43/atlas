@@ -32,8 +32,9 @@ use atlas_voxel::{VoxelBuffer, APRON};
 use atlas_mesh::{Masks, Surface};
 
 use crate::{
+    graph::Spaces,
     pieces::{cut_pieces, row_cells, PieceSet, ALL_PIECES},
-    regions::Regions,
+    regions::SampleSpaces,
     zones::{zones_of_cells, ZoneFaces, ZoneSet, ZONES},
 };
 
@@ -84,14 +85,22 @@ impl Space {
 }
 
 static OPEN_SPACES: std::sync::LazyLock<Arc<[Space]>> = std::sync::LazyLock::new(|| Arc::from(vec![Space::ALL]));
-static NO_SPACES: std::sync::LazyLock<Arc<[Space]>> = std::sync::LazyLock::new(|| Arc::from(Vec::new()));
+
+/// Each leaf's spaces, dense: what the reference walk ([`cave_walk`],
+/// [`sky_spaces`]) reads. The game walks the graph ([`crate::graph`]).
+pub type DenseSpaces = HashMap<NodeKey, Arc<[Space]>>;
+
+/// The leaves' spaces, dense ([`Spaces::dense`]).
+pub fn dense_spaces(data: &HashMap<NodeKey, CullData>) -> DenseSpaces {
+    data.iter().map(|(k, d)| (*k, d.occlusion.spaces.dense())).collect()
+}
 
 /// What a node lets through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Occlusion {
     /// Its open spaces that reach a face (sealed pockets let nothing
-    /// through).
-    pub spaces: Arc<[Space]>,
+    /// through), by samples ([`SampleSpaces`]), kept sparsely.
+    pub spaces: Arc<Spaces>,
     /// Per occluder box (`x + BOXES · z`): cells, up from the node's floor,
     /// below which every column in the box is solid. `CELLS` = all of it.
     pub tops: [u8; BOXES * BOXES],
@@ -104,12 +113,12 @@ pub struct Occlusion {
 impl Occlusion {
     /// Empty space: one space open on every face; nothing occludes.
     pub fn open() -> Occlusion {
-        Occlusion { spaces: OPEN_SPACES.clone(), tops: [0; BOXES * BOXES], roofs: [0; BOXES * BOXES] }
+        Occlusion { spaces: Spaces::open(), tops: [0; BOXES * BOXES], roofs: [0; BOXES * BOXES] }
     }
 
     /// Solid rock: no space; all of it occludes.
     pub fn solid() -> Occlusion {
-        Occlusion { spaces: NO_SPACES.clone(), tops: [CELLS as u8; BOXES * BOXES], roofs: [CELLS as u8; BOXES * BOXES] }
+        Occlusion { spaces: Spaces::none(), tops: [CELLS as u8; BOXES * BOXES], roofs: [CELLS as u8; BOXES * BOXES] }
     }
 
     pub fn uniform(solid: bool) -> Occlusion {
@@ -122,7 +131,7 @@ impl Occlusion {
 
     /// Whether faces `a` and `b` see each other through one of its spaces.
     pub fn links(&self, a: usize, b: usize) -> bool {
-        a != b && self.spaces.iter().any(|s| s.touches(a) && s.touches(b))
+        a != b && (0..self.spaces.len()).any(|s| self.spaces.touches(s, a) && self.spaces.touches(s, b))
     }
 
     /// Whether occluder box `b` is solid to the node's top.
@@ -130,17 +139,17 @@ impl Occlusion {
         self.tops[b] as usize >= CELLS
     }
 
-    /// From a node's buffer (`CHUNK` samples, owned cells from `APRON`).
-    /// From a chunk buffer (for tests and tools: a build makes its masks
-    /// once and calls [`Occlusion::of_regions`]).
+    /// From a chunk buffer (`CHUNK` samples, owned cells from `APRON`; for
+    /// tests and tools: a build makes its masks once and calls
+    /// [`Occlusion::of_samples`]).
     pub fn of_buffer(buffer: &VoxelBuffer) -> Occlusion {
         let masks = Masks::of_buffer(buffer);
-        Occlusion::of_regions(&Regions::of_masks(&masks), &masks)
+        Occlusion::of_samples(&SampleSpaces::of_masks(&masks), &masks)
     }
 
-    /// From a chunk buffer's masks and its regions.
-    pub fn of_regions(regions: &Regions, masks: &Masks) -> Occlusion {
-        Occlusion { spaces: regions.spaces.clone(), tops: tops_of(masks), roofs: roofs_of(masks) }
+    /// From a chunk buffer's masks and its spaces by samples.
+    pub fn of_samples(samples: &SampleSpaces, masks: &Masks) -> Occlusion {
+        Occlusion { spaces: Arc::new(Spaces::pack(&samples.spaces)), tops: tops_of(masks), roofs: roofs_of(masks) }
     }
 }
 
@@ -387,9 +396,9 @@ impl Reached {
 /// against a direction already taken (a line of sight runs one way along
 /// each axis). Leaves without data (still building) are one space open
 /// everywhere.
-pub fn cave_walk(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, start: Option<Space>) -> Option<Reached> {
+pub fn cave_walk(eye: Vec3, tree: &Tree, dense: &DenseSpaces, start: Option<Space>) -> Option<Reached> {
     let first = tree.leaf_at(eye.floor().as_ivec3())?;
-    let spaces = |key: NodeKey| data.get(&key).map_or(OPEN_SPACES.clone(), |d| d.occlusion.spaces.clone());
+    let spaces = |key: NodeKey| dense.get(&key).cloned().unwrap_or_else(|| OPEN_SPACES.clone());
     // The eye's space to begin with (all of its leaf's without one).
     let mut seeds: HashSet<(NodeKey, u16)> = spaces(first).iter().enumerate().filter(|(_, s)| start.is_none_or(|e| e == **s)).map(|(j, _)| (first, j as u16)).collect();
     // None matches: the leaf's data is older than the samples the eye's
@@ -400,7 +409,7 @@ pub fn cave_walk(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, star
         seeds = (0..spaces(first).len()).map(|j| (first, j as u16)).collect();
     }
     let start: Arc<[Space]> = Arc::from(vec![start.unwrap_or(Space::ALL)]);
-    let (nodes, spaces) = walk(tree, data, vec![(first, start, 0)], seeds, true);
+    let (nodes, spaces) = walk(tree, dense, vec![(first, start, 0)], seeds, true);
     Some(Reached { nodes, spaces })
 }
 
@@ -410,18 +419,18 @@ pub fn cave_walk(eye: Vec3, tree: &Tree, data: &HashMap<NodeKey, CullData>, star
 /// space not among them is closed in rock, so the sun reaches it only
 /// through rock whose sunward surface is in a space that is: its
 /// triangles shade nothing outside it.
-pub fn sky_spaces(tree: &Tree, data: &HashMap<NodeKey, CullData>) -> HashSet<(NodeKey, u16)> {
+pub fn sky_spaces(tree: &Tree, data: &HashMap<NodeKey, CullData>, dense: &DenseSpaces) -> HashSet<(NodeKey, u16)> {
     let mut starts = Vec::new();
     let mut seeds = HashSet::default();
     for &key in tree.leaves {
-        if let Some(d) = data.get(&key) {
-            if d.bounds.is_none() && d.occlusion.spaces.len() == 1 && d.occlusion.spaces[0] == Space::ALL {
-                starts.push((key, d.occlusion.spaces.clone(), 0));
+        if let (Some(d), Some(spaces)) = (data.get(&key), dense.get(&key)) {
+            if d.bounds.is_none() && spaces.len() == 1 && spaces[0] == Space::ALL {
+                starts.push((key, spaces.clone(), 0));
                 seeds.insert((key, 0));
             }
         }
     }
-    walk(tree, data, starts, seeds, false).1
+    walk(tree, dense, starts, seeds, false).1
 }
 
 /// A breadth-first walk over open spaces from `starts` (leaf, its spaces,
@@ -432,12 +441,12 @@ pub fn sky_spaces(tree: &Tree, data: &HashMap<NodeKey, CullData>) -> HashSet<(No
 /// leaves and spaces reached.
 fn walk(
     tree: &Tree,
-    data: &HashMap<NodeKey, CullData>,
+    dense: &DenseSpaces,
     starts: Vec<(NodeKey, Arc<[Space]>, usize)>,
     mut entered: HashSet<(NodeKey, u16)>,
     directional: bool,
 ) -> (HashSet<NodeKey>, HashSet<(NodeKey, u16)>) {
-    let spaces = |key: NodeKey| data.get(&key).map_or(OPEN_SPACES.clone(), |d| d.occlusion.spaces.clone());
+    let spaces = |key: NodeKey| dense.get(&key).cloned().unwrap_or_else(|| OPEN_SPACES.clone());
     let mut reached = HashSet::default();
     let mut queue: std::collections::VecDeque<_> = starts.into_iter().map(|(k, of, i)| (k, of, i, 0u8)).collect();
     let mut near = Vec::new();
@@ -508,17 +517,17 @@ impl CullData {
 
     /// From the node's masks, made once for its build, and its mesh, which
     /// holds the pieces `wanted` (of those with surface); with the spaces
-    /// the mesh's own cells lie in ([`Regions::meshed`]).
+    /// the mesh's own cells lie in ([`SampleSpaces::meshed`]).
     pub fn of_masks(key: NodeKey, masks: &Masks, surface: &Surface, wanted: PieceSet) -> (CullData, Box<[u16]>) {
         let bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
-        let regions = Regions::of_masks(masks);
-        let occlusion = Occlusion::of_regions(&regions, masks);
+        let samples = SampleSpaces::of_masks(masks);
+        let occlusion = Occlusion::of_samples(&samples, masks);
         let rock = crate::occluder::Rock::of_masks(masks);
         let unmeshed = cut_pieces(masks) & !wanted;
         let zones = ZoneFaces::of_masks(masks, ZONES);
         let meshed_zones = zones_of_cells(masks, ZONES, |y, z| row_cells(wanted, y, z));
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock, unmeshed, zones, meshed_zones }, regions.meshed(masks, wanted))
+        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock, unmeshed, zones, meshed_zones }, samples.meshed(masks, wanted))
     }
 
     /// A node with no surface: all open, or all rock (a node known solid,
@@ -754,6 +763,7 @@ fn deep(key: NodeKey, tree: &Tree, data: &HashMap<NodeKey, CullData>, memo: &mut
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::regions::Regions;
     use atlas_voxel::{Material, Sample};
 
     use atlas_world::terrain::CHUNK;
@@ -767,19 +777,19 @@ pub(crate) mod tests {
     #[test]
     fn open_spaces_follow_the_buffer() {
         // Air: one space on every face; rock: none.
-        assert_eq!(&*Occlusion::of_buffer(&buffer(|_, _, _| false)).spaces, &[Space::ALL]);
+        assert_eq!(&*Occlusion::of_buffer(&buffer(|_, _, _| false)).spaces.dense(), &[Space::ALL]);
         assert!(Occlusion::of_buffer(&buffer(|_, _, _| true)).spaces.is_empty());
         // A tunnel along x: one space, on −x and +x only, in the middle.
         let tunnel = Occlusion::of_buffer(&buffer(|_, y, z| !(30..34).contains(&y) || !(30..34).contains(&z)));
         assert_eq!(tunnel.spaces.len(), 1);
-        assert!(tunnel.links(0, 1) && (2..FACES).all(|f| !tunnel.spaces[0].touches(f)));
+        assert!(tunnel.links(0, 1) && (2..FACES).all(|f| !tunnel.spaces.touches(0, f)));
         // Cells 28..32 (samples 30..34 less the apron, and the cell below
         // each, which has an empty corner) in y and z.
         let mut face = [0; CELLS];
         for r in &mut face[27..32] {
             *r = 0b11111 << 27;
         }
-        assert_eq!(tunnel.spaces[0].faces[0], face);
+        assert_eq!(tunnel.spaces.space(0).faces[0], face);
         // Ground halfway up: the sides and the top link, the bottom is shut.
         let ground = Occlusion::of_buffer(&buffer(|_, y, _| y < 30));
         assert!(ground.links(0, 3) && ground.links(1, 4) && ground.links(4, 5));
@@ -1037,28 +1047,28 @@ pub(crate) mod tests {
         let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
         let home = NodeKey { level: 0, index: IVec3::ZERO };
         occ.insert(home, data(Occlusion::open()));
-        let seen = cave_walk(centre(home), &tree, &occ, None).unwrap().nodes;
+        let seen = cave_walk(centre(home), &tree, &dense_spaces(&occ), None).unwrap().nodes;
         // Nothing past it (its neighbours have no space to enter).
         assert_eq!(seen.len(), 1);
         // All open: everything is seen.
         let open: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::open()))).collect();
-        assert_eq!(cave_walk(centre(home), &tree, &open, None).unwrap().nodes.len(), leaves.len());
+        assert_eq!(cave_walk(centre(home), &tree, &dense_spaces(&open), None).unwrap().nodes.len(), leaves.len());
         // A tunnel along +x from the cave: the nodes along it are seen.
         let tunnel = |row: u64| {
             let mut space = Space::NONE;
             space.faces[0][30] = row;
             space.faces[1][30] = row;
-            Occlusion { spaces: Arc::from(vec![space]), tops: [0; 16], roofs: [0; 16] }
+            Occlusion { spaces: Arc::new(Spaces::pack(&[space])), tops: [0; 16], roofs: [0; 16] }
         };
         for x in 1..4 {
             occ.insert(NodeKey { level: 0, index: IVec3::new(x, 0, 0) }, data(tunnel(1 << 27)));
         }
-        let seen = cave_walk(centre(home), &tree, &occ, None).unwrap().nodes;
+        let seen = cave_walk(centre(home), &tree, &dense_spaces(&occ), None).unwrap().nodes;
         assert!(seen.contains(&NodeKey { level: 0, index: IVec3::new(3, 0, 0) }));
         assert!(!seen.contains(&NodeKey { level: 0, index: IVec3::new(3, 1, 0) }));
         // A tunnel whose ends don't line up with the next one's: it stops.
         occ.insert(NodeKey { level: 0, index: IVec3::new(2, 0, 0) }, data(tunnel(1 << 28)));
-        let seen = cave_walk(centre(home), &tree, &occ, None).unwrap().nodes;
+        let seen = cave_walk(centre(home), &tree, &dense_spaces(&occ), None).unwrap().nodes;
         assert!(seen.contains(&NodeKey { level: 0, index: IVec3::new(1, 0, 0) }));
         assert!(!seen.contains(&NodeKey { level: 0, index: IVec3::new(2, 0, 0) }));
         // Starting in the space of the eye: from a space touching only +y,
@@ -1066,7 +1076,7 @@ pub(crate) mod tests {
         occ.insert(NodeKey { level: 0, index: IVec3::new(2, 0, 0) }, data(tunnel(1 << 27)));
         let mut up = Space::NONE;
         up.faces[3] = [FULL_ROW; CELLS];
-        let seen = cave_walk(centre(home), &tree, &occ, Some(up)).unwrap().nodes;
+        let seen = cave_walk(centre(home), &tree, &dense_spaces(&occ), Some(up)).unwrap().nodes;
         assert!(!seen.contains(&NodeKey { level: 0, index: IVec3::X }));
     }
 
@@ -1089,7 +1099,7 @@ pub(crate) mod tests {
         split.insert(k);
         let tree = Tree { split: &split, leaves: &leaves };
         assert_eq!(tree.leaf_at(centre(beside).as_ivec3()), Some(beside));
-        let seen = cave_walk(centre(parent.children()[0]), &tree, &HashMap::default(), None).unwrap().nodes;
+        let seen = cave_walk(centre(parent.children()[0]), &tree, &DenseSpaces::default(), None).unwrap().nodes;
         assert!(seen.contains(&beside));
     }
 

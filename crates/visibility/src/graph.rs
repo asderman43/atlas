@@ -70,7 +70,7 @@ struct Rec {
 
 /// One face a space touches: its tiles, and its rows `r0..r1` at `at` in
 /// its leaf's rows.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ColdFace {
     tiles: u64,
     at: u32,
@@ -79,7 +79,7 @@ struct ColdFace {
 }
 
 /// A space's exact data, for linking.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Cold {
     pieces: PieceSet,
     /// The faces it touches (a bit per face), and the first of their
@@ -88,14 +88,26 @@ struct Cold {
     first: u32,
 }
 
-/// A leaf's spaces, exactly and sparsely.
-#[derive(Default)]
-struct LeafCold {
+/// A leaf's open spaces, exactly and sparsely: per space its pieces and the
+/// faces it touches; per face touched, its rows from the first set one to
+/// the last, and its 6 × 6 tiles. What the culling keeps of a node's spaces
+/// ([`crate::occlusion::Occlusion::spaces`]), and what links are worked out
+/// from.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Spaces {
     spaces: Vec<Cold>,
     faces: Vec<ColdFace>,
     rows: Vec<u64>,
 }
 
+impl std::fmt::Debug for Spaces {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Spaces({}, {} B)", self.spaces.len(), self.bytes())
+    }
+}
+
+static OPEN: std::sync::LazyLock<Arc<Spaces>> = std::sync::LazyLock::new(|| Arc::new(Spaces::pack(&[Space::ALL])));
+static NONE: std::sync::LazyLock<Arc<Spaces>> = std::sync::LazyLock::new(|| Arc::new(Spaces::default()));
 /// Rows of a face from row `r0`.
 #[derive(Clone, Copy)]
 struct Rows<'a> {
@@ -111,9 +123,9 @@ impl Rows<'_> {
     }
 }
 
-impl LeafCold {
-    fn pack(spaces: &[Space]) -> LeafCold {
-        let mut out = LeafCold::default();
+impl Spaces {
+    pub fn pack(spaces: &[Space]) -> Spaces {
+        let mut out = Spaces::default();
         for s in spaces {
             let mut cold = Cold { pieces: s.pieces, faces: 0, first: out.faces.len() as u32 };
             for f in 0..FACES {
@@ -129,6 +141,64 @@ impl LeafCold {
         out
     }
 
+    /// One space open across every face: empty space.
+    pub fn open() -> Arc<Spaces> {
+        OPEN.clone()
+    }
+
+    /// No space: solid rock.
+    pub fn none() -> Arc<Spaces> {
+        NONE.clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.spaces.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spaces.is_empty()
+    }
+
+    /// Space `s`'s pieces ([`crate::pieces`]).
+    pub fn pieces(&self, s: usize) -> PieceSet {
+        self.spaces[s].pieces
+    }
+
+    pub fn touches(&self, s: usize, f: usize) -> bool {
+        self.spaces[s].faces >> f & 1 != 0
+    }
+
+    /// Where space `s` touches face `f` (`Face`'s layout): its first row
+    /// set and the rows from there to the last set one.
+    pub fn rows(&self, s: usize, f: usize) -> Option<(usize, &[u64])> {
+        self.face(s as u32, f).map(|(_, r)| (r.r0, r.rows))
+    }
+
+    /// Space `s` as a dense [`Space`].
+    pub fn space(&self, s: usize) -> Space {
+        let mut out = Space { faces: [[0; CELLS]; FACES], pieces: self.pieces(s) };
+        for (f, face) in out.faces.iter_mut().enumerate() {
+            if let Some((r0, rows)) = self.rows(s, f) {
+                face[r0..r0 + rows.len()].copy_from_slice(rows);
+            }
+        }
+        out
+    }
+
+    /// Every space, dense (for the reference walk and tools).
+    pub fn dense(&self) -> Arc<[Space]> {
+        (0..self.len()).map(|s| self.space(s)).collect()
+    }
+
+    /// One space, open across every face (the sky, or no data).
+    pub fn is_open(&self) -> bool {
+        self.len() == 1
+            && self.spaces[0].pieces == Space::ALL.pieces
+            && self.spaces[0].faces == (1 << FACES) - 1
+            && self.faces.iter().all(|f| f.r0 == 0 && f.r1 as usize == CELLS)
+            && self.rows.iter().all(|&r| r == FULL_ROW)
+    }
+
     fn cold_face(&self, s: u32, f: usize) -> Option<&ColdFace> {
         let c = &self.spaces[s as usize];
         (c.faces >> f & 1 != 0).then(|| &self.faces[(c.first + (c.faces & ((1 << f) - 1)).count_ones()) as usize])
@@ -139,7 +209,7 @@ impl LeafCold {
         self.cold_face(s, f).map(|face| (face.tiles, Rows { r0: face.r0 as usize, rows: &self.rows[face.at as usize..face.at as usize + (face.r1 - face.r0) as usize] }))
     }
 
-    fn bytes(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         use std::mem::size_of;
         self.spaces.len() * size_of::<Cold>() + self.faces.len() * size_of::<ColdFace>() + self.rows.len() * 8
     }
@@ -156,7 +226,7 @@ struct Slot {
     source: usize,
     /// No surface and open everywhere: the sky walk starts here.
     sky: bool,
-    cold: LeafCold,
+    cold: Arc<Spaces>,
     /// Its neighbours (slots) across face `f`: `adj[adj_end[f - 1]..adj_end[f]]`.
     adj: Vec<u32>,
     adj_end: [u16; FACES],
@@ -205,8 +275,8 @@ pub struct UpdateStats {
 /// What a walk entered.
 #[derive(Clone, Debug)]
 pub struct GraphReach {
-    first: Option<u32>,
-    entered: Vec<u64>,
+    pub(crate) first: Option<u32>,
+    pub(crate) entered: Vec<u64>,
 }
 
 fn has(bits: &[u64], i: u32) -> bool {
@@ -285,15 +355,19 @@ impl Default for Scratch {
     }
 }
 
-/// What a leaf's data says it holds: spaces, source, sky.
-fn spaces_of<'a>(data: &'a HashMap<NodeKey, CullData>, k: &NodeKey) -> (&'a [Space], usize, bool) {
-    static ALL: [Space; 1] = [Space::ALL];
+/// What a leaf's data says it holds: spaces, source (the `Arc`; 0 without
+/// data, which is one space open everywhere), sky.
+fn source_of(data: &HashMap<NodeKey, CullData>, k: &NodeKey) -> usize {
+    data.get(k).map_or(0, |d| Arc::as_ptr(&d.occlusion.spaces) as usize)
+}
+
+fn spaces_of(data: &HashMap<NodeKey, CullData>, k: &NodeKey) -> (Arc<Spaces>, usize, bool) {
     match data.get(k) {
         Some(d) => {
             let s = &d.occlusion.spaces;
-            (s, Arc::as_ptr(s) as *const Space as usize, d.bounds.is_none() && s.len() == 1 && s[0] == Space::ALL)
+            (s.clone(), Arc::as_ptr(s) as usize, d.bounds.is_none() && s.is_open())
         }
-        None => (&ALL, 0, false),
+        None => (Spaces::open(), 0, false),
     }
 }
 
@@ -332,11 +406,11 @@ impl SpaceGraph {
             stats.removed += 1;
         }
         // Leaves new or rebuilt, along the curve: a block of records each.
-        let mut keys: Vec<NodeKey> = tree.leaves.iter().filter(|k| self.index.get(*k).is_none_or(|&i| self.slot(i).source != spaces_of(data, k).1)).copied().collect();
+        let mut keys: Vec<NodeKey> = tree.leaves.iter().filter(|k| self.index.get(*k).is_none_or(|&i| self.slot(i).source != source_of(data, k))).copied().collect();
         keys.sort_unstable_by_key(|&k| morton(k));
         let mut changed = Vec::new();
         for k in keys {
-            let (spaces, source, sky) = spaces_of(data, &k);
+            let (cold, source, sky) = spaces_of(data, &k);
             let i = match self.index.get(&k) {
                 Some(&i) => {
                     let slot = self.slots[i as usize].as_mut().expect("live");
@@ -353,7 +427,6 @@ impl SpaceGraph {
                 }
             };
             let first = self.recs.len() as u32;
-            let cold = LeafCold::pack(spaces);
             self.recs.resize(self.recs.len() + cold.spaces.len(), Rec::default());
             self.live_recs += cold.spaces.len();
             let old_links = self.slots[i as usize].as_ref().map_or(0..0, |s| s.links.clone());
@@ -680,6 +753,16 @@ impl SpaceGraph {
     pub fn sees_any(&self, reach: &GraphReach, key: NodeKey, spaces: &[u16]) -> bool {
         let Some(&i) = self.index.get(&key) else { return false };
         spaces.iter().any(|&s| if s == NO_SPACE { self.reached(reach, i) } else { has(&reach.entered, self.slot(i).first + s as u32) })
+    }
+
+    /// Whether the walk reached leaf `key`.
+    pub fn leaf_reached(&self, reach: &GraphReach, key: NodeKey) -> bool {
+        self.index.get(&key).is_some_and(|&i| self.reached(reach, i))
+    }
+
+    /// Whether the walk entered space `s` of leaf `key`.
+    pub fn space_entered(&self, reach: &GraphReach, key: NodeKey, s: u16) -> bool {
+        self.index.get(&key).is_some_and(|&i| s < self.slot(i).count() as u16 && has(&reach.entered, self.slot(i).first + s as u32))
     }
 
     /// The pieces of a leaf's spaces the walk entered.

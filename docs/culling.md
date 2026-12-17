@@ -201,6 +201,10 @@ anyway.
 
 See also `docs/cave-lod.md`: the cave walk also decides which cave nodes are built at all (`built_walk`, `cave_frontier`).
 
+Since 2026-12-17 the spaces are by samples, not cells, and the game walks
+them as a graph worked out when nodes change (`docs/visibility.md`, "As
+built"; `docs/occluder/packed-spaces.md`).
+
 ## Occlusion by rock (2026-12-12)
 
 **Problem.** The cave walk works per open space, and a space is often a

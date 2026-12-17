@@ -21,7 +21,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{occluder::{Blocks, DepthCube, RockMap}, occlusion::{cave_walk, horizon_hidden, CullData, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
+use atlas_visibility::{occluder::{Blocks, DepthCube, RockMap}, occlusion::{cave_walk, dense_spaces, horizon_hidden, CullData, DenseSpaces, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -350,12 +350,12 @@ fn culling(generator: &WorldGen, window: Window) {
                                 let by_samples = SampleSpaces::of_masks(&masks);
                                 let samples_us = t.elapsed().as_secs_f64() * 1e6;
                                 let through = comps.faces.iter().filter(|f| f.count_ones() >= 2).count();
-                                let meshed = (regions.meshed(&masks, ALL_PIECES), by_samples.meshed(&masks));
-                                Node { key: k, cull, per: per.into_iter().collect(), ground: ground.triangle_count(), blocks, faces, links, link_us, spaces: (regions.spaces.len(), sample_spaces, split), through, regions_us: (cells_us, samples_us), sample_spaces: Some(by_samples.spaces.clone()), meshed, buried }
+                                let meshed = (regions.meshed(&masks, ALL_PIECES), by_samples.meshed(&masks, ALL_PIECES));
+                                Node { key: k, cull, per: per.into_iter().collect(), ground: ground.triangle_count(), blocks, faces, links, link_us, spaces: (regions.spaces.len(), sample_spaces, split), through, regions_us: (cells_us, samples_us), sample_spaces: Some(by_samples.spaces.clone()), cell_spaces: Some(regions.spaces.clone()), meshed, buried }
                             }
                             None => {
                                 let solid = cache.known_uniform(k).unwrap_or(false);
-                                Node { key: k, cull: CullData::uniform(solid), per: Vec::new(), ground: 0, blocks: None, faces: (ZoneFaces::uniform(2, solid), ZoneSet::default()), links: [OctantLinks::uniform(solid); 3], link_us: [0.0; 3], spaces: (0, 0, 0), through: 0, regions_us: (0.0, 0.0), sample_spaces: None, meshed: (Box::new([]), Box::new([])), buried }
+                                Node { key: k, cull: CullData::uniform(solid), per: Vec::new(), ground: 0, blocks: None, faces: (ZoneFaces::uniform(2, solid), ZoneSet::default()), links: [OctantLinks::uniform(solid); 3], link_us: [0.0; 3], spaces: (0, 0, 0), through: 0, regions_us: (0.0, 0.0), sample_spaces: None, cell_spaces: None, meshed: (Box::new([]), Box::new([])), buried }
                             }
                         }
                     })
@@ -371,7 +371,12 @@ fn culling(generator: &WorldGen, window: Window) {
         println!("  meshes: {} k vertices ({} MB at 40 B, 32-bit indices {} MB) -> packed {} k vertices, {} MB with indices", v / 1000, (v * 40) >> 20, (tris_total * 12) >> 20, pv / 1000, bytes >> 20);
         let spaces: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
         let most = data.values().map(|d| d.occlusion.spaces.len()).max().unwrap_or(0);
-        println!("  {spaces} open spaces ({} MB of face masks), at most {most} in a node", (spaces * std::mem::size_of::<atlas_visibility::occlusion::Space>()) >> 20);
+        let kept: usize = data.values().map(|d| d.occlusion.spaces.bytes()).sum();
+        println!("  {spaces} open spaces by samples ({} KB kept sparsely), at most {most} in a node", kept >> 10);
+        // Today's spaces by cells and the spaces by samples the nodes keep,
+        // dense, for the reference walk.
+        let cells_dense: DenseSpaces = built.iter().map(|n| (n.key, n.cell_spaces.clone().unwrap_or_else(|| n.cull.occlusion.spaces.dense()))).collect();
+        let samples_dense = dense_spaces(&data);
         let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
         let tree = Tree { split: &s.split, leaves: &leaves };
         // The walk starts in the eye's open space (from its node's buffer).
@@ -379,7 +384,7 @@ fn culling(generator: &WorldGen, window: Window) {
         let (space_t, _, space) = time(5, || {
             home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| Regions::of_buffer(&b).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())))
         });
-        let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &data, space));
+        let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &cells_dense, space));
         let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data, 0.0));
         metric(format!("cull {name}: eye space"), space_t);
         metric(format!("cull {name}: cave walk"), walk_t);
@@ -412,12 +417,12 @@ fn culling(generator: &WorldGen, window: Window) {
             let n = with.len().max(1) as f64;
             let sum = |f: &dyn Fn(&Node) -> usize| with.iter().map(|x| f(x)).sum::<usize>() as f64 / n / 1024.0;
             let rock_bytes = 60 * 60 * 8 + 15 * 15 * 15;
-            let cells = sum(&|x| x.cull.occlusion.spaces.len() * size_of::<Space>());
+            let cells = sum(&|x| x.cell_spaces.as_ref().map_or(0, |s| s.len() * size_of::<Space>()));
             let samples = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len() * size_of::<Space>()));
             let rock = sum(&|x| x.cull.rock.as_ref().filter(|r| !std::sync::Arc::ptr_eq(r, &full)).map_or(0, |_| rock_bytes));
             let rest = size_of::<CullData>() as f64 / 1024.0;
             let blocks = sum(&|x| x.blocks.as_ref().map_or(0, |_| size_of::<Blocks>()));
-            let spaces_n = sum(&|x| x.cull.occlusion.spaces.len() * 1024) ;
+            let spaces_n = sum(&|x| x.cell_spaces.as_ref().map_or(0, |s| s.len()) * 1024);
             let samples_n = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len()) * 1024);
             println!(
                 "  per node with a buffer ({} of {}): spaces by cells {cells:.1} KB ({spaces_n:.1} a node), by samples {samples:.1} KB ({samples_n:.1}), rock {rock:.1} KB, blocks {blocks:.2} KB, CullData itself {rest:.2} KB; Space {} B",
@@ -434,18 +439,8 @@ fn culling(generator: &WorldGen, window: Window) {
         // The cave walk over spaces of samples instead of cells, against
         // today's, both counting a node's ground hidden when none of the
         // spaces its mesh lies in is reached.
-        let sample_data: bevy::platform::collections::HashMap<NodeKey, CullData> = built
-            .iter()
-            .map(|n| {
-                let mut d = n.cull.clone();
-                if let Some(s) = &n.sample_spaces {
-                    d.occlusion.spaces = s.clone();
-                }
-                (n.key, d)
-            })
-            .collect();
         let sample_start = home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| SampleSpaces::of_masks(&atlas_mesh::Masks::of_buffer(&b)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())));
-        let (sample_t, _, by_samples) = time(5, || cave_walk(eye, &tree, &sample_data, sample_start));
+        let (sample_t, _, by_samples) = time(5, || cave_walk(eye, &tree, &samples_dense, sample_start));
         metric(format!("cull {name}: cave walk by samples"), sample_t);
         let hidden_by = |r: &Option<atlas_visibility::occlusion::Reached>, samples: bool| -> HashSet<NodeKey> {
             built.iter().filter(|n| n.ground > 0 && r.as_ref().is_some_and(|r| !r.sees_any(n.key, if samples { &n.meshed.1 } else { &n.meshed.0 }))).map(|n| n.key).collect()
@@ -457,7 +452,7 @@ fn culling(generator: &WorldGen, window: Window) {
             "  cave walk, ground hidden whole: by cells {} k ({} nodes, with horizon {} k), by samples {sample_t:.2?} {} k ({} nodes, with horizon {} k)",
             ground_of(&cells_hide), cells_hide.len(), with_h(&cells_hide), ground_of(&samples_hide), samples_hide.len(), with_h(&samples_hide)
         );
-        packed_spaces(eye, &tree, &sample_data, sample_start, &built, &hidden, window);
+        packed_spaces(eye, &tree, &data, &samples_dense, sample_start, &built, &hidden, window);
         // `-- packed`: the walk's data alone, not the rock cube and octants.
         if !std::env::args().any(|a| a == "packed") {
             occlusion(eye, &tree, &data, &built, &reached, &hidden, &samples_hide);
@@ -480,20 +475,21 @@ fn culling(generator: &WorldGen, window: Window) {
 /// today's walk (masks expanded back); the flat walk on 16 and 32 bytes a
 /// space against it (it must reach exactly the same), and with every
 /// arrival walked; the sky walk. Ground hidden whole, with the horizon.
-fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], horizon: &HashSet<NodeKey>, window: Window) {
+#[allow(clippy::too_many_arguments)]
+fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, dense: &DenseSpaces, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], horizon: &HashSet<NodeKey>, window: Window) {
     use atlas_visibility::{occlusion::sky_spaces, packed::{coarsened, FlatSpaces, PackedSpace, PackedSpace16, PackedSpace32}};
     // Spaces per node with a buffer, by level: by cells and by samples.
     let mut by_level = [(0usize, 0usize, 0usize); 8];
     for n in built.iter().filter(|n| n.sample_spaces.is_some()) {
         let l = &mut by_level[n.key.level as usize];
-        *l = (l.0 + 1, l.1 + n.cull.occlusion.spaces.len(), l.2 + n.sample_spaces.as_ref().map_or(0, |s| s.len()));
+        *l = (l.0 + 1, l.1 + n.cell_spaces.as_ref().map_or(0, |s| s.len()), l.2 + n.sample_spaces.as_ref().map_or(0, |s| s.len()));
     }
     let per = by_level.iter().enumerate().filter(|(_, l)| l.0 > 0).map(|(i, l)| format!("L{i} {:.1}/{:.1}", l.1 as f64 / l.0 as f64, l.2 as f64 / l.0 as f64)).collect::<Vec<_>>().join(", ");
     let all: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
     println!("  packed: spaces a node with a buffer, by cells / samples: {per}; by samples {all} in all over {} leaves", data.len());
     let ground = |hide: &dyn Fn(&Node) -> bool| built.iter().filter(|n| n.ground > 0 && (horizon.contains(&n.key) || hide(n))).map(|n| n.ground).sum::<usize>() / 1000;
-    let exact_t = time(5, || cave_walk(eye, tree, data, start)).1;
-    let sky_exact_t = time(3, || sky_spaces(tree, data)).1;
+    let exact_t = time(5, || cave_walk(eye, tree, dense, start)).1;
+    let sky_exact_t = time(3, || sky_spaces(tree, data, dense)).1;
     println!("    today's sky walk on exact masks {sky_exact_t:.2?}");
     // Tiles: today's walk on masks rounded up to them.
     let mut coarse = Vec::new();
@@ -503,12 +499,14 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
         } else {
             data.iter().map(|(k, d)| {
                 let mut d = d.clone();
-                d.occlusion.spaces = d.occlusion.spaces.iter().map(|s| coarsened(s, t)).collect();
+                let spaces: Vec<atlas_visibility::occlusion::Space> = dense[k].iter().map(|s| coarsened(s, t)).collect();
+                d.occlusion.spaces = std::sync::Arc::new(atlas_visibility::graph::Spaces::pack(&spaces));
                 (*k, d)
             }).collect()
         };
         let s = start.map(|s| if t == 60 { s } else { coarsened(&s, t) });
-        let (_, best, r) = time(3, || cave_walk(eye, tree, &d, s));
+        let d_dense = dense_spaces(&d);
+        let (_, best, r) = time(3, || cave_walk(eye, tree, &d_dense, s));
         let hidden = ground(&|n: &Node| r.as_ref().is_some_and(|r| !r.sees_any(n.key, &n.meshed.1)));
         println!("    tiles {t:>2}×{t:<2} walk {best:>8.2?}: ground hidden {hidden:>5} k");
         coarse.push((t, d, r));
@@ -520,7 +518,8 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
         let (_, walk_t, r) = time(10, || f.cave_walk(eye, start, false));
         let (_, every_t, every) = time(10, || f.cave_walk(eye, start, true));
         let (_, sky_t, sky) = time(5, || f.sky_walk());
-        let (_, sky_old_t, sky_old) = time(3, || sky_spaces(tree, coarse));
+        let coarse_dense = dense_spaces(coarse);
+        let (_, sky_old_t, sky_old) = time(3, || sky_spaces(tree, coarse, &coarse_dense));
         let same = match (&r, want) {
             (Some(r), Some(w)) => { let r = f.to_reached(r); r.nodes == w.nodes && r.spaces == w.spaces }
             (None, None) => true,
@@ -547,20 +546,20 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
     let (_, build_t, g) = time(3, || SpaceGraph::new(tree, data));
     let (_, walk_t, r) = time(20, || g.cave_walk(eye, start));
     let (_, sky_t, sky) = time(10, || g.sky_walk());
-    let want = cave_walk(eye, tree, data, start);
+    let want = cave_walk(eye, tree, dense, start);
     let same = match (&r, &want) {
         (Some(r), Some(w)) => { let r = g.to_reached(r); r.nodes == w.nodes && r.spaces == w.spaces }
         (None, None) => true,
         _ => false,
     };
     assert!(same, "the graph walk differs from today's");
-    assert_eq!(g.to_reached(&sky).spaces, sky_spaces(tree, data), "the graph's sky walk differs from today's");
+    assert_eq!(g.to_reached(&sky).spaces, sky_spaces(tree, data, dense), "the graph's sky walk differs from today's");
     let hidden = ground(&|n: &Node| r.as_ref().is_some_and(|r| !g.sees_any(r, n.key, &n.meshed.1)));
     let (hot, cold) = g.bytes();
     // Updates: leaves rebuilt (a new `Arc`, the same spaces), there and
     // back, each checked against today's walk.
     let check = |g: &SpaceGraph, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>| {
-        let (want, got) = (cave_walk(eye, tree, data, start), g.cave_walk(eye, start));
+        let (want, got) = (cave_walk(eye, tree, &dense_spaces(data), start), g.cave_walk(eye, start));
         let same = match (&got, &want) {
             (Some(r), Some(w)) => { let r = g.to_reached(r); r.nodes == w.nodes && r.spaces == w.spaces }
             (None, None) => true,
@@ -574,7 +573,7 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
         let mut rebuilt = data.clone();
         for k in with_buffers.iter().step_by((with_buffers.len() / count).max(1)).take(count) {
             let d = rebuilt.get_mut(k).expect("built");
-            d.occlusion.spaces = std::sync::Arc::from(d.occlusion.spaces.to_vec());
+            d.occlusion.spaces = std::sync::Arc::new((*d.occlusion.spaces).clone());
         }
         let mut g = SpaceGraph::new(tree, data);
         let (mut total, mut relinked) = (Duration::ZERO, 0);
@@ -637,6 +636,8 @@ struct Node {
     /// Its open spaces by samples (`SampleSpaces`), and the spaces its
     /// mesh lies in, by cells and by samples.
     sample_spaces: Option<std::sync::Arc<[atlas_visibility::occlusion::Space]>>,
+    /// Its open spaces by cells (today's before spaces by samples), dense.
+    cell_spaces: Option<std::sync::Arc<[atlas_visibility::occlusion::Space]>>,
     meshed: (Box<[u16]>, Box<[u16]>),
     /// Under the surface over its whole footprint.
     buried: bool,

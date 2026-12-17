@@ -149,7 +149,7 @@ pub(crate) fn mixed_scene(rock: &impl Fn(Vec3) -> f32, leaves: &HashSet<NodeKey>
         }
         let s = SampleSpaces::of_masks(&masks);
         let mut d = CullData::uniform(false);
-        d.occlusion = Occlusion { spaces: s.spaces.clone(), ..Occlusion::open() };
+        d.occlusion = Occlusion { spaces: std::sync::Arc::new(crate::graph::Spaces::pack(&s.spaces)), ..Occlusion::open() };
         d.bounds = Some((Vec3::ZERO, Vec3::ONE));
         data.insert(k, d);
         samples.insert(k, s);
@@ -161,7 +161,8 @@ fn coarsened_data(data: &HashMap<NodeKey, CullData>, t: usize) -> HashMap<NodeKe
     data.iter()
         .map(|(k, d)| {
             let mut d = d.clone();
-            d.occlusion.spaces = d.occlusion.spaces.iter().map(|s| coarsened(s, t)).collect();
+            let spaces: Vec<Space> = d.occlusion.spaces.dense().iter().map(|s| coarsened(s, t)).collect();
+            d.occlusion.spaces = std::sync::Arc::new(crate::graph::Spaces::pack(&spaces));
             (*k, d)
         })
         .collect()
@@ -170,12 +171,13 @@ fn coarsened_data(data: &HashMap<NodeKey, CullData>, t: usize) -> HashMap<NodeKe
 fn same_as_the_walk<P: PackedSpace>(tree: &Tree, data: &HashMap<NodeKey, CullData>, samples: &HashMap<NodeKey, SampleSpaces>, eyes: &[Vec3]) -> (usize, usize) {
     let flat = FlatSpaces::<P>::new(tree, data);
     let coarse = coarsened_data(data, P::T);
+    let coarse_dense = crate::occlusion::dense_spaces(&coarse);
     let (mut compared, mut more) = (0, 0);
     for &eye in eyes {
         let home = tree.leaf_at(eye.floor().as_ivec3()).expect("in the tree");
         let start = samples.get(&home).and_then(|s| s.space_at(((eye.floor().as_ivec3() - home.min()) / home.step()).as_uvec3()));
         for start in [start, None] {
-            let want = cave_walk(eye, tree, &coarse, start.map(|s| coarsened(&s, P::T))).expect("in the tree");
+            let want = cave_walk(eye, tree, &coarse_dense, start.map(|s| coarsened(&s, P::T))).expect("in the tree");
             let got = flat.cave_walk(eye, start, false).expect("in the tree");
             let got_r = flat.to_reached(&got);
             assert_eq!(got_r.nodes, want.nodes, "T {} eye {eye}: leaves", P::T);
@@ -188,7 +190,7 @@ fn same_as_the_walk<P: PackedSpace>(tree: &Tree, data: &HashMap<NodeKey, CullDat
         }
     }
     let sky = flat.to_reached(&flat.sky_walk()).spaces;
-    assert_eq!(sky, sky_spaces(tree, &coarse), "T {}: sky", P::T);
+    assert_eq!(sky, sky_spaces(tree, &coarse, &coarse_dense), "T {}: sky", P::T);
     (compared, more)
 }
 
@@ -258,7 +260,7 @@ fn packed_walks_hide_only_what_is_hidden() {
             .map(|(k, b)| {
                 let masks = Masks::of_buffer(b);
                 let s = SampleSpaces::of_masks(&masks);
-                let m = s.meshed(&masks);
+                let m = s.meshed(&masks, crate::pieces::ALL_PIECES);
                 (*k, (s, m))
             })
             .collect();
@@ -267,7 +269,7 @@ fn packed_walks_hide_only_what_is_hidden() {
             .iter()
             .map(|(k, d)| {
                 let mut d = d.clone();
-                d.occlusion.spaces = samples[k].0.spaces.clone();
+                d.occlusion.spaces = std::sync::Arc::new(crate::graph::Spaces::pack(&samples[k].0.spaces));
                 (*k, d)
             })
             .collect();

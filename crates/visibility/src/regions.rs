@@ -228,7 +228,7 @@ impl Regions {
 /// 6-connected components of its empty owned samples that touch a face
 /// (those touching only one face merged per face). A diagonal seam of solid
 /// samples, which open cells straddle, splits them.
-/// For comparison with [`Regions`]; nothing in the game uses it yet.
+/// What the culling keeps of a node ([`crate::occlusion::Occlusion::spaces`]).
 pub struct SampleSpaces {
     comps: Components,
     /// Per component its space, or [`NO_SPACE`] (touches no face).
@@ -334,14 +334,14 @@ impl SampleSpaces {
     }
 
     /// The spaces the node's mesh lies in: those of the empty corners of
-    /// its owned cut cells, sorted ([`NO_SPACE`] for components touching no
-    /// face). A cut cell's triangles face its empty pieces, each holding an
-    /// empty corner.
-    pub fn meshed(&self, masks: &Masks) -> Box<[u16]> {
+    /// its owned cut cells in the pieces meshed, sorted ([`NO_SPACE`] for
+    /// components touching no face). A cut cell's triangles face its empty
+    /// pieces, each holding an empty corner.
+    pub fn meshed(&self, masks: &Masks, pieces: PieceSet) -> Box<[u16]> {
         let mut seen = vec![false; self.spaces.len() + 1];
         for z in 0..CELLS {
             for y in 0..CELLS {
-                let cut = masks.cut(APRON + y, APRON + z) & FULL_ROW << APRON;
+                let cut = masks.cut(APRON + y, APRON + z) & (row_cells(pieces, y, z) & FULL_ROW) << APRON;
                 if cut == 0 {
                     continue;
                 }

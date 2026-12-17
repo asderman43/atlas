@@ -34,10 +34,12 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, Task},
 };
 
+use atlas_mesh::Masks;
 use atlas_visibility::{
     occluder::{res, Blocks, DepthCube, Rock, RockMap, LEVELS},
-    occlusion::{cave_walk, horizon_hidden, surely_open, CullData, Tree, EYE_SLACK},
-    regions::Regions,
+    graph::SpaceGraph,
+    occlusion::{horizon_hidden, surely_open, CullData, Tree, EYE_SLACK},
+    regions::SampleSpaces,
     shadows::face_shadows,
     zones::{zone_box, zone_side, zone_walk, ZoneFaces, ZONES},
 };
@@ -251,8 +253,9 @@ fn work(s: Snapshot) -> Drawing {
     let mut layers: [GizmoAsset; 5] = Default::default();
 
     // The cave walk and the horizon, as the culling pass runs them.
-    let space = s.eye_node.as_ref().and_then(|(k, buffer)| Regions::of_buffer(buffer).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3()));
-    let reached = cave_walk(eye, &tree, &s.data, space);
+    let space = s.eye_node.as_ref().and_then(|(k, buffer)| SampleSpaces::of_masks(&Masks::of_buffer(buffer)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3()));
+    let graph = SpaceGraph::new(&tree, &s.data);
+    let reached = graph.cave_walk(eye, space);
     let behind = horizon_hidden(eye, &tree, &s.data, EYE_SLACK);
 
     // The rock cube: its rays, then the parts it hides.
@@ -277,7 +280,7 @@ fn work(s: Snapshot) -> Drawing {
     out.push(format!("  cube ({r}² a face): {blocked} of {} pixels stop in rock, farthest at {far:.0}; {:.1} ms", 6 * r * r, cube_started.elapsed().as_secs_f32() * 1e3));
     let mut counts = [(0usize, 0usize); 4];
     for (key, spaces, blocks, triangles) in &s.parts {
-        let class = if reached.as_ref().is_some_and(|r| !r.sees_any(*key, spaces)) {
+        let class = if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *key, spaces)) {
             1
         } else if behind.contains(key) {
             2

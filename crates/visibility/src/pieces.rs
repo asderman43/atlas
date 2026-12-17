@@ -19,7 +19,10 @@ use atlas_mesh::{Masks, MeshOptions};
 use atlas_voxel::APRON;
 use atlas_world::lod::{NodeKey, LEVELS};
 
-use crate::occlusion::{column_highs, face_axes, opposite, owned, CullData, Reached, Tree, CELLS, FACES};
+use crate::{
+    graph::{GraphReach, SpaceGraph},
+    occlusion::{column_highs, face_axes, opposite, owned, CullData, Tree, CELLS, FACES},
+};
 
 /// Cells a piece side.
 pub const PIECE: usize = 20;
@@ -156,14 +159,18 @@ fn wanted_rows(size: usize, set: PieceSet) -> Vec<u64> {
 /// (`reached`: `None` when the walk reaches everywhere). A piece the rock
 /// test then doesn't hide is seen ([`SeenPieces`]): the culling would draw
 /// it, so it is built.
-pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey, CullData>, reached: Option<&Reached>) -> Vec<(NodeKey, PieceSet)> {
+pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>) -> Vec<(NodeKey, PieceSet)> {
     let mut out = Vec::new();
     for key in leaves {
         let Some(d) = data.get(&key).filter(|d| d.unmeshed != 0) else { continue };
-        if reached.is_some_and(|r| !r.nodes.contains(&key)) {
+        if reached.is_some_and(|r| !graph.leaf_reached(r, key)) {
             continue;
         }
-        let reachable = d.occlusion.spaces.iter().enumerate().filter(|(j, _)| reached.is_none_or(|r| r.spaces.contains(&(key, *j as u16)))).fold(0, |a, (_, s)| a | s.pieces);
+        let spaces = &d.occlusion.spaces;
+        let reachable = match reached {
+            Some(r) => graph.pieces_reached(r, key),
+            None => (0..spaces.len()).fold(0, |a, s| a | spaces.pieces(s)),
+        };
         if d.unmeshed & reachable != 0 {
             out.push((key, d.unmeshed & reachable));
         }
@@ -176,7 +183,7 @@ pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey,
 /// cells where a reached space of the leaf beyond touches that face. If the
 /// rock test hides none of them, the eye can't look into the stand-in, and
 /// it stays unbuilt.
-pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, reached: Option<&Reached>, stand_ins: impl IntoIterator<Item = NodeKey>) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
+pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>, stand_ins: impl IntoIterator<Item = NodeKey>) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
     let mut out = Vec::new();
     for s in stand_ins {
         let mut boxes = Vec::new();
@@ -190,18 +197,18 @@ pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, reached: O
             p[axis] = plane - (f % 2 == 0) as i32;
             let Some(n) = tree.leaf_at(p) else { continue };
             let Some(d) = data.get(&n) else { continue };
-            if reached.is_some_and(|r| !r.nodes.contains(&n)) {
+            if reached.is_some_and(|r| !graph.leaf_reached(r, n)) {
                 continue;
             }
             let (nmin, step) = (n.min(), n.step());
-            for (j, space) in d.occlusion.spaces.iter().enumerate() {
-                if reached.is_some_and(|r| !r.spaces.contains(&(n, j as u16))) {
+            for j in 0..d.occlusion.spaces.len() {
+                if reached.is_some_and(|r| !graph.space_entered(r, n, j as u16)) {
                     continue;
                 }
                 // The rectangle of cells where it touches the facing face.
-                let face = &space.faces[opposite(f)];
-                let (Some(r0), Some(r1)) = (face.iter().position(|&r| r != 0), face.iter().rposition(|&r| r != 0)) else { continue };
-                let bits = face[r0..=r1].iter().fold(0u64, |a, &r| a | r);
+                let Some((r0, rows)) = d.occlusion.spaces.rows(j, opposite(f)) else { continue };
+                let r1 = r0 + rows.len() - 1;
+                let bits = rows.iter().fold(0u64, |a, &r| a | r);
                 let (c0, c1) = (bits.trailing_zeros() as i32, 63 - bits.leading_zeros() as i32);
                 // In the world, on the face.
                 let (mut lo, mut hi) = (Vec3::ZERO, Vec3::ZERO);
@@ -335,16 +342,19 @@ mod tests {
         data.insert(stand_in, CullData::uniform(true));
         let (split, leaves) = flat(IVec3::ZERO, IVec3::new(2, 1, 1));
         let tree = Tree { split: &split, leaves: &leaves };
-        let reached = Reached { nodes: leaves.clone(), spaces: [(open, 0)].into_iter().collect() };
-        let met = stand_in_faces(&tree, &data, Some(&reached), [stand_in]);
+        let graph = SpaceGraph::new(&tree, &data);
+        let eye = open.min().as_vec3() + Vec3::new(30.0, 29.5, 29.5);
+        let reached = graph.cave_walk(eye, Some(data[&open].occlusion.spaces.space(0))).expect("in the tree");
+        assert!(graph.space_entered(&reached, open, 0));
+        let met = stand_in_faces(&tree, &data, &graph, Some(&reached), [stand_in]);
         assert_eq!(met.len(), 1);
         let (lo, hi) = met[0].1[0];
         // On the shared face (x = 62), over the tunnel's cells.
         assert!(lo.x < 62.0 && hi.x > 62.0);
         assert!(lo.y >= 29.0 && hi.y <= 34.0 && lo.z >= 29.0 && hi.z <= 34.0, "{lo} {hi}");
         // Not reached: nothing meets it.
-        let none = Reached { nodes: leaves.clone(), spaces: HashSet::default() };
-        assert!(stand_in_faces(&tree, &data, Some(&none), [stand_in]).is_empty());
+        let none = GraphReach { first: None, entered: vec![0; 1] };
+        assert!(stand_in_faces(&tree, &data, &graph, Some(&none), [stand_in]).is_empty());
     }
 
     #[test]

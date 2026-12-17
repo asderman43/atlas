@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    occlusion::{cave_walk, masks_meet, sky_spaces, tests::flat, Face},
+    occlusion::{cave_walk, dense_spaces, masks_meet, sky_spaces, tests::flat, Face},
     packed::tests::{mixed_scene, mixed_tree, rng},
     regions::SampleSpaces,
 };
@@ -58,13 +58,14 @@ fn projection_meets_as_masks_meet() {
 
 fn same_as_the_walk(tree: &Tree, data: &HashMap<NodeKey, CullData>, starts: &[(Vec3, Option<Space>)]) {
     let g = SpaceGraph::new(tree, data);
+    let dense = dense_spaces(data);
     for &(eye, start) in starts {
-        let want = cave_walk(eye, tree, data, start).expect("in the tree");
+        let want = cave_walk(eye, tree, &dense, start).expect("in the tree");
         let got = g.to_reached(&g.cave_walk(eye, start).expect("in the tree"));
         assert_eq!(got.nodes, want.nodes, "eye {eye}: leaves");
         assert_eq!(got.spaces, want.spaces, "eye {eye}: spaces");
     }
-    assert_eq!(g.to_reached(&g.sky_walk()).spaces, sky_spaces(tree, data), "sky");
+    assert_eq!(g.to_reached(&g.sky_walk()).spaces, sky_spaces(tree, data, &dense), "sky");
 }
 
 /// The graph's walk reaches exactly what today's walk reaches, on exact
@@ -176,7 +177,8 @@ fn updates_walk_as_today() {
                 if let Some(d) = base.get(k) {
                     let mut d = d.clone();
                     if round % 2 == 0 {
-                        d.occlusion.spaces = d.occlusion.spaces.iter().map(|s| crate::packed::coarsened(s, 4)).collect();
+                        let spaces: Vec<Space> = d.occlusion.spaces.dense().iter().map(|s| crate::packed::coarsened(s, 4)).collect();
+                        d.occlusion.spaces = Arc::new(Spaces::pack(&spaces));
                     }
                     current.insert(*k, d);
                 }
@@ -186,12 +188,13 @@ fn updates_walk_as_today() {
         let stats = graph.update(&tree, &data);
         compacted += stats.compacted as usize;
         kept += leaves.len() - stats.packed;
-        assert_eq!(graph.to_reached(&graph.sky_walk()).spaces, sky_spaces(&tree, &data), "round {round}: sky");
+        let dense = dense_spaces(&data);
+        assert_eq!(graph.to_reached(&graph.sky_walk()).spaces, sky_spaces(&tree, &data, &dense), "round {round}: sky");
         for _ in 0..8 {
             let eye = Vec3::new(r(), r(), r()) * (extent - 8.0) + 4.0;
             let home = tree.leaf_at(eye.floor().as_ivec3()).expect("in the tree");
             let start = samples.get(&home).and_then(|s| s.space_at(((eye.floor().as_ivec3() - home.min()) / home.step()).as_uvec3()));
-            let want = cave_walk(eye, &tree, &data, start).expect("in the tree");
+            let want = cave_walk(eye, &tree, &dense, start).expect("in the tree");
             let got = graph.to_reached(&graph.cave_walk(eye, start).expect("in the tree"));
             assert_eq!(got.nodes, want.nodes, "round {round} eye {eye}: leaves");
             assert_eq!(got.spaces, want.spaces, "round {round} eye {eye}: spaces");

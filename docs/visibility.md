@@ -317,6 +317,22 @@ thread):
 | cull data (spaces, tops, roofs, rock) | 3.7 ms | 0.43 ms |
 | total | 5.9 ms | 2.6 ms |
 
+**Spaces by samples, walked as a graph (2026-12-17).** Nodes keep their
+spaces by samples (`SampleSpaces`: 6-connected empty samples, split where a
+diagonal seam seals a cave off), sparsely (`graph::Spaces`), and the pass
+walks a `SpaceGraph` of which spaces meet, updated for the nodes that
+changed. The design and the bench are in `docs/occluder/packed-spaces.md`;
+in the game, at the same screenshots, culling on and off give the same
+pixels, and before and after too:
+
+| view | hidden before → after | camera draws | pass |
+|---|---|---|---|
+| valley | 90 k → 2340 k | 1122 k → 580 k | 49.6 → 34.3 ms |
+| spike | 484 k → 1074 k | 2410 k → 2403 k | 61.1 → 55.5 ms |
+| down | 465 k → 1055 k | 1658 k → 1561 k | 77.8 → 58.0 ms |
+| slope | 1208 k → 2305 k | 1695 k → 1626 k | 44.7 → 33.9 ms |
+| on the ground | 3361 k → 4505 k | 743 k → 632 k | 14.6 → 8.4 ms |
+
 ## Future work: chunk data storage
 
 The user wants a fuller system for terrain data, after this one:
