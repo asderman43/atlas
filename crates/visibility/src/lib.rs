@@ -11,8 +11,12 @@
 //! - [`occlusion`]: each node's open spaces and occluder boxes, the cave
 //!   walk between spaces, and the horizon.
 //! - [`occluder`]: occlusion by rock, from a depth cube round the eye.
+//! - [`zones`]: per node its zones' full faces, and the zone walk.
+//! - [`shadows`]: the full faces as walls, in a small map round the eye.
 
 pub mod occluder;
 pub mod occlusion;
 pub mod pieces;
 pub mod regions;
+pub mod shadows;
+pub mod zones;

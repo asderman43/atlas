@@ -32,8 +32,9 @@ use atlas_voxel::{VoxelBuffer, APRON};
 use atlas_mesh::{Masks, Surface};
 
 use crate::{
-    pieces::{cut_pieces, PieceSet, ALL_PIECES},
+    pieces::{cut_pieces, row_cells, PieceSet, ALL_PIECES},
     regions::Regions,
+    zones::{zones_of_cells, ZoneFaces, ZoneSet, ZONES},
 };
 
 /// Faces, in order: −x, +x, −y, +y, −z, +z.
@@ -491,6 +492,11 @@ pub struct CullData {
     pub rock: Option<Arc<crate::occluder::Rock>>,
     /// Its pieces with surface left out of its mesh ([`crate::pieces`]).
     pub unmeshed: PieceSet,
+    /// Its zone faces ([`ZONES`] a side), for the zone walk and the face
+    /// shadows ([`crate::zones`]).
+    pub zones: ZoneFaces,
+    /// The zones its ground mesh has triangles in.
+    pub meshed_zones: ZoneSet,
 }
 
 impl CullData {
@@ -510,13 +516,15 @@ impl CullData {
         let occlusion = Occlusion::of_regions(&regions, masks);
         let rock = crate::occluder::Rock::of_masks(masks);
         let unmeshed = cut_pieces(masks) & !wanted;
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock, unmeshed }, regions.meshed(masks, wanted))
+        let zones = ZoneFaces::of_masks(masks, ZONES);
+        let meshed_zones = zones_of_cells(masks, ZONES, |y, z| row_cells(wanted, y, z));
+        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), rock, unmeshed, zones, meshed_zones }, regions.meshed(masks, wanted))
     }
 
     /// A node with no surface: all open, or all rock (a node known solid,
     /// or a buried node's stand-in, taken as solid until seen into).
     pub fn uniform(solid: bool) -> CullData {
-        CullData { occlusion: Occlusion::uniform(solid), bounds: None, rock: solid.then(crate::occluder::Rock::full), unmeshed: 0 }
+        CullData { occlusion: Occlusion::uniform(solid), bounds: None, rock: solid.then(crate::occluder::Rock::full), unmeshed: 0, zones: ZoneFaces::uniform(ZONES, solid), meshed_zones: ZoneSet::default() }
     }
 }
 
@@ -989,7 +997,7 @@ pub(crate) mod tests {
         let key = NodeKey { level: 0, index: IVec3::ZERO };
         let (split, leaves) = flat(IVec3::ZERO, IVec3::ONE);
         let tree = Tree { split: &split, leaves: &leaves };
-        let data: HashMap<NodeKey, CullData> = [(key, CullData { occlusion: ground, bounds: None, rock: None, unmeshed: 0 })].into_iter().collect();
+        let data: HashMap<NodeKey, CullData> = [(key, CullData { occlusion: ground, bounds: None, rock: None, unmeshed: 0, zones: ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: ZoneSet::default() })].into_iter().collect();
         let at = |y: i32| key.min() + IVec3::new(20, y, 20);
         assert!(surely_open(&tree, &data, at(31), at(40)));
         assert!(!surely_open(&tree, &data, at(30), at(40)));
@@ -1025,7 +1033,7 @@ pub(crate) mod tests {
         let (split, leaves) = flat(IVec3::splat(-3), IVec3::splat(4));
         let tree = Tree { split: &split, leaves: &leaves };
         // Everything solid except the camera's node.
-        let data = |o: Occlusion| CullData { occlusion: o, bounds: None, rock: None, unmeshed: 0 };
+        let data = |o: Occlusion| CullData { occlusion: o, bounds: None, rock: None, unmeshed: 0, zones: ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: ZoneSet::default() };
         let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
         let home = NodeKey { level: 0, index: IVec3::ZERO };
         occ.insert(home, data(Occlusion::open()));
@@ -1101,7 +1109,7 @@ pub(crate) mod tests {
             // The mesh: the ground's surface, a little either side.
             let bounds = (cells > 0 && (cells as usize) < CELLS)
                 .then(|| (Vec3::new(k.min().x as f32, solid_to as f32 - 1.0, k.min().z as f32), Vec3::new(k.max().x as f32, solid_to as f32 + 1.0, k.max().z as f32)));
-            data.insert(k, CullData { occlusion, bounds, rock: None, unmeshed: 0 });
+            data.insert(k, CullData { occlusion, bounds, rock: None, unmeshed: 0, zones: ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: ZoneSet::default() });
         }
         horizon_hidden(eye, &tree, &data, EYE_SLACK).contains(&far)
     }

@@ -107,6 +107,7 @@ impl Plugin for AtlasPlugin {
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
         .init_resource::<DirtyChunks>()
         .init_resource::<Culling>()
+        .init_resource::<crate::visibility::probe::Probe>()
         .init_resource::<SaveStatus>()
         .init_resource::<Saving>()
         .init_resource::<EditStore>()
@@ -141,6 +142,7 @@ impl Plugin for AtlasPlugin {
                 cave::cave_light.after(hud),
                 climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>),
                 draw::apply_draw_mode.run_if(resource_exists::<TerrainLod>),
+                crate::visibility::probe::show_probe,
             )
                 .in_set(Step::Show),
         )

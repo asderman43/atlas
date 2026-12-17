@@ -35,7 +35,8 @@ ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
 ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
-ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where), run once the world is ready
+ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where, probe), run once the world is ready
+ATLAS_CMD="probe at x y z;probe rays" ...  # the visibility probe (`src/visibility/probe.rs`): from a frozen eye, gizmo lines of the rock cube's pixels where they stop in rock (cube, rays), the zone walk's zones and full faces (zones, walls), ground parts by what hides them (parts); `probe level n`, `range n`, `xray`, `again`, `off`
 ATLAS_DRAW=faces|wire ...                   # start in a debug draw mode (F7 cycles normal → faces → wire): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing

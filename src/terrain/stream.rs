@@ -93,6 +93,13 @@ pub(crate) struct Part {
     seam_shown: bool,
 }
 
+impl Part {
+    /// Whether it is its node's ground (not a seam, not trees).
+    pub(crate) fn is_ground(&self) -> bool {
+        !self.tree && self.seam == 0
+    }
+}
+
 /// What a part closes, as [`Part::seam`] holds it: 0, nothing (ground);
 /// skirts, the faces they hang by (bits 0-5, `mesh/skirt.rs`); a
 /// transition patch (`mesh/transition.rs`), [`Seam::PATCH`] and its face.

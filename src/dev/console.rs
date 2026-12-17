@@ -45,7 +45,7 @@ pub(crate) struct Console {
 }
 
 impl Console {
-    fn print(&mut self, line: impl Into<String>) {
+    pub(crate) fn print(&mut self, line: impl Into<String>) {
         for l in line.into().lines() {
             self.log.push(l.to_string());
         }
@@ -215,6 +215,7 @@ const COMMANDS: &[(&str, &[&str], &str, Command)] = &[
     ("tp", &["teleport"], "tp x y z: move the camera there", teleport),
     ("speed", &[], "speed n: the camera's speed (units/s)", speed),
     ("where", &["pos"], "where: the camera's position", position),
+    ("probe", &[], "probe [here|at x y z|again|off|cube|rays|parts|zones|walls|level n|range n|xray]: what the culling sees from a frozen eye, drawn", probe),
     ("clear", &["cls"], "clear: empty this log", clear),
 ];
 
@@ -307,6 +308,10 @@ fn position(world: &mut World, _: &[&str]) -> Result<String, String> {
     let t = q.single(world).map_err(|_| "no camera")?;
     let p = t.translation;
     Ok(format!("camera at {:.1} {:.1} {:.1}", p.x, p.y, p.z))
+}
+
+fn probe(world: &mut World, args: &[&str]) -> Result<String, String> {
+    crate::visibility::probe::command(world, args)
 }
 
 fn clear(world: &mut World, _: &[&str]) -> Result<String, String> {

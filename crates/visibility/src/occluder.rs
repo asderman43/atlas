@@ -38,10 +38,10 @@ pub const RES: usize = 128;
 /// Coarser levels over the finest, each half the pixels per side: a
 /// coarse pixel whose whole frustum is blocked answers for all the fine
 /// ones in it, unmarched.
-const LEVELS: usize = 5;
+pub const LEVELS: usize = 5;
 
 /// Pixels per side at level `l` (0 coarsest).
-const fn res(l: usize) -> usize {
+pub const fn res(l: usize) -> usize {
     RES >> (LEVELS - 1 - l)
 }
 
@@ -479,6 +479,35 @@ impl<'a> DepthCube<'a> {
         }
     }
 
+    /// Where pixel `(i, j)` of face `f` at pyramid level `l` (0 coarsest,
+    /// [`res`]`(l)` a side) is blocked: the depth of the first plane whose
+    /// footprint is all rock, or `None` if none is within the rock map.
+    /// Marches the whole way (the debug probe: tests stop at their box).
+    pub fn blocked_at(&mut self, l: usize, f: usize, i: usize, j: usize) -> Option<f32> {
+        self.blocked_before(l, f, i, j, f32::INFINITY);
+        let r = res(l);
+        match self.known[l][f * r * r + i + r * j] {
+            Some(Known::Blocked(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The corners of pixel `(i, j)` of face `f` at level `l` on the plane
+    /// at depth `t` from the eye (from the eye itself, not grown by
+    /// `moves`).
+    pub fn pixel_corners(&self, l: usize, f: usize, i: usize, j: usize, t: f32) -> [Vec3; 4] {
+        let (a, s, u, v) = face(f);
+        let pixel = 2.0 / res(l) as f32;
+        let (u0, v0) = (i as f32 * pixel - 1.0, j as f32 * pixel - 1.0);
+        [(u0, v0), (u0 + pixel, v0), (u0 + pixel, v0 + pixel), (u0, v0 + pixel)].map(|(pu, pv)| {
+            let mut p = self.eye;
+            p[a] += s * t;
+            p[u] += t * pu;
+            p[v] += t * pv;
+            p
+        })
+    }
+
     /// Whether a part of node `key` (its [`Blocks`]) is hidden: every
     /// block it touches is.
     pub fn hides_part(&mut self, key: NodeKey, blocks: &Blocks) -> bool {
@@ -621,6 +650,22 @@ mod tests {
         // rock.)
         let holed = map(IVec3::new(-1, -1, -1), IVec3::new(1, 1, 1), |c| wall(c) && !((-1..=1).contains(&c.y) && (-1..=1).contains(&c.z)));
         assert!(!DepthCube::new(Vec3::splat(0.5), (Vec3::ZERO, Vec3::ZERO), &holed).hides(Vec3::new(20.0, -0.5, -0.5), Vec3::new(22.0, 1.5, 1.5)));
+    }
+
+    #[test]
+    fn pixels_stop_at_the_first_plane_all_in_rock() {
+        // The same wall: the centre pixels of +x stop on its first layer's
+        // middle plane (cells based at 10: plane 10.5, depth 10 from the
+        // eye); −x meets no rock.
+        let wall = |c: IVec3| (10..14).contains(&c.x) && (-20..20).contains(&c.y) && (-20..20).contains(&c.z);
+        let rock = map(IVec3::new(-1, -1, -1), IVec3::new(1, 1, 1), wall);
+        let mut cube = DepthCube::new(Vec3::splat(0.5), (Vec3::ZERO, Vec3::ZERO), &rock);
+        let (l, r) = (2, res(2));
+        assert_eq!(cube.blocked_at(l, 1, r / 2, r / 2), Some(10.0));
+        assert_eq!(cube.blocked_at(l, 0, r / 2, r / 2), None);
+        // The footprint drawn there: on that plane, 10 · 2/32 a side.
+        let corners = cube.pixel_corners(l, 1, r / 2, r / 2, 10.0);
+        assert!(corners.iter().all(|p| p.x == 10.5 && [0.5, 1.125].contains(&p.y) && [0.5, 1.125].contains(&p.z)), "{corners:?}");
     }
 
     #[test]

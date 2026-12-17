@@ -331,7 +331,7 @@ mod tests {
         let stand_in = NodeKey { level: 0, index: IVec3::X };
         let tunnel = Occlusion::of_buffer(&buffer(|_, y, z| !(30..34).contains(&y) || !(30..34).contains(&z)));
         let mut data: HashMap<NodeKey, CullData> = HashMap::default();
-        data.insert(open, CullData { occlusion: tunnel, bounds: None, rock: None, unmeshed: 0 });
+        data.insert(open, CullData { occlusion: tunnel, bounds: None, rock: None, unmeshed: 0, zones: crate::zones::ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: Default::default() });
         data.insert(stand_in, CullData::uniform(true));
         let (split, leaves) = flat(IVec3::ZERO, IVec3::new(2, 1, 1));
         let tree = Tree { split: &split, leaves: &leaves };

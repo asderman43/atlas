@@ -9,6 +9,8 @@
 //! rebuild with more of them ([`Culling::take_rebuilds`]) and which stand-ins
 //! to build ([`Culling::is_warm`]); it knows nothing else about culling.
 
+pub(crate) mod probe;
+
 use std::sync::Arc;
 
 use bevy::{
