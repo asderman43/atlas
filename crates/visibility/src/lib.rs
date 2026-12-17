@@ -11,6 +11,7 @@
 //! - [`occlusion`]: each node's open spaces and occluder boxes, the cave
 //!   walk between spaces, and the horizon.
 //! - [`occluder`]: occlusion by rock, from a depth cube round the eye.
+//! - [`packed`]: the walk's spaces in 16 or 32 bytes, on flat arrays.
 //! - [`octants`]: per octant which faces a straight line can join, and
 //!   the walk that follows them.
 //! - [`zones`]: per node its zones' full faces, and the zone walk.
@@ -19,6 +20,7 @@
 pub mod occluder;
 pub mod occlusion;
 pub mod octants;
+pub mod packed;
 pub mod pieces;
 pub mod regions;
 pub mod shadows;

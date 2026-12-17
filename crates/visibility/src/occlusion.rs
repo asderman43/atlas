@@ -305,7 +305,7 @@ impl Tree<'_> {
 }
 
 /// The cells just past face `f` of `key`, as a box `lo..hi`.
-fn beyond(key: NodeKey, f: usize) -> (IVec3, IVec3) {
+pub(crate) fn beyond(key: NodeKey, f: usize) -> (IVec3, IVec3) {
     let (mut lo, mut hi) = (key.min(), key.max());
     let axis = f / 2;
     if f.is_multiple_of(2) {
