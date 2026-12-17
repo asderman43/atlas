@@ -3,23 +3,14 @@
 //! round. Worked out once on the async pool when set; `probe again` redoes
 //! it at the same eye (nodes change as the camera moves).
 //!
-//! Layers (`probe cube`, `probe parts`, ... toggle them):
-//! - **cube**: the rock cube's rays ([`DepthCube`], the occlusion by
-//!   rock): every pixel of one pyramid level (`probe level n`, 0 coarsest:
-//!   8² a face, 4 finest: 128²), outlined where its march stopped, the
-//!   first plane on which its whole footprint is rock, coloured by depth
-//!   (red near, through yellow and green, to blue past 1000). Pixels that
-//!   meet no such plane draw nothing.
+//! Layers (`probe parts`, `probe zones`, ... toggle them):
 //! - **parts**: each drawn node's ground, its mesh's box coloured by what
 //!   hides it from the eye: the cave walk (magenta), the horizon (blue),
-//!   rock (red), nothing (green). The cube tests every part round the eye,
-//!   where the game tests only those in a cone round the view.
+//!   nothing (green).
 //! - **zones**: the zone walk ([`zone_walk`], [`ZONES`] a side) and its face
 //!   shadows ([`face_shadows`]), for the nodes within `probe range`: zones
 //!   with triangles reached and in sight (faint green), reached but shadowed
 //!   (orange), never reached (red).
-//! - **rays**: a line from the eye to where each of those pixels stopped,
-//!   in its colour.
 //! - **walls**: the full zone faces (wholly in rock) of the nodes the zone
 //!   walk reached within range (cyan): what the shadows are cast by.
 //!
@@ -36,7 +27,6 @@ use bevy::{
 
 use atlas_mesh::Masks;
 use atlas_visibility::{
-    occluder::{res, Blocks, DepthCube, Rock, RockMap, LEVELS},
     graph::SpaceGraph,
     occlusion::{horizon_hidden, surely_open, CullData, Tree, EYE_SLACK},
     regions::SampleSpaces,
@@ -50,27 +40,23 @@ use super::Culling;
 use crate::{dev::console::Console, render::MainCamera, terrain::stream::TerrainLod};
 
 /// The layers, in the order of [`Probe::shown`].
-const LAYERS: [&str; 5] = ["cube", "parts", "zones", "walls", "rays"];
-const CUBE: usize = 0;
-const PARTS: usize = 1;
-const ZONE_LAYER: usize = 2;
-const WALLS: usize = 3;
-const RAYS: usize = 4;
+const LAYERS: [&str; 3] = ["parts", "zones", "walls"];
+const PARTS: usize = 0;
+const ZONE_LAYER: usize = 1;
+const WALLS: usize = 2;
 
 /// The probe: where its eye is, what it shows, and what it drew.
 #[derive(Resource)]
 pub(crate) struct Probe {
     eye: Option<Vec3>,
-    shown: [bool; 5],
-    /// The cube's pyramid level drawn.
-    level: usize,
+    shown: [bool; 3],
     /// How far from the eye zones and walls are drawn.
     range: f32,
     /// Lines in front of the terrain.
     xray: bool,
     task: Option<Task<Drawing>>,
     /// The drawn layers and the eye's mark.
-    handles: Option<([Handle<GizmoAsset>; 5], Handle<GizmoAsset>)>,
+    handles: Option<([Handle<GizmoAsset>; 3], Handle<GizmoAsset>)>,
     entities: Vec<Entity>,
     /// The entities must be spawned again (a layer toggled, a new drawing).
     respawn: bool,
@@ -78,24 +64,23 @@ pub(crate) struct Probe {
 
 impl Default for Probe {
     fn default() -> Self {
-        Probe { eye: None, shown: [true, false, true, false, false], level: 2, range: 300.0, xray: true, task: None, handles: None, entities: Vec::new(), respawn: false }
+        Probe { eye: None, shown: [true, true, false], range: 300.0, xray: true, task: None, handles: None, entities: Vec::new(), respawn: false }
     }
 }
 
 /// What a probe worked out: its layers' lines and what it found.
 struct Drawing {
-    layers: [GizmoAsset; 5],
+    layers: [GizmoAsset; 3],
     eye: GizmoAsset,
     summary: String,
 }
 
-/// A drawn node's ground: node, its spaces, blocks and triangles.
-type Ground = (NodeKey, std::sync::Arc<[u16]>, Option<std::sync::Arc<Blocks>>, usize);
+/// A drawn node's ground: node, its spaces and triangles.
+type Ground = (NodeKey, std::sync::Arc<[u16]>, usize);
 
 /// What the probe reads, copied from the culling and the stream.
 struct Snapshot {
     eye: Vec3,
-    level: usize,
     range: f32,
     split: HashSet<NodeKey>,
     leaves: HashSet<NodeKey>,
@@ -105,12 +90,11 @@ struct Snapshot {
     /// Whether every eye within the slack is in open cells (`None`: not in
     /// the window, so the leaves' roofs say).
     eye_open: Option<bool>,
-    rocks: Vec<(NodeKey, Option<std::sync::Arc<Rock>>)>,
     parts: Vec<Ground>,
 }
 
-/// The console command: `probe [here | at x y z | again | off | cube |
-/// parts | zones | walls [on|off] | level n | range n | xray [on|off]]`.
+/// The console command: `probe [here | at x y z | again | off | parts |
+/// zones | walls [on|off] | range n | xray [on|off]]`.
 pub(crate) fn command(world: &mut World, args: &[&str]) -> Result<String, String> {
     let word = args.first().map(|a| a.to_lowercase());
     let rest = args.get(1..).unwrap_or_default();
@@ -137,11 +121,6 @@ pub(crate) fn command(world: &mut World, args: &[&str]) -> Result<String, String
             probe.respawn = true;
             Ok("probe off".into())
         }
-        Some("level") => {
-            let n: usize = rest.first().and_then(|a| a.parse().ok()).filter(|&n| n < LEVELS).ok_or(format!("probe level 0..{}", LEVELS - 1))?;
-            world.resource_mut::<Probe>().level = n;
-            redo(world, format!("cube level {n}: {0}² pixels a face", res(n)))
-        }
         Some("range") => {
             let r: f32 = rest.first().and_then(|a| a.parse().ok()).filter(|&r: &f32| r > 0.0).ok_or("probe range n (units)")?;
             world.resource_mut::<Probe>().range = r;
@@ -154,7 +133,7 @@ pub(crate) fn command(world: &mut World, args: &[&str]) -> Result<String, String
             Ok(format!("xray {}", if probe.xray { "on" } else { "off" }))
         }
         Some(name) => {
-            let i = LAYERS.iter().position(|l| *l == name).ok_or_else(|| format!("`{name}`: here, at, again, off, {}, level, range or xray", LAYERS.join(", ")))?;
+            let i = LAYERS.iter().position(|l| *l == name).ok_or_else(|| format!("`{name}`: here, at, again, off, {}, range or xray", LAYERS.join(", ")))?;
             let mut probe = world.resource_mut::<Probe>();
             probe.shown[i] = switch(rest, probe.shown[i])?;
             probe.respawn = true;
@@ -205,26 +184,18 @@ fn start(world: &mut World, eye: Vec3) -> Result<String, String> {
     let shown = |k: &NodeKey| lod.is_shown(*k);
     let snapshot = Snapshot {
         eye,
-        level: probe.level,
         range: probe.range,
         split: lod.split().clone(),
         leaves: lod.wanted().clone(),
         data: culling.data.clone(),
         eye_node,
         eye_open,
-        rocks: lod.wanted().iter().filter(|k| shown(k)).filter_map(|k| culling.data.get(k).map(|c| (*k, c.rock.clone()))).collect(),
-        parts: lod.parts().iter().filter(|(k, _)| lod.wanted().contains(*k) && shown(k)).flat_map(|(k, parts)| parts.iter().filter(|p| p.is_ground()).map(move |p| (*k, p.spaces.clone(), p.blocks.clone(), p.triangles))).collect(),
+        parts: lod.parts().iter().filter(|(k, _)| lod.wanted().contains(*k) && shown(k)).flat_map(|(k, parts)| parts.iter().filter(|p| p.is_ground()).map(move |p| (*k, p.spaces.clone(), p.triangles))).collect(),
     };
     let mut probe = world.resource_mut::<Probe>();
     probe.eye = Some(eye);
     probe.task = Some(AsyncComputeTaskPool::get().spawn(async move { work(snapshot) }));
     Ok(format!("probing from {:.1} {:.1} {:.1}…", eye.x, eye.y, eye.z))
-}
-
-/// Colour of a depth: red near, yellow, green, cyan, blue at 1000 and past.
-fn depth_colour(t: f32) -> Color {
-    let x = (t.max(1.0).log2() / 1000f32.log2()).clamp(0.0, 1.0);
-    Color::hsl(240.0 * x, 1.0, 0.5)
 }
 
 fn cuboid(g: &mut GizmoAsset, lo: Vec3, hi: Vec3, colour: Color) {
@@ -250,7 +221,7 @@ fn work(s: Snapshot) -> Drawing {
     let eye_open = s.eye_open.unwrap_or_else(|| surely_open(&tree, &s.data, cell_lo, cell_hi));
     let mut out = Vec::new();
     out.push(format!("probe at {:.1} {:.1} {:.1}: {}", eye.x, eye.y, eye.z, if eye_open { "in open space" } else { "maybe in rock: the game hides nothing from here (drawn anyway)" }));
-    let mut layers: [GizmoAsset; 5] = Default::default();
+    let mut layers: [GizmoAsset; 3] = Default::default();
 
     // The cave walk and the horizon, as the culling pass runs them.
     let space = s.eye_node.as_ref().and_then(|(k, buffer)| SampleSpaces::of_masks(&Masks::of_buffer(buffer)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3()));
@@ -258,46 +229,24 @@ fn work(s: Snapshot) -> Drawing {
     let reached = graph.cave_walk(eye, space);
     let behind = horizon_hidden(eye, &tree, &s.data, EYE_SLACK);
 
-    // The rock cube: its rays, then the parts it hides.
-    let map = RockMap::new(s.rocks);
-    let mut cube = DepthCube::new(eye, moves, &map);
-    let cube_started = Instant::now();
-    let r = res(s.level);
-    let (mut blocked, mut far) = (0, 0.0f32);
-    for f in 0..6 {
-        for j in 0..r {
-            for i in 0..r {
-                if let Some(t) = cube.blocked_at(s.level, f, i, j) {
-                    blocked += 1;
-                    far = far.max(t);
-                    let corners = cube.pixel_corners(s.level, f, i, j, t);
-                    quad(&mut layers[CUBE], corners, depth_colour(t));
-                    layers[RAYS].line(eye, corners.iter().sum::<Vec3>() * 0.25, depth_colour(t).with_alpha(0.5));
-                }
-            }
-        }
-    }
-    out.push(format!("  cube ({r}² a face): {blocked} of {} pixels stop in rock, farthest at {far:.0}; {:.1} ms", 6 * r * r, cube_started.elapsed().as_secs_f32() * 1e3));
-    let mut counts = [(0usize, 0usize); 4];
-    for (key, spaces, blocks, triangles) in &s.parts {
+    let mut counts = [(0usize, 0usize); 3];
+    for (key, spaces, triangles) in &s.parts {
         let class = if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *key, spaces)) {
             1
         } else if behind.contains(key) {
             2
-        } else if eye_open && blocks.as_ref().is_some_and(|b| cube.hides_part(*key, b)) {
-            3
         } else {
             0
         };
         counts[class].0 += 1;
         counts[class].1 += triangles;
         if let Some((lo, hi)) = s.data.get(key).and_then(|c| c.bounds) {
-            let colour = [Color::srgb(0.2, 1.0, 0.3), Color::srgb(1.0, 0.2, 1.0), Color::srgb(0.3, 0.5, 1.0), Color::srgb(1.0, 0.15, 0.1)][class];
+            let colour = [Color::srgb(0.2, 1.0, 0.3), Color::srgb(1.0, 0.2, 1.0), Color::srgb(0.3, 0.5, 1.0)][class];
             cuboid(&mut layers[PARTS], lo, hi, colour);
         }
     }
     let k = |(n, t): (usize, usize)| format!("{n} ({}k tris)", t / 1000);
-    out.push(format!("  ground parts: drawn {}, cave walk {}, horizon {}, rock {}", k(counts[0]), k(counts[1]), k(counts[2]), k(counts[3])));
+    out.push(format!("  ground parts: drawn {}, cave walk {}, horizon {}", k(counts[0]), k(counts[1]), k(counts[2])));
 
     // The zone walk and its shadows.
     let faces = |k: NodeKey| s.data.get(&k).map(|c| c.zones);
@@ -345,7 +294,7 @@ fn work(s: Snapshot) -> Drawing {
             ));
         }
     }
-    out.push(format!("  {:.0} ms in all. cube: red near → blue far; parts: green drawn, magenta walk, blue horizon, red rock; zones: faint green seen, orange shadowed, red unreached; walls cyan", started.elapsed().as_secs_f32() * 1e3));
+    out.push(format!("  {:.0} ms in all. parts: green drawn, magenta walk, blue horizon; zones: faint green seen, orange shadowed, red unreached; walls cyan", started.elapsed().as_secs_f32() * 1e3));
 
     let mut mark = GizmoAsset::default();
     for a in [Vec3::X, Vec3::Y, Vec3::Z] {
@@ -415,7 +364,7 @@ pub(crate) fn show_probe(mut commands: Commands, mut probe: ResMut<Probe>, mut a
     let mut spawned = vec![commands.spawn(gizmo(mark, 2.5)).id()];
     for (i, handle) in layers.into_iter().enumerate() {
         if probe.shown[i] {
-            spawned.push(commands.spawn(gizmo(handle, if i == CUBE || i == RAYS { 1.0 } else { 1.5 })).id());
+            spawned.push(commands.spawn(gizmo(handle, 1.5)).id());
         }
     }
     probe.entities = spawned;

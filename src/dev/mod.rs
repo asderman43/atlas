@@ -84,19 +84,16 @@ pub(crate) fn screenshot_and_exit(
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
                 let c = culling.stats;
                 info!(
-                    "culling: {} k of {} k triangles hidden; {} parts ({} by caves, {} behind ground, {} behind rock); pass {} us",
+                    "culling: {} k of {} k triangles hidden; {} parts ({} by caves, {} behind ground); pass {} us",
                     c.hidden_triangles / 1000,
                     c.triangles / 1000,
                     c.hidden,
                     c.by_caves,
                     c.by_horizon,
-                    c.by_rock,
                     c.micros
                 );
                 info!(
-                    "caves: {} pieces and stand-in faces tested ({} us on rock), {} pieces in sight unbuilt; {} pieces seen, {} stand-ins, {} seen into",
-                    c.pieces_tested,
-                    c.rock_micros,
+                    "caves: {} pieces reached unbuilt; {} pieces seen, {} stand-ins, {} seen into",
                     c.pieces_seen,
                     culling.seen_count(),
                     lod.stand_in_count(),

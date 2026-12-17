@@ -120,21 +120,18 @@ nothing.
 
 1. **Make the masks once:** the buffer's solid rows (64×64 `u64`, 32 KB).
 2. **Everything that needs them reads them in the same task:** regions,
-   the wanted mask, the mesher, sky light's empty test, rock, tops and
-   roofs.
+   the wanted mask, the mesher, sky light's empty test, tops and roofs.
 3. **Drop the buffer and the solid rows.**
 4. **Keep only what the cull pass reads on every pass**, as the node's
    `NodeVisibility` record:
 
 | kept | size | read by |
 |---|---|---|
-| rock cells (all corners solid), `u64` rows, with 4³ brick summaries | 28.8 KB + 3.4 KB | rock test |
-| regions: six 60×60 face masks each, and the pieces each covers | ~2.9 KB a region | cave walk, the seen test |
+| spaces by samples, sparse (touched faces, rows first to last), and the pieces each covers | ~6 KB a node | cave walk, the seen test |
 | tops and roofs, 4×4 per node | 32 B | horizon, eye-in-open check |
 | the box of the chunk's mesh | 24 B | everything |
 
-That is about 35–60 KB a node, about 10–20 MB for ~330 nodes, and its one
-mesh. Today only level 0 keeps rock (~93 nodes, 2.7 MB).
+That is about 6 KB a node, 1.6–2.6 MB a view, and its one mesh.
 
 A remesh (an edit, or a piece seen for the first time) runs the whole
 pipeline again from a new buffer. It replaces the record and the mesh
@@ -151,34 +148,22 @@ together, so the cull data always describes the mesh that is drawn.
   with its neighbours. Digging down, the chunk below is there before the
   brush reaches it.
 - **it has been seen.** A buried piece counts as seen once the culling
-  would draw it: the cave walk reaches its space, and the rock test doesn't
-  hide it from the eye.
+  would draw it: the cave walk reaches its space.
   - Seen pieces are kept in world space, so they stay seen when the LOD
     changes.
   - They stay seen for the whole session; unloading is future work, below.
 
-**Why seen comes from the culling.**
-
-- Caves open to the surface, so connectivity alone reaches 97–98% of the
-  terrain. It can't tell seen caves from unseen ones.
-- The rock test is the line-of-sight test already in the code. It never
-  hides a visible piece, so nothing you could see is left unbuilt.
-- It builds somewhat more than is in sight. Round the ticket's eye it
-  would keep 16–26% of the level-0 triangles. Only 7.2% are in parts with
-  a triangle truly in sight (`tri_census`).
-
-**Rock at every level.** Every built node has masks now, so `RockMap`
-covers coarse leaves too; a coarse cell is 2^L units. Coarse buried pieces
-are then tested like level-0 ones. From the surface, nearly all of them
-are behind rock.
+**Why seen comes from the culling.** The walk never hides a visible piece,
+so nothing you could see is left unbuilt. It builds more than is in sight:
+it knows connections, not lines of sight.
 
 **Nodes not built yet.**
 
-- **Cold stand-ins stay:** buried level-0 nodes, not generated, counted as
-  full rock.
+- **Cold stand-ins stay:** buried level-0 nodes, not generated, solid
+  (no spaces).
 - **A stand-in is generated** (masks first) when a space the walk reaches
-  touches one of its faces, at a place the rock test doesn't hide from the
-  eye. This replaces the frontier's rule of building two nodes ahead.
+  touches one of its faces. This replaces the frontier's rule of building
+  two nodes ahead.
 - **A newly streamed node** is built with its surface and padding pieces.
   Its buried pieces are tested once its masks are in. Nothing is built just
   to be dropped.
@@ -186,14 +171,8 @@ are behind rock.
 
 **When a piece is first seen**, its node is rebuilt with it: the buffer is
 generated again. The test is conservative, so a piece usually counts as
-seen a little before it comes into sight. Moving fast into a cave can still
-show it missing for one pass plus one node build.
-
-**Cost.** The rock test already runs each pass. It now also tests the
-boxes of unbuilt buried pieces, and coarse leaves have rock. To measure:
-
-- the pass time, 12 ms at the ticket's view today;
-- node rebuilds per second on a flight.
+seen before it comes into sight. Moving fast into a cave can still show it
+missing for one pass plus one node build.
 
 ## What is drawn
 
@@ -207,9 +186,6 @@ mechanism, not culling, and Transvoxel is to replace them.
 - **Cave walk:** hides a chunk when it reaches none of the regions its mesh
   holds.
 - **Horizon:** per node, as now.
-- **Rock** (at every level, since every node has masks): hides a chunk when
-  every 8-sample block its mesh touches is hidden. `Blocks` is kept per
-  chunk, not per part.
 - **No shadow:** a hidden chunk casts none when none of its meshed regions
   is joined to the sky.
 
@@ -217,8 +193,6 @@ mechanism, not culling, and Transvoxel is to replace them.
 
 - Pieces raised terrain entities 4× (840 → 3550) and render-thread p95 by
   0.6–0.8 ms. Today's ticket view draws 6,910 terrain parts.
-- What pieces gained: rock could hide the hidden pieces of a chunk that
-  shows elsewhere.
 - With unseen caves never built, a chunk's mesh is mostly what has been
   seen, so there is less left to hide inside it.
 
@@ -233,7 +207,6 @@ Screenshots with culling on and off must still be identical.
 | grey | drawn |
 | red | hidden by the cave walk |
 | orange | hidden by the horizon |
-| blue | hidden by rock |
 
 **F1 page:**
 

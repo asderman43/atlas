@@ -21,7 +21,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{occluder::{Blocks, DepthCube, RockMap}, occlusion::{cave_walk, dense_spaces, horizon_hidden, CullData, DenseSpaces, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
+use atlas_visibility::{occlusion::{cave_walk, dense_spaces, horizon_hidden, CullData, DenseSpaces, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -304,7 +304,6 @@ fn culling(generator: &WorldGen, window: Window) {
                                     *per.entry(regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).or_default() += 1;
                                 }
                                 let ground = flying_edges::mesh_chunk(&b);
-                                let blocks = Blocks::touched(&ground.positions, &ground.indices);
                                 let masks = atlas_mesh::Masks::of_buffer(&b);
                                 let faces = (ZoneFaces::of_masks(&masks, 2), zones_of_cells(&masks, 2, |_, _| u64::MAX));
                                 let mut link_us = [0.0; 3];
@@ -351,11 +350,11 @@ fn culling(generator: &WorldGen, window: Window) {
                                 let samples_us = t.elapsed().as_secs_f64() * 1e6;
                                 let through = comps.faces.iter().filter(|f| f.count_ones() >= 2).count();
                                 let meshed = (regions.meshed(&masks, ALL_PIECES), by_samples.meshed(&masks, ALL_PIECES));
-                                Node { key: k, cull, per: per.into_iter().collect(), ground: ground.triangle_count(), blocks, faces, links, link_us, spaces: (regions.spaces.len(), sample_spaces, split), through, regions_us: (cells_us, samples_us), sample_spaces: Some(by_samples.spaces.clone()), cell_spaces: Some(regions.spaces.clone()), meshed, buried }
+                                Node { key: k, cull, per: per.into_iter().collect(), ground: ground.triangle_count(), faces, links, link_us, spaces: (regions.spaces.len(), sample_spaces, split), through, regions_us: (cells_us, samples_us), sample_spaces: Some(by_samples.spaces.clone()), cell_spaces: Some(regions.spaces.clone()), meshed, buried }
                             }
                             None => {
                                 let solid = cache.known_uniform(k).unwrap_or(false);
-                                Node { key: k, cull: CullData::uniform(solid), per: Vec::new(), ground: 0, blocks: None, faces: (ZoneFaces::uniform(2, solid), ZoneSet::default()), links: [OctantLinks::uniform(solid); 3], link_us: [0.0; 3], spaces: (0, 0, 0), through: 0, regions_us: (0.0, 0.0), sample_spaces: None, cell_spaces: None, meshed: (Box::new([]), Box::new([])), buried }
+                                Node { key: k, cull: CullData::uniform(solid), per: Vec::new(), ground: 0, faces: (ZoneFaces::uniform(2, solid), ZoneSet::default()), links: [OctantLinks::uniform(solid); 3], link_us: [0.0; 3], spaces: (0, 0, 0), through: 0, regions_us: (0.0, 0.0), sample_spaces: None, cell_spaces: None, meshed: (Box::new([]), Box::new([])), buried }
                             }
                         }
                     })
@@ -412,20 +411,17 @@ fn culling(generator: &WorldGen, window: Window) {
         {
             use std::mem::size_of;
             use atlas_visibility::occlusion::Space;
-            let full = atlas_visibility::occluder::Rock::full();
             let with: Vec<&Node> = built.iter().filter(|n| n.sample_spaces.is_some()).collect();
             let n = with.len().max(1) as f64;
             let sum = |f: &dyn Fn(&Node) -> usize| with.iter().map(|x| f(x)).sum::<usize>() as f64 / n / 1024.0;
-            let rock_bytes = 60 * 60 * 8 + 15 * 15 * 15;
             let cells = sum(&|x| x.cell_spaces.as_ref().map_or(0, |s| s.len() * size_of::<Space>()));
             let samples = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len() * size_of::<Space>()));
-            let rock = sum(&|x| x.cull.rock.as_ref().filter(|r| !std::sync::Arc::ptr_eq(r, &full)).map_or(0, |_| rock_bytes));
             let rest = size_of::<CullData>() as f64 / 1024.0;
-            let blocks = sum(&|x| x.blocks.as_ref().map_or(0, |_| size_of::<Blocks>()));
             let spaces_n = sum(&|x| x.cell_spaces.as_ref().map_or(0, |s| s.len()) * 1024);
+            let kept = sum(&|x| x.cull.occlusion.spaces.bytes());
             let samples_n = sum(&|x| x.sample_spaces.as_ref().map_or(0, |s| s.len()) * 1024);
             println!(
-                "  per node with a buffer ({} of {}): spaces by cells {cells:.1} KB ({spaces_n:.1} a node), by samples {samples:.1} KB ({samples_n:.1}), rock {rock:.1} KB, blocks {blocks:.2} KB, CullData itself {rest:.2} KB; Space {} B",
+                "  per node with a buffer ({} of {}): spaces by cells {cells:.1} KB ({spaces_n:.1} a node), by samples {samples:.1} KB ({samples_n:.1}), kept sparsely {kept:.1} KB, CullData itself {rest:.2} KB; Space {} B",
                 with.len(), built.len(), size_of::<Space>()
             );
         }
@@ -453,9 +449,9 @@ fn culling(generator: &WorldGen, window: Window) {
             ground_of(&cells_hide), cells_hide.len(), with_h(&cells_hide), ground_of(&samples_hide), samples_hide.len(), with_h(&samples_hide)
         );
         packed_spaces(eye, &tree, &data, &samples_dense, sample_start, &built, &hidden, window);
-        // `-- packed`: the walk's data alone, not the rock cube and octants.
+        // `-- packed`: the walk's data alone, not the octants.
         if !std::env::args().any(|a| a == "packed") {
-            occlusion(eye, &tree, &data, &built, &reached, &hidden, &samples_hide);
+            occlusion(eye, &tree, &built, &reached, &hidden);
         }
         if std::env::var("DRAWN").is_ok() {
             let mut drawn: Vec<_> = parts.iter().filter(|(k, s, _)| !hidden.contains(k) && !cave(k, *s)).collect();
@@ -618,9 +614,8 @@ struct Node {
     cull: CullData,
     /// Triangles per open space.
     per: Vec<(u16, usize)>,
-    /// Ground triangles (skirts left out), and the blocks they touch.
+    /// Ground triangles (skirts left out).
     ground: usize,
-    blocks: Option<Blocks>,
     /// Full octant faces, and the octants with triangles.
     faces: (ZoneFaces, ZoneSet),
     /// Links by rule ([`RULES`]), and µs to work each out.
@@ -651,19 +646,18 @@ fn buried(generator: &WorldGen, k: NodeKey) -> bool {
     hi.y < lowest - 4.0 * k.step() as f32
 }
 
-/// The rock cube against the octant walks (`docs/octant-walk.md`,
-/// `docs/octant-connectivity.md`), as the game hides ground: a node's one
-/// ground mesh whole. Still (the slack ball) and moving at 120 u/s along x
-/// (the box a pass allows for). On top of the cave walk and horizon, which
+/// The octant walks (`docs/occluder/octant-walk.md`,
+/// `docs/occluder/octant-connectivity.md`), as the game hides ground: a
+/// node's one ground mesh whole. Still (the slack ball) and moving at
+/// 120 u/s along x. On top of the cave walk (by cells) and horizon, which
 /// run either way.
-fn occlusion(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, built: &[Node], reached: &Option<atlas_visibility::occlusion::Reached>, behind: &HashSet<NodeKey>, by_samples: &HashSet<NodeKey>) {
+fn occlusion(eye: Vec3, tree: &Tree, built: &[Node], reached: &Option<atlas_visibility::occlusion::Reached>, behind: &HashSet<NodeKey>) {
     let ground: usize = built.iter().map(|n| n.ground).sum();
     // Hidden by the cave walk: none of its spaces with triangles reached.
     let by_walk: HashSet<NodeKey> = built.iter().filter(|n| n.ground > 0 && reached.as_ref().is_some_and(|r| n.per.iter().all(|&(s, _)| !r.sees(n.key, s)))).map(|n| n.key).collect();
     let base: HashSet<NodeKey> = by_walk.union(behind).copied().collect();
     let tris = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.key)).map(|n| n.ground).sum::<usize>();
     let with = |set: &HashSet<NodeKey>| tris(&set.union(&base).copied().collect());
-    let rocks = RockMap::new(data.iter().map(|(k, d)| (*k, d.rock.clone())));
     println!("  ground {} k tris; cave walk + horizon hide {} k", ground / 1000, tris(&base) / 1000);
     // Census: per level, buried nodes and the rest, the share of link bits
     // 0 in octants with surface in them (uniform octants are all 0 or all
@@ -719,17 +713,7 @@ fn occlusion(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap
         built.iter().map(|n| n.through).sum::<usize>(), mean(&|n| n.regions_us.0), mean(&|n| n.regions_us.1)
     );
     for (label, moves) in [("still", (Vec3::splat(-0.25), Vec3::splat(0.25))), ("120 u/s", (Vec3::new(-0.25, -2.0, -2.0), Vec3::new(14.0, 2.0, 2.0)))] {
-        let (cube_t, _, by_cube) = time(3, || {
-            let mut cube = DepthCube::new(eye, moves, &rocks);
-            built.iter().filter(|n| !base.contains(&n.key) && n.blocks.as_ref().is_some_and(|b| cube.hides_part(n.key, b))).map(|n| n.key).collect::<HashSet<NodeKey>>()
-        });
-        metric(format!("occlusion {eye:.0} {label}: cube"), cube_t);
-        let samples_base: HashSet<NodeKey> = by_samples.union(behind).copied().collect();
-        let beyond_samples: usize = built.iter().filter(|n| by_cube.contains(&n.key) && !samples_base.contains(&n.key)).map(|n| n.ground).sum();
-        println!(
-            "  {label:<8} cube {cube_t:>8.2?} hides {:>5} k (with walk+horizon {:>5} k); beyond the walk by samples + horizon {:>5} k (with them {:>5} k)",
-            tris(&by_cube) / 1000, with(&by_cube) / 1000, beyond_samples / 1000, (tris(&samples_base) + beyond_samples) / 1000
-        );
+        println!("  {label}:");
         let octants = |n: &Node| n.faces.1;
         let all = built.len() * 8;
         let report = |name: &str, t: Duration, reach: &atlas_visibility::zones::ZoneReach| {

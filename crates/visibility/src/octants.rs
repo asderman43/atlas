@@ -454,7 +454,7 @@ fn sweep(s: &[u64], quad: &[u64], r: &mut [u64], x0: u32, set: usize, entry: usi
 /// ([`mod@self`]). An octant round the eyes, or entered across a change of
 /// level, is left through any face that isn't full: from the eye no line
 /// crosses rock unstopped, and across levels this is the full-face rule's
-/// assumption (`zones.rs`), the one the rock cube makes too. `links` gives a leaf's links; leaves without (still
+/// assumption (`zones.rs`). `links` gives a leaf's links; leaves without (still
 /// building) are open. `None` if some of the box is in no leaf.
 pub fn link_walk(eyes: (Vec3, Vec3), tree: &Tree, links: impl Fn(NodeKey) -> Option<OctantLinks>) -> Option<ZoneReach> {
     /// Entered from anywhere: every face that isn't full is an exit.

@@ -111,10 +111,9 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   - not **warm**.
 - **Warm** (`docs/visibility.md`, which replaced the walk's 5-second "hot"
   frontier): each culling pass finds where a space the walk reached touches
-  a stand-in's face (`pieces::stand_in_faces`) and tests that patch of the
-  face on the depth cube. If the eye can see it, the stand-in is warm for
-  the rest of the session and gets built, with the pieces on that face
-  meshed. A stand-in counts as all rock for the depth cube.
+  a stand-in's face (`pieces::stand_in_faces`). A stand-in touched so is
+  warm for the rest of the session and gets built, with the pieces on that
+  face meshed.
 - **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
   cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
   warmed are marked stale and rebuilt in place.

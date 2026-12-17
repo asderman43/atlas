@@ -154,11 +154,10 @@ fn wanted_rows(size: usize, set: PieceSet) -> Vec<u64> {
     rows
 }
 
-/// The pieces to test for being seen, per built leaf: those with surface
-/// left out of its mesh that a space the cave walk reached covers
-/// (`reached`: `None` when the walk reaches everywhere). A piece the rock
-/// test then doesn't hide is seen ([`SeenPieces`]): the culling would draw
-/// it, so it is built.
+/// The pieces seen, per built leaf: those with surface left out of its mesh
+/// that a space the cave walk reached covers (`reached`: `None` when the
+/// walk reaches everywhere). The culling would draw them, so they are built
+/// ([`SeenPieces`]).
 pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>) -> Vec<(NodeKey, PieceSet)> {
     let mut out = Vec::new();
     for key in leaves {
@@ -180,9 +179,9 @@ pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey,
 
 /// Where a space the walk reached meets a stand-in (`docs/visibility.md`):
 /// per stand-in, boxes on its faces (thin, across the face plane) over the
-/// cells where a reached space of the leaf beyond touches that face. If the
-/// rock test hides none of them, the eye can't look into the stand-in, and
-/// it stays unbuilt.
+/// cells where a reached space of the leaf beyond touches that face. A
+/// stand-in with any is seen into, and built with the pieces those boxes
+/// meet ([`pieces_meeting`]); one with none stays unbuilt.
 pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>, stand_ins: impl IntoIterator<Item = NodeKey>) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
     let mut out = Vec::new();
     for s in stand_ins {
@@ -338,7 +337,7 @@ mod tests {
         let stand_in = NodeKey { level: 0, index: IVec3::X };
         let tunnel = Occlusion::of_buffer(&buffer(|_, y, z| !(30..34).contains(&y) || !(30..34).contains(&z)));
         let mut data: HashMap<NodeKey, CullData> = HashMap::default();
-        data.insert(open, CullData { occlusion: tunnel, bounds: None, rock: None, unmeshed: 0, zones: crate::zones::ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: Default::default() });
+        data.insert(open, CullData { occlusion: tunnel, bounds: None, unmeshed: 0, zones: crate::zones::ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: Default::default() });
         data.insert(stand_in, CullData::uniform(true));
         let (split, leaves) = flat(IVec3::ZERO, IVec3::new(2, 1, 1));
         let tree = Tree { split: &split, leaves: &leaves };

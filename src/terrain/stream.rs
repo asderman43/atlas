@@ -23,7 +23,6 @@ use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, skirt::add_skirts, transition::{add_patch, plane_axes, Sheet}, Masks, Surface};
 use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK, STRIDE}};
 use atlas_visibility::{
-    occluder::Blocks,
     occlusion::{CullData, NO_SPACE},
     pieces::{mesh_options, piece_at, piece_bit, pieces_meeting, surface_pieces, PieceSet, ALL_PIECES},
 };
@@ -81,9 +80,6 @@ pub(crate) struct Part {
     pub(crate) triangles: usize,
     /// Its trees (`render/trees.rs`), not ground.
     pub(crate) tree: bool,
-    /// The blocks its triangles touch, for the occlusion by rock (`None`:
-    /// never hidden by it).
-    pub(crate) blocks: Option<Arc<Blocks>>,
     /// What closes the seams to its neighbours, if that is what it is
     /// ([`Seam`]): shown only while needed ([`TerrainLod::update_seams`]);
     /// its visibility is its alone (the culling sets it only on parts with
@@ -138,8 +134,6 @@ struct BuiltPart {
     mesh: Mesh,
     aabb: Aabb,
     triangles: usize,
-    /// The blocks its triangles touch, for the occlusion by rock.
-    blocks: Option<Arc<Blocks>>,
 }
 
 /// A built node: its mesh parts, culling data and trees.
@@ -733,14 +727,14 @@ impl TerrainLod {
                 let (closed, patched) = (self.closed(key), self.patched(key));
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|BuiltPart { spaces, seam, mesh, aabb, triangles, blocks }| {
+                    .map(|BuiltPart { spaces, seam, mesh, aabb, triangles }| {
                         let seam_shown = seam != 0 && Seam::needed(seam, closed, patched);
                         let visibility = if seam == 0 || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
                         let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), spaces, triangles, tree: false, blocks, seam, seam_shown }
+                        Part { entity: child.id(), spaces, triangles, tree: false, seam, seam_shown }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -754,7 +748,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), spaces: Arc::new([NO_SPACE]), triangles, tree: true, blocks: None, seam: 0, seam_shown: false });
+                    parts.push(Part { entity: child.id(), spaces: Arc::new([NO_SPACE]), triangles, tree: true, seam: 0, seam_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -981,9 +975,8 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             let triangles = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            let blocks = Blocks::touched(&s.positions, &s.indices).map(Arc::new);
             let spaces = if seam == 0 { ground_spaces.clone() } else { Arc::new([NO_SPACE]) as Arc<[u16]> };
-            Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles, blocks })
+            Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles })
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };

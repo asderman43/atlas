@@ -205,139 +205,33 @@ Since 2026-12-17 the spaces are by samples, not cells, and the game walks
 them as a graph worked out when nodes change (`docs/visibility.md`, "As
 built"; `docs/occluder/packed-spaces.md`).
 
-## Occlusion by rock (2026-12-12)
+## Only from an eye in open space (2026-12-12)
 
-**Problem.** The cave walk works per open space, and a space is often a
-whole cave system: once the eye's space reaches a cave through any
-opening, every wall of that cave is drawn, however much rock lies
-between. At the spike spot of the flight (eye −795,131,−194) the 5×5×5
-level-0 nodes round the eye hold 1.8 M triangles. Exact ray casts from
-the eye reach only 10% of them, yet the walk and horizon leave most of
-them drawn. A ceiling for per-part culling there is 69% of triangles
-(77% with 30-cell parts, 84% with 15-cell parts).
+A line of sight from inside rock leaves it through a back face, which
+isn't drawn, and reaches whatever lies beyond: the far walls of any cave,
+joined or not. The noclip camera goes anywhere. The cave walk had that flaw:
+an eye just under a floor, in a cell its fill counts as open, saw a cave the
+walk had hidden (5895 pixels). Now every test applies only if every eye its
+answer allows for (the slack ball) is in cells with no solid corner, read
+from the window's samples or, outside the window, from the leaves' `roofs`
+(`Occlusion::roofs`: per occluder box, the cell from which none has a solid
+corner; `surely_open`). Otherwise nothing is hidden for that pass.
 
-**Literature** (two research passes). Graph cave culling, as in Minecraft's
-chunk visibility graph or Sodium's, has the same flaw: connectivity says
-nothing about how much rock is in the way. Engines that solve it test
-against occluders in a depth buffer: Umbra (cells and portals baked
-offline), Intel's Masked Software Occlusion Culling (a coarse CPU
-depth buffer of occluder triangles), and voxel games that rasterise solid
-blocks into one. Bevy's GPU occlusion culling (option A) is slower here.
-Mesh simplification (meshoptimizer with locked borders) would change
-vertices, which this project doesn't allow.
+## Less churn (2026-12-12)
 
-**Design** (`visibility/occluder.rs`).
-- `Rock`: per level-0 node, a bitset of its cells with all eight corners
-  solid, plus 4³-brick summaries (air, some, full). Such a cell holds no
-  surface and lies on the solid side of it, so a line of sight that
-  reaches one has already met a drawn triangle. Stand-ins (cold buried
-  nodes) count as full rock: they draw nothing and are under the surface.
-- `DepthCube`: six axis-aligned faces of 128² pixels round the eye. A
-  pixel is blocked at depth t when its footprint on the layer plane at t
-  lies wholly in rock cells. Pixels are marched lazily, only as deep as a
-  test needs, and memoised. Air is skipped: a failed rock test returns an
-  air box, and layers are skipped by doubling while the footprint still
-  meets it. A pyramid of 5 levels (8..128 pixels a side): a blocked coarse
-  pixel answers for all its children. Occlusion depends only on where the
-  eye is, so turning never makes an answer wrong.
-- `Blocks`: each part records the 8-sample blocks its triangles touch (512
-  bits). A part is hidden only if every block is hidden in every face it
-  shows in.
-- Eye motion: an answer must hold while the pass is in flight and a few
-  frames after. Footprints are grown by a box of eye moves (`moves`), and
-  tested blocks by the opposite box, which equals testing from every eye in
-  it. The box is long along the eye's smoothed velocity (pass time plus 4
-  frames, a quarter further) and `EYE_SLACK` plus 15% of that across. Each
-  frame `occlusion_holds` checks the eye is still in the box and every rock
-  the pass used is still drawn unchanged; if not, the rock occlusion is
-  dropped until the next pass lands (more drawn, never less).
-- Pieces: level-0 meshes are split by space and by 16-sample piece
-  (`PIECE`; pieces under `PIECE_MIN` 300 triangles stay with their space),
-  so more of a cave can be hidden. 32-sample pieces hid about as much in
-  the flight benchmark with fewer entities but a worse tail.
-- Only parts inside a 68° cone round the view are tested (the view
-  reaches 38° off centre); parts the walk or the horizon already hide
-  aren't tested. An untested part is never hidden by rock.
-- Runs inside the cull pass as 4 tasks on the async pool, each with its
-  own cube, parts sorted by node so neighbours share pixels. The cubes'
-  memory (`CubeMemory`, about 1.6 MB each) goes back to `TerrainLod` with
-  the result for the next pass. (At first each pass spawned 4 threads:
-  4800 threads and allocator heaps in a 28 s flight.)
-- `ATLAS_EXP=norock` turns it off (pieces stay), to compare.
+The pass and the builds allocated about 49 MB a frame (mean, flying), and
+mimalloc kept the pages. An allocation sampler found the skirts hashing
+every edge of the node to find the open ones (they lie on the face planes:
+only those edges are counted now), and `eye_space` copying and
+flood-filling the eye's chunk every pass (now the eye node's spaces, kept
+while that node stays as built). With the working arrays kept per thread:
+24.6 MB a frame (median 20.8 → 5.4), the same pixels.
 
-**Checks.** `occluder.rs` tests: a wall hides what is behind it, not what
-is in front, beside or seen through a hole in it, and moving the eye
-further than the wall's edge allows stops hiding; random blobs, 27 eyes, still or moving, never
-hide a box a ray reaches. `examples/tri_census.rs` checks against exact
-ray casts that no hidden part has a triangle in sight. Screenshots with
-culling on and off are identical (`image_diff`, threshold 8) in the
-spike, down, slope, cave and pit views; in the valley view they differ by
-a few pixels, as much as two runs with culling off differ from each other.
+## Tried and dropped
 
-**Measured.** Triangles the camera draws (its `VisibleEntities`):
-
-| view | before | after |
-|---|---|---|
-| spike (−795,131,−194) | 1140 k | 763 k |
-| down (−795,140,−194 → −860,60,−215) | 1122 k | 570 k |
-| slope (−760,100,−180 → −800,70,−200) | 1558 k | 612 k |
-| valley (60,100,85 → 22,48,30) | 256 k | 256 k |
-
-The main pass is fragment-bound (hiding 900 k triangles once saved
-0.02 ms of prepass), so the average frame barely moves. The tail does:
-`scripts/perf.py run`, 4 runs a setup, 120 fps cap, the spike flight
-(`--fly=-95,-31 --view 60,120,85,-35,90,54`, bench/rock-spike):
-
-| median over runs | before | pieces, no rock | rock |
-|---|---|---|---|
-| fps | 116.7 | 117.7 | 118.7 |
-| p95 ms | 10.70 | 11.26 | 11.54 (worse) |
-| p99 ms | 15.27 | 14.81 | 14.76 (better) |
-| p99.9 ms | 50.6 | 45.8 | 28.8 (better) |
-| worst ms | 58.3 | 57.6 | 30.4 (better) |
-| frames > 33 ms | 19 | 14 | 7.5 |
-| CPU cores busy | 5.42 | 6.08 | 6.83 |
-| allocations/frame | 3804 | 4972 | 5501 |
-
-In the default flight (bench/rock-rerun) rock hides little (+2%), and
-the tail is within noise. The costs: the cull pass goes from 4–7 ms to
-9–10 ms off the main thread; pieces raise terrain entities about 4×
-(840 → 3550) and with them render-thread time (p95 +0.6 to +0.8 ms; the
-main thread's p95 is unchanged). `PIECE_MIN` 1000 cut the entities to
-about a third but drew 845 k and 1089 k triangles in the down and slope
-views: most of the gain went with them.
-
-**Only from an eye in open space (fixed 2026-12-12).** A line of sight
-from inside rock leaves it through a back face, which isn't drawn, and
-reaches whatever lies beyond: the far walls of any cave, joined or not.
-The noclip camera goes anywhere, and the occlusion by rock hid half the
-screen from inside rock (1.9 M pixels differed with culling on and off).
-The cave walk had the same flaw in a milder form: an eye just under a
-floor, in a cell its fill counts as open, saw a cave the walk had hidden
-(5895 pixels). Now every test applies only if every eye its answer allows
-for is in cells with no solid corner: the walk and the horizon test check
-the slack ball, the rock test its motion box. That is read from the
-window's samples or, outside the window, from the leaves' `roofs`
-(`Occlusion::roofs`: per occluder box, the cell from which none has a
-solid corner; `surely_open`). Otherwise nothing is hidden for that pass.
-
-**Less churn (2026-12-12).** The pass and the builds allocated about
-49 MB a frame (mean, flying), and mimalloc kept the pages: an allocation
-sampler found `split_by_space` cutting each piece out with a remap the
-size of the node (O(parts × node) once pieces made ~50 parts a node: 21 GB
-in a 25 s flight), the skirts hashing every edge of the node to find the
-open ones (they lie on the face planes: only those edges are counted
-now), and `eye_space` copying and flood-filling the eye's chunk every
-pass (then `EyeCells`, kept while that node stays as built; now its
-`Regions`, from masks: `docs/visibility.md`). With the
-rock test on the pool, the flood fill's and sky light's working arrays
-kept per thread: 24.6 MB a frame (median 20.8 → 5.4), CPU 5.2 → 4.25
-cores, cull pass 9.7 → 5.8 ms, the same pixels.
-
-**Tried and dropped.**
 - *Portal-narrowed cave walk*: carrying the rectangle of a face's open
   cells through each step. It was correct but hid 3% more, at 3× the pass
   time. Reverted.
 - *Box occluders* (greedy, then maximal overlapping solid boxes, tested
   like the horizon's): 0.2–0.7% hidden, because seams between boxes leak
-  and rock is fragmented. Replaced by marching the rock cells themselves.
+  and rock is fragmented.

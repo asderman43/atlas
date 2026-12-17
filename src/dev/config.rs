@@ -79,7 +79,7 @@ pub struct Config {
     /// (`docs/frame-pacing.md`).
     pub fps_cap: Option<f32>,
     /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): fullshadows,
-    /// noshadows, notrees, noprepass, norock (no occlusion by rock), nopatches (no LOD transition patches: skirts alone); the
+    /// noshadows, notrees, noprepass, nopatches (no LOD transition patches: skirts alone); the
     /// terrain shader's flatterrain, nonoise, stone1, tri1, plaintap.
     pub exp: Vec<String>,
     /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the

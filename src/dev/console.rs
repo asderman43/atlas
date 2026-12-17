@@ -215,7 +215,7 @@ const COMMANDS: &[(&str, &[&str], &str, Command)] = &[
     ("tp", &["teleport"], "tp x y z: move the camera there", teleport),
     ("speed", &[], "speed n: the camera's speed (units/s)", speed),
     ("where", &["pos"], "where: the camera's position", position),
-    ("probe", &[], "probe [here|at x y z|again|off|cube|rays|parts|zones|walls|level n|range n|xray]: what the culling sees from a frozen eye, drawn", probe),
+    ("probe", &[], "probe [here|at x y z|again|off|parts|zones|walls|range n|xray]: what the culling sees from a frozen eye, drawn", probe),
     ("clear", &["cls"], "clear: empty this log", clear),
 ];
 

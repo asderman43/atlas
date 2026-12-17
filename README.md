@@ -160,8 +160,9 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
   visibility/                   atlas-visibility: what can be seen, from the chunks' own data (docs/visibility.md)
-    occlusion.rs                open spaces per node, cave walk, occluder horizon
-    occluder.rs                 occlusion by rock: rock cells, the depth cube round the eye
+    regions.rs                  open spaces per node, by samples (6-connected empty samples)
+    occlusion.rs                cull data per node, the reference cave walk, occluder horizon
+    graph.rs                    which spaces meet, worked out when nodes change: the walk the game runs
   perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
@@ -405,16 +406,19 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
 
 - **Per node, at build time** (in its pool task), all from the masks the
   mesher reads (a `u64` of solid bits per row, made once): its open
-  **spaces**, the open cells labelled by runs and union-find into separate
-  parts (the air above the ground, each cave system), each with a 60×60
-  bitmask per face of where it touches it; and per sixteenth of its
+  **spaces**, the empty samples labelled by runs and union-find into
+  separate parts (the air above the ground, each cave system; empty samples
+  join only through faces, as the triangle table splits them), each with
+  where it touches each face, kept sparsely; and per sixteenth of its
   footprint how high its columns are solid from its floor (occluder
   boxes). Uniform nodes are all-open or all-solid. A node's ground is one
   mesh that lists the spaces it lies in, and is hidden whole.
 - **Cave walk:** from the space the eye is in, across faces where two
   spaces' masks meet (levels may differ), never back against a direction
   already taken; spaces it doesn't reach are hidden: caves from the
-  surface, the surface from a cave.
+  surface, the surface from a cave. Which spaces meet is worked out when a
+  node is built or the tree changes (`SpaceGraph`), so the walk itself
+  follows links (10–20 µs).
 - **Horizon:** occluder boxes (each extended down through the solid nodes
   under it, to the bottom of the world where they are) raise a 360-sector
   elevation horizon round the camera, nearest first; a drawn node whose
@@ -435,9 +439,8 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
 - **Caves on demand** (`docs/visibility.md`, `docs/cave-lod.md`): a node is
   split into 27 pieces (20-cell cubes), and its one mesh holds only the
   pieces at the surface, those round the eye or an edit, and those seen.
-  Each culling pass tests the left-out pieces of the spaces the walk
-  reached on the depth cube; one in sight is seen for the rest of the
-  session and its node rebuilds with it. A level-0 node outside the window
+  Each culling pass, the left-out pieces of the spaces the walk reached are
+  seen for the rest of the session, and their node rebuilds with them. A level-0 node outside the window
   and its ring, wholly under the surface (`Bounds::buried`), unedited and
   never seen into isn't built at all: it gets a solid stand-in. Caves that
   no entrance joins to the eye's space are never built.
