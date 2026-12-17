@@ -8,14 +8,16 @@
 //! - [`regions`]: a node's open regions, by runs of open cells.
 //! - [`pieces`]: what of a node is meshed: the surface, the padding, and
 //!   what has been seen.
-//! - [`occlusion`]: each node's open spaces and occluder boxes, the cave
-//!   walk between spaces, and the horizon.
+//! - [`occlusion`]: each node's open spaces and roofs, and the cave walk
+//!   between spaces (the reference).
 //! - [`packed`]: the walk's spaces in 16 or 32 bytes, on flat arrays.
 //! - [`graph`]: which spaces meet, worked out once: the walk as a graph.
 //! - [`octants`]: per octant which faces a straight line can join, and
 //!   the walk that follows them.
 //! - [`zones`]: per node its zones' full faces, and the zone walk.
 //! - [`shadows`]: the full faces as walls, in a small map round the eye.
+//! - [`sight`]: the graph walk carrying the directions a line of sight can
+//!   still take, narrowed at each link's portal.
 
 pub mod graph;
 pub mod occlusion;
@@ -24,4 +26,5 @@ pub mod packed;
 pub mod pieces;
 pub mod regions;
 pub mod shadows;
+pub mod sight;
 pub mod zones;

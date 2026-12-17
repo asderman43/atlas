@@ -5,8 +5,9 @@
 //!
 //! Layers (`probe parts`, `probe zones`, ... toggle them):
 //! - **parts**: each drawn node's ground, its mesh's box coloured by what
-//!   hides it from the eye: the cave walk (magenta), the horizon (blue),
-//!   nothing (green).
+//!   hides it from the eye: the cave walk (magenta), the sight walk (blue:
+//!   no line from the eye fits through the openings on the way), nothing
+//!   (green).
 //! - **zones**: the zone walk ([`zone_walk`], [`ZONES`] a side) and its face
 //!   shadows ([`face_shadows`]), for the nodes within `probe range`: zones
 //!   with triangles reached and in sight (faint green), reached but shadowed
@@ -28,8 +29,9 @@ use bevy::{
 use atlas_mesh::Masks;
 use atlas_visibility::{
     graph::SpaceGraph,
-    occlusion::{horizon_hidden, surely_open, CullData, Tree, EYE_SLACK},
+    occlusion::{surely_open, CullData, Tree, EYE_SLACK},
     regions::SampleSpaces,
+    sight::EyeBox,
     shadows::face_shadows,
     zones::{zone_box, zone_side, zone_walk, ZoneFaces, ZONES},
 };
@@ -223,17 +225,17 @@ fn work(s: Snapshot) -> Drawing {
     out.push(format!("probe at {:.1} {:.1} {:.1}: {}", eye.x, eye.y, eye.z, if eye_open { "in open space" } else { "maybe in rock: the game hides nothing from here (drawn anyway)" }));
     let mut layers: [GizmoAsset; 3] = Default::default();
 
-    // The cave walk and the horizon, as the culling pass runs them.
+    // The cave walk and the sight walk, as the culling pass runs them.
     let space = s.eye_node.as_ref().and_then(|(k, buffer)| SampleSpaces::of_masks(&Masks::of_buffer(buffer)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3()));
     let graph = SpaceGraph::new(&tree, &s.data);
     let reached = graph.cave_walk(eye, space);
-    let behind = horizon_hidden(eye, &tree, &s.data, EYE_SLACK);
+    let sight = graph.sight_walk(eye, EyeBox::new(eye, EYE_SLACK), space);
 
     let mut counts = [(0usize, 0usize); 3];
     for (key, spaces, triangles) in &s.parts {
         let class = if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *key, spaces)) {
             1
-        } else if behind.contains(key) {
+        } else if sight.as_ref().is_some_and(|r| !r.sees(&graph, *key, spaces, s.data.get(key).and_then(|d| d.bounds))) {
             2
         } else {
             0
@@ -246,7 +248,7 @@ fn work(s: Snapshot) -> Drawing {
         }
     }
     let k = |(n, t): (usize, usize)| format!("{n} ({}k tris)", t / 1000);
-    out.push(format!("  ground parts: drawn {}, cave walk {}, horizon {}", k(counts[0]), k(counts[1]), k(counts[2])));
+    out.push(format!("  ground parts: drawn {}, cave walk {}, sight walk {}", k(counts[0]), k(counts[1]), k(counts[2])));
 
     // The zone walk and its shadows.
     let faces = |k: NodeKey| s.data.get(&k).map(|c| c.zones);
@@ -294,7 +296,7 @@ fn work(s: Snapshot) -> Drawing {
             ));
         }
     }
-    out.push(format!("  {:.0} ms in all. parts: green drawn, magenta walk, blue horizon; zones: faint green seen, orange shadowed, red unreached; walls cyan", started.elapsed().as_secs_f32() * 1e3));
+    out.push(format!("  {:.0} ms in all. parts: green drawn, magenta cave walk, blue sight walk; zones: faint green seen, orange shadowed, red unreached; walls cyan", started.elapsed().as_secs_f32() * 1e3));
 
     let mut mark = GizmoAsset::default();
     for a in [Vec3::X, Vec3::Y, Vec3::Z] {

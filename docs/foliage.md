@@ -62,7 +62,7 @@ level, every chunk and every reload agrees without storing anything.
 - **Crossfade.** Between rings, a dithered fade over 10% of the distance
   (no pop).
 - **Culling** comes for free: a node's trees are its children, so the
-  horizon and cave passes hide them with it. A tree's own frustum test is
+  culling hides them with it. A tree's own frustum test is
   per node (a node's instances share a box).
 - **Grass** is a GPU-generated field of tufts around the camera, in a
   64×64 grid of patches. Each patch is a compute dispatch that reads the

@@ -47,7 +47,7 @@ atlas/
     world/      (no Bevy)    flat files: generator, noise, foliage placement, lod (NodeKey,
                              selection and swaps), light (sky light), terrain (the
                              window, CHUNK, STRIDE, brush), edits (EditStore), regions, save
-    visibility/ (no Bevy)    atlas-visibility: occlusion (spaces, walk, horizon), occluder (rock)
+    visibility/ (no Bevy)    atlas-visibility: occlusion (spaces, walk), graph, sight (the sight walk)
     perf/       (no deps)    atlas-perf: counting allocator, OS counters, GPU sidecar, replay format
   src/                       the game (Bevy)
     main.rs, app.rs          plugins assembled, AppState (Loading, Playing), Step sets

@@ -161,7 +161,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
   visibility/                   atlas-visibility: what can be seen, from the chunks' own data (docs/visibility.md)
     regions.rs                  open spaces per node, by samples (6-connected empty samples)
-    occlusion.rs                cull data per node, the reference cave walk, occluder horizon
+    occlusion.rs                cull data per node, the reference cave walk, roofs
     graph.rs                    which spaces meet, worked out when nodes change: the walk the game runs
   perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
@@ -419,14 +419,15 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   surface, the surface from a cave. Which spaces meet is worked out when a
   node is built or the tree changes (`SpaceGraph`), so the walk itself
   follows links (10–20 µs).
-- **Horizon:** occluder boxes (each extended down through the solid nodes
-  under it, to the bottom of the world where they are) raise a 360-sector
-  elevation horizon round the camera, nearest first; a drawn node whose
-  mesh's top is under it in every sector it spans is hidden. Lines of sight
-  that could pass under a box (it has a cave under it) are kept apart by
-  8 floor buckets. Conservative: a node is hidden only if every line of
-  sight to it crosses solid ground, with a margin for the eye moving 0.25
-  units before the next pass.
+- **Sight walk** (`docs/occluder/sight-walk.md`): the same walk carrying,
+  per space, the directions from the eye that pass every opening on the way
+  (three arcs, one per coordinate plane). Crossing a face it narrows to the
+  rectangle where the two spaces' masks meet; routes into one space keep the
+  hull of their cones. A part is hidden when no space it lies in was entered
+  with a direction toward its node's box: valleys over ridges, the surface
+  from a cave with a shaft, caves round corners. Conservative for every eye
+  within the slack (0.25 units, more when moving); when the eye lands
+  further away the cave walk's answer is used.
 - **Applying it:** the pass runs on the async pool from copies (2–4 ms)
   whenever the camera has moved 0.25 units or nodes changed, and moves
   hidden nodes to render layer 1, which the sun's shadows see and the
@@ -696,7 +697,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | LOD node, generate + mesh with skirts (level 0 hills, 70 k triangles / deep caves / level 2 / 4) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) |
 | LOD selection, ~700 nodes | 11 µs |
-| culling pass, ~1300 nodes (cave walk + horizon, on the pool) | 0.4–0.6 + 1.2–2.1 ms |
+| culling pass, ~700 nodes (graph update, cave walk, sight walk, on the pool) | 1.3–2.8 ms |
 | whole view from the valley floor (~700 nodes, 7.9 M triangles) | 0.72 s (all cores) |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst |
 

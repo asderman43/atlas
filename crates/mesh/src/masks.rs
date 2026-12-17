@@ -4,7 +4,7 @@
 //! A row along x is one `u64` (a buffer is at most [`MAX_SIZE`] samples a
 //! side). Every set of cells a build needs comes from four rows by bit
 //! operations: the mesher's cut cells, the culling's rock and open cells,
-//! its regions, tops and roofs. Nothing else reads the samples to ask which
+//! its regions and roofs. Nothing else reads the samples to ask which
 //! are solid.
 
 use atlas_voxel::VoxelBuffer;

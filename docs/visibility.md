@@ -97,7 +97,7 @@ no triangle needs a region: `triangle_spaces` and the label array go.
 
 **Who reads the masks:**
 
-- spaces, rock (now for **every level**), eye cells, tops and roofs;
+- spaces, rock (now for **every level**), eye cells, roofs;
 - sky light keeps its own BFS, since it needs light levels, not bits, but
   takes its empty test from the rows.
 
@@ -120,7 +120,7 @@ nothing.
 
 1. **Make the masks once:** the buffer's solid rows (64×64 `u64`, 32 KB).
 2. **Everything that needs them reads them in the same task:** regions,
-   the wanted mask, the mesher, sky light's empty test, tops and roofs.
+   the wanted mask, the mesher, sky light's empty test, roofs.
 3. **Drop the buffer and the solid rows.**
 4. **Keep only what the cull pass reads on every pass**, as the node's
    `NodeVisibility` record:
@@ -128,7 +128,7 @@ nothing.
 | kept | size | read by |
 |---|---|---|
 | spaces by samples, sparse (touched faces, rows first to last), and the pieces each covers | ~6 KB a node | cave walk, the seen test |
-| tops and roofs, 4×4 per node | 32 B | horizon, eye-in-open check |
+| roofs, 4×4 per node | 16 B | eye-in-open check |
 | the box of the chunk's mesh | 24 B | everything |
 
 That is about 6 KB a node, 1.6–2.6 MB a view, and its one mesh.
@@ -185,7 +185,7 @@ mechanism, not culling, and Transvoxel is to replace them.
 
 - **Cave walk:** hides a chunk when it reaches none of the regions its mesh
   holds.
-- **Horizon:** per node, as now.
+- **Sight walk:** per node: none of its regions entered with a line from the eye toward its box.
 - **No shadow:** a hidden chunk casts none when none of its meshed regions
   is joined to the sky.
 
@@ -206,7 +206,7 @@ Screenshots with culling on and off must still be identical.
 |---|---|
 | grey | drawn |
 | red | hidden by the cave walk |
-| orange | hidden by the horizon |
+| orange | hidden by the sight walk |
 
 **F1 page:**
 
@@ -305,6 +305,12 @@ pixels, and before and after too:
 | down | 465 k → 1055 k | 1658 k → 1561 k | 77.8 → 58.0 ms |
 | slope | 1208 k → 2305 k | 1695 k → 1626 k | 44.7 → 33.9 ms |
 | on the ground | 3361 k → 4505 k | 743 k → 632 k | 14.6 → 8.4 ms |
+
+**Lines of sight (2026-12-17).** The pass also runs the sight walk
+(`docs/occluder/sight-walk.md`): per space a cone of directions from the
+eye, narrowed at each link's portal. It hides ground parts, and decides
+which unbuilt pieces and stand-in faces count as seen, by lines from the
+eye; the horizon test is gone (`docs/culling.md`, "Lines of sight").
 
 ## Future work: chunk data storage
 

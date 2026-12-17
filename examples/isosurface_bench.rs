@@ -21,7 +21,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{occlusion::{cave_walk, dense_spaces, horizon_hidden, CullData, DenseSpaces, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
+use atlas_visibility::{occlusion::{cave_walk, dense_spaces, CullData, DenseSpaces, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -153,6 +153,12 @@ fn main() {
         write_json();
         return;
     }
+    // `-- sight`: the sight walk against the cave walk.
+    if std::env::args().any(|a| a == "sight") {
+        sight(&WorldGen::default(), Window::at_origin(WORLD_CHUNKS));
+        write_json();
+        return;
+    }
     if std::env::args().any(|a| a == "bands") {
         bands();
         write_json();
@@ -246,6 +252,7 @@ fn main() {
     println!("whole view, CPU threads: {mean:.2?}, {tris} tris");
 
     culling(&generator, window);
+    sight(&generator, window);
     node_build(&generator);
 
     // Moving the window: what `follow_camera_with_window` builds on the
@@ -266,11 +273,11 @@ static PACKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 static BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Culling (`docs/culling.md`): the whole view's data, then the cave walk
-/// and the horizon from eyes on the ground and high up.
+/// from eyes on the ground and high up.
 fn culling(generator: &WorldGen, window: Window) {
     println!("-- culling --");
     // Culling (`docs/culling.md`): the whole view's data, then the cave walk
-    // and the horizon from eyes on the ground, on a hill and high up.
+    // from eyes on the ground, on a hill and high up.
     for (name, xz, above) in [("valley floor", Vec2::new(-400.0, 500.0), 2.0), ("on the ground", Vec2::new(150.0, 120.0), 2.0), ("high up", Vec2::new(150.0, 120.0), 300.0), ("far, caves", Vec2::new(1500.0, 1200.0), 2.0), ("spike flight", Vec2::new(-795.0, -194.0), 40.0)] {
         let ground = generator.shape(xz.x, xz.y).height;
         let eye = Vec3::new(xz.x, ground + above, xz.y);
@@ -384,10 +391,8 @@ fn culling(generator: &WorldGen, window: Window) {
             home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| Regions::of_buffer(&b).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())))
         });
         let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &cells_dense, space));
-        let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data, 0.0));
         metric(format!("cull {name}: eye space"), space_t);
         metric(format!("cull {name}: cave walk"), walk_t);
-        metric(format!("cull {name}: horizon"), horizon_t);
         let total: usize = tris.values().sum();
         let mut by_level = [(0usize, 0usize); 8];
         for (k, t) in &tris {
@@ -400,11 +405,9 @@ fn culling(generator: &WorldGen, window: Window) {
         // with the rest of the node's, which this counts finer).
         let cave = |k: &NodeKey, s: u16| reached.as_ref().is_some_and(|r| !r.sees(*k, s));
         let caves: usize = parts.iter().filter(|(k, s, _)| cave(k, *s)).map(|p| p.2).sum();
-        let behind: usize = tris.iter().filter(|(k, _)| hidden.contains(*k)).map(|(_, t)| t).sum();
-        let either: usize = parts.iter().filter(|(k, s, _)| hidden.contains(k) || cave(k, *s)).map(|p| p.2).sum();
         println!(
-            "{name:<14} eye {eye:.0}: {} k tris; eye space {space_t:.2?} (generate + fill), cave walk {walk_t:.2?} hides {} k, horizon {horizon_t:.2?} hides {} k ({} nodes); both {} k ({:.0}%)",
-            total / 1000, caves / 1000, behind / 1000, hidden.len(), either / 1000, 100.0 * either as f64 / total.max(1) as f64
+            "{name:<14} eye {eye:.0}: {} k tris; eye space {space_t:.2?} (generate + fill), cave walk {walk_t:.2?} hides {} k ({:.0}%)",
+            total / 1000, caves / 1000, 100.0 * caves as f64 / total.max(1) as f64
         );
         // What a chunk holds for the culling, bytes, averaged over nodes with
         // a buffer (uniform nodes share one static set).
@@ -443,18 +446,17 @@ fn culling(generator: &WorldGen, window: Window) {
         };
         let ground_of = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.key)).map(|n| n.ground).sum::<usize>() / 1000;
         let (cells_hide, samples_hide) = (hidden_by(&reached, false), hidden_by(&by_samples, true));
-        let with_h = |set: &HashSet<NodeKey>| ground_of(&set.union(&hidden).copied().collect());
         println!(
-            "  cave walk, ground hidden whole: by cells {} k ({} nodes, with horizon {} k), by samples {sample_t:.2?} {} k ({} nodes, with horizon {} k)",
-            ground_of(&cells_hide), cells_hide.len(), with_h(&cells_hide), ground_of(&samples_hide), samples_hide.len(), with_h(&samples_hide)
+            "  cave walk, ground hidden whole: by cells {} k ({} nodes), by samples {sample_t:.2?} {} k ({} nodes)",
+            ground_of(&cells_hide), cells_hide.len(), ground_of(&samples_hide), samples_hide.len()
         );
-        packed_spaces(eye, &tree, &data, &samples_dense, sample_start, &built, &hidden, window);
+        packed_spaces(eye, &tree, &data, &samples_dense, sample_start, &built, window);
         // `-- packed`: the walk's data alone, not the octants.
         if !std::env::args().any(|a| a == "packed") {
-            occlusion(eye, &tree, &built, &reached, &hidden);
+            occlusion(eye, &tree, &built, &reached);
         }
         if std::env::var("DRAWN").is_ok() {
-            let mut drawn: Vec<_> = parts.iter().filter(|(k, s, _)| !hidden.contains(k) && !cave(k, *s)).collect();
+            let mut drawn: Vec<_> = parts.iter().filter(|(k, s, _)| !cave(k, *s)).collect();
             drawn.sort_by_key(|p| std::cmp::Reverse(p.2));
             let by_row = |y: i32| drawn.iter().filter(|p| p.0.index.y == y).map(|p| p.2).sum::<usize>() / 1000;
             println!("  drawn by row y -1/0/1: {} {} {} k", by_row(-1), by_row(0), by_row(1));
@@ -470,9 +472,9 @@ fn culling(generator: &WorldGen, window: Window) {
 /// spaces per node by level; what rounding faces up to tiles loses in
 /// today's walk (masks expanded back); the flat walk on 16 and 32 bytes a
 /// space against it (it must reach exactly the same), and with every
-/// arrival walked; the sky walk. Ground hidden whole, with the horizon.
+/// arrival walked; the sky walk. Ground hidden whole.
 #[allow(clippy::too_many_arguments)]
-fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, dense: &DenseSpaces, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], horizon: &HashSet<NodeKey>, window: Window) {
+fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, dense: &DenseSpaces, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], window: Window) {
     use atlas_visibility::{occlusion::sky_spaces, packed::{coarsened, FlatSpaces, PackedSpace, PackedSpace16, PackedSpace32}};
     // Spaces per node with a buffer, by level: by cells and by samples.
     let mut by_level = [(0usize, 0usize, 0usize); 8];
@@ -483,7 +485,7 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
     let per = by_level.iter().enumerate().filter(|(_, l)| l.0 > 0).map(|(i, l)| format!("L{i} {:.1}/{:.1}", l.1 as f64 / l.0 as f64, l.2 as f64 / l.0 as f64)).collect::<Vec<_>>().join(", ");
     let all: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
     println!("  packed: spaces a node with a buffer, by cells / samples: {per}; by samples {all} in all over {} leaves", data.len());
-    let ground = |hide: &dyn Fn(&Node) -> bool| built.iter().filter(|n| n.ground > 0 && (horizon.contains(&n.key) || hide(n))).map(|n| n.ground).sum::<usize>() / 1000;
+    let ground = |hide: &dyn Fn(&Node) -> bool| built.iter().filter(|n| n.ground > 0 && hide(n)).map(|n| n.ground).sum::<usize>() / 1000;
     let exact_t = time(5, || cave_walk(eye, tree, dense, start)).1;
     let sky_exact_t = time(3, || sky_spaces(tree, data, dense)).1;
     println!("    today's sky walk on exact masks {sky_exact_t:.2?}");
@@ -604,6 +606,235 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
     );
 }
 
+/// Edits digging the spheres given, as `ATLAS_DIG` does (one window
+/// round them all, which must hold them).
+fn dug(generator: &WorldGen, spheres: &[(Vec3, f32)]) -> EditStore {
+    use atlas_world::terrain::brush;
+    let mut edits = EditStore::default();
+    if spheres.is_empty() {
+        return edits;
+    }
+    let (lo, hi) = spheres.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), (c, r)| (a.min(*c - *r), b.max(*c + *r)));
+    let size = (WORLD_CHUNKS * atlas_world::terrain::STRIDE as u32).as_vec3();
+    assert!((hi - lo).cmplt(size - 8.0).all(), "the digs don't fit one window");
+    let origin = (((lo + hi) * 0.5 - size * 0.5) / atlas_world::terrain::STRIDE as f32).floor().as_ivec3();
+    let mut terrain = Terrain::new_at(WORLD_CHUNKS, origin);
+    generator.generate(&mut terrain);
+    for &(c, r) in spheres {
+        let local = c - terrain.origin().as_vec3();
+        let (a, b) = brush(&mut terrain, local, r, true, Material::Stone, atlas_voxel::S_MAX as f32);
+        edits.record(&terrain, a, b);
+    }
+    edits
+}
+
+/// What the sight bench keeps of a node: as a build makes it (surface
+/// pieces and the padding meshed, skirts in its bounds).
+struct SightNode {
+    key: NodeKey,
+    cull: CullData,
+    /// The spaces its mesh lies in, and its ground triangles (no skirts).
+    meshed: Box<[u16]>,
+    ground: usize,
+    /// Its buffer and ground triangles' middles (world), for the check.
+    buffer: Option<VoxelBuffer>,
+    middles: Vec<Vec3>,
+}
+
+/// The highest density along the line from `e` to `t`, stopping `skip`
+/// short of `t`, read from each leaf's own buffer (trilinear, every fifth
+/// of its step): over `ISO` the line passes through ground. Leaves without
+/// a buffer are uniform (their culling data says which).
+fn densest_on_line(e: Vec3, t: Vec3, skip: f32, tree: &Tree, nodes: &bevy::platform::collections::HashMap<NodeKey, &SightNode>) -> f32 {
+    let (d, len) = ((t - e).normalize(), e.distance(t) - skip);
+    let (mut at, mut most) = (0.0f32, 0.0f32);
+    let mut leaf: Option<NodeKey> = None;
+    while at < len {
+        let p = e + d * at;
+        let c = p.floor().as_ivec3();
+        if !leaf.is_some_and(|k| c.cmpge(k.min()).all() && c.cmplt(k.max()).all()) {
+            leaf = tree.leaf_at(c);
+        }
+        let Some(k) = leaf else { break };
+        let Some(n) = nodes.get(&k) else { break };
+        let density = match &n.buffer {
+            None => if n.cull.occlusion.spaces.is_empty() { 255.0 } else { 0.0 },
+            Some(b) => {
+                let l = (p - k.sample_origin().as_vec3()) / k.step() as f32;
+                let (i, f) = (l.floor().as_uvec3(), l.fract());
+                let mut v = 0.0;
+                for corner in 0..8u32 {
+                    let o = UVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
+                    let w = Vec3::select(o.cmpeq(UVec3::ONE), f, Vec3::ONE - f);
+                    let q = (i + o).min(UVec3::splat(b.size() as u32 - 1));
+                    v += w.x * w.y * w.z * b.get(q.x as usize, q.y as usize, q.z as usize).density() as f32;
+                }
+                v
+            }
+        };
+        most = most.max(density);
+        at += 0.2 * k.step() as f32;
+    }
+    most
+}
+
+/// The sight walk (`docs/occluder/sight-walk.md`) against the graph walk,
+/// per view: ground hidden (a node's whole mesh, as the
+/// game hides it), unbuilt cave pieces counted seen, times, and how the
+/// links' portals lie. Views: the culling bench's five, and a sealed cave
+/// and a cave with a shaft to the sky dug under "on the ground".
+fn sight(generator: &WorldGen, window: Window) {
+    use atlas_visibility::{graph::SpaceGraph, occlusion::EYE_SLACK, pieces::{pieces_meeting, unseen}, sight::{unseen_in_sight, EyeBox}};
+    println!("-- sight walk --");
+    let h = generator.shape(150.0, 120.0).height;
+    let cave = Vec3::new(150.0, (h - 40.0).floor() + 0.5, 120.0);
+    let mut shaft = vec![(cave, 7.0)];
+    let mut y = cave.y;
+    while y < h + 4.0 {
+        y += 2.0;
+        shaft.push((Vec3::new(cave.x, y, cave.z), 3.0));
+    }
+    let surface_view = |x: f32, z: f32, above: f32| (Vec3::new(x, generator.shape(x, z).height + above, z), Vec::new());
+    // Per view: its eye, and the spheres dug first.
+    type View = (Vec3, Vec<(Vec3, f32)>);
+    let views: Vec<(&str, View)> = vec![
+        ("valley floor", surface_view(-400.0, 500.0, 2.0)),
+        ("on the ground", surface_view(150.0, 120.0, 2.0)),
+        ("high up", surface_view(150.0, 120.0, 300.0)),
+        ("far, caves", surface_view(1500.0, 1200.0, 2.0)),
+        ("spike flight", surface_view(-795.0, -194.0, 40.0)),
+        ("sealed cave", (cave, vec![(cave, 7.0)])),
+        ("cave, shaft", (cave, shaft)),
+    ];
+    for (name, (eye, digs)) in views {
+        let edits = dug(generator, &digs);
+        let s = select(eye, window, &HashSet::default());
+        let cache = BoundsCache::default();
+        let mut keys: Vec<NodeKey> = s.leaves.clone();
+        keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
+        // The padding (the eye's level-0 chunk and the 26 round it, and a
+        // chunk round each edit), as the stream meshes it.
+        let reach = IVec3::splat(atlas_world::terrain::STRIDE as i32);
+        let around = NodeKey::holding(eye.floor().as_ivec3(), 0);
+        let padding = |k: NodeKey| {
+            let mut set = pieces_meeting(k, (around.min() - reach).as_vec3(), (around.max() + reach).as_vec3());
+            for (a, b) in edits.edited_boxes(k.min() - reach, k.max() + reach) {
+                set |= pieces_meeting(k, (a - reach).as_vec3(), (b + reach).as_vec3());
+            }
+            set
+        };
+        let built: Vec<SightNode> = std::thread::scope(|scope| {
+            let jobs: Vec<_> = keys
+                .iter()
+                .map(|&k| {
+                    let (generator, cache, edits, padding) = (generator, &cache, &edits, &padding);
+                    scope.spawn(move || {
+                        let o = k.sample_origin();
+                        let overlay = edits.overlay(o, o + CHUNK as i32 * k.step());
+                        match node_buffer(k, generator, &overlay, cache) {
+                            Some(b) => {
+                                let masks = atlas_mesh::Masks::of_buffer(&b);
+                                let wanted = surface_pieces(&masks) | padding(k);
+                                let mut surface = flying_edges::mesh_masked(&b, &masks, &mesh_options(b.size(), wanted));
+                                let ground = surface.triangle_count();
+                                atlas_mesh::skirt::add_skirts(&mut surface, &b, atlas_mesh::skirt::ALL_FACES);
+                                let (cull, meshed) = CullData::of_masks(k, &masks, &surface, wanted);
+                                let middles = surface.triangles().take(ground).map(|t| k.to_world((t[0] + t[1] + t[2]) / 3.0)).collect();
+                                SightNode { key: k, cull, meshed, ground, buffer: Some(b), middles }
+                            }
+                            None => SightNode { key: k, cull: CullData::uniform(cache.known_uniform(k).unwrap_or(false)), meshed: Box::new([]), ground: 0, buffer: None, middles: Vec::new() },
+                        }
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let data: bevy::platform::collections::HashMap<NodeKey, CullData> = built.iter().map(|n| (n.key, n.cull.clone())).collect();
+        let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
+        let tree = Tree { split: &s.split, leaves: &leaves };
+        // The eye's space, from its node's buffer; the eye must be in open
+        // space (every corner of its cell empty).
+        let home = tree.leaf_at(eye.floor().as_ivec3()).expect("the eye in the tree");
+        let o = home.sample_origin();
+        let home_buffer = node_buffer(home, generator, &edits.overlay(o, o + CHUNK as i32 * home.step()), &cache);
+        let cell = ((eye.floor().as_ivec3() - home.min()) / home.step()).as_uvec3();
+        let start = home_buffer.as_ref().and_then(|b| SampleSpaces::of_masks(&atlas_mesh::Masks::of_buffer(b)).space_at(cell));
+        let open = home_buffer.as_ref().is_none_or(|b| (0..8u32).all(|c| !b.get((cell.x + (c & 1)) as usize + atlas_voxel::APRON, (cell.y + (c >> 1 & 1)) as usize + atlas_voxel::APRON, (cell.z + (c >> 2)) as usize + atlas_voxel::APRON).is_solid()));
+        let (_, build_t, g) = time(3, || SpaceGraph::new(&tree, &data));
+        let eyes = EyeBox::new(eye, EYE_SLACK);
+        let (walk_t, walk_best, walk) = time(20, || g.cave_walk(eye, start));
+        let (sight_t, sight_best, sight) = time(20, || g.sight_walk(eye, eyes, start));
+        let (walk, sight) = (walk.expect("in the tree"), sight.expect("in the tree"));
+        let (answers_t, _, sight_hidden) = time(20, || built.iter().filter(|n| n.ground > 0 && !sight.sees(&g, n.key, &n.meshed, n.cull.bounds)).map(|n| n.key).collect::<HashSet<NodeKey>>());
+        let walk_hidden: HashSet<NodeKey> = built.iter().filter(|n| n.ground > 0 && !g.sees_any(&walk, n.key, &n.meshed)).map(|n| n.key).collect();
+        let ground = |set: &dyn Fn(NodeKey) -> bool| built.iter().filter(|n| set(n.key)).map(|n| n.ground).sum::<usize>();
+        let total = ground(&|_| true);
+        let k = |t: usize| t / 1000;
+        let (w, sg) = (ground(&|n| walk_hidden.contains(&n)), ground(&|n| sight_hidden.contains(&n)));
+        // Unbuilt cave pieces counted seen: by the walk, by sight.
+        let pieces = |v: Vec<(NodeKey, atlas_visibility::pieces::PieceSet)>| v.iter().map(|(_, s)| s.count_ones() as usize).sum::<usize>();
+        let p_walk = pieces(unseen(leaves.iter().copied(), &data, &g, Some(&walk)));
+        let p_sight = pieces(unseen_in_sight(leaves.iter().copied(), &data, &g, Some(&sight)));
+        // Brute force on this terrain: lines from the eye box's corners and
+        // middle to triangles of nodes only the sight walk hides (and, as a
+        // control, of nodes it draws), through every leaf's own buffer. A line with no density over ISO would see the
+        // triangle (trilinear is not the mesh: lines grazing the ground
+        // can go either way, so the densest point is kept).
+        let by_key: bevy::platform::collections::HashMap<NodeKey, &SightNode> = built.iter().map(|n| (n.key, n)).collect();
+        let check = |hidden: &dyn Fn(NodeKey) -> bool| {
+            let (mut lines, mut clear, mut graze) = (0usize, 0usize, 0usize);
+            let corners: Vec<Vec3> = (0..9).map(|c| if c == 8 { eye } else { eye + Vec3::new([-1.0, 1.0][c & 1], [-1.0, 1.0][c >> 1 & 1], [-1.0, 1.0][c >> 2]) * EYE_SLACK }).collect();
+            for n in built.iter().filter(|n| hidden(n.key)) {
+                let stride = (n.middles.len() / 40).max(1);
+                for &t in n.middles.iter().step_by(stride) {
+                    for &e in &corners {
+                        lines += 1;
+                        let most = densest_on_line(e, t, 1.5 * n.key.step() as f32, &tree, &by_key);
+                        if most <= atlas_voxel::ISO as f32 - 30.0 {
+                            clear += 1;
+                        } else if most <= atlas_voxel::ISO as f32 {
+                            graze += 1;
+                        }
+                    }
+                }
+            }
+            (lines, clear, graze)
+        };
+        let only_sight = check(&|n| sight_hidden.contains(&n) && !walk_hidden.contains(&n));
+        let drawn = check(&|n| !sight_hidden.contains(&n));
+        // Moving: 120 u/s, the pass and four frames of 12 ms ahead (the
+        // game's slack), so every eye within 6 units.
+        let slack = EYE_SLACK + 120.0 * 0.05;
+        let sight_moving = g.sight_walk(eye, EyeBox::new(eye, slack), start).expect("in the tree");
+        let moving_hidden: HashSet<NodeKey> = built.iter().filter(|n| n.ground > 0 && !sight_moving.sees(&g, n.key, &n.meshed, n.cull.bounds)).map(|n| n.key).collect();
+        let sm = ground(&|n| moving_hidden.contains(&n));
+        let census = g.portal_census();
+        let st = sight.stats;
+        let walk_entered = g.to_reached(&walk).spaces.len();
+        metric(format!("sight {name}: graph walk"), walk_t);
+        metric(format!("sight {name}: sight walk"), sight_t);
+        metric(format!("sight {name}: sight answers"), answers_t);
+        println!("{name:<14} eye {eye:.0}{}: {} leaves, ground {} k tris, {} spaces, {} links", if open { "" } else { " (NOT in open space)" }, leaves.len(), k(total), g.space_count(), g.link_count());
+        println!("  ground hidden: walk {} k, sight {} k (nodes: walk {}, sight {}); moving (slack {slack}): sight {} k", k(w), k(sg), walk_hidden.len(), sight_hidden.len(), k(sm));
+        println!(
+            "  time (mean / best): graph walk {walk_t:.2?} / {walk_best:.2?}, sight walk {sight_t:.2?} / {sight_best:.2?} + answers {answers_t:.2?}; graph build {build_t:.2?}"
+        );
+        println!("  sight walk: links followed {} (passed {}), spaces entered {} (walk {walk_entered}), popped {}, walked again {}", st.followed, st.passed, sight.entered_count(), st.popped, st.requeued);
+        println!("  unbuilt cave pieces seen: walk {p_walk}, sight {p_sight}");
+        println!(
+            "  check, lines through the buffers: hidden only by sight {} lines, {} clear, {} grazing; drawn (control) {} lines, {} clear",
+            only_sight.0, only_sight.1, only_sight.2, drawn.0, drawn.1
+        );
+        let pct = |a: u64, b: u64| a as f64 / b.max(1) as f64;
+        println!(
+            "  portals: {} B a link, {} KB; {:.1}% of links' ANDs in several patches; rectangle / AND squares {:.2} (several: {:.2}, rectangles of their patches / AND {:.2})",
+            std::mem::size_of::<atlas_visibility::graph::Portal>(), g.portal_bytes() / 1024,
+            100.0 * census.several as f64 / census.links.max(1) as f64, pct(census.rect_area, census.and_area),
+            pct(census.several_rect_area, census.several_and_area), pct(census.several_patch_rect_area, census.several_and_area)
+        );
+    }
+}
+
 /// The link rules the census compares (`docs/octant-connectivity.md`), in
 /// `Rule as usize` order.
 const RULES: [Rule; 3] = [Rule::Open, Rule::Touch, Rule::Tight];
@@ -649,16 +880,16 @@ fn buried(generator: &WorldGen, k: NodeKey) -> bool {
 /// The octant walks (`docs/occluder/octant-walk.md`,
 /// `docs/occluder/octant-connectivity.md`), as the game hides ground: a
 /// node's one ground mesh whole. Still (the slack ball) and moving at
-/// 120 u/s along x. On top of the cave walk (by cells) and horizon, which
+/// 120 u/s along x. On top of the cave walk (by cells), which
 /// run either way.
-fn occlusion(eye: Vec3, tree: &Tree, built: &[Node], reached: &Option<atlas_visibility::occlusion::Reached>, behind: &HashSet<NodeKey>) {
+fn occlusion(eye: Vec3, tree: &Tree, built: &[Node], reached: &Option<atlas_visibility::occlusion::Reached>) {
     let ground: usize = built.iter().map(|n| n.ground).sum();
     // Hidden by the cave walk: none of its spaces with triangles reached.
     let by_walk: HashSet<NodeKey> = built.iter().filter(|n| n.ground > 0 && reached.as_ref().is_some_and(|r| n.per.iter().all(|&(s, _)| !r.sees(n.key, s)))).map(|n| n.key).collect();
-    let base: HashSet<NodeKey> = by_walk.union(behind).copied().collect();
+    let base: HashSet<NodeKey> = by_walk.clone();
     let tris = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.key)).map(|n| n.ground).sum::<usize>();
     let with = |set: &HashSet<NodeKey>| tris(&set.union(&base).copied().collect());
-    println!("  ground {} k tris; cave walk + horizon hide {} k", ground / 1000, tris(&base) / 1000);
+    println!("  ground {} k tris; cave walk hides {} k", ground / 1000, tris(&base) / 1000);
     // Census: per level, buried nodes and the rest, the share of link bits
     // 0 in octants with surface in them (uniform octants are all 0 or all
     // 1, counted apart), by rule; full faces for comparison.
@@ -719,7 +950,7 @@ fn occlusion(eye: Vec3, tree: &Tree, built: &[Node], reached: &Option<atlas_visi
         let report = |name: &str, t: Duration, reach: &atlas_visibility::zones::ZoneReach| {
             let hidden: HashSet<NodeKey> = built.iter().filter(|n| { let m = octants(n); !m.is_empty() && m.iter().all(|o| !reach.has(n.key, o)) }).map(|n| n.key).collect();
             metric(format!("occlusion {eye:.0} {label}: {name}"), t);
-            println!("    {name:<12} {t:>8.2?} reaches {:>5.1}% of octants, hides {:>5} k (with walk+horizon {:>5} k)", 100.0 * reach.len() as f32 / all as f32, tris(&hidden) / 1000, with(&hidden) / 1000);
+            println!("    {name:<12} {t:>8.2?} reaches {:>5.1}% of octants, hides {:>5} k (with the walk {:>5} k)", 100.0 * reach.len() as f32 / all as f32, tris(&hidden) / 1000, with(&hidden) / 1000);
         };
         let faces: bevy::platform::collections::HashMap<NodeKey, ZoneFaces> = built.iter().map(|n| (n.key, n.faces.0)).collect();
         let (t, _, reach) = time(3, || zone_walk((eye + moves.0, eye + moves.1), tree, 2, |k| faces.get(&k).copied()));

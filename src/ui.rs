@@ -153,13 +153,13 @@ pub(crate) fn debug_page(
     }
     let _ = writeln!(
         out,
-        "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} behind ground)",
+        "terrain {} chunks, {} building, {} caves unbuilt; {} hidden ({} by caves, {} out of sight)",
         lod.counts().0,
         lod.counts().1,
         lod.stand_in_count(),
         culling.stats.hidden,
         culling.stats.by_caves,
-        culling.stats.by_horizon,
+        culling.stats.by_sight,
     );
     let _ = writeln!(
         out,

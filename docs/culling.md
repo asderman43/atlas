@@ -1,7 +1,8 @@
 # Culling: drawing only what can be seen
 
-Agreed and built 2026-12-04 (options B and C, with the shadow layer; A is
-a flag for comparison). Two bugs came first; they are fixed (below).
+Agreed and built 2026-12-04 (option B, the cave walk, with the shadow
+layer; A is a flag for comparison). Since 2026-12-17 the sight walk hides
+what is behind ground (below). Two bugs came first; they are fixed (below).
 
 ## The two bugs (fixed)
 
@@ -78,46 +79,12 @@ adapted to our LOD nodes.
   surface world is unreachable except through openings. From the surface,
   it saves the cave nodes under the ground whose meshes exist but can't be
   seen (their insides). It does **not** cull valleys behind a mountain: the
-  sky over the mountain connects everything. That is option C's job.
+  sky over the mountain connects everything. That is the sight walk's job
+  (below).
 - **Known flaw:** it under-culls (it is conservative, never wrong) in long
   winding caves. Sodium's angle refinement (a face reached only at a
   grazing angle can't see the opposite face) is a later improvement if
   needed.
-
-## Option C: horizon culling from chunk heights (the main proposal, 2/2)
-
-This is for mountains in the way, following "occlusion horizons" (Downs,
-Möller and Séquin, 2001), which suits terrain that is mostly a height
-field.
-
-- **Per node, at build time:** 4×4 **occluder boxes** over its footprint.
-  Each box's top is the lowest height up to which every column in that
-  sixteenth is solid from the node's floor. That height comes from the
-  buffer, so caves and edits are respected: a column with a tunnel only
-  counts up to the tunnel.
-- **Per update:**
-  1. A horizon around the camera: 1024 azimuth sectors, each holding the
-     highest elevation (slope) seen so far.
-  2. Nodes are taken nearest first.
-  3. A node is **hidden** when its box top, at its nearest distance, is
-     below the horizon in every sector it spans.
-  4. Then its occluder boxes raise the horizon, each at its farthest
-     distance (conservative both ways).
-  5. Only occluders entirely nearer than a node can hide it, and the
-     distance order guarantees that.
-- **What it saves:** in a valley or a canyon, everything behind the
-  ridges. That is the case you described, and at our LOD, with the camera
-  near the ground, most of the 3.4 km view is behind something. From a
-  peak it saves little, which is fine, because there the far terrain really
-  is visible.
-- **Cost:** about 1300 nodes × 16 boxes, sector ranges only, on the CPU:
-  well under a millisecond. It doesn't need to run every frame; rerun it
-  when the camera has moved or turned past a small threshold, with a margin
-  on the elevations so nothing pops in.
-
-B and C combine. A node is drawn only if the cave walk reaches it **and**
-the horizon doesn't hide it. B handles being underground, C handles being on
-the surface.
 
 ## How culled nodes are hidden: shadows
 
@@ -132,8 +99,8 @@ anyway.
 ## Smaller wins (later)
 
 - **Finer meshes:** split each level-0 node's mesh into its 8 octants
-  (30³). Frustum culling and both options above then work on 4 k-triangle
-  pieces instead of 33 k.
+  (30³). Frustum culling and the walks then work on 4 k-triangle pieces
+  instead of 33 k.
 - **Back-facing pieces:** store a normal cone per piece and skip a piece
   whose triangles all face away from the camera, such as a cliff seen from
   behind.
@@ -150,40 +117,26 @@ anyway.
 - **The walk:**
   - from inside a sealed cave, nothing outside is drawn;
   - with an opening, the nodes seen through it are drawn.
-- **The horizon:**
-  - a ridge between the camera and a valley hides the valley;
-  - raising the camera over the ridge shows it again;
-  - no node hidden by C is visible by ray-casting the real meshes from
-    sampled cameras: the same ray caster as the skirt seam test.
 
 ## Order of work
 
 1. Measure, then try A to get a baseline.
-2. Build C, the biggest saving for a surface world.
-3. Build B, for caves.
-4. Add the shadow layer.
-5. Then the finer meshes, if the numbers still call for them.
+2. Build B, for caves.
+3. Add the shadow layer.
+4. Then the finer meshes, if the numbers still call for them.
 
 ## As built
 
-- `visibility/occlusion.rs` (`atlas-visibility`; `world/occlusion.rs` until 2026-12-14): `Occlusion` (spaces, tops), `CullData`, `Tree`
+- `visibility/occlusion.rs` (`atlas-visibility`; `world/occlusion.rs` until 2026-12-14): `Occlusion` (spaces, roofs), `CullData`, `Tree`
   (the selection's split set and leaves: leaf at a point, leaves in a box),
-  `cave_walk`, `sky_spaces`, `horizon_hidden`, `built_walk`,
-  `cave_frontier`. Eight tests, including a brute-force ray check that a
-  node the horizon hides is really out of sight.
+  `cave_walk`, `sky_spaces`, `built_walk`, `cave_frontier`.
 - The open-space fill is per cell (`CELLS`, 60 a side; the first build used
-  2³ blocks, 30³ per node); occluder boxes 4×4
-  per node; 360 sectors; 8 floor buckets (−∞, 8, 16, 32, 64, 128, 256,
-  512). A box's floor is extended down through leaves solid under its
-  footprint; leaves solid to the bottom of the world are memoised
-  (`deep`), and a whole node over them skips the per-box search.
-- Margin: `SLOPE_MARGIN` 0.01 plus `2·EYE_SLACK / distance`, since the pass
-  reruns only after the eye moves `EYE_SLACK` (0.25).
+  2³ blocks, 30³ per node).
 - `visibility::cull_terrain` (`src/visibility/`), after `stream_terrain`: copies the tree and the
-  cull data, runs both on the async pool, applies the result when it lands
+  cull data, runs the tests on the async pool, applies the result when it lands
   to the nodes then drawn (a node it didn't know stays drawn). C toggles it.
-- **Measured** (`isosurface_bench -- culling`, demo HUD): cave walk 0.7 ms,
-  horizon 1.2–2.2 ms. It hides 16–31% of 2.9 M triangles near the ground,
+- **Measured** (`isosurface_bench -- culling`, demo HUD): cave walk 0.7 ms.
+  With the first build's second test it hid 16–31% of 2.9 M triangles near the ground,
   95% from a sealed cave, nothing from 300 up. The frame gains 3–4% here
   (12.6 → 12.1 ms near the start): the GPU isn't triangle-bound.
   Option A (`ATLAS_GPU_CULL=1`) renders the same but costs 0.2–0.6 ms.
@@ -205,38 +158,47 @@ Since 2026-12-17 the spaces are by samples, not cells, and the game walks
 them as a graph worked out when nodes change (`docs/visibility.md`, "As
 built"; `docs/occluder/packed-spaces.md`).
 
-## The horizon, measured (2026-12-17)
+## Lines of sight: the sight walk (2026-12-17)
 
-After the rock cube's removal, the horizon test against `ATLAS_EXP=nohorizon`
-(which also stops it filtering which caves count as seen). Screenshots
-(the same pixels either way):
+The walk knows which air joins the eye's, not which way you would have to
+look through it. Since 2026-12-17 it also carries, per space, the
+directions from the eye box that pass every opening on the way: a cone,
+narrowed at each link to the rectangle where the two spaces' face masks
+meet (`crates/visibility/src/sight.rs`, `docs/occluder/sight-walk.md`, which
+has the design, the proof, the bench and the tests). A ground part is
+hidden when none of its spaces was entered with a direction toward its
+node's box. It hides valleys over ridges, the surface from a cave with a
+shaft, and caves round corners, wherever spaces meet on a node face. When
+the pass lands with the eye further than its slack, the cave walk's answer
+alone is used.
 
-| view | hidden with → without | camera draws | pass |
+Screenshots, the previous build (cave walk and an elevation-horizon test)
+against this one, culling on and off giving the same pixels in every view:
+
+| view | hidden | camera draws | pass |
 |---|---|---|---|
-| valley, spike, down | the same (0–3 parts) | the same | 1.3–2.1 → 0.6–0.9 ms |
-| slope | 2487 k → 2430 k | the same | 1.6 → 0.6 ms |
-| on the ground | 2833 k → 1704 k | 2175 k → 2299 k | 2.2 → 0.6 ms |
-| sealed cave (dug) | 15249 k → 14701 k | the same (26 k) | 4.9 → 3.6 ms |
-| cave with a shaft to the sky | 14705 k → 1826 k | 174 k → 1982 k | 7.1 → 0.6 ms |
+| valley | 2339 k → 2809 k | 821 k → 518 k | 2.0 → 1.3 ms |
+| spike | 589 k → 1646 k | 4135 k → 3551 k | 1.3 → 1.3 ms |
+| down | 589 k → 1664 k | 3398 k → 2649 k | 1.3 → 1.2 ms |
+| slope | 2415 k → 3635 k | 3869 k → 3457 k | 1.5 → 1.3 ms |
+| on the ground | 2833 k → 7123 k | 2175 k → 1024 k | 2.3 → 1.2 ms |
+| sealed cave (dug) | 15249 k → 14701 k | 26 k → 26 k | 4.8 → 5.8 ms |
+| cave with a short shaft (dug) | 14705 k → 10309 k | **174 k → 577 k** | 5.1 → 6.1 ms |
 
-From a cave joined to the sky the walk reaches the whole surface; only the
-horizon knows it is behind ground.
+- Fewer caves count as seen, so fewer are built: the views hold 2–11%
+  fewer triangles.
+- The cave views' pass is the first one, which builds the whole graph
+  (863 leaves); portals make that about 20% slower.
+- **The short shaft draws more than the horizon test did.** The chamber,
+  the shaft (18 units) and the surface air lie in one node, so no face
+  crosses the shaft and nothing narrows until the node's side faces, which
+  are open above the ground. A shaft that crosses a node face narrows (the
+  bench's, 40 deep: 3536 k → 6052 k hidden).
 
-The default flight (`scripts/perf.py run`, 5 runs a setup, bench/horizon-2026-12-17),
-with the build before the cube's removal for comparison:
-
-| median over runs | horizon | no horizon | with the rock cube |
-|---|---|---|---|
-| fps | 111.5 | 113.1 | 114.7 |
-| p95 / p99 ms | 11.7 / 21.5 | 11.4 / 20.2 | 11.0 / 17.5 |
-| frames > 33 ms | 21 | 22 | 15 |
-| CPU cores busy | 6.87 | 6.94 | 7.77 |
-| cull pass median / p95 | 2.2 / 4.4 ms | 0.9 / 2.2 ms | 25.2 / 237 ms |
-| hidden, resident triangles | 3.42 M of 21.0 M | 3.27 M of 21.0 M | 2.37 M of 19.7 M |
-
-Every frame-time difference is within noise (95% intervals over runs);
-the cube's 0.9 cores more is the only one outside it. The GPU is busy
-100% in all three.
+The default flight (`scripts/perf.py run`, 5 runs a setup,
+`bench/sight-2026-12-17`): every frame-time difference within noise (fps
+114.2 → 115.7, p99 20.4 → 13.7 ms); the cull pass median 2.1 → 1.7 ms,
+p95 4.1 → 3.5 ms; CPU cores busy 6.82 → 7.11.
 
 ## Only from an eye in open space (2026-12-12)
 
@@ -266,5 +228,5 @@ while that node stays as built). With the working arrays kept per thread:
   cells through each step. It was correct but hid 3% more, at 3× the pass
   time. Reverted.
 - *Box occluders* (greedy, then maximal overlapping solid boxes, tested
-  like the horizon's): 0.2–0.7% hidden, because seams between boxes leak
+  by elevation from the eye): 0.2–0.7% hidden, because seams between boxes leak
   and rock is fragmented.

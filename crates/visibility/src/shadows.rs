@@ -434,36 +434,53 @@ pub(crate) mod tests {
         pub(crate) data: HashMap<NodeKey, CullData>,
         /// World triangles, and per unit cell (`cell → triangles`) for rays.
         pub(crate) triangles: Vec<[Vec3; 3]>,
+        /// Per triangle, its node (index into `nodes`), and whether it is a
+        /// skirt's.
+        pub(crate) owner: Vec<(u32, bool)>,
         cells: HashMap<IVec3, Vec<u32>>,
     }
 
     impl Scene {
         pub(crate) fn new(lo: IVec3, hi: IVec3, rock: &impl Fn(Vec3) -> f32) -> Scene {
-            let mut scene = Scene { nodes: Vec::new(), data: HashMap::default(), triangles: Vec::new(), cells: HashMap::default() };
+            let mut keys = Vec::new();
             for z in lo.z..hi.z {
                 for y in lo.y..hi.y {
                     for x in lo.x..hi.x {
-                        let key = NodeKey { level: 0, index: IVec3::new(x, y, z) };
-                        let o = key.sample_origin();
-                        let buffer = VoxelBuffer::from_fn(CHUNK, |i, j, k| Sample::new(density_from_distance(rock((o + IVec3::new(i as i32, j as i32, k as i32)).as_vec3())), Material::Stone));
-                        let surface = flying_edges::mesh_chunk(&buffer);
-                        scene.data.insert(key, CullData::of_node(key, &buffer, &surface));
-                        for t in surface.triangles() {
-                            let t = t.map(|p| p + o.as_vec3());
-                            let i = scene.triangles.len() as u32;
-                            let (a, b) = (t[0].min(t[1]).min(t[2]).floor().as_ivec3(), t[0].max(t[1]).max(t[2]).floor().as_ivec3());
-                            for cz in a.z..=b.z {
-                                for cy in a.y..=b.y {
-                                    for cx in a.x..=b.x {
-                                        scene.cells.entry(IVec3::new(cx, cy, cz)).or_default().push(i);
-                                    }
-                                }
-                            }
-                            scene.triangles.push(t);
-                        }
-                        scene.nodes.push((key, buffer));
+                        keys.push(NodeKey { level: 0, index: IVec3::new(x, y, z) });
                     }
                 }
+            }
+            Scene::of_leaves(keys, rock, false)
+        }
+
+        /// Leaves of any level, each from its own lattice; with `skirts`,
+        /// every node's (closing the cracks between levels).
+        pub(crate) fn of_leaves(keys: impl IntoIterator<Item = NodeKey>, rock: &impl Fn(Vec3) -> f32, skirts: bool) -> Scene {
+            let mut scene = Scene { nodes: Vec::new(), data: HashMap::default(), triangles: Vec::new(), owner: Vec::new(), cells: HashMap::default() };
+            for key in keys {
+                let (o, step) = (key.sample_origin(), key.step());
+                let buffer = VoxelBuffer::from_fn(CHUNK, |i, j, k| Sample::new(density_from_distance(rock((o + IVec3::new(i as i32, j as i32, k as i32) * step).as_vec3()) / step as f32), Material::Stone));
+                let mut surface = flying_edges::mesh_chunk(&buffer);
+                let ground = surface.triangle_count();
+                if skirts {
+                    atlas_mesh::skirt::add_skirts(&mut surface, &buffer, 0b11_1111);
+                }
+                scene.data.insert(key, CullData::of_node(key, &buffer, &surface));
+                for (n, t) in surface.triangles().enumerate() {
+                    let t = t.map(|p| key.to_world(p));
+                    let i = scene.triangles.len() as u32;
+                    let (a, b) = (t[0].min(t[1]).min(t[2]).floor().as_ivec3(), t[0].max(t[1]).max(t[2]).floor().as_ivec3());
+                    for cz in a.z..=b.z {
+                        for cy in a.y..=b.y {
+                            for cx in a.x..=b.x {
+                                scene.cells.entry(IVec3::new(cx, cy, cz)).or_default().push(i);
+                            }
+                        }
+                    }
+                    scene.triangles.push(t);
+                    scene.owner.push((scene.nodes.len() as u32, n >= ground));
+                }
+                scene.nodes.push((key, buffer));
             }
             scene
         }

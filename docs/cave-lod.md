@@ -57,9 +57,7 @@ few seconds", so turning round doesn't thrash.
     not one.
 - **Risk: culling's conservative guarantee.** Culling itself is unchanged,
   and buried nodes simply aren't built. What isn't built can't be seen
-  through, but it can't hide anything either. The horizon test reads
-  occluder boxes from built leaves: a coarse solid buried node still gives
-  its box (solid from its floor), so the horizon test loses nothing.
+  through, but it can't hide anything either.
 
 ### B. Coarse caverns
 

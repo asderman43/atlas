@@ -23,9 +23,10 @@ use bevy::{
 use atlas_mesh::Masks;
 use atlas_visibility::{
     graph::SpaceGraph,
-    occlusion::{horizon_hidden, surely_open, CullData, Tree, EYE_SLACK, NO_SPACE},
-    pieces::{pieces_meeting, stand_in_faces, unseen, PieceSet, SeenPieces},
+    occlusion::{surely_open, CullData, Tree, EYE_SLACK, NO_SPACE},
+    pieces::{pieces_meeting, stand_in_faces, PieceSet, SeenPieces},
     regions::SampleSpaces,
+    sight::{unseen_in_sight, EyeBox},
 };
 use atlas_voxel::ISO;
 use atlas_world::{lod::NodeKey, terrain::Terrain};
@@ -40,9 +41,11 @@ pub const CULLED_LAYER: usize = 1;
 /// What the last culling pass did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CullStats {
+    /// Parts hidden: by the cave walk, and of the rest, by the sight walk
+    /// (no line from the eye fits through the openings on the way).
     pub hidden: usize,
     pub by_caves: usize,
-    pub by_horizon: usize,
+    pub by_sight: usize,
     pub triangles: usize,
     pub hidden_triangles: usize,
     /// Unbuilt cave pieces the walk reached (with those on stand-in faces
@@ -68,7 +71,7 @@ pub struct Culling {
     /// The eye the last pass started from.
     eye: Option<Vec3>,
     /// The eye last frame and its speed (smoothed), for the slack a pass
-    /// needs ([`horizon_hidden`]).
+    /// needs (the eye box of [`EyeBox`]).
     eye_motion: Option<(Vec3, f32)>,
     /// The last pass applied (the census reads it).
     last: Option<CullResult>,
@@ -222,12 +225,16 @@ impl Culling {
 }
 
 struct CullResult {
-    /// The eye it worked from, and how far from it its horizon answer holds.
+    /// The eye it worked from, and how far from it its sight answer holds.
     eye: Vec3,
     slack: f32,
-    /// The ground parts the cave walk hides: none of the spaces they lie in
-    /// reached.
-    caves: HashSet<Entity>,
+    /// The ground parts hidden by the sight walk (no line from any eye
+    /// within `slack` reaches a space they lie in), and by the cave walk
+    /// alone (none of their spaces reached from the eye's space): the
+    /// latter alone when the eye has gone further than `slack` by the time
+    /// the pass lands.
+    by_sight: HashSet<Entity>,
+    by_walk: HashSet<Entity>,
     /// Pieces of caves left unbuilt that are in sight, and stand-ins seen
     /// into (with the pieces on the faces seen).
     seen: Vec<(NodeKey, PieceSet)>,
@@ -237,7 +244,6 @@ struct CullResult {
     /// (closed in rock: hidden, they cast no shadow worth drawing either).
     sky: HashSet<Entity>,
     closed: HashSet<Entity>,
-    behind: HashSet<NodeKey>,
     /// The eye node's spaces, if worked out anew.
     eye_cells: Option<(NodeKey, usize, Arc<SampleSpaces>)>,
     /// The graph, back for the next pass.
@@ -272,15 +278,16 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         }
         let mut result = block_on(task);
         culling.graph = result.graph.take();
-        culling.found(std::mem::take(&mut result.seen), std::mem::take(&mut result.warm));
         if let Some(cells) = result.eye_cells.take() {
             culling.eye_cells = Some(cells);
         }
-        // The eye went further than the pass allowed for (sped up): its
-        // horizon answer may hide what is in view now.
+        // The eye went further than the pass allowed for (sped up): the
+        // sight walk's answer may hide what is in view now; the cave walk's
+        // holds anywhere in the eye's space.
         if eye.distance(result.eye) > result.slack {
-            result.behind.clear();
+            result.by_sight.clear();
         }
+        culling.found(std::mem::take(&mut result.seen), std::mem::take(&mut result.warm));
         apply_culling(&mut commands, culling, &lod, result);
     }
     let moved = culling.eye.is_none_or(|e| e.distance(eye) > EYE_SLACK);
@@ -331,7 +338,6 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     // these (a part made after it stays drawn).
     let parts: Vec<(Entity, NodeKey, Arc<[u16]>)> = lod.parts().iter().flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).map(move |p| (p.entity, *k, p.spaces.clone()))).collect();
     let graph = culling.graph.take();
-    let horizon = !crate::dev::exp("nohorizon");
     culling.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
@@ -346,8 +352,8 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         };
         let space = start.flatten();
         // An eye that may be in rock sees the far walls of any cave, joined
-        // or not: the walk and the horizon hide nothing then, and nothing
-        // new is built from it.
+        // or not: the walks hide nothing then, and nothing new is built
+        // from it.
         let eye_open = eye_known.unwrap_or_else(|| surely_open(&tree, &data, eye_box.0, eye_box.1));
         // The graph brought to this pass's nodes (the nodes new, rebuilt or
         // gone, and those round them), then the walks on it.
@@ -357,14 +363,17 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             graph.update(&tree, &data);
         }
         let reached = if eye_open { graph.cave_walk(eye, space) } else { None };
+        let sight = if eye_open { graph.sight_walk(eye, EyeBox::new(eye, slack), space) } else { None };
         let sky = graph.sky_walk();
-        let behind = if eye_open && horizon { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
-        // Per ground part: hidden by the walk; a space joined to the sky;
+        // Per ground part: hidden by each walk; a space joined to the sky;
         // none (closed in rock).
-        let (mut caves, mut sky_parts, mut closed) = (HashSet::default(), HashSet::default(), HashSet::default());
+        let (mut by_sight, mut by_walk, mut sky_parts, mut closed) = (HashSet::default(), HashSet::default(), HashSet::default(), HashSet::default());
         for (e, k, spaces) in &parts {
             if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *k, spaces)) {
-                caves.insert(*e);
+                by_walk.insert(*e);
+            }
+            if sight.as_ref().is_some_and(|r| !r.sees(&graph, *k, spaces, data.get(k).and_then(|d| d.bounds))) {
+                by_sight.insert(*e);
             }
             let joined = |s: u16| s != NO_SPACE && graph.space_entered(&sky, *k, s);
             if spaces.iter().any(|&s| joined(s)) {
@@ -374,13 +383,14 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
                 closed.insert(*e);
             }
         }
-        // From an eye in open space, what isn't built that the walk reaches:
-        // the unbuilt pieces of the spaces it entered, and the stand-ins
-        // those spaces touch (built, with the pieces on those faces).
+        // From an eye in open space, what isn't built that is in sight: the
+        // unbuilt pieces a line from the eye reaches in the spaces entered,
+        // and the stand-ins those spaces touch where a line reaches them
+        // (built, with the pieces on those faces).
         let (mut seen, mut warm) = (Vec::new(), Vec::new());
-        if eye_open {
-            seen = unseen(leaves.iter().copied().filter(|k| !behind.contains(k)), &data, &graph, reached.as_ref());
-            for (key, faces) in stand_in_faces(&tree, &data, &graph, reached.as_ref(), stand_ins) {
+        if let Some(sight) = sight.as_ref() {
+            seen = unseen_in_sight(leaves.iter().copied(), &data, &graph, Some(sight));
+            for (key, faces) in stand_in_faces(&tree, &data, &graph, Some(&sight.reach), stand_ins, |n, s, lo, hi| sight.sees_box(&graph, n, s, lo, hi)) {
                 if faces.is_empty() {
                     continue;
                 }
@@ -389,25 +399,25 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             }
         }
         let pieces_seen = seen.iter().map(|(_, s)| s.count_ones() as usize).sum();
-        CullResult { eye, slack, caves, seen, warm, pieces_seen, sky: sky_parts, closed, behind, eye_cells, graph: Some(graph), micros: started.elapsed().as_micros() }
+        CullResult { eye, slack, by_sight, by_walk, seen, warm, pieces_seen, sky: sky_parts, closed, eye_cells, graph: Some(graph), micros: started.elapsed().as_micros() }
     }));
 }
 
 fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLod, result: CullResult) {
-    let (mut hidden, mut dark, mut by_caves, mut by_horizon) = (HashSet::default(), HashSet::default(), 0, 0);
+    let (mut hidden, mut dark, mut by_caves, mut by_sight) = (HashSet::default(), HashSet::default(), 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
     for (key, parts) in lod.shown_parts() {
         let wanted = lod.wanted().contains(&key);
-        let behind = culling.on && wanted && result.behind.contains(&key);
         for part in parts {
             triangles += part.triangles;
             if !culling.on || !wanted {
                 continue;
             }
-            let cave = result.caves.contains(&part.entity);
+            let cave = result.by_walk.contains(&part.entity);
+            let sight = result.by_sight.contains(&part.entity);
             by_caves += cave as usize;
-            by_horizon += behind as usize;
-            if cave || behind {
+            by_sight += (sight && !cave) as usize;
+            if sight || cave {
                 hidden.insert(part.entity);
                 hidden_triangles += part.triangles;
                 // Closed in rock: no shadow either.
@@ -434,7 +444,7 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
     culling.stats = CullStats {
         hidden: hidden.len(),
         by_caves,
-        by_horizon,
+        by_sight,
         triangles,
         hidden_triangles,
         pieces_seen: result.pieces_seen,

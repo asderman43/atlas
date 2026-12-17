@@ -44,10 +44,10 @@ use crate::{
 };
 
 /// Tiles a side for ruling out pairs.
-const T: usize = 6;
+pub(crate) const T: usize = 6;
 
 /// A link's top bit: the space it leads to touches one face only.
-const DEAD: u32 = 1 << 31;
+pub(crate) const DEAD: u32 = 1 << 31;
 
 /// Space ids in all: a queue entry holds one and six direction bits.
 const MAX_SPACES: usize = 1 << 26;
@@ -63,9 +63,117 @@ const PARALLEL_FROM: usize = 64;
 /// `start + end[f]` (from the previous face's end).
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
-struct Rec {
-    start: u32,
-    end: [u16; FACES],
+pub(crate) struct Rec {
+    pub(crate) start: u32,
+    pub(crate) end: [u16; FACES],
+}
+
+/// Where two spaces meet on a face, for the sight walk
+/// ([`crate::sight`]): the bounding rectangle of their face masks' AND,
+/// in world units on the face plane (`face_axes`' u and v, `[lo, hi]`),
+/// in the coarser leaf's cells when the levels differ. One per link, in
+/// the same order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Portal {
+    pub plane: i32,
+    pub u: [i32; 2],
+    pub v: [i32; 2],
+}
+
+impl Portal {
+    /// From leaf `k`'s face `f` and the AND's rectangle `[u0, u1, v0, v1]`
+    /// (cells, inclusive) in the cells of `frame`.
+    fn new(k: NodeKey, f: usize, frame: NodeKey, [u0, u1, v0, v1]: [u8; 4]) -> Portal {
+        let axis = f / 2;
+        let (u, v) = face_axes(f);
+        let (min, step) = (frame.min(), frame.step());
+        Portal {
+            plane: if f.is_multiple_of(2) { k.min()[axis] } else { k.max()[axis] },
+            u: [min[u] + u0 as i32 * step, min[u] + (u0.max(u1) as i32 + 1) * step],
+            v: [min[v] + v0 as i32 * step, min[v] + (v0.max(v1) as i32 + 1) * step],
+        }
+    }
+
+    /// As a world box (flat along face `f`'s axis).
+    pub fn to_box(self, f: usize) -> (IVec3, IVec3) {
+        let axis = f / 2;
+        let (u, v) = face_axes(f);
+        let (mut lo, mut hi) = (IVec3::ZERO, IVec3::ZERO);
+        (lo[axis], hi[axis]) = (self.plane, self.plane);
+        (lo[u], hi[u]) = (self.u[0], self.u[1]);
+        (lo[v], hi[v]) = (self.v[0], self.v[1]);
+        (lo, hi)
+    }
+}
+
+/// How the AND of linked spaces' face masks lies (`SpaceGraph::portal_census`):
+/// in how many separate patches, and how much of its rectangle it fills.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PortalCensus {
+    pub links: usize,
+    /// Links whose AND is more than one patch (squares joined by edges or
+    /// corners).
+    pub several: usize,
+    /// Squares: in the ANDs, in their rectangles, and in the rectangles of
+    /// their patches (one each).
+    pub and_area: u64,
+    pub rect_area: u64,
+    pub patch_rect_area: u64,
+    /// The same three over the links with several patches only.
+    pub several_and_area: u64,
+    pub several_rect_area: u64,
+    pub several_patch_rect_area: u64,
+}
+
+impl PortalCensus {
+    pub(crate) fn add(&mut self, and: &[u64; CELLS], r0: usize, r1: usize, rect: [u8; 4]) {
+        let area: u64 = and[r0..r1].iter().map(|r| r.count_ones() as u64).sum();
+        let rect_area = (rect[1] - rect[0] + 1) as u64 * (rect[3] - rect[2] + 1) as u64;
+        // Patches, by growing each from its first square within the AND.
+        let mut left = *and;
+        let (mut patches, mut patch_rects) = (0, 0u64);
+        while let Some(start) = (r0..r1).find(|&r| left[r] != 0) {
+            let mut patch = [0u64; CELLS];
+            patch[start] = left[start] & left[start].wrapping_neg();
+            loop {
+                let mut grown = false;
+                for r in r0..r1 {
+                    let mut near = patch[r];
+                    if r > r0 {
+                        near |= patch[r - 1];
+                    }
+                    if r + 1 < r1 {
+                        near |= patch[r + 1];
+                    }
+                    let g = (near | near << 1 | near >> 1) & left[r];
+                    if g != patch[r] {
+                        patch[r] = g;
+                        grown = true;
+                    }
+                }
+                if !grown {
+                    break;
+                }
+            }
+            let rows: Vec<usize> = (r0..r1).filter(|&r| patch[r] != 0).collect();
+            let bits = rows.iter().fold(0u64, |a, &r| a | patch[r]);
+            patch_rects += (rows[rows.len() - 1] - rows[0] + 1) as u64 * (64 - bits.leading_zeros() - bits.trailing_zeros()) as u64;
+            for r in r0..r1 {
+                left[r] &= !patch[r];
+            }
+            patches += 1;
+        }
+        self.links += 1;
+        self.and_area += area;
+        self.rect_area += rect_area;
+        self.patch_rect_area += patch_rects;
+        if patches > 1 {
+            self.several += 1;
+            self.several_and_area += area;
+            self.several_rect_area += rect_area;
+            self.several_patch_rect_area += patch_rects;
+        }
+    }
 }
 
 /// One face a space touches: its tiles, and its rows `r0..r1` at `at` in
@@ -110,16 +218,45 @@ static OPEN: std::sync::LazyLock<Arc<Spaces>> = std::sync::LazyLock::new(|| Arc:
 static NONE: std::sync::LazyLock<Arc<Spaces>> = std::sync::LazyLock::new(|| Arc::new(Spaces::default()));
 /// Rows of a face from row `r0`.
 #[derive(Clone, Copy)]
-struct Rows<'a> {
-    r0: usize,
-    rows: &'a [u64],
+pub(crate) struct Rows<'a> {
+    pub(crate) r0: usize,
+    pub(crate) rows: &'a [u64],
 }
 
 impl Rows<'_> {
-    fn meets(self, other: Rows) -> bool {
+    #[cfg(test)]
+    pub(crate) fn meets(self, other: Rows) -> bool {
         let lo = self.r0.max(other.r0);
         let hi = (self.r0 + self.rows.len()).min(other.r0 + other.rows.len());
         (lo..hi).any(|r| self.rows[r - self.r0] & other.rows[r - other.r0] != 0)
+    }
+
+    /// The rectangle of the AND of two faces' rows, `[u0, u1, v0, v1]`
+    /// (cells, inclusive), if they meet.
+    fn meet_rect(self, other: Rows) -> Option<[u8; 4]> {
+        let lo = self.r0.max(other.r0);
+        let hi = (self.r0 + self.rows.len()).min(other.r0 + other.rows.len());
+        let (mut v0, mut v1, mut bits) = (usize::MAX, 0, 0u64);
+        for r in lo..hi {
+            let and = self.rows[r - self.r0] & other.rows[r - other.r0];
+            if and != 0 {
+                v0 = v0.min(r);
+                v1 = r;
+                bits |= and;
+            }
+        }
+        (bits != 0).then(|| [bits.trailing_zeros() as u8, 63 - bits.leading_zeros() as u8, v0 as u8, v1 as u8])
+    }
+
+    /// The AND of two faces' rows into `out` (cleared over the overlap),
+    /// and the rows it covers.
+    fn and_into(self, other: Rows, out: &mut [u64; CELLS]) -> (usize, usize) {
+        let lo = self.r0.max(other.r0);
+        let hi = (self.r0 + self.rows.len()).min(other.r0 + other.rows.len()).max(lo);
+        for (r, o) in out.iter_mut().enumerate().take(hi).skip(lo) {
+            *o = self.rows[r - self.r0] & other.rows[r - other.r0];
+        }
+        (lo, hi)
     }
 }
 
@@ -251,14 +388,19 @@ impl Slot {
 /// data ([`mod@self`]).
 #[derive(Default)]
 pub struct SpaceGraph {
-    recs: Vec<Rec>,
-    links: Vec<u32>,
+    pub(crate) recs: Vec<Rec>,
+    pub(crate) links: Vec<u32>,
+    /// Each link's portal, at the same index.
+    pub(crate) portals: Vec<Portal>,
     slots: Vec<Option<Slot>>,
     free: Vec<u32>,
-    index: HashMap<NodeKey, u32>,
+    pub(crate) index: HashMap<NodeKey, u32>,
     /// Records and links in use (the rest are dead blocks).
     live_recs: usize,
     live_links: usize,
+    /// A rule broken on purpose, to show a test catches it.
+    #[cfg(test)]
+    pub(crate) brk: crate::sight::Break,
 }
 
 /// What an update did.
@@ -279,12 +421,12 @@ pub struct GraphReach {
     pub(crate) entered: Vec<u64>,
 }
 
-fn has(bits: &[u64], i: u32) -> bool {
+pub(crate) fn has(bits: &[u64], i: u32) -> bool {
     bits[i as usize / 64] >> (i % 64) & 1 != 0
 }
 
 #[inline]
-fn insert(bits: &mut [u64], i: u32) -> bool {
+pub(crate) fn insert(bits: &mut [u64], i: u32) -> bool {
     let (w, b) = (i as usize / 64, 1u64 << (i % 64));
     let new = bits[w] & b == 0;
     bits[w] |= b;
@@ -340,20 +482,24 @@ fn project(face: Rows, from: NodeKey, to: NodeKey, f: usize, out: &mut [u64; CEL
 
 /// Working memory for linking a leaf.
 struct Scratch {
-    /// (our space · 6 + face, link), in the order found.
-    found: Vec<(u32, u32)>,
+    /// (our space · 6 + face, link, portal), in the order found.
+    found: Vec<(u32, u32, Portal)>,
     /// A neighbour's spaces on the face: link, tiles, rows (`at`, r0, r1)
     /// in `pool` (a finer neighbour's, on our cells) or the neighbour's.
     theirs: Vec<(u32, u64, u32, u8, u8)>,
     pool: Vec<u64>,
     rows: [u64; CELLS],
+    and: [u64; CELLS],
 }
 
 impl Default for Scratch {
     fn default() -> Scratch {
-        Scratch { found: Vec::new(), theirs: Vec::new(), pool: Vec::new(), rows: [0; CELLS] }
+        Scratch { found: Vec::new(), theirs: Vec::new(), pool: Vec::new(), rows: [0; CELLS], and: [0; CELLS] }
     }
 }
+
+/// A block of links: its records (starts from 0), links and portals.
+type Block = (Vec<Rec>, Vec<u32>, Vec<Portal>);
 
 /// What a leaf's data says it holds: spaces, source (the `Arc`; 0 without
 /// data, which is one space open everywhere), sky.
@@ -378,6 +524,24 @@ impl SpaceGraph {
         let mut g = SpaceGraph::default();
         g.update(tree, data);
         g
+    }
+
+    /// An empty graph with a rule broken on purpose (tests only).
+    #[cfg(test)]
+    pub(crate) fn breaking(brk: crate::sight::Break) -> SpaceGraph {
+        SpaceGraph { brk, ..SpaceGraph::default() }
+    }
+
+    pub(crate) fn slot_first(&self, i: u32) -> u32 {
+        self.slot(i).first
+    }
+
+    pub(crate) fn slot_count(&self, i: u32) -> u32 {
+        self.slot(i).count()
+    }
+
+    pub(crate) fn slot_spaces(&self, i: u32) -> &Spaces {
+        &self.slot(i).cold
     }
 
     fn slot(&self, i: u32) -> &Slot {
@@ -451,9 +615,9 @@ impl SpaceGraph {
             }
         }
         // Links, on threads when there are many.
-        let blocks: Vec<(Vec<Rec>, Vec<u32>)> = if relink.len() < PARALLEL_FROM {
+        let blocks: Vec<Block> = if relink.len() < PARALLEL_FROM {
             let mut scratch = Scratch::default();
-            relink.iter().map(|&i| self.leaf_links(i, &mut scratch)).collect()
+            relink.iter().map(|&i| self.leaf_links(i, &mut scratch, None)).collect()
         } else {
             let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
             let per = relink.len().div_ceil(threads);
@@ -464,14 +628,14 @@ impl SpaceGraph {
                     .map(|chunk| {
                         scope.spawn(move || {
                             let mut scratch = Scratch::default();
-                            chunk.iter().map(|&i| this.leaf_links(i, &mut scratch)).collect::<Vec<_>>()
+                            chunk.iter().map(|&i| this.leaf_links(i, &mut scratch, None)).collect::<Vec<_>>()
                         })
                     })
                     .collect();
                 jobs.into_iter().flat_map(|j| j.join().expect("linking")).collect()
             })
         };
-        for (&i, (recs, links)) in relink.iter().zip(blocks) {
+        for (&i, (recs, links, portals)) in relink.iter().zip(blocks) {
             let start = self.links.len() as u32;
             let slot = self.slots[i as usize].as_mut().expect("live");
             self.live_links -= slot.links.len();
@@ -482,6 +646,7 @@ impl SpaceGraph {
                 self.recs[slot.first as usize + j] = r;
             }
             self.links.extend(links);
+            self.portals.extend(portals);
         }
         stats.relinked = relink.len();
         if self.recs.len() > 2 * self.live_recs + COMPACT_SLACK || self.links.len() > 2 * self.live_links + 4 * COMPACT_SLACK {
@@ -522,6 +687,7 @@ impl SpaceGraph {
             next += self.slot(i).count();
         }
         let (mut recs, mut links) = (Vec::with_capacity(self.live_recs), Vec::with_capacity(self.live_links));
+        let mut portals = Vec::with_capacity(self.live_links);
         for &i in &order {
             let slot = self.slots[i as usize].as_mut().expect("live");
             // The leaf's records point into its block of links, which moves.
@@ -529,18 +695,21 @@ impl SpaceGraph {
             recs.extend(self.recs[slot.first as usize..(slot.first + slot.cold.spaces.len() as u32) as usize].iter().map(|r| Rec { start: r.start.wrapping_add(shift), ..*r }));
             let start = links.len() as u32;
             links.extend(self.links[slot.links.start as usize..slot.links.end as usize].iter().map(|&t| id[(t & !DEAD) as usize] | t & DEAD));
+            portals.extend_from_slice(&self.portals[slot.links.start as usize..slot.links.end as usize]);
             slot.first = firsts[i as usize];
             slot.links = start..links.len() as u32;
         }
         self.recs = recs;
         self.links = links;
+        self.portals = portals;
         self.live_recs = self.recs.len();
         self.live_links = self.links.len();
     }
 
     /// The spaces of the leaves round leaf `i` across face `f` that a face
-    /// (`ours`: tiles and rows) meets, as links, in the walk's order.
-    fn meeting(&self, i: u32, f: usize, ours: (u64, Rows), scratch: &mut [u64; CELLS], out: &mut Vec<u32>) {
+    /// (`ours`: tiles and rows) meets, as links, in the walk's order, with
+    /// their portals.
+    pub(crate) fn meeting(&self, i: u32, f: usize, ours: (u64, Rows), scratch: &mut [u64; CELLS], out: &mut Vec<u32>, portals: &mut Vec<Portal>) {
         let (k, back) = (self.slot(i).key, opposite(f));
         for &m in self.slot(i).neighbours(f) {
             let them = self.slot(m);
@@ -556,17 +725,18 @@ impl SpaceGraph {
                 if our_tiles & their_tiles == 0 {
                     continue;
                 }
-                let meet = if let Some((r0, r1)) = projected {
-                    Rows { r0, rows: &scratch[r0..r1] }.meets(theirs)
+                let (meet, frame) = if let Some((r0, r1)) = projected {
+                    (Rows { r0, rows: &scratch[r0..r1] }.meet_rect(theirs), mk)
                 } else if mk.level < k.level {
                     let mut theirs_on_ours = [0u64; CELLS];
                     let r = project(theirs, mk, k, back, &mut theirs_on_ours);
-                    ours.1.meets(Rows { r0: r.start, rows: &theirs_on_ours[r] })
+                    (ours.1.meet_rect(Rows { r0: r.start, rows: &theirs_on_ours[r] }), k)
                 } else {
-                    ours.1.meets(theirs)
+                    (ours.1.meet_rect(theirs), k)
                 };
-                if meet {
+                if let Some(rect) = meet {
                     out.push((them.first + t) | if them.cold.spaces[t as usize].faces.count_ones() == 1 { DEAD } else { 0 });
+                    portals.push(Portal::new(k, f, frame, rect));
                 }
             }
         }
@@ -579,7 +749,7 @@ impl SpaceGraph {
     /// our spaces on it is tested against them: tiles first, then rows.
     /// Links come out by (space, face) in the walk's order (a stable sort
     /// keeps neighbour, then index).
-    fn leaf_links(&self, i: u32, s: &mut Scratch) -> (Vec<Rec>, Vec<u32>) {
+    fn leaf_links(&self, i: u32, s: &mut Scratch, mut census: Option<&mut PortalCensus>) -> Block {
         let us = self.slot(i);
         let k = us.key;
         s.found.clear();
@@ -621,8 +791,20 @@ impl SpaceGraph {
                         rows = Rows { r0: r.start, rows: &projected[r] };
                     }
                     for &(link, their_tiles, at, r0, r1) in &s.theirs {
-                        if tiles & their_tiles != 0 && rows.meets(Rows { r0: r0 as usize, rows: &source[at as usize..at as usize + (r1 - r0) as usize] }) {
-                            s.found.push((a * FACES as u32 + f as u32, link));
+                        if tiles & their_tiles == 0 {
+                            continue;
+                        }
+                        let theirs = Rows { r0: r0 as usize, rows: &source[at as usize..at as usize + (r1 - r0) as usize] };
+                        #[cfg(test)]
+                        let rect = if self.brk == crate::sight::Break::OneSide { rows.meets(theirs).then(|| Rows { r0: rows.r0, rows: rows.rows }.meet_rect(rows)).flatten() } else { rows.meet_rect(theirs) };
+                        #[cfg(not(test))]
+                        let rect = rows.meet_rect(theirs);
+                        if let Some(rect) = rect {
+                            s.found.push((a * FACES as u32 + f as u32, link, Portal::new(k, f, if coarser { mk } else { k }, rect)));
+                            if let Some(c) = census.as_deref_mut() {
+                                let (lo, hi) = rows.and_into(theirs, &mut s.and);
+                                c.add(&s.and, lo, hi, rect);
+                            }
                         }
                     }
                 }
@@ -630,19 +812,39 @@ impl SpaceGraph {
         }
         s.found.sort_by_key(|e| e.0);
         let (mut recs, mut links) = (Vec::with_capacity(us.count() as usize), Vec::with_capacity(s.found.len()));
+        let mut portals = Vec::with_capacity(s.found.len());
         let mut next = s.found.iter().peekable();
         for a in 0..us.count() {
             let start = links.len();
             let mut rec = Rec { start: start as u32, end: [0; FACES] };
             for f in 0..FACES as u32 {
-                while let Some(&(_, link)) = next.next_if(|e| e.0 == a * FACES as u32 + f) {
+                while let Some(&(_, link, portal)) = next.next_if(|e| e.0 == a * FACES as u32 + f) {
                     links.push(link);
+                    portals.push(portal);
                 }
                 rec.end[f as usize] = u16::try_from(links.len() - start).expect("links of a space fit 16 bits");
             }
             recs.push(rec);
         }
-        (recs, links)
+        (recs, links, portals)
+    }
+
+    /// How the links' ANDs lie: patches and areas ([`PortalCensus`]),
+    /// worked out again from the leaves' masks.
+    pub fn portal_census(&self) -> PortalCensus {
+        let mut census = PortalCensus::default();
+        let mut scratch = Scratch::default();
+        for i in 0..self.slots.len() as u32 {
+            if self.slots[i as usize].is_some() {
+                self.leaf_links(i, &mut scratch, Some(&mut census));
+            }
+        }
+        census
+    }
+
+    /// Bytes of the links' portals.
+    pub fn portal_bytes(&self) -> usize {
+        self.portals.len() * std::mem::size_of::<Portal>()
     }
 
     /// Bytes the walk reads (records and links, dead blocks included), and
@@ -660,12 +862,12 @@ impl SpaceGraph {
         self.live_links
     }
 
-    fn leaf_at(&self, p: IVec3) -> Option<u32> {
+    pub(crate) fn leaf_at(&self, p: IVec3) -> Option<u32> {
         (0..LEVELS).find_map(|l| self.index.get(&NodeKey::holding(p, l)).copied())
     }
 
     /// Whether space `s` of leaf `i` is `space` exactly (faces and pieces).
-    fn is(&self, i: u32, s: u32, space: &Space) -> bool {
+    pub(crate) fn is(&self, i: u32, s: u32, space: &Space) -> bool {
         let cold = &self.slot(i).cold;
         cold.spaces[s as usize].pieces == space.pieces
             && (0..FACES).all(|f| match cold.face(s, f) {
@@ -696,14 +898,14 @@ impl SpaceGraph {
         // The eye's space's links, exactly, then the walk from them.
         let mut queue: Vec<u32> = Vec::with_capacity(self.live_recs);
         let mut scratch = [0u64; CELLS];
-        let mut links = Vec::new();
+        let (mut links, mut portals) = (Vec::new(), Vec::new());
         for f in 0..FACES {
             let face = &start.faces[f];
             if face.iter().all(|&r| r == 0) {
                 continue;
             }
             links.clear();
-            self.meeting(first, f, (tiles(face, T), Rows { r0: 0, rows: face }), &mut scratch, &mut links);
+            self.meeting(first, f, (tiles(face, T), Rows { r0: 0, rows: face }), &mut scratch, &mut links, &mut portals);
             for &t in &links {
                 visit(&mut entered, &mut queue, t, 1 << f, true);
             }
@@ -744,7 +946,7 @@ impl SpaceGraph {
         }
     }
 
-    fn reached(&self, reach: &GraphReach, i: u32) -> bool {
+    pub(crate) fn reached(&self, reach: &GraphReach, i: u32) -> bool {
         reach.first == Some(i) || self.slot(i).ids().any(|s| has(&reach.entered, s))
     }
 

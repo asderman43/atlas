@@ -181,8 +181,10 @@ pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey,
 /// per stand-in, boxes on its faces (thin, across the face plane) over the
 /// cells where a reached space of the leaf beyond touches that face. A
 /// stand-in with any is seen into, and built with the pieces those boxes
-/// meet ([`pieces_meeting`]); one with none stays unbuilt.
-pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>, stand_ins: impl IntoIterator<Item = NodeKey>) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
+/// meet ([`pieces_meeting`]); one with none stays unbuilt. Only boxes that
+/// `fits` (leaf beyond, its space, the box) keeps count: the sight walk's
+/// lines from the eye ([`crate::sight::SightReach::sees_box`]).
+pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>, stand_ins: impl IntoIterator<Item = NodeKey>, fits: impl Fn(NodeKey, u16, Vec3, Vec3) -> bool) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
     let mut out = Vec::new();
     for s in stand_ins {
         let mut boxes = Vec::new();
@@ -220,7 +222,9 @@ pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &Sp
                 }
                 lo[axis] = plane as f32 - 0.25;
                 hi[axis] = plane as f32 + 0.25;
-                boxes.push((lo, hi));
+                if fits(n, j as u16, lo, hi) {
+                    boxes.push((lo, hi));
+                }
             }
         }
         if !boxes.is_empty() {
@@ -345,7 +349,7 @@ mod tests {
         let eye = open.min().as_vec3() + Vec3::new(30.0, 29.5, 29.5);
         let reached = graph.cave_walk(eye, Some(data[&open].occlusion.spaces.space(0))).expect("in the tree");
         assert!(graph.space_entered(&reached, open, 0));
-        let met = stand_in_faces(&tree, &data, &graph, Some(&reached), [stand_in]);
+        let met = stand_in_faces(&tree, &data, &graph, Some(&reached), [stand_in], |_, _, _, _| true);
         assert_eq!(met.len(), 1);
         let (lo, hi) = met[0].1[0];
         // On the shared face (x = 62), over the tunnel's cells.
@@ -353,7 +357,7 @@ mod tests {
         assert!(lo.y >= 29.0 && hi.y <= 34.0 && lo.z >= 29.0 && hi.z <= 34.0, "{lo} {hi}");
         // Not reached: nothing meets it.
         let none = GraphReach { first: None, entered: vec![0; 1] };
-        assert!(stand_in_faces(&tree, &data, &graph, Some(&none), [stand_in]).is_empty());
+        assert!(stand_in_faces(&tree, &data, &graph, Some(&none), [stand_in], |_, _, _, _| true).is_empty());
     }
 
     #[test]
