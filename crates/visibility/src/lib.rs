@@ -12,11 +12,13 @@
 //!   walk between spaces, and the horizon.
 //! - [`occluder`]: occlusion by rock, from a depth cube round the eye.
 //! - [`packed`]: the walk's spaces in 16 or 32 bytes, on flat arrays.
+//! - [`graph`]: which spaces meet, worked out once: the walk as a graph.
 //! - [`octants`]: per octant which faces a straight line can join, and
 //!   the walk that follows them.
 //! - [`zones`]: per node its zones' full faces, and the zone walk.
 //! - [`shadows`]: the full faces as walls, in a small map round the eye.
 
+pub mod graph;
 pub mod occluder;
 pub mod occlusion;
 pub mod octants;

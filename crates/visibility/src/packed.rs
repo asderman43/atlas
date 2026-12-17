@@ -238,7 +238,7 @@ fn insert(bits: &mut [u64], i: u32) -> bool {
 
 /// A node's place on a Z-order curve: its lowest cell in level-0 nodes,
 /// 21 bits an axis interleaved, then its level.
-fn morton(key: NodeKey) -> (u64, u8) {
+pub(crate) fn morton(key: NodeKey) -> (u64, u8) {
     let spread = |v: i32| {
         let mut x = ((v.div_euclid(CELLS as i32) + (1 << 20)) as u64) & ((1 << 21) - 1);
         x = (x | x << 32) & 0x1f_0000_0000_ffff;
@@ -462,7 +462,7 @@ impl<P: PackedSpace> FlatSpaces<P> {
 /// Tiles of `from`'s face `f` onto the facing face of `to`, its neighbour
 /// across it (of another level): per tile of `from`, the tiles of `to` it
 /// lies on (finer to coarser: one) or holds (coarser to finer).
-fn tile_map(from: NodeKey, to: NodeKey, f: usize, t: usize) -> [u64; 36] {
+pub(crate) fn tile_map(from: NodeKey, to: NodeKey, f: usize, t: usize) -> [u64; 36] {
     let (u, v) = face_axes(f);
     let w = (CELLS / t) as i32;
     // `from`'s tile `i` along `axis`, as a range of `to`'s tiles.
@@ -491,7 +491,7 @@ fn tile_map(from: NodeKey, to: NodeKey, f: usize, t: usize) -> [u64; 36] {
 
 /// A face's tiles in a neighbour's tiles.
 #[inline]
-fn onto(mut face: u64, map: &[u64; 36]) -> u64 {
+pub(crate) fn onto(mut face: u64, map: &[u64; 36]) -> u64 {
     let mut out = 0;
     while face != 0 {
         out |= map[face.trailing_zeros() as usize];
@@ -501,4 +501,4 @@ fn onto(mut face: u64, map: &[u64; 36]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

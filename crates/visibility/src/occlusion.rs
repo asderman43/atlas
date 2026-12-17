@@ -322,7 +322,7 @@ pub(crate) fn beyond(key: NodeKey, f: usize) -> (IVec3, IVec3) {
 /// space touches the facing face of `m` (its neighbour across it). The two
 /// may be of different levels: the finer one's cells are each inside one of
 /// the coarser's.
-fn masks_meet(n: NodeKey, f: usize, a: &Face, m: NodeKey, b: &Face) -> bool {
+pub(crate) fn masks_meet(n: NodeKey, f: usize, a: &Face, m: NodeKey, b: &Face) -> bool {
     if n.level == m.level {
         // Same footprint on the face.
         return a.iter().zip(b).any(|(x, y)| x & y != 0);

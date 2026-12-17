@@ -8,7 +8,7 @@ use atlas_voxel::{density_from_distance, Material, Sample, VoxelBuffer};
 use atlas_world::{lod::ancestor, terrain::CHUNK};
 use bevy_platform::collections::HashSet;
 
-fn rng(mut seed: u64) -> impl FnMut() -> f32 {
+pub(crate) fn rng(mut seed: u64) -> impl FnMut() -> f32 {
     move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -114,7 +114,7 @@ fn tiles_nest_across_levels() {
 /// A tree of mixed levels over level-0 nodes `0..8 × 0..4 × 0..4`: a
 /// level-2 leaf (gap 2 to the level-0 leaves beside it), four level-1
 /// leaves, the rest level 0.
-fn mixed_tree() -> (HashSet<NodeKey>, HashSet<NodeKey>) {
+pub(crate) fn mixed_tree() -> (HashSet<NodeKey>, HashSet<NodeKey>) {
     let (mut split, mut leaves) = flat(IVec3::ZERO, IVec3::new(8, 4, 4));
     let merge = |split: &mut HashSet<NodeKey>, leaves: &mut HashSet<NodeKey>, p: NodeKey| {
         let inside = |k: &NodeKey| k.level < p.level && ancestor(*k, p.level) == p;
@@ -132,7 +132,7 @@ fn mixed_tree() -> (HashSet<NodeKey>, HashSet<NodeKey>) {
 /// Each leaf's buffer, on its own lattice, from a signed distance (positive
 /// in rock); its spaces by samples as its data. All-air leaves are the sky
 /// (no surface), and one leaf has no data (still building).
-fn mixed_scene(rock: &impl Fn(Vec3) -> f32, leaves: &HashSet<NodeKey>) -> (HashMap<NodeKey, CullData>, HashMap<NodeKey, SampleSpaces>) {
+pub(crate) fn mixed_scene(rock: &impl Fn(Vec3) -> f32, leaves: &HashSet<NodeKey>) -> (HashMap<NodeKey, CullData>, HashMap<NodeKey, SampleSpaces>) {
     let (mut data, mut samples) = (HashMap::default(), HashMap::default());
     let mut keys: Vec<NodeKey> = leaves.iter().copied().collect();
     keys.sort_by_key(|k| (k.level, k.index.to_array()));

@@ -457,7 +457,7 @@ fn culling(generator: &WorldGen, window: Window) {
             "  cave walk, ground hidden whole: by cells {} k ({} nodes, with horizon {} k), by samples {sample_t:.2?} {} k ({} nodes, with horizon {} k)",
             ground_of(&cells_hide), cells_hide.len(), with_h(&cells_hide), ground_of(&samples_hide), samples_hide.len(), with_h(&samples_hide)
         );
-        packed_spaces(eye, &tree, &sample_data, sample_start, &built, &hidden);
+        packed_spaces(eye, &tree, &sample_data, sample_start, &built, &hidden, window);
         // `-- packed`: the walk's data alone, not the rock cube and octants.
         if !std::env::args().any(|a| a == "packed") {
             occlusion(eye, &tree, &data, &built, &reached, &hidden, &samples_hide);
@@ -480,7 +480,7 @@ fn culling(generator: &WorldGen, window: Window) {
 /// today's walk (masks expanded back); the flat walk on 16 and 32 bytes a
 /// space against it (it must reach exactly the same), and with every
 /// arrival walked; the sky walk. Ground hidden whole, with the horizon.
-fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], horizon: &HashSet<NodeKey>) {
+fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, start: Option<atlas_visibility::occlusion::Space>, built: &[Node], horizon: &HashSet<NodeKey>, window: Window) {
     use atlas_visibility::{occlusion::sky_spaces, packed::{coarsened, FlatSpaces, PackedSpace, PackedSpace16, PackedSpace32}};
     // Spaces per node with a buffer, by level: by cells and by samples.
     let mut by_level = [(0usize, 0usize, 0usize); 8];
@@ -513,31 +513,6 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
         println!("    tiles {t:>2}×{t:<2} walk {best:>8.2?}: ground hidden {hidden:>5} k");
         coarse.push((t, d, r));
     }
-    // Exact masks near, tiles further: by level, by distance from the eye.
-    let policies: [(&str, &dyn Fn(NodeKey) -> bool); 6] = [
-        ("level 1+", &|k: NodeKey| k.level >= 1),
-        ("level 2+", &|k: NodeKey| k.level >= 2),
-        ("level 3+", &|k: NodeKey| k.level >= 3),
-        ("past 120", &|k: NodeKey| k.distance(eye) > 120.0),
-        ("past 300", &|k: NodeKey| k.distance(eye) > 300.0),
-        ("past 600", &|k: NodeKey| k.distance(eye) > 600.0),
-    ];
-    for t in [6usize, 4] {
-        for (name, tiled) in &policies {
-            let d: bevy::platform::collections::HashMap<NodeKey, CullData> = data.iter().map(|(k, d)| {
-                let mut d = d.clone();
-                if tiled(*k) {
-                    d.occlusion.spaces = d.occlusion.spaces.iter().map(|s| coarsened(s, t)).collect();
-                }
-                (*k, d)
-            }).collect();
-            let r = cave_walk(eye, tree, &d, start);
-            let hidden = ground(&|n: &Node| r.as_ref().is_some_and(|r| !r.sees_any(n.key, &n.meshed.1)));
-            let (exact, tiles): (usize, usize) = data.iter().fold((0, 0), |a, (k, d)| if tiled(*k) { (a.0, a.1 + d.occlusion.spaces.len()) } else { (a.0 + d.occlusion.spaces.len(), a.1) });
-            let bytes = exact * std::mem::size_of::<atlas_visibility::occlusion::Space>() + tiles * if t == 6 { 32 } else { 16 };
-            println!("    exact, {t}×{t} {name}: ground hidden {hidden:>5} k; {exact} exact + {tiles} tiled spaces, {} KB", bytes / 1024);
-        }
-    }
     // The flat walk: build, walk, every arrival, sky; against today's walk
     // on the same tiles.
     fn flat<P: PackedSpace>(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, start: Option<atlas_visibility::occlusion::Space>, want: &Option<atlas_visibility::occlusion::Reached>, coarse: &bevy::platform::collections::HashMap<NodeKey, CullData>, exact_t: Duration, ground: &dyn Fn(&dyn Fn(&Node) -> bool) -> usize) {
@@ -566,6 +541,72 @@ fn packed_spaces(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::Has
             _ => {}
         }
     }
+    // The graph: exact links worked out once, the walk on them; it must
+    // reach exactly what today's walk reaches on the exact masks.
+    use atlas_visibility::graph::SpaceGraph;
+    let (_, build_t, g) = time(3, || SpaceGraph::new(tree, data));
+    let (_, walk_t, r) = time(20, || g.cave_walk(eye, start));
+    let (_, sky_t, sky) = time(10, || g.sky_walk());
+    let want = cave_walk(eye, tree, data, start);
+    let same = match (&r, &want) {
+        (Some(r), Some(w)) => { let r = g.to_reached(r); r.nodes == w.nodes && r.spaces == w.spaces }
+        (None, None) => true,
+        _ => false,
+    };
+    assert!(same, "the graph walk differs from today's");
+    assert_eq!(g.to_reached(&sky).spaces, sky_spaces(tree, data), "the graph's sky walk differs from today's");
+    let hidden = ground(&|n: &Node| r.as_ref().is_some_and(|r| !g.sees_any(r, n.key, &n.meshed.1)));
+    let (hot, cold) = g.bytes();
+    // Updates: leaves rebuilt (a new `Arc`, the same spaces), there and
+    // back, each checked against today's walk.
+    let check = |g: &SpaceGraph, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>| {
+        let (want, got) = (cave_walk(eye, tree, data, start), g.cave_walk(eye, start));
+        let same = match (&got, &want) {
+            (Some(r), Some(w)) => { let r = g.to_reached(r); r.nodes == w.nodes && r.spaces == w.spaces }
+            (None, None) => true,
+            _ => false,
+        };
+        assert!(same, "the graph walk differs from today's after an update");
+    };
+    let with_buffers: Vec<NodeKey> = built.iter().filter(|n| n.sample_spaces.is_some()).map(|n| n.key).collect();
+    let mut updates = Vec::new();
+    for count in [1usize, 8, 64] {
+        let mut rebuilt = data.clone();
+        for k in with_buffers.iter().step_by((with_buffers.len() / count).max(1)).take(count) {
+            let d = rebuilt.get_mut(k).expect("built");
+            d.occlusion.spaces = std::sync::Arc::from(d.occlusion.spaces.to_vec());
+        }
+        let mut g = SpaceGraph::new(tree, data);
+        let (mut total, mut relinked) = (Duration::ZERO, 0);
+        for i in 0..10 {
+            let to = if i % 2 == 0 { &rebuilt } else { data };
+            let t = Instant::now();
+            relinked = g.update(tree, to).relinked;
+            total += t.elapsed();
+        }
+        check(&g, tree, data);
+        updates.push(format!("{count} rebuilt {:.2?} ({relinked} relinked)", total / 10));
+    }
+    // A change of LOD: the tree selected 60 units on; its new leaves have
+    // no data yet (being built).
+    let moved = select(eye + Vec3::new(60.0, 0.0, 0.0), window, &tree.leaves.clone());
+    let moved_leaves: HashSet<NodeKey> = moved.leaves.iter().copied().collect();
+    let moved_tree = Tree { split: &moved.split, leaves: &moved_leaves };
+    let moved_data: bevy::platform::collections::HashMap<NodeKey, CullData> = data.iter().filter(|(k, _)| moved_leaves.contains(*k)).map(|(k, d)| (*k, d.clone())).collect();
+    let mut g2 = SpaceGraph::new(tree, data);
+    let t = Instant::now();
+    let st = g2.update(&moved_tree, &moved_data);
+    let moved_t = t.elapsed();
+    if moved_tree.leaf_at(eye.floor().as_ivec3()).is_some() {
+        check(&g2, &moved_tree, &moved_data);
+    }
+    updates.push(format!("LOD moved 60 u {moved_t:.2?} ({} new, {} gone, {} relinked)", st.packed, st.removed, st.relinked));
+    println!("    graph updates: {}", updates.join("; "));
+    metric("graph walk", walk_t);
+    println!(
+        "    graph: {} spaces, {} links; walk reads {} KB, building {} KB; build {build_t:.2?} (linking on threads); walk {walk_t:.2?} (today's {exact_t:.2?}), hides {hidden} k, the same leaves and spaces as today's; sky walk {sky_t:.2?} (today's {sky_exact_t:.2?}), the same",
+        g.space_count(), g.link_count(), hot / 1024, cold / 1024
+    );
 }
 
 /// The link rules the census compares (`docs/octant-connectivity.md`), in
