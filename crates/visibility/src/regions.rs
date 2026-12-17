@@ -18,10 +18,10 @@ use bevy_math::UVec3;
 use atlas_mesh::Masks;
 use atlas_voxel::{VoxelBuffer, APRON};
 
-use crate::occlusion::{Space, CELLS, NO_SPACE};
-
-/// The owned cells of a row, as bits from 0.
-const ROW: u64 = (1 << CELLS) - 1;
+use crate::{
+    occlusion::{owned, Space, CELLS, NO_SPACE},
+    pieces::{row_cells, row_pieces, PieceSet},
+};
 
 /// A node's open cells as runs, each with its region, and the regions'
 /// spaces.
@@ -62,11 +62,6 @@ fn union(parent: &mut [u32], a: u32, b: u32) {
     }
 }
 
-/// The open owned cells of owned row (y, z), as bits from 0.
-fn open_row(masks: &Masks, y: usize, z: usize) -> u64 {
-    masks.open(APRON + y, APRON + z) >> APRON & ROW
-}
-
 impl Regions {
     /// From a buffer (for tests and tools; a build makes its masks once and
     /// calls [`Regions::of_masks`]).
@@ -81,7 +76,7 @@ impl Regions {
         for z in 0..CELLS {
             for y in 0..CELLS {
                 starts.push(runs.len() as u32);
-                let mut bits = open_row(masks, y, z);
+                let mut bits = owned(masks.open(APRON + y, APRON + z));
                 while bits != 0 {
                     let start = bits.trailing_zeros();
                     let len = (!(bits >> start)).trailing_zeros();
@@ -134,14 +129,16 @@ impl Regions {
             }
             space[i] = space_of_root[root];
         }
-        // Where each space touches the faces (`occlusion::mark`'s layout:
-        // x faces a row per z, a bit per y; y faces a row per z, a bit per
-        // x; z faces a row per y, a bit per x).
+        // Where each space touches the faces (`Face`'s layout, rows along
+        // `face_axes`' second axis: x faces a row per z, a bit per y; y
+        // faces a row per z, a bit per x; z faces a row per y, a bit per
+        // x), and the pieces its cells lie in.
         for z in 0..CELLS {
             for y in 0..CELLS {
                 for i in row_runs(y + CELLS * z) {
                     let Some(s) = spaces.get_mut(space[i] as usize) else { continue };
                     let run = runs[i];
+                    s.pieces |= row_pieces(run, y, z);
                     if run & 1 != 0 {
                         s.faces[0][z] |= 1 << y;
                     }
@@ -197,14 +194,14 @@ impl Regions {
     }
 
     /// The spaces the chunk's mesh lies in: those of the regions holding
-    /// an owned cut cell, sorted ([`NO_SPACE`] for sealed pockets). Every
-    /// cut cell emits triangles and is open, so these are the spaces of
-    /// its triangles, without asking each one.
-    pub fn meshed(&self, masks: &Masks) -> Box<[u16]> {
+    /// an owned cut cell of the pieces meshed, sorted ([`NO_SPACE`] for
+    /// sealed pockets). Every cut cell emits triangles and is open, so these
+    /// are the spaces of its triangles, without asking each one.
+    pub fn meshed(&self, masks: &Masks, pieces: PieceSet) -> Box<[u16]> {
         let mut seen = vec![false; self.spaces.len() + 1];
         for z in 0..CELLS {
             for y in 0..CELLS {
-                let cut = masks.cut(APRON + y, APRON + z) >> APRON & ROW;
+                let cut = owned(masks.cut(APRON + y, APRON + z)) & row_cells(pieces, y, z);
                 if cut == 0 {
                     continue;
                 }

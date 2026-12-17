@@ -5,8 +5,9 @@
 //! async pool from copies of the stream's nodes, and their answer moves the
 //! hidden parts to [`CULLED_LAYER`]. The stream hands each node it builds
 //! over ([`Culling::node_built`], [`Culling::node_gone`]) and asks which
-//! buried nodes to keep built ([`Culling::is_hot`]); it knows nothing else
-//! about culling.
+//! pieces of a node were seen ([`Culling::seen_of`]), which nodes to
+//! rebuild with more of them ([`Culling::take_rebuilds`]) and which stand-ins
+//! to build ([`Culling::is_warm`]); it knows nothing else about culling.
 
 use std::sync::Arc;
 
@@ -19,14 +20,12 @@ use bevy::{
 
 use atlas_visibility::{
     occluder::{Blocks, CubeMemory, DepthCube, Rock, RockMap},
-    occlusion::{built_walk, cave_frontier, cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, Reached, Space, Tree, EYE_SLACK, NO_SPACE},
+    occlusion::{cave_walk, horizon_hidden, sky_spaces, surely_open, CullData, Reached, Space, Tree, EYE_SLACK, NO_SPACE},
+    pieces::{piece_bit, piece_box, pieces_in, pieces_meeting, stand_in_faces, unseen, PieceSet, SeenPieces},
     regions::Regions,
 };
 use atlas_voxel::ISO;
-use atlas_world::{
-    lod::{NodeKey, HOT_SECS},
-    terrain::Terrain,
-};
+use atlas_world::{lod::NodeKey, terrain::Terrain};
 
 use crate::{dev::span, render::MainCamera, terrain::stream::TerrainLod};
 
@@ -51,15 +50,21 @@ pub struct CullStats {
     pub by_rock: usize,
     pub triangles: usize,
     pub hidden_triangles: usize,
+    /// Unbuilt cave pieces and stand-in faces tested, and of those the
+    /// ones in sight: built now.
+    pub pieces_tested: usize,
+    pub pieces_seen: usize,
+    /// The pass, and of it the tests on the depth cube.
     pub micros: u128,
+    pub rock_micros: u128,
 }
 
 /// The culling: per built node what it reads, the parts it hides, and the
 /// pass in flight.
 #[derive(Resource)]
 pub struct Culling {
-    /// Culling on (C toggles it). The walk runs either way: it also says
-    /// which caves to build.
+    /// Culling on (C toggles it). The walk and the tests for unbuilt caves
+    /// run either way: they say which caves to build.
     pub on: bool,
     /// Per built node, what the tests read.
     data: HashMap<NodeKey, CullData>,
@@ -89,12 +94,13 @@ pub struct Culling {
     /// Parts whose layer or visibility changed since the recorder last
     /// took it.
     pub changes: u32,
-    /// Level-0 nodes the cave walk came near, until when they stay built.
-    hot: HashMap<NodeKey, std::time::Instant>,
-    /// The last walk's frontier: kept hot while it stands, since the walk
-    /// runs only when the eye moves or nodes change (expiring meanwhile, a
-    /// still camera's caves went cold, were rebuilt and went cold again).
-    frontier: HashSet<NodeKey>,
+    /// The pieces of caves seen this session: meshed from then on
+    /// (`docs/visibility.md`).
+    seen: SeenPieces,
+    /// Buried nodes seen into: built from then on, not stand-ins.
+    warm: HashSet<NodeKey>,
+    /// Nodes with pieces newly seen, for the stream to rebuild.
+    rebuild: Vec<NodeKey>,
 }
 
 impl Default for Culling {
@@ -113,8 +119,9 @@ impl Default for Culling {
             task: None,
             stats: CullStats::default(),
             changes: 0,
-            hot: HashMap::default(),
-            frontier: HashSet::default(),
+            seen: SeenPieces::default(),
+            warm: HashSet::default(),
+            rebuild: Vec::new(),
         }
     }
 }
@@ -148,25 +155,44 @@ impl Culling {
         }
     }
 
-    /// Whether a level-0 node is near where the cave walk reached: kept
-    /// built, not a stand-in (`docs/cave-lod.md`).
-    pub(crate) fn is_hot(&self, key: NodeKey) -> bool {
-        self.hot.contains_key(&key)
+    /// The pieces of `key` seen: a build meshes them.
+    pub(crate) fn seen_of(&self, key: NodeKey) -> PieceSet {
+        self.seen.of(key)
     }
 
-    /// Nodes kept built for the cave walk.
-    pub fn hot_count(&self) -> usize {
-        self.hot.len()
+    /// Pieces of a built node with surface left out of its mesh.
+    pub(crate) fn unmeshed(&self, key: NodeKey) -> PieceSet {
+        self.data.get(&key).map_or(0, |d| d.unmeshed)
     }
 
-    /// Each frame, before the stream picks what to build: the last walk's
-    /// frontier stays hot, and the rest cools.
-    pub(crate) fn refresh_hot(&mut self) {
-        let now = std::time::Instant::now();
-        let until = now + std::time::Duration::from_secs_f32(HOT_SECS);
-        let Culling { hot, frontier, .. } = self;
-        hot.extend(frontier.iter().map(|&k| (k, until)));
-        hot.retain(|_, until| *until > now);
+    /// Nodes with pieces seen since the last call: to rebuild.
+    pub(crate) fn take_rebuilds(&mut self) -> Vec<NodeKey> {
+        std::mem::take(&mut self.rebuild)
+    }
+
+    /// Whether a buried level-0 node was seen into: built, not a stand-in.
+    pub(crate) fn is_warm(&self, key: NodeKey) -> bool {
+        self.warm.contains(&key)
+    }
+
+    /// Buried nodes seen into, and cave pieces seen, this session.
+    pub fn warm_count(&self) -> usize {
+        self.warm.len()
+    }
+
+    pub fn seen_count(&self) -> usize {
+        self.seen.len()
+    }
+
+    /// Records what a pass found in sight that isn't built: the nodes with
+    /// new pieces rebuild, the stand-ins seen into get built.
+    fn found(&mut self, seen: Vec<(NodeKey, PieceSet)>, warm: Vec<NodeKey>) {
+        for (key, set) in seen {
+            if self.seen.insert(key, set) {
+                self.rebuild.push(key);
+            }
+        }
+        self.warm.extend(warm);
     }
 
     /// Per level of the shown nodes: nodes, ground and seam parts, their
@@ -210,8 +236,13 @@ struct CullResult {
     /// What the cave walk reached (`None`: the eye is in no node, so
     /// everything).
     reached: Option<Reached>,
-    /// The level-0 nodes to keep built for the caves ([`cave_frontier`]).
-    frontier: Option<HashSet<NodeKey>>,
+    /// Pieces of caves left unbuilt that are in sight, and stand-ins seen
+    /// into (with the pieces on the faces seen).
+    seen: Vec<(NodeKey, PieceSet)>,
+    warm: Vec<NodeKey>,
+    pieces_tested: usize,
+    pieces_seen: usize,
+    rock_micros: u128,
     /// The spaces joined to the sky ([`sky_spaces`]): a hidden part of any
     /// other space casts no shadow worth drawing either.
     sky: HashSet<(NodeKey, u16)>,
@@ -276,6 +307,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         }
         let mut result = block_on(task);
         culling.cubes = std::mem::take(&mut result.cubes);
+        culling.found(std::mem::take(&mut result.seen), std::mem::take(&mut result.warm));
         if let Some(cells) = result.eye_cells.take() {
             culling.eye_cells = Some(cells);
         }
@@ -319,14 +351,17 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let along = velocity * ahead * 1.25;
     let margin = EYE_SLACK + 0.15 * along.length();
     let moves = (along.min(Vec3::ZERO) - margin, along.max(Vec3::ZERO) + margin);
-    // The rock of the level-0 nodes drawn (not stand-ins: they draw
-    // nothing), and the parts to test.
+    // The rock of every node drawn, at every level; stand-ins are buried
+    // nodes, taken as all rock: one seen into is built. Then the parts to
+    // test.
     let shown = |k: &NodeKey| lod.wanted().contains(k) && lod.is_shown(*k);
-    let rocks: Vec<(NodeKey, Arc<Rock>)> = culling.data.iter().filter(|(k, _)| k.level == 0 && shown(k) && !lod.is_stand_in(**k)).filter_map(|(k, c)| c.rock.clone().map(|r| (*k, r))).collect();
+    let rocks: Vec<(NodeKey, Option<Arc<Rock>>)> = lod.wanted().iter().filter(|k| lod.is_shown(**k)).filter_map(|k| culling.data.get(k).map(|c| (*k, c.rock.clone()))).collect();
+    let stand_ins: Vec<NodeKey> = lod.stand_ins().filter(|k| lod.wanted().contains(k) && !culling.is_warm(*k)).collect();
     // Only parts within a cone round the view (Bevy's 45° field, 16:10,
     // reaches 38° off centre; the rest allows for turning): those outside
     // are out of view, and an untested part is never hidden, so turning
-    // further only draws more for a pass.
+    // further only draws more for a pass. (What isn't built is tested all
+    // round: turning must find it built.)
     let forward = camera.forward().as_vec3();
     let in_cone = |k: &NodeKey| {
         let r = k.size() as f32 * 0.87;
@@ -354,7 +389,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let eye_known = in_window(eye_box);
     let rock_box = cells(eye + moves.0, eye + moves.1);
     let rock_known = in_window(rock_box);
-    let tests: Vec<(Entity, NodeKey, Box<[u16]>, Arc<Blocks>)> = lod
+    let tests: Vec<(Entity, NodeKey, Arc<[u16]>, Arc<Blocks>)> = lod
         .parts()
         .iter()
         .filter(|(k, _)| rock_known != Some(false) && culling.on && shown(k) && in_cone(k) && !crate::dev::exp("norock"))
@@ -379,63 +414,143 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         // build still follows the walk.)
         let eye_open = eye_known.unwrap_or_else(|| surely_open(&tree, &data, eye_box.0, eye_box.1));
         let reached = if eye_open { cave_walk(eye, &tree, &data, space) } else { None };
-        let built = built_walk(eye, &tree, &data, space);
-        let frontier = built.map(|b| cave_frontier(&b, &data));
         let sky = sky_spaces(&tree, &data);
         let behind = if eye_open { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
-        let occluded = {
-            span!("cull: rock");
-            let used = rocks.iter().map(|(k, r)| (*k, Arc::as_ptr(r) as usize)).collect();
-            let map = RockMap::new(rocks);
-            // On a few threads, each with its own cube, the parts split by
-            // node (nearby parts share the cube's pixels).
+        // Every rock test runs on a cube for one box of eyes, each of them
+        // in open space: the parts' tests need the box the eye may go to
+        // while the answer is kept; what isn't built is looked for each
+        // pass, so the slack ball will do when that box isn't known open.
+        let rock_open = rock_known.unwrap_or_else(|| surely_open(&tree, &data, rock_box.0, rock_box.1));
+        let moves = if rock_open { moves } else { (Vec3::splat(-slack), Vec3::splat(slack)) };
+        let mut jobs: Vec<Job> = Vec::new();
+        if rock_open {
             // Parts the walk or the horizon already hide need no test.
-            let mut tests = tests;
-            if !rock_known.unwrap_or_else(|| surely_open(&tree, &data, rock_box.0, rock_box.1)) {
-                tests.clear();
+            jobs.extend(tests.into_iter().filter(|(_, k, spaces, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| seen(r, *k, spaces))).map(|(e, k, _, b)| Job::Part(e, k, b)));
+        }
+        // From an eye in open space, the unbuilt pieces of the spaces the
+        // walk reached, and the faces of stand-ins those spaces meet.
+        if eye_open {
+            for (key, set) in unseen(leaves.iter().copied().filter(|k| !behind.contains(k)), &data, reached.as_ref()) {
+                jobs.extend(pieces_in(set).map(|p| Job::Piece(key, p)));
             }
-            tests.retain(|(_, k, spaces, _)| !behind.contains(k) && reached.as_ref().is_none_or(|r| seen(r, *k, spaces)));
-            tests.sort_by_key(|(_, k, _, _)| (k.level, k.index.x, k.index.z, k.index.y));
-            let per = tests.len().div_ceil(ROCK_THREADS).max(1);
+            for (key, faces) in stand_in_faces(&tree, &data, reached.as_ref(), stand_ins) {
+                jobs.extend(faces.into_iter().map(|(lo, hi)| Job::Face(key, lo, hi)));
+            }
+        }
+        let pieces_tested = jobs.iter().filter(|j| !matches!(j, Job::Part(..))).count();
+        let rock_started = std::time::Instant::now();
+        let (occluded, used, seen_pieces, warm) = {
+            span!("cull: rock");
+            let map = RockMap::new(rocks);
+            // On a few threads, each with its own cube, the tests split by
+            // node (nearby tests share the cube's pixels).
+            jobs.sort_by_key(|j| {
+                let k = j.key();
+                (k.level, k.index.x, k.index.z, k.index.y)
+            });
+            let per = jobs.len().div_ceil(ROCK_THREADS).max(1);
             let map = &map;
             // On the pool (a thread per pass cost a thread and an allocator
             // heap a frame), each in the memory of an earlier pass's cube.
-            let jobs: Vec<_> = tests.chunks(per).zip(cubes.drain(..).chain(std::iter::repeat_with(CubeMemory::default))).collect();
-            let done: Vec<(Vec<Entity>, CubeMemory)> = AsyncComputeTaskPool::get().scope(|scope| {
-                for (chunk, memory) in jobs {
+            let work: Vec<_> = jobs.chunks(per).zip(cubes.drain(..).chain(std::iter::repeat_with(CubeMemory::default))).collect();
+            let done: Vec<(Vec<Found>, Vec<(NodeKey, usize)>, CubeMemory)> = AsyncComputeTaskPool::get().scope(|scope| {
+                for (chunk, memory) in work {
                     scope.spawn(async move {
                         let mut cube = DepthCube::reusing(eye, moves, map, memory);
-                        let hidden = chunk.iter().filter(|(_, k, _, b)| cube.hides_part(*k, b)).map(|(e, ..)| *e).collect::<Vec<_>>();
-                        (hidden, cube.memory())
+                        let found = chunk
+                            .iter()
+                            .filter_map(|j| match j {
+                                Job::Part(e, k, b) => cube.hides_part(*k, b).then_some(Found::Hidden(*e)),
+                                Job::Piece(k, p) => {
+                                    let (lo, hi) = piece_box(*k, *p);
+                                    (!cube.hides(lo, hi)).then(|| Found::Seen(*k, piece_bit(*p)))
+                                }
+                                // A stand-in seen into: built, with the
+                                // pieces on that face.
+                                Job::Face(k, lo, hi) => (!cube.hides(*lo, *hi)).then(|| Found::Warm(*k, pieces_meeting(*k, *lo, *hi))),
+                            })
+                            .collect::<Vec<_>>();
+                        // The rock its answers read: they hold while that
+                        // rock does.
+                        let used = cube.rock_used().collect();
+                        (found, used, cube.memory())
                     });
                 }
             });
-            let mut hidden = HashSet::default();
-            for (h, memory) in done {
-                hidden.extend(h);
+            let (mut hidden, mut seen_pieces, mut warm, mut used) = (HashSet::default(), HashMap::<NodeKey, PieceSet>::default(), Vec::new(), Vec::new());
+            for (found, rock, memory) in done {
+                used.extend(rock);
+                for f in found {
+                    match f {
+                        Found::Hidden(e) => {
+                            hidden.insert(e);
+                        }
+                        Found::Seen(k, set) => *seen_pieces.entry(k).or_default() |= set,
+                        Found::Warm(k, set) => {
+                            warm.push(k);
+                            *seen_pieces.entry(k).or_default() |= set;
+                        }
+                    }
+                }
                 cubes.push(memory);
             }
-            (hidden, used)
+            used.sort_unstable_by_key(|(k, _)| (k.level, k.index.to_array()));
+            used.dedup();
+            (hidden, used, seen_pieces.into_iter().collect::<Vec<_>>(), warm)
         };
-        CullResult { eye, slack, reached, frontier, sky, behind, occluded: occluded.0, moves, rocks: occluded.1, cubes, eye_cells, micros: started.elapsed().as_micros() }
+        let pieces_seen = seen_pieces.iter().map(|(_, s)| s.count_ones() as usize).sum();
+        CullResult {
+            eye,
+            slack,
+            reached,
+            seen: seen_pieces,
+            warm,
+            pieces_tested,
+            pieces_seen,
+            rock_micros: rock_started.elapsed().as_micros(),
+            sky,
+            behind,
+            occluded,
+            moves,
+            rocks: used,
+            cubes,
+            eye_cells,
+            micros: started.elapsed().as_micros(),
+        }
     }));
+}
+
+/// A test on the depth cube: whether a part is hidden, a piece of a cave
+/// left unbuilt is in sight, or a stand-in's face is.
+enum Job {
+    Part(Entity, NodeKey, Arc<Blocks>),
+    Piece(NodeKey, bevy::math::UVec3),
+    Face(NodeKey, Vec3, Vec3),
+}
+
+/// What a test found: a part hidden, pieces in sight, a stand-in seen
+/// into.
+enum Found {
+    Hidden(Entity),
+    Seen(NodeKey, PieceSet),
+    Warm(NodeKey, PieceSet),
+}
+
+impl Job {
+    fn key(&self) -> NodeKey {
+        match self {
+            Job::Part(_, k, _) | Job::Piece(k, _) | Job::Face(k, ..) => *k,
+        }
+    }
 }
 
 /// Whether the walk may see any of a part's triangles (`spaces`: the
 /// spaces they lie in).
 fn seen(reached: &Reached, key: NodeKey, spaces: &[u16]) -> bool {
-    spaces.iter().any(|&s| reached.sees(key, s))
+    reached.sees_any(key, spaces)
 }
 
 fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLod, result: CullResult) {
-    // The caves the walk reached, and round them, stay or get built.
-    if let Some(frontier) = result.frontier.clone() {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs_f32(HOT_SECS);
-        for &key in &frontier {
-            culling.hot.insert(key, until);
-        }
-        culling.frontier = frontier;
-    }
     let (mut hidden, mut dark, mut by_caves, mut by_horizon, mut by_rock) = (HashSet::default(), HashSet::default(), 0, 0, 0);
     let (mut triangles, mut hidden_triangles) = (0, 0);
     for (key, parts) in lod.shown_parts() {
@@ -475,7 +590,18 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
         commands.entity(e).try_insert(Visibility::Inherited);
     }
     culling.dark = dark;
-    culling.stats = CullStats { hidden: hidden.len(), by_caves, by_horizon, by_rock, triangles, hidden_triangles, micros: result.micros };
+    culling.stats = CullStats {
+        hidden: hidden.len(),
+        by_caves,
+        by_horizon,
+        by_rock,
+        triangles,
+        hidden_triangles,
+        pieces_tested: result.pieces_tested,
+        pieces_seen: result.pieces_seen,
+        micros: result.micros,
+        rock_micros: result.rock_micros,
+    };
     culling.culled = hidden;
     culling.last = Some(result);
 }

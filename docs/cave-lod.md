@@ -108,22 +108,13 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
     they open from a node holding the surface, so the walk finds them like a
     deep cave;
   - no edits in reach (`EditStore::any_in`);
-  - not **hot**.
-- **Hot.** Each culling pass also runs `built_walk`: the cave walk with nodes
-  still building taken as rock. (Open, as culling needs them, they carried
-  the walk through rock into the caves beyond, and the hot set spread one
-  ring a pass until nearly every cave node was built.) `cave_frontier` takes
-  each reached space of a built level-0 node and adds the node, plus the
-  next two nodes across every face the space touches. Those stay hot
-  `HOT_SECS` (5 s) after the walk last came near them. The walk now runs
-  with culling off too; only hiding is skipped.
-- **The last frontier stays hot.** The walk reruns only when the eye moves or
-  nodes change. At first a still camera's frontier expired after 5 s: its
-  nodes went cold, the stand-ins changed nodes, the walk ran and warmed
-  them, and they were rebuilt. That repeated every 5 s, rebuilding 28 nodes
-  in a seaside view, which then ran at 80 fps instead of 129. Now the last
-  walk's frontier is refreshed every frame (`TerrainLod::frontier`), so only
-  nodes that dropped out of it expire.
+  - not **warm**.
+- **Warm** (`docs/visibility.md`, which replaced the walk's 5-second "hot"
+  frontier): each culling pass finds where a space the walk reached touches
+  a stand-in's face (`pieces::stand_in_faces`) and tests that patch of the
+  face on the depth cube. If the eye can see it, the stand-in is warm for
+  the rest of the session and gets built, with the pieces on that face
+  meshed. A stand-in counts as all rock for the depth cube.
 - **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
   cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
   warmed are marked stale and rebuilt in place.
@@ -147,5 +138,5 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   20 frames moving through it, the geometry matches; the only difference was
   the eased cave fog, at a different frame rate. Frame times flying through
   the cave: 16.8 / 16.5 ms average, worst 42 / 40 ms.
-- Tests: `occlusion::tests::the_cave_frontier_grows_from_built_tunnels`
+- Tests: `pieces::tests::stand_ins_are_met_where_a_reached_space_touches_them`
   and `generator::material_tests::a_buried_block_is_rock_but_for_caves`.

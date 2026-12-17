@@ -176,5 +176,5 @@ pub(crate) fn remesh_dirty_chunks(
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
-    lod.remesh(&terrain, &edits, dirty.0.drain());
+    lod.remesh(&terrain, &edits, &culling, dirty.0.drain());
 }

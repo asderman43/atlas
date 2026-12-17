@@ -58,7 +58,7 @@ const VOLUME: usize = STRIDE * STRIDE * STRIDE;
 
 /// The chunk owning world sample `p`.
 pub fn chunk_of(p: IVec3) -> IVec3 {
-    (p - APRON as i32).div_euclid(IVec3::splat(STRIDE as i32))
+    super::lod::NodeKey::holding(p, 0).index
 }
 
 /// A chunk's samples (`x + STRIDE (y + STRIDE z)`, from its first owned

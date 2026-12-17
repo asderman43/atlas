@@ -52,22 +52,34 @@ impl Masks {
     /// The cells based in row (y, z) with all eight corners solid, a bit
     /// per base x.
     pub fn rock(&self, y: usize, z: usize) -> u64 {
-        let r = self.quad(y, z);
-        let all = r[0] & r[1] & r[2] & r[3];
-        all & all >> 1 & self.cells
+        self.rock_of(self.quad(y, z))
     }
 
     /// The cells based in row (y, z) with all eight corners empty.
     pub fn empty(&self, y: usize, z: usize) -> u64 {
-        let r = self.quad(y, z);
-        let any = r[0] | r[1] | r[2] | r[3];
-        !any & !(any >> 1) & self.cells
+        self.empty_of(self.quad(y, z))
     }
 
     /// The cells based in row (y, z) the surface passes through: their
     /// corners disagree.
     pub fn cut(&self, y: usize, z: usize) -> u64 {
-        !(self.rock(y, z) | self.empty(y, z)) & self.cells
+        self.cut_of(self.quad(y, z))
+    }
+
+    /// [`Masks::cut`] from the row's [`Masks::quad`], for a caller that
+    /// reads the quad itself.
+    pub fn cut_of(&self, r: [u64; 4]) -> u64 {
+        !(self.rock_of(r) | self.empty_of(r)) & self.cells
+    }
+
+    fn rock_of(&self, r: [u64; 4]) -> u64 {
+        let all = r[0] & r[1] & r[2] & r[3];
+        all & all >> 1 & self.cells
+    }
+
+    fn empty_of(&self, r: [u64; 4]) -> u64 {
+        let any = r[0] | r[1] | r[2] | r[3];
+        !any & !(any >> 1) & self.cells
     }
 
     /// The cells based in row (y, z) with an empty corner: not rock.

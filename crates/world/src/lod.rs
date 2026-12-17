@@ -62,6 +62,11 @@ impl NodeKey {
         1 << self.level
     }
 
+    /// The node of `level` whose owned samples hold world sample `p`.
+    pub fn holding(p: IVec3, level: u8) -> NodeKey {
+        NodeKey { level, index: (p - APRON as i32).div_euclid(IVec3::splat(STRIDE as i32 * (1 << level))) }
+    }
+
     /// Samples covered per axis.
     pub fn size(self) -> i32 {
         STRIDE as i32 * self.step()
@@ -351,11 +356,6 @@ pub fn ancestor(key: NodeKey, level: u8) -> NodeKey {
 fn face_neighbours(key: NodeKey) -> impl Iterator<Item = NodeKey> {
     [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].into_iter().map(move |d| NodeKey { level: key.level, index: key.index + d })
 }
-
-/// How long a level-0 node stays wanted built after the cave walk last came
-/// near it: turning round, or a walk briefly cut by a build, doesn't drop
-/// it (`docs/cave-lod.md`).
-pub const HOT_SECS: f32 = 5.0;
 
 /// Whether a node's owned cells all lie under every generated surface
 /// ([`GROUND_FLOOR`]): every sample there is solid (the distance to the

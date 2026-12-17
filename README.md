@@ -432,16 +432,16 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   (in a valley; at the start 27%), from a sealed cave 95%, from high up
   nothing. Screenshots with it on and off are identical, still or moving
   (`examples/image_diff.rs`).
-- **Caves on demand** (`docs/cave-lod.md`): the same walk also decides which
-  cave nodes get built at all. It runs again with nodes still building taken
-  as rock, and grows a frontier from what it reaches: each reached node, and
-  the next two nodes out of every face its reached space touches. A level-0
-  node outside the window and its ring, wholly under the surface
-  (`Bounds::buried`), unedited and not near that frontier for 5 s isn't built:
-  it gets a solid stand-in. The surface comes first and the reachable caves
-  after it, so terrain at start is ready in 3.5–3.7 s rather than 7–10.5 s.
-  Caves that no entrance joins to the eye's space are never built.
-  `ATLAS_ALL_CAVES=1` builds everything, to compare; screenshots match.
+- **Caves on demand** (`docs/visibility.md`, `docs/cave-lod.md`): a node is
+  split into 27 pieces (20-cell cubes), and its one mesh holds only the
+  pieces at the surface, those round the eye or an edit, and those seen.
+  Each culling pass tests the left-out pieces of the spaces the walk
+  reached on the depth cube; one in sight is seen for the rest of the
+  session and its node rebuilds with it. A level-0 node outside the window
+  and its ring, wholly under the surface (`Bounds::buried`), unedited and
+  never seen into isn't built at all: it gets a solid stand-in. Caves that
+  no entrance joins to the eye's space are never built.
+  `ATLAS_ALL_CAVES=1` meshes everything, to compare; screenshots match.
 
 ### The moving window (`terrain/window.rs`, `world/edits.rs`)
 

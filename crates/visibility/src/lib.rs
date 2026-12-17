@@ -6,10 +6,13 @@
 //! build for the mesher and the culling alike.
 //!
 //! - [`regions`]: a node's open regions, by runs of open cells.
+//! - [`pieces`]: what of a node is meshed: the surface, the padding, and
+//!   what has been seen.
 //! - [`occlusion`]: each node's open spaces and occluder boxes, the cave
 //!   walk between spaces, and the horizon.
 //! - [`occluder`]: occlusion by rock, from a depth cube round the eye.
 
 pub mod occluder;
 pub mod occlusion;
+pub mod pieces;
 pub mod regions;

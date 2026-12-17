@@ -4,7 +4,7 @@
 //! open space), whether any of its triangles is in sight: the most any
 //! culling by parts can hide. `cargo run --release --example tri_census -- x y z`
 use atlas_mesh::flying_edges;
-use atlas_voxel::{VoxelBuffer, APRON, ISO};
+use atlas_voxel::{VoxelBuffer, ISO};
 use atlas_world::{edits::Overlay, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::STRIDE};
 use bevy::math::{IVec3, Vec3};
 use bevy::platform::collections::HashMap;
@@ -17,7 +17,7 @@ fn main() {
     let eye = if a.len() >= 3 { Vec3::new(a[0], a[1], a[2]) } else { Vec3::new(-795.0, 131.0, -194.0) };
     let gen = WorldGen::default();
     let cache = BoundsCache::default();
-    let node_of = |c: IVec3| NodeKey { level: 0, index: (c - APRON as i32).div_euclid(IVec3::splat(STRIDE as i32)) };
+    let node_of = |c: IVec3| NodeKey::holding(c, 0);
     let at = node_of(eye.floor().as_ivec3()).index;
     let mut nodes: HashMap<NodeKey, (Option<VoxelBuffer>, bool)> = HashMap::default();
     for y in at.y - 2..=at.y + 2 {
@@ -157,7 +157,7 @@ fn main() {
     println!("middles in sight: {} k ({:.1}%); in parts with any in sight: {} k ({:.1}%)", k(in_sight), 100.0 * in_sight as f64 / total as f64, k(part_seen), 100.0 * part_seen as f64 / part_total as f64);
     println!("zero-area triangles {} k, area < 0.05 cell² {} k", k(DEGEN.load(std::sync::atomic::Ordering::Relaxed)), k(SMALL.load(std::sync::atomic::Ordering::Relaxed)));
     for (k, (b, solid)) in &nodes { if b.is_none() && *solid { all_occ.push((*k, atlas_visibility::occluder::Rock::full())); } }
-    let map = atlas_visibility::occluder::RockMap::new(all_occ.iter().cloned());
+    let map = atlas_visibility::occluder::RockMap::new(all_occ.iter().map(|(k, r)| (*k, Some(r.clone()))));
     let fly = Vec3::new(-95.0, 0.0, -31.0) * 0.07;
     let reach: Vec<(String, (Vec3, Vec3))> = match std::env::var("REACH") {
         Ok(list) => list.split(',').filter_map(|r| r.parse::<f32>().ok()).map(|r| (format!("±{r}"), (Vec3::splat(-r), Vec3::splat(r)))).collect(),

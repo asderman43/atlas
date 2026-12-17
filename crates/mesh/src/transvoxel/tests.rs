@@ -73,7 +73,7 @@ fn fine_side(densities: &[u8; 9], scheme: (u8, u8), rng: &mut Lcg) -> Vec<[Vec3;
         let d = if on_face { densities[(y - 2) + 3 * (z - 2)] } else { density(rng.next().is_multiple_of(2), scheme) };
         Sample::new(d, Material::Stone)
     });
-    let owned = MeshOptions { owned: Some([2..3, 2..4, 2..4]) };
+    let owned = MeshOptions { owned: Some([2..3, 2..4, 2..4]), wanted: None };
     let offset = Vec3::new(3.0, 2.0, 2.0);
     flying_edges::mesh(&buffer, &owned).triangles().map(|t| t.map(|p| p - offset)).collect()
 }
@@ -88,7 +88,7 @@ fn coarse_side(densities: &[u8; 9], scheme: (u8, u8), rng: &mut Lcg) -> Vec<[Vec
         let d = if on_face { densities[2 * (y - 2) + 6 * (z - 2)] } else { density(rng.next().is_multiple_of(2), scheme) };
         Sample::new(d, Material::Stone)
     });
-    let owned = MeshOptions { owned: Some([2..3, 2..3, 2..3]) };
+    let owned = MeshOptions { owned: Some([2..3, 2..3, 2..3]), wanted: None };
     let squeeze = |p: Vec3| {
         let w = (p - 2.0) * 2.0;
         Vec3::new(DEPTH + w.x * (2.0 - DEPTH) / 2.0, w.y, w.z)

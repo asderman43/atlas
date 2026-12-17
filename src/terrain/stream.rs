@@ -21,8 +21,12 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, skirt::add_skirts, transition::{add_patch, plane_axes, Sheet}, Masks, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{occluder::{Blocks, Rock}, occlusion::{CullData, NO_SPACE}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK, STRIDE}};
+use atlas_visibility::{
+    occluder::Blocks,
+    occlusion::{CullData, NO_SPACE},
+    pieces::{mesh_options, piece_at, piece_bit, pieces_meeting, surface_pieces, PieceSet, ALL_PIECES},
+};
 use crate::visibility::Culling;
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
@@ -73,7 +77,7 @@ pub(crate) struct Part {
     /// The open spaces its triangles lie in, sorted (`NO_SPACE`: in none,
     /// a sealed pocket). Seams and trees are `[NO_SPACE]`: seen whenever
     /// their node is.
-    pub(crate) spaces: Box<[u16]>,
+    pub(crate) spaces: Arc<[u16]>,
     pub(crate) triangles: usize,
     /// Its trees (`render/trees.rs`), not ground.
     pub(crate) tree: bool,
@@ -120,7 +124,7 @@ impl Seam {
 /// A built part of a node's mesh: the ground, or one face's seam.
 struct BuiltPart {
     /// The open spaces its triangles lie in ([`Part::spaces`]).
-    spaces: Box<[u16]>,
+    spaces: Arc<[u16]>,
     /// What it closes ([`Seam`]; 0: the ground).
     seam: u8,
     /// GPU only.
@@ -163,6 +167,9 @@ struct Source {
     /// The edits in reach: laid over the generated buffer, and over the
     /// coarser samples the transition patches meet.
     edits: Overlay,
+    /// The pieces to mesh beyond the surface: those seen, and the padding
+    /// round the eye and edits ([`TerrainLod::padding`]).
+    keep: PieceSet,
 }
 
 /// Edit remeshes started together: put in place together, once all are
@@ -208,13 +215,15 @@ pub struct TerrainLod {
     remeshes: VecDeque<EditBatch>,
     /// Per built node, its mesh's parts.
     parts: HashMap<NodeKey, Vec<Part>>,
-    /// Caves built only where the cave walk can reach (`docs/cave-lod.md`);
-    /// off (`ATLAS_ALL_CAVES`), every node is built.
+    /// Caves built only where they can be seen (`docs/visibility.md`); off
+    /// (`ATLAS_ALL_CAVES`), every node is built whole.
     pub caves_on_demand: bool,
-    /// Wanted level-0 nodes under all but deep caves that the walk hasn't
-    /// come near: drawn as solid stand-ins, nothing built.
-    cold: HashSet<NodeKey>,
-    /// Resident nodes that are such stand-ins.
+    /// The eye, as of the last frame: the padding round it is built whole.
+    eye: Vec3,
+    /// The level-0 node the eye was in, to notice it entering another.
+    eye_node: Option<NodeKey>,
+    /// Resident nodes that are solid stand-ins for buried nodes nothing
+    /// has looked into ([`TerrainLod::is_cold`]): nothing built.
     stand_ins: HashSet<NodeKey>,
     /// Nodes whose samples changed since they were built (edits far out, a
     /// load): until rebuilt, they may not meet their neighbours exactly.
@@ -291,7 +300,8 @@ impl TerrainLod {
             remeshes: VecDeque::new(),
             parts: HashMap::default(),
             caves_on_demand: !crate::dev::config::config().all_caves,
-            cold: HashSet::default(),
+            eye: Vec3::ZERO,
+            eye_node: None,
             stand_ins: HashSet::default(),
             reshaped: HashSet::default(),
             seams_dirty: HashSet::default(),
@@ -317,9 +327,9 @@ impl TerrainLod {
         self.resident.get(&key).is_some_and(|r| r.shown)
     }
 
-    /// Whether a resident node is a cold node's solid stand-in.
-    pub(crate) fn is_stand_in(&self, key: NodeKey) -> bool {
-        self.stand_ins.contains(&key)
+    /// The resident stand-ins.
+    pub(crate) fn stand_ins(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.stand_ins.iter().copied()
     }
 
     /// Every built node's parts.
@@ -329,21 +339,18 @@ impl TerrainLod {
 
     /// The parts of every shown node with a mesh.
     pub(crate) fn shown_parts(&self) -> impl Iterator<Item = (NodeKey, &[Part])> + '_ {
-        self.resident.iter().filter(|(_, r)| r.entity.is_some() && r.shown).map(|(&k, _)| (k, self.parts.get(&k).map_or(&[][..], |p| &p[..])))
+        self.drawn_keys().map(|k| (k, self.parts.get(&k).map_or(&[][..], |p| &p[..])))
     }
 
     /// Nodes drawn (with a mesh), and being built.
     pub fn counts(&self) -> (usize, usize) {
-        (self.resident.values().filter(|r| r.entity.is_some() && r.shown).count(), self.pending.len())
+        (self.drawn_keys().count(), self.pending.len())
     }
 
     /// Every drawn part of a shown node: its level, entity, triangles and
     /// whether it is trees (for the debug page's counts).
     pub fn drawn_parts(&self) -> impl Iterator<Item = (u8, Entity, usize, bool)> + '_ {
-        self.parts
-            .iter()
-            .filter(|(key, _)| self.resident.get(*key).is_some_and(|r| r.entity.is_some() && r.shown))
-            .flat_map(|(key, parts)| parts.iter().map(move |p| (key.level, p.entity, p.triangles, p.tree)))
+        self.shown_parts().flat_map(|(key, parts)| parts.iter().map(move |p| (key.level, p.entity, p.triangles, p.tree)))
     }
 
     /// The shown nodes with a mesh.
@@ -366,9 +373,22 @@ impl TerrainLod {
         self.resident.contains_key(&key)
     }
 
-    fn source(&self, key: NodeKey, terrain: &Terrain, edits: &EditStore) -> Source {
+    fn source(&self, key: NodeKey, terrain: &Terrain, edits: &EditStore, seen: PieceSet) -> Source {
         let window = self.window.owns(key).then(|| terrain.chunk_buffer(self.window.local(key)));
-        Source { window, edits: edits_for(key, edits) }
+        Source { window, edits: edits_for(key, edits), keep: seen | self.padding(key, edits) }
+    }
+
+    /// The pieces of `key` meshed whatever was seen (`docs/visibility.md`):
+    /// those round the eye (its level-0 chunk and the 26 round it) and
+    /// within a chunk of an edit, so digging finds the ground ahead built;
+    /// every piece with `ATLAS_ALL_CAVES`.
+    fn padding(&self, key: NodeKey, edits: &EditStore) -> PieceSet {
+        if !self.caves_on_demand {
+            return ALL_PIECES;
+        }
+        let (lo, hi) = eye_padding(self.eye);
+        let reach = IVec3::splat(STRIDE as i32);
+        edits.edited_boxes(key.min() - reach, key.max() + reach).into_iter().fold(pieces_meeting(key, lo, hi), |set, (a, b)| set | pieces_meeting(key, (a - reach).as_vec3(), (b + reach).as_vec3()))
     }
 
     /// Moves the window. The chunks it owned and now owns have the same
@@ -588,7 +608,7 @@ impl TerrainLod {
     /// meshes built on the compute pool, all at once, and put in place by
     /// [`Self::finish_remeshes`] when every one is done. The old meshes
     /// stay drawn until then.
-    pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>) {
+    pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, culling: &Culling, keys: impl IntoIterator<Item = NodeKey>) {
         let pool = ComputeTaskPool::get();
         let mut tasks = Vec::new();
         for key in keys {
@@ -597,7 +617,7 @@ impl TerrainLod {
             }
             // A background build of it read the old samples.
             self.cancel(key);
-            let source = self.source(key, terrain, edits);
+            let source = self.source(key, terrain, edits, culling.seen_of(key));
             let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), self.felled.clone());
             let (grassy, cards) = (near(self.window, key), self.card_extents);
             // An edit waits on these: each chunk's slabs meshed on every
@@ -667,6 +687,12 @@ impl TerrainLod {
         // bounds) and drawn until the next culling pass says otherwise.
         let old_parts = self.parts.remove(&key).unwrap_or_default();
         culling.node_built(key, cull, old_parts.iter().map(|p| p.entity));
+        // Pieces seen, or come into the padding round the eye, while it was
+        // building: built again with them.
+        let (lo, hi) = eye_padding(self.eye);
+        if self.caves_on_demand && culling.unmeshed(key) & (culling.seen_of(key) | pieces_meeting(key, lo, hi)) != 0 {
+            self.stale.insert(key);
+        }
         for part in old_parts {
             if shown {
                 let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
@@ -721,7 +747,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), spaces: Box::new([NO_SPACE]), triangles, tree: true, blocks: None, seam: 0, seam_shown: false });
+                    parts.push(Part { entity: child.id(), spaces: Arc::new([NO_SPACE]), triangles, tree: true, blocks: None, seam: 0, seam_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -736,6 +762,7 @@ impl TerrainLod {
     /// leaves main memory as soon as it is built; [`Self::start_progress`]
     /// says when all are in.
     pub fn start_all(&mut self, terrain: &Terrain, edits: &EditStore, camera: Vec3) {
+        self.eye = camera;
         let selection = select(camera, self.window, &self.split);
         // The surface's row first, bottom-up, so the sky over a column and
         // the rock under it (the row below) find its bounds cached and are
@@ -744,7 +771,8 @@ impl TerrainLod {
         keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
         let pool = AsyncComputeTaskPool::get();
         for key in keys {
-            let source = self.source(key, terrain, edits);
+            // Nothing is seen before the first culling pass.
+            let source = self.source(key, terrain, edits, 0);
             let (gen, cache, faces, grassy) = (self.gen.clone(), self.bounds.clone(), self.window.skirt_faces(key), near(self.window, key));
             let (felled, cards) = (self.felled.clone(), self.card_extents);
             self.pending.insert(key, pool.spawn(async move { build_mesh(key, &gen, source, &cache, faces, grassy, &felled, cards, 1) }));
@@ -753,16 +781,16 @@ impl TerrainLod {
         self.wanted = selection.leaves.into_iter().collect();
     }
 
-    /// Wanted nodes built, out of all wanted.
     /// Whether a wanted node can go unbuilt, a solid stand-in: level 0,
     /// outside the window and the ring round it, under all but deep caves,
-    /// unedited, and not near where the cave walk reached.
+    /// unedited, and not warmed: no space the walk reached meets it where
+    /// the eye could look in (`docs/visibility.md`).
     fn is_cold(&self, key: NodeKey, edits: &EditStore, culling: &Culling) -> bool {
         let lo = key.sample_origin();
         self.caves_on_demand
             && key.level == 0
             && !near(self.window, key)
-            && !culling.is_hot(key)
+            && !culling.is_warm(key)
             && self.bounds.buried(key)
             && !edits.any_in(lo, lo + CHUNK as i32)
     }
@@ -778,6 +806,7 @@ impl TerrainLod {
         self.stand_ins.len()
     }
 
+    /// Wanted nodes built, out of all wanted.
     pub fn start_progress(&self) -> (usize, usize) {
         (self.wanted.iter().filter(|k| self.resident.contains_key(*k)).count(), self.wanted.len())
     }
@@ -808,6 +837,17 @@ fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&
     commands.entity(e).despawn();
 }
 
+/// The level-0 node holding `eye`.
+fn eye_chunk(eye: Vec3) -> NodeKey {
+    NodeKey::holding(eye.floor().as_ivec3(), 0)
+}
+
+/// The box built whole round the eye: its level-0 chunk and the 26 round it.
+fn eye_padding(eye: Vec3) -> (Vec3, Vec3) {
+    let (around, reach) = (eye_chunk(eye), IVec3::splat(STRIDE as i32));
+    ((around.min() - reach).as_vec3(), (around.max() + reach).as_vec3())
+}
+
 /// The edit bricks a node's buffer reads: its samples span `CHUNK` steps.
 fn edits_for(key: NodeKey, edits: &EditStore) -> Overlay {
     let lo = key.sample_origin();
@@ -825,9 +865,9 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: &mut Source, cache: &Bound
 /// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
 /// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
 /// bands while it waits.
-pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, bands: usize) -> Surface {
+pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_edges::MeshOptions, bands: usize) -> Surface {
     let pool = ComputeTaskPool::get();
-    flying_edges::mesh_parallel(buffer, masks, &flying_edges::MeshOptions::chunk(buffer.size()), bands, |f, k| {
+    flying_edges::mesh_parallel(buffer, masks, options, bands, |f, k| {
         pool.scope(|s| {
             for i in 0..k {
                 s.spawn(async move { f(i) });
@@ -849,22 +889,20 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: buffer");
         build_buffer(key, gen, &mut source, cache)
     }) else {
-        let solid = cache.known_uniform(key).unwrap_or(false);
-        let mut built = Built::uniform(solid);
-        // Known all rock (not a cold stand-in): rock for the occlusion.
-        if solid && key.level == 0 {
-            built.cull.rock = Some(Rock::full());
-        }
-        return built;
+        return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
     // Its solid samples as bits, once: the mesher and the culling read them.
     let masks = {
         span!("node: masks");
         Masks::of_buffer(&buffer)
     };
+    // What to mesh (`docs/visibility.md`): the pieces at the surface, and
+    // those seen or in the padding. The rest is left out of the one mesh.
+    let wanted = surface_pieces(&masks) | source.keep;
+    let options = mesh_options(buffer.size(), wanted);
     let mut surface = {
         span!("node: mesh");
-        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, bands) } else { flying_edges::mesh_chunk_masked(&buffer, &masks) }
+        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, &options, bands) } else { flying_edges::mesh_masked(&buffer, &masks, &options) }
     };
     let trees = {
         span!("node: trees");
@@ -888,13 +926,22 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     };
     let (mut cull, ground_spaces) = {
         span!("node: occlusion");
-        CullData::of_masks(key, &masks, &surface)
+        let (cull, spaces) = CullData::of_masks(key, &masks, &surface, wanted);
+        (cull, Arc::<[u16]>::from(spaces))
     };
     // Grass and cave mushrooms only near the camera: the window and the
     // ring round it.
     let tufts = {
         span!("node: grass");
-        if grassy && !surface.is_empty() { [grass(gen, key, &buffer), mushrooms(gen, key, &buffer)].concat() } else { Vec::new() }
+        // Mushrooms only in the caves meshed.
+        let meshed = |t: &atlas_world::foliage::Tuft| piece_at(key, t.root).is_some_and(|p| wanted & piece_bit(p) != 0);
+        if grassy && !surface.is_empty() {
+            let mut tufts = grass(gen, key, &buffer);
+            tufts.extend(mushrooms(gen, key, &buffer).into_iter().filter(meshed));
+            tufts
+        } else {
+            Vec::new()
+        }
     };
     // Far out, cards once the atlas is baked.
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
@@ -928,7 +975,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
             let blocks = Blocks::touched(&s.positions, &s.indices).map(Arc::new);
-            let spaces = if seam == 0 { ground_spaces.clone() } else { Box::new([NO_SPACE]) as Box<[u16]> };
+            let spaces = if seam == 0 { ground_spaces.clone() } else { Arc::new([NO_SPACE]) as Arc<[u16]> };
             Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles, blocks })
         })
         .collect();
@@ -975,9 +1022,9 @@ fn split_seams(surface: Surface, seams: &[u8]) -> Vec<(u8, Surface)> {
     if keys.len() == 1 {
         return vec![(seams.iter().fold(0, |a, m| a | m), surface)];
     }
-    // One pass over the triangles grouped by part, in their order: the same
-    // parts as cutting each out of the whole, without a remap the size of
-    // the node per part.
+    // The triangles grouped by part (a counting sort), each part's in their
+    // order: the same parts as cutting each out of the whole, without a
+    // remap the size of the node per part.
     let mut index = [0u32; 13];
     for (i, &k) in keys.iter().enumerate() {
         index[k as usize] = i as u32;
@@ -988,12 +1035,26 @@ fn split_seams(surface: Surface, seams: &[u8]) -> Vec<(u8, Surface)> {
         masks[p as usize] |= m;
     }
     let tris = surface.indices.as_chunks::<3>().0;
+    let mut start = vec![0usize; keys.len() + 1];
+    for &p in &part_of_tri {
+        start[p as usize + 1] += 1;
+    }
+    for p in 0..keys.len() {
+        start[p + 1] += start[p];
+    }
+    let (mut next, mut order) = (start.clone(), vec![0u32; part_of_tri.len()]);
+    for (t, &p) in part_of_tri.iter().enumerate() {
+        order[next[p as usize]] = t as u32;
+        next[p as usize] += 1;
+    }
     let mut parts: Vec<Surface> = vec![Surface::default(); keys.len()];
     // Per vertex: the part it was last given to, and its index there.
     let mut remap = vec![(u32::MAX, 0u32); surface.positions.len()];
     for p in 0..keys.len() as u32 {
         let part = &mut parts[p as usize];
-        for (tri, _) in tris.iter().zip(&part_of_tri).filter(|(_, q)| **q == p) {
+        let of = &order[start[p as usize]..start[p as usize + 1]];
+        part.indices.reserve(3 * of.len());
+        for tri in of.iter().map(|&t| &tris[t as usize]) {
             for &v in tri {
                 let v = v as usize;
                 if remap[v].0 != p {
@@ -1062,19 +1123,34 @@ pub fn stream_terrain(
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
-    // Caves out of the walk's reach: stand-ins, nothing built.
-    culling.refresh_hot();
+    // The padding round the eye is built whole: entering another level-0
+    // node, the nodes round it that left out a piece of the new padding
+    // rebuild with it.
+    lod.eye = eye;
+    let around = eye_chunk(eye);
+    if lod.eye_node != Some(around) {
+        lod.eye_node = Some(around);
+        let (lo, hi) = eye_padding(eye);
+        let grown: Vec<NodeKey> = lod.resident.keys().filter(|k| culling.unmeshed(**k) & pieces_meeting(**k, lo, hi) != 0).copied().collect();
+        lod.stale.extend(grown);
+    }
+    // Nodes with pieces newly seen rebuild with them.
+    for key in culling.take_rebuilds() {
+        if lod.resident.contains_key(&key) && !lod.stand_ins.contains(&key) {
+            lod.stale.insert(key);
+        }
+    }
+    // Buried nodes the eye can't look into: stand-ins, nothing built.
     let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits, &culling)).copied().collect();
-    lod.cold = cold;
-    let (wanted, cold) = (&lod.wanted, &lod.cold);
+    let wanted = &lod.wanted;
     lod.pending.retain(|k, _| wanted.contains(k) && !cold.contains(k));
     // Cold nodes (new, or built and gone cold) become stand-ins; stand-ins
     // grown hot get built.
-    let to_stand_in: Vec<NodeKey> = lod.cold.iter().filter(|k| !lod.stand_ins.contains(*k)).copied().collect();
+    let to_stand_in: Vec<NodeKey> = cold.iter().filter(|k| !lod.stand_ins.contains(*k)).copied().collect();
     for key in to_stand_in {
         lod.install_stand_in(&mut commands, &mut meshes, &handles, &mut culling, key);
     }
-    let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !lod.cold.contains(*k)).copied().collect();
+    let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !cold.contains(*k)).copied().collect();
     lod.stale.extend(warmed);
 
     lod.stats.select_ms += ms(t_select);
@@ -1118,7 +1194,7 @@ pub fn stream_terrain(
         });
         let pool = AsyncComputeTaskPool::get();
         for key in todo.into_iter().take(IN_FLIGHT - lod.pending.len()) {
-            let source = lod.source(key, &terrain, &edits);
+            let source = lod.source(key, &terrain, &edits, culling.seen_of(key));
             let (gen, cache) = (lod.gen.clone(), lod.bounds.clone());
             let faces = lod.window.skirt_faces(key);
             let grassy = near(lod.window, key);
@@ -1296,7 +1372,7 @@ mod tests {
         assert_eq!(parts[0].0, 0);
         assert_eq!(parts[0].1, surface);
         // It lists its spaces: several here.
-        let (_, spaces) = CullData::of_masks(key, &masks, &surface);
+        let (_, spaces) = CullData::of_masks(key, &masks, &surface, ALL_PIECES);
         assert!(spaces.len() > 3, "{} spaces", spaces.len());
     }
 

@@ -21,7 +21,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::occlusion::{cave_walk, eye_space, horizon_hidden, CullData, Tree};
+use atlas_visibility::{occlusion::{cave_walk, horizon_hidden, CullData, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, regions::Regions};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -76,7 +76,7 @@ fn bands() {
         metric(format!("bands {name}: 1"), one);
         print!("{name:<24} 1: {one:>8.2?}");
         for k in [2, 4, 8, 16, 30] {
-            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, &atlas_mesh::Masks::of_buffer(buffer), k));
+            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(64), k));
             assert!(s == flying_edges::mesh_chunk(buffer), "bands differ");
             metric(format!("bands {name}: {k}"), t);
             print!("  {k}: {t:>8.2?}");
@@ -122,12 +122,28 @@ fn node_build(generator: &WorldGen) {
             .map(|(k, b)| {
                 let masks = atlas_mesh::Masks::of_buffer(b);
                 let surface = flying_edges::mesh_chunk_masked(b, &masks);
-                CullData::of_masks(*k, &masks, &surface).1.len()
+                CullData::of_masks(*k, &masks, &surface, ALL_PIECES).1.len()
             })
             .sum::<usize>()
     });
     metric("node build: masks once", once);
     println!("  masks once, mesh and cull data: {once:.2?} ({:.1?} a node)", once / nodes.len() as u32);
+    // As a build does it now: only the pieces at the surface meshed, caves
+    // under it left for when they are seen (`docs/visibility.md`).
+    let surface_only = |(k, b): &(NodeKey, VoxelBuffer)| {
+        let masks = atlas_mesh::Masks::of_buffer(b);
+        let wanted = surface_pieces(&masks);
+        let options = mesh_options(b.size(), wanted);
+        let surface = flying_edges::mesh_masked(b, &masks, &options);
+        let triangles = surface.triangle_count();
+        std::hint::black_box(CullData::of_masks(*k, &masks, &surface, wanted));
+        triangles
+    };
+    let (surface, _, _) = time(3, || nodes.iter().map(surface_only).sum::<usize>());
+    metric("node build: surface only", surface);
+    let all: usize = surfaces.iter().map(|s| s.triangle_count()).sum();
+    let kept: usize = nodes.iter().map(surface_only).sum();
+    println!("  surface pieces only: {surface:.2?} ({:.1?} a node), {}k of {}k triangles", surface / nodes.len() as u32, kept / 1000, all / 1000);
 }
 
 fn main() {
@@ -279,7 +295,7 @@ fn culling(generator: &WorldGen, window: Window) {
                                 BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
                             }
                             let cull = CullData::of_node(k, &b, &surface);
-                            let regions = atlas_visibility::regions::Regions::of_buffer(&b);
+                            let regions = Regions::of_buffer(&b);
                             let mut per: std::collections::BTreeMap<u16, usize> = Default::default();
                             for t in surface.triangles() {
                                 *per.entry(regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).or_default() += 1;
@@ -306,7 +322,7 @@ fn culling(generator: &WorldGen, window: Window) {
         // The walk starts in the eye's open space (from its node's buffer).
         let home = tree.leaf_at(eye.floor().as_ivec3());
         let (space_t, _, space) = time(5, || {
-            home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| eye_space(&b, (eye.floor().as_ivec3() - k.min()).as_uvec3())))
+            home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| Regions::of_buffer(&b).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())))
         });
         let (walk_t, _, reached) = time(5, || cave_walk(eye, &tree, &data, space));
         let (horizon_t, _, hidden) = time(5, || horizon_hidden(eye, &tree, &data, 0.0));

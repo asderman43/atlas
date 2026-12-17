@@ -177,6 +177,17 @@ impl EditStore {
         self.bricks_in(lo, hi).next().is_some() || self.saved.in_box(lo, hi).into_iter().any(|c| self.saved.edited(c))
     }
 
+    /// The world boxes (`lo..hi`) of the edits meeting the box `lo..hi`:
+    /// this session's bricks and the saved chunks holding edits.
+    pub fn edited_boxes(&self, lo: IVec3, hi: IVec3) -> Vec<(IVec3, IVec3)> {
+        let bricks = self.bricks_in(lo, hi).map(|(b, _)| (b * BRICK, b * BRICK + BRICK));
+        let chunks = self.saved.in_box(lo, hi).into_iter().filter(|c| self.saved.edited(*c)).map(|c| {
+            let key = super::lod::NodeKey { level: 0, index: c };
+            (key.min(), key.max())
+        });
+        bricks.chain(chunks).collect()
+    }
+
     fn bricks_in(&self, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, &Brick)> {
         let blo = lo.div_euclid(IVec3::splat(BRICK));
         let bhi = (hi - 1).div_euclid(IVec3::splat(BRICK));

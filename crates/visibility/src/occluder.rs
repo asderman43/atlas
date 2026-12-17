@@ -56,7 +56,7 @@ const C: usize = STRIDE;
 const BRICK: usize = 4;
 const BRICKS: usize = C / BRICK;
 
-/// A level-0 node's rock: its owned cells with all eight corners solid.
+/// A node's rock: its owned cells with all eight corners solid.
 pub struct Rock {
     /// Per row along x (`y + C z`), a bit per cell.
     rows: Box<[u64]>,
@@ -89,9 +89,7 @@ impl Rock {
     /// From a chunk buffer's masks: per owned row, the cells with all eight
     /// corners solid.
     pub fn of_masks(masks: &Masks) -> Option<Arc<Rock>> {
-        let a = APRON;
-        let row = (1u64 << C) - 1;
-        let rows: Vec<u64> = (0..C * C).map(|i| masks.rock(a + i % C, a + i / C) >> a & row).collect();
+        let rows: Vec<u64> = (0..C * C).map(|i| crate::occlusion::owned(masks.rock(APRON + i % C, APRON + i / C))).collect();
         if rows.iter().all(|&r| r == 0) {
             return None;
         }
@@ -156,71 +154,114 @@ impl Rock {
     }
 }
 
-/// The level-0 rock round the eye, by node: a dense grid of the nodes in
-/// reach (`None`: no rock known there, which never hides anything).
-pub struct RockMap {
+/// One level's leaves in a [`RockMap`]: a dense grid of node indices, each
+/// slot absent (no leaf of this level there), a leaf without rock, or its
+/// rock.
+struct LevelGrid {
     lo: IVec3,
     dims: IVec3,
-    nodes: Vec<Option<Arc<Rock>>>,
+    nodes: Vec<Slot>,
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Absent,
+    NoRock,
+    /// An index into [`RockMap::rocks`].
+    Rock(u32),
+}
+
+/// The rock round the eye: the drawn leaves of every level, each with its
+/// rock (a coarse node's rock cell is `step³` world cells). Anywhere no leaf
+/// covers, no rock is known, which never hides anything.
+pub struct RockMap {
+    levels: Vec<LevelGrid>,
+    /// The leaves with rock, and their rock.
+    rocks: Vec<(NodeKey, Arc<Rock>)>,
+    /// World cells the leaves cover: `lo..hi`.
+    lo: IVec3,
+    hi: IVec3,
 }
 
 impl RockMap {
-    /// From level-0 nodes and their rock (others are left out).
-    pub fn new(nodes: impl IntoIterator<Item = (NodeKey, Arc<Rock>)>) -> RockMap {
-        let nodes: Vec<(NodeKey, Arc<Rock>)> = nodes.into_iter().filter(|(k, _)| k.level == 0).collect();
-        let lo = nodes.iter().map(|(k, _)| k.index).reduce(IVec3::min).unwrap_or(IVec3::ZERO);
-        let hi = nodes.iter().map(|(k, _)| k.index).reduce(IVec3::max).unwrap_or(IVec3::NEG_ONE);
-        let dims = (hi - lo + 1).max(IVec3::ZERO);
-        let mut grid = vec![None; (dims.x * dims.y * dims.z) as usize];
+    /// From leaves (which don't overlap) and their rock (`None`: none).
+    pub fn new(nodes: impl IntoIterator<Item = (NodeKey, Option<Arc<Rock>>)>) -> RockMap {
+        let mut by_level = vec![Vec::new(); atlas_world::lod::LEVELS as usize];
         for (k, rock) in nodes {
-            let i = k.index - lo;
-            grid[(i.x + dims.x * (i.y + dims.y * i.z)) as usize] = Some(rock);
+            by_level[k.level as usize].push((k, rock));
         }
-        RockMap { lo, dims, nodes: grid }
+        let (mut levels, mut rocks) = (Vec::new(), Vec::new());
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        for of in by_level {
+            let a = of.iter().map(|(k, _)| k.index).reduce(IVec3::min).unwrap_or(IVec3::ZERO);
+            let b = of.iter().map(|(k, _)| k.index).reduce(IVec3::max).unwrap_or(IVec3::NEG_ONE);
+            let dims = (b - a + 1).max(IVec3::ZERO);
+            let mut grid = vec![Slot::Absent; (dims.x * dims.y * dims.z) as usize];
+            for (k, rock) in of {
+                let i = k.index - a;
+                grid[(i.x + dims.x * (i.y + dims.y * i.z)) as usize] = match rock {
+                    Some(rock) => {
+                        rocks.push((k, rock));
+                        Slot::Rock(rocks.len() as u32 - 1)
+                    }
+                    None => Slot::NoRock,
+                };
+                lo = lo.min(k.min());
+                hi = hi.max(k.max());
+            }
+            levels.push(LevelGrid { lo: a, dims, nodes: grid });
+        }
+        if lo.cmpgt(hi).any() {
+            (lo, hi) = (IVec3::ZERO, IVec3::ZERO);
+        }
+        RockMap { levels, rocks, lo, hi }
     }
 
-    /// The node holding world cell `c` (its base corner), and the cell in it.
-    fn node(&self, c: IVec3) -> (Option<&Rock>, IVec3) {
-        let rel = c - APRON as i32;
-        let n = rel.div_euclid(IVec3::splat(C as i32)) - self.lo;
-        let local = rel.rem_euclid(IVec3::splat(C as i32));
-        if n.cmplt(IVec3::ZERO).any() || n.cmpge(self.dims).any() {
-            return (None, local);
+    /// The leaf holding world cell `c`: its key and slot.
+    fn leaf(&self, c: IVec3) -> Option<(NodeKey, Slot)> {
+        for (level, grid) in self.levels.iter().enumerate() {
+            let key = NodeKey::holding(c, level as u8);
+            let n = key.index - grid.lo;
+            if n.cmplt(IVec3::ZERO).any() || n.cmpge(grid.dims).any() {
+                continue;
+            }
+            match grid.nodes[(n.x + grid.dims.x * (n.y + grid.dims.y * n.z)) as usize] {
+                Slot::Absent => continue,
+                slot => return Some((key, slot)),
+            }
         }
-        (self.nodes[(n.x + self.dims.x * (n.y + self.dims.y * n.z)) as usize].as_deref(), local)
+        None
     }
 
     /// Whether every cell of `lo..=hi` (world cells) is rock; if not, a
     /// box of world cells (inclusive) that holds no rock and meets it: a
-    /// node without rock, an air brick, or one cell.
-    fn all_rock(&self, lo: IVec3, hi: IVec3) -> Result<(), (IVec3, IVec3)> {
-        // Node by node: the part of the box in each.
-        let end = |p: i32, hi: i32| hi.min(p + (C as i32 - 1 - (p - APRON as i32).rem_euclid(C as i32)));
-        let mut z = lo.z;
-        while z <= hi.z {
-            let z_end = end(z, hi.z);
-            let mut y = lo.y;
-            while y <= hi.y {
-                let y_end = end(y, hi.y);
-                let mut x = lo.x;
-                while x <= hi.x {
-                    let x_end = end(x, hi.x);
-                    let p = IVec3::new(x, y, z);
-                    let (rock, a) = self.node(p);
-                    // World cell of this node's first cell.
-                    let base = p - a;
-                    let Some(rock) = rock else { return Err((base, base + C as i32 - 1)) };
-                    let b = a + IVec3::new(x_end - x, y_end - y, z_end - z);
-                    if let Err((wa, wb)) = rock.all_in(a.as_uvec3(), b.as_uvec3()) {
-                        return Err((base + wa.as_ivec3(), base + wb.as_ivec3()));
-                    }
-                    x = x_end + 1;
-                }
-                y = y_end + 1;
-            }
-            z = z_end + 1;
+    /// node without rock, an air brick, or one (coarse) cell. Marks in
+    /// `used` the rock it read ([`RockMap::rocks`]).
+    fn all_rock(&self, lo: IVec3, hi: IVec3, used: &mut [bool]) -> Result<(), (IVec3, IVec3)> {
+        if lo.cmpgt(hi).any() {
+            return Ok(());
         }
-        Ok(())
+        let Some((key, slot)) = self.leaf(lo) else {
+            // No leaf here at any level: nor anywhere in the level-0 node
+            // box round it (leaves are aligned on that grid).
+            let base = NodeKey::holding(lo, 0).min();
+            return Err((base, base + C as i32 - 1));
+        };
+        let (base, top) = (key.min(), key.max() - 1);
+        let Slot::Rock(i) = slot else { return Err((base, top)) };
+        used[i as usize] = true;
+        let rock = &self.rocks[i as usize].1;
+        // The part of the box in this leaf, in its cells.
+        let step = key.step();
+        let in_hi = hi.min(top);
+        let (a, b) = ((lo - base) / step, (in_hi - base) / step);
+        if let Err((wa, wb)) = rock.all_in(a.as_uvec3(), b.as_uvec3()) {
+            return Err((base + wa.as_ivec3() * step, base + (wb.as_ivec3() + 1) * step - 1));
+        }
+        // The rest of the box: past the leaf along x, then y, then z.
+        self.all_rock(IVec3::new(in_hi.x + 1, lo.y, lo.z), hi, used)?;
+        self.all_rock(IVec3::new(lo.x, in_hi.y + 1, lo.z), IVec3::new(in_hi.x, hi.y, hi.z), used)?;
+        self.all_rock(IVec3::new(lo.x, lo.y, in_hi.z + 1), IVec3::new(in_hi.x, in_hi.y, hi.z), used)
     }
 }
 
@@ -315,6 +356,8 @@ pub struct DepthCube<'a> {
     rock: &'a RockMap,
     /// Per level, per face, per pixel (`u + res v`).
     known: [Vec<Option<Known>>; LEVELS],
+    /// The map's rock it read: its answers hold while that rock does.
+    used: Vec<bool>,
 }
 
 /// A cube's pixel memory (about 1.6 MB), kept from one cube to the next so
@@ -335,12 +378,18 @@ impl<'a> DepthCube<'a> {
             k.clear();
             k.resize(6 * res(l) * res(l), None);
         }
-        DepthCube { eye, moves, rock, known }
+        DepthCube { eye, moves, rock, known, used: vec![false; rock.rocks.len()] }
     }
 
     /// Its memory, for the next cube.
     pub fn memory(self) -> CubeMemory {
         CubeMemory(self.known)
+    }
+
+    /// The leaves whose rock its answers read, with that rock (as a
+    /// pointer): they hold while those leaves keep it.
+    pub fn rock_used(&self) -> impl Iterator<Item = (NodeKey, usize)> + '_ {
+        self.used.iter().zip(&self.rock.rocks).filter(|(u, _)| **u).map(|(_, (k, r))| (*k, Arc::as_ptr(r) as usize))
     }
 
     /// Whether every line through pixel `(i, j)` of face `f` at level `l`
@@ -366,8 +415,7 @@ impl<'a> DepthCube<'a> {
         let (u1, v1) = (u0 + pixel, v0 + pixel);
         let (w0, w1) = self.moves;
         // The map's extent along the axis: past it nothing blocks.
-        let map_lo = self.rock.lo * C as i32 + APRON as i32;
-        let map_hi = map_lo + self.rock.dims * C as i32;
+        let (map_lo, map_hi) = (self.rock.lo, self.rock.hi);
         // The cells layer `c`'s footprint must have all rock: on the plane,
         // every line through the pixel, grown by where the eye may go (from
         // an eye moved by `w` the scene is as moved by `−w`).
@@ -398,7 +446,7 @@ impl<'a> DepthCube<'a> {
                 c += step;
                 continue;
             }
-            match self.rock.all_rock(lo, hi) {
+            match self.rock.all_rock(lo, hi, &mut self.used) {
                 Ok(()) => {
                     self.known[l][slot] = Some(Known::Blocked(t));
                     return t < depth;
@@ -518,9 +566,7 @@ mod tests {
                         let rock = (0..8).any(|c| solid(p - IVec3::new(c & 1, c >> 1 & 1, c >> 2 & 1)));
                         if rock { atlas_voxel::Sample::new(255, atlas_voxel::Material::Stone) } else { atlas_voxel::Sample::AIR }
                     });
-                    if let Some(rock) = Rock::of_buffer(&buffer) {
-                        nodes.push((key, rock));
-                    }
+                    nodes.push((key, Rock::of_buffer(&buffer)));
                 }
             }
         }
@@ -575,6 +621,32 @@ mod tests {
         // rock.)
         let holed = map(IVec3::new(-1, -1, -1), IVec3::new(1, 1, 1), |c| wall(c) && !((-1..=1).contains(&c.y) && (-1..=1).contains(&c.z)));
         assert!(!DepthCube::new(Vec3::splat(0.5), (Vec3::ZERO, Vec3::ZERO), &holed).hides(Vec3::new(20.0, -0.5, -0.5), Vec3::new(22.0, 1.5, 1.5)));
+    }
+
+    #[test]
+    fn coarse_rock_hides_too() {
+        // Level-1 leaves holding a wall of rock x 40..60 (world), y and z
+        // −40..40; beside them a level-0 leaf with no rock.
+        let wall = |p: IVec3| (40..=60).contains(&p.x) && (-40..=40).contains(&p.y) && (-40..=40).contains(&p.z);
+        let mut nodes = Vec::new();
+        for z in -1..=0 {
+            for y in -1..=0 {
+                let key = NodeKey { level: 1, index: IVec3::new(0, y, z) };
+                let buffer = VoxelBuffer::from_fn(atlas_world::terrain::CHUNK, |i, j, k| {
+                    let p = key.sample_origin() + IVec3::new(i as i32, j as i32, k as i32) * key.step();
+                    if wall(p) { atlas_voxel::Sample::new(255, atlas_voxel::Material::Stone) } else { atlas_voxel::Sample::AIR }
+                });
+                nodes.push((key, Rock::of_buffer(&buffer)));
+            }
+        }
+        nodes.push((NodeKey { level: 0, index: IVec3::new(-1, 0, 0) }, None));
+        let map = RockMap::new(nodes);
+        let mut cube = DepthCube::new(Vec3::new(10.5, 0.5, 0.5), (Vec3::ZERO, Vec3::ZERO), &map);
+        assert!(cube.hides(Vec3::new(80.0, -2.0, -2.0), Vec3::new(82.0, 2.0, 2.0)));
+        assert!(!cube.hides(Vec3::new(20.0, -2.0, -2.0), Vec3::new(22.0, 2.0, 2.0)));
+        assert!(!cube.hides(Vec3::new(-30.0, -2.0, -2.0), Vec3::new(-28.0, 2.0, 2.0)));
+        // Seen over the wall's top: in sight.
+        assert!(!cube.hides(Vec3::new(80.0, 100.0, -2.0), Vec3::new(82.0, 104.0, 2.0)));
     }
 
     /// Brute force: random rock, random eyes and boxes; whenever a box is
