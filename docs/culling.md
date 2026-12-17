@@ -205,6 +205,39 @@ Since 2026-12-17 the spaces are by samples, not cells, and the game walks
 them as a graph worked out when nodes change (`docs/visibility.md`, "As
 built"; `docs/occluder/packed-spaces.md`).
 
+## The horizon, measured (2026-12-17)
+
+After the rock cube's removal, the horizon test against `ATLAS_EXP=nohorizon`
+(which also stops it filtering which caves count as seen). Screenshots
+(the same pixels either way):
+
+| view | hidden with → without | camera draws | pass |
+|---|---|---|---|
+| valley, spike, down | the same (0–3 parts) | the same | 1.3–2.1 → 0.6–0.9 ms |
+| slope | 2487 k → 2430 k | the same | 1.6 → 0.6 ms |
+| on the ground | 2833 k → 1704 k | 2175 k → 2299 k | 2.2 → 0.6 ms |
+| sealed cave (dug) | 15249 k → 14701 k | the same (26 k) | 4.9 → 3.6 ms |
+| cave with a shaft to the sky | 14705 k → 1826 k | 174 k → 1982 k | 7.1 → 0.6 ms |
+
+From a cave joined to the sky the walk reaches the whole surface; only the
+horizon knows it is behind ground.
+
+The default flight (`scripts/perf.py run`, 5 runs a setup, bench/horizon-2026-12-17),
+with the build before the cube's removal for comparison:
+
+| median over runs | horizon | no horizon | with the rock cube |
+|---|---|---|---|
+| fps | 111.5 | 113.1 | 114.7 |
+| p95 / p99 ms | 11.7 / 21.5 | 11.4 / 20.2 | 11.0 / 17.5 |
+| frames > 33 ms | 21 | 22 | 15 |
+| CPU cores busy | 6.87 | 6.94 | 7.77 |
+| cull pass median / p95 | 2.2 / 4.4 ms | 0.9 / 2.2 ms | 25.2 / 237 ms |
+| hidden, resident triangles | 3.42 M of 21.0 M | 3.27 M of 21.0 M | 2.37 M of 19.7 M |
+
+Every frame-time difference is within noise (95% intervals over runs);
+the cube's 0.9 cores more is the only one outside it. The GPU is busy
+100% in all three.
+
 ## Only from an eye in open space (2026-12-12)
 
 A line of sight from inside rock leaves it through a back face, which

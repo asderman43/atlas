@@ -331,6 +331,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     // these (a part made after it stays drawn).
     let parts: Vec<(Entity, NodeKey, Arc<[u16]>)> = lod.parts().iter().flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).map(move |p| (p.entity, *k, p.spaces.clone()))).collect();
     let graph = culling.graph.take();
+    let horizon = !crate::dev::exp("nohorizon");
     culling.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
@@ -357,7 +358,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         }
         let reached = if eye_open { graph.cave_walk(eye, space) } else { None };
         let sky = graph.sky_walk();
-        let behind = if eye_open { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
+        let behind = if eye_open && horizon { horizon_hidden(eye, &tree, &data, slack) } else { HashSet::default() };
         // Per ground part: hidden by the walk; a space joined to the sky;
         // none (closed in rock).
         let (mut caves, mut sky_parts, mut closed) = (HashSet::default(), HashSet::default(), HashSet::default());
