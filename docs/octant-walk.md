@@ -4,6 +4,9 @@ Proposal, 2026-12-17. Built in the visibility crate (`octants.rs`,
 `shadows.rs`, tested) and measured; **not good enough to replace the cube**,
 so not wired into the game. Results below.
 
+Followed by `docs/octant-connectivity.md` (2026-12-17): ask which faces a
+straight line can join through an octant, not whether a face is full.
+
 ## Measured (2026-12-17)
 
 `cargo run --release --example isosurface_bench -- culling`: real nodes

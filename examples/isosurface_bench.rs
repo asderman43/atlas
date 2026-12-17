@@ -21,7 +21,7 @@ use bevy::{
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{occluder::{Blocks, DepthCube, RockMap}, occlusion::{cave_walk, horizon_hidden, CullData, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, regions::Regions, shadows::face_shadows, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
+use atlas_visibility::{occluder::{Blocks, DepthCube, RockMap}, occlusion::{cave_walk, horizon_hidden, CullData, Tree}, pieces::{mesh_options, surface_pieces, ALL_PIECES}, octants::{link_walk, Components, OctantLinks, Rule}, regions::{Regions, SampleSpaces}, zones::{zone_walk, zones_of_cells, ZoneFaces, ZoneSet}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -279,48 +279,94 @@ fn culling(generator: &WorldGen, window: Window) {
         let mut keys: Vec<NodeKey> = s.leaves.clone();
         keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
         // Per node, its cull data, its triangles per open space, its ground
-        // mesh's triangles and blocks (skirts left out), and per grain of
-        // [`GRAINS`] its zone faces and zones with triangles.
-        type Node = (NodeKey, CullData, Vec<(u16, usize)>, usize, Option<Blocks>, Vec<(ZoneFaces, ZoneSet)>);
+        // mesh's triangles and blocks (skirts left out), its full octant
+        // faces and octants with triangles, and its links by rule.
         let built: Vec<Node> = std::thread::scope(|scope| {
             let jobs: Vec<_> = keys
                 .iter()
                 .map(|&k| {
                     let (generator, cache) = (generator, &cache);
-                    scope.spawn(move || match node_buffer(k, generator, &Overlay::default(), cache) {
-                        Some(b) => {
-                            let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
-                            VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
-                            if !surface.is_empty() {
-                                let mesh = atlas::render::terrain::material::terrain_mesh(surface.clone(), |_| 1.0);
-                                PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
-                                BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
+                    scope.spawn(move || {
+                        let buried = buried(generator, k);
+                        match node_buffer(k, generator, &Overlay::default(), cache) {
+                            Some(b) => {
+                                let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
+                                VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
+                                if !surface.is_empty() {
+                                    let mesh = atlas::render::terrain::material::terrain_mesh(surface.clone(), |_| 1.0);
+                                    PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
+                                    BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
+                                }
+                                let cull = CullData::of_node(k, &b, &surface);
+                                let regions = Regions::of_buffer(&b);
+                                let mut per: std::collections::BTreeMap<u16, usize> = Default::default();
+                                for t in surface.triangles() {
+                                    *per.entry(regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).or_default() += 1;
+                                }
+                                let ground = flying_edges::mesh_chunk(&b);
+                                let blocks = Blocks::touched(&ground.positions, &ground.indices);
+                                let masks = atlas_mesh::Masks::of_buffer(&b);
+                                let faces = (ZoneFaces::of_masks(&masks, 2), zones_of_cells(&masks, 2, |_, _| u64::MAX));
+                                let mut link_us = [0.0; 3];
+                                let links = RULES.map(|r| {
+                                    let t = Instant::now();
+                                    let l = OctantLinks::of_masks(&masks, r);
+                                    link_us[r as usize] = t.elapsed().as_secs_f64() * 1e6;
+                                    l
+                                });
+                                // Today's spaces against the 6-connected
+                                // components of empty samples touching a face.
+                                let comps = Components::of_box(&masks, UVec3::splat(atlas_voxel::APRON as u32), 60);
+                                let mut per_space = vec![0usize; regions.spaces.len()];
+                                let mut sample_spaces = 0;
+                                let mut first = vec![None; comps.len()];
+                                for z in 0..=60u32 {
+                                    for y in 0..=60u32 {
+                                        for x in 0..=60u32 {
+                                            let p = UVec3::new(x, y, z);
+                                            if let Some(c) = comps.at(p) {
+                                                first[c as usize].get_or_insert(p);
+                                            }
+                                        }
+                                    }
+                                }
+                                for (c, at) in first.iter().enumerate() {
+                                    if comps.faces[c] == 0 {
+                                        continue;
+                                    }
+                                    sample_spaces += 1;
+                                    // Its cell region: a cell with this sample as a corner.
+                                    let p = at.expect("a sample");
+                                    if let Some(s) = regions.space_index_at(p.min(UVec3::splat(59))).filter(|&s| s != atlas_visibility::occlusion::NO_SPACE) {
+                                        per_space[s as usize] += 1;
+                                    }
+                                }
+                                let split = per_space.iter().filter(|&&n| n > 1).count();
+                                let t = Instant::now();
+                                let cells_regions = Regions::of_masks(&masks);
+                                let cells_us = t.elapsed().as_secs_f64() * 1e6;
+                                drop(cells_regions);
+                                let t = Instant::now();
+                                let by_samples = SampleSpaces::of_masks(&masks);
+                                let samples_us = t.elapsed().as_secs_f64() * 1e6;
+                                let through = comps.faces.iter().filter(|f| f.count_ones() >= 2).count();
+                                let meshed = (regions.meshed(&masks, ALL_PIECES), by_samples.meshed(&masks));
+                                Node { key: k, cull, per: per.into_iter().collect(), ground: ground.triangle_count(), blocks, faces, links, link_us, spaces: (regions.spaces.len(), sample_spaces, split), through, regions_us: (cells_us, samples_us), sample_spaces: Some(by_samples.spaces.clone()), meshed, buried }
                             }
-                            let cull = CullData::of_node(k, &b, &surface);
-                            let regions = Regions::of_buffer(&b);
-                            let mut per: std::collections::BTreeMap<u16, usize> = Default::default();
-                            for t in surface.triangles() {
-                                *per.entry(regions.space_index_of_point((t[0] + t[1] + t[2]) / 3.0)).or_default() += 1;
+                            None => {
+                                let solid = cache.known_uniform(k).unwrap_or(false);
+                                Node { key: k, cull: CullData::uniform(solid), per: Vec::new(), ground: 0, blocks: None, faces: (ZoneFaces::uniform(2, solid), ZoneSet::default()), links: [OctantLinks::uniform(solid); 3], link_us: [0.0; 3], spaces: (0, 0, 0), through: 0, regions_us: (0.0, 0.0), sample_spaces: None, meshed: (Box::new([]), Box::new([])), buried }
                             }
-                            let ground = flying_edges::mesh_chunk(&b);
-                            let blocks = Blocks::touched(&ground.positions, &ground.indices);
-                            let masks = atlas_mesh::Masks::of_buffer(&b);
-                            let zones = GRAINS.iter().map(|&g| (ZoneFaces::of_masks(&masks, g), zones_of_cells(&masks, g, |_, _| u64::MAX))).collect();
-                            (k, cull, per.into_iter().collect(), ground.triangle_count(), blocks, zones)
-                        }
-                        None => {
-                            let solid = cache.known_uniform(k).unwrap_or(false);
-                            (k, CullData::uniform(solid), Vec::new(), 0, None, GRAINS.iter().map(|&g| (ZoneFaces::uniform(g, solid), ZoneSet::default())).collect())
                         }
                     })
                 })
                 .collect();
             jobs.into_iter().map(|h| h.join().unwrap()).collect()
         });
-        let data: bevy::platform::collections::HashMap<NodeKey, CullData> = built.iter().map(|(k, d, ..)| (*k, d.clone())).collect();
-        let tris: bevy::platform::collections::HashMap<NodeKey, usize> = built.iter().map(|(k, _, t, ..)| (*k, t.iter().map(|p| p.1).sum())).collect();
-        let parts: Vec<(NodeKey, u16, usize)> = built.iter().flat_map(|(k, _, t, ..)| t.iter().map(|&(s, n)| (*k, s, n))).collect();
-        let tris_total: usize = built.iter().flat_map(|b| b.2.iter().map(|p| p.1)).sum();
+        let data: bevy::platform::collections::HashMap<NodeKey, CullData> = built.iter().map(|n| (n.key, n.cull.clone())).collect();
+        let tris: bevy::platform::collections::HashMap<NodeKey, usize> = built.iter().map(|n| (n.key, n.per.iter().map(|p| p.1).sum())).collect();
+        let parts: Vec<(NodeKey, u16, usize)> = built.iter().flat_map(|n| n.per.iter().map(|&(s, t)| (n.key, s, t))).collect();
+        let tris_total: usize = built.iter().flat_map(|n| n.per.iter().map(|p| p.1)).sum();
         let (v, pv, bytes) = (VERTS.swap(0, std::sync::atomic::Ordering::Relaxed), PACKED.swap(0, std::sync::atomic::Ordering::Relaxed), BYTES.swap(0, std::sync::atomic::Ordering::Relaxed));
         println!("  meshes: {} k vertices ({} MB at 40 B, 32-bit indices {} MB) -> packed {} k vertices, {} MB with indices", v / 1000, (v * 40) >> 20, (tris_total * 12) >> 20, pv / 1000, bytes >> 20);
         let spaces: usize = data.values().map(|d| d.occlusion.spaces.len()).sum();
@@ -356,7 +402,40 @@ fn culling(generator: &WorldGen, window: Window) {
             "{name:<14} eye {eye:.0}: {} k tris; eye space {space_t:.2?} (generate + fill), cave walk {walk_t:.2?} hides {} k, horizon {horizon_t:.2?} hides {} k ({} nodes); both {} k ({:.0}%)",
             total / 1000, caves / 1000, behind / 1000, hidden.len(), either / 1000, 100.0 * either as f64 / total.max(1) as f64
         );
-        occlusion(eye, &tree, &data, &built, &reached, &hidden);
+        // Labelling by cells and by samples, one thread, nodes with ground.
+        let sample_nodes: Vec<atlas_mesh::Masks> = built.iter().filter(|n| n.ground > 0).take(60).filter_map(|n| node_buffer(n.key, generator, &Overlay::default(), &cache)).map(|b| atlas_mesh::Masks::of_buffer(&b)).collect();
+        let (by_cells_t, _, _) = time(5, || sample_nodes.iter().map(|m| Regions::of_masks(m).spaces.len()).sum::<usize>());
+        let (by_samples_t, _, _) = time(5, || sample_nodes.iter().map(|m| SampleSpaces::of_masks(m).spaces.len()).sum::<usize>());
+        let (links_t, _, _) = time(5, || sample_nodes.iter().map(|m| OctantLinks::of_masks(m, Rule::Tight).count().0).sum::<usize>());
+        let per = |t: Duration| t / sample_nodes.len().max(1) as u32;
+        println!("  one thread, per node with ground: regions by cells {:.2?}, by samples {:.2?}, tight links {:.2?}", per(by_cells_t), per(by_samples_t), per(links_t));
+        // The cave walk over spaces of samples instead of cells, against
+        // today's, both counting a node's ground hidden when none of the
+        // spaces its mesh lies in is reached.
+        let sample_data: bevy::platform::collections::HashMap<NodeKey, CullData> = built
+            .iter()
+            .map(|n| {
+                let mut d = n.cull.clone();
+                if let Some(s) = &n.sample_spaces {
+                    d.occlusion.spaces = s.clone();
+                }
+                (n.key, d)
+            })
+            .collect();
+        let sample_start = home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| SampleSpaces::of_masks(&atlas_mesh::Masks::of_buffer(&b)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())));
+        let (sample_t, _, by_samples) = time(5, || cave_walk(eye, &tree, &sample_data, sample_start));
+        metric(format!("cull {name}: cave walk by samples"), sample_t);
+        let hidden_by = |r: &Option<atlas_visibility::occlusion::Reached>, samples: bool| -> HashSet<NodeKey> {
+            built.iter().filter(|n| n.ground > 0 && r.as_ref().is_some_and(|r| !r.sees_any(n.key, if samples { &n.meshed.1 } else { &n.meshed.0 }))).map(|n| n.key).collect()
+        };
+        let ground_of = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.key)).map(|n| n.ground).sum::<usize>() / 1000;
+        let (cells_hide, samples_hide) = (hidden_by(&reached, false), hidden_by(&by_samples, true));
+        let with_h = |set: &HashSet<NodeKey>| ground_of(&set.union(&hidden).copied().collect());
+        println!(
+            "  cave walk, ground hidden whole: by cells {} k ({} nodes, with horizon {} k), by samples {sample_t:.2?} {} k ({} nodes, with horizon {} k)",
+            ground_of(&cells_hide), cells_hide.len(), with_h(&cells_hide), ground_of(&samples_hide), samples_hide.len(), with_h(&samples_hide)
+        );
+        occlusion(eye, &tree, &data, &built, &reached, &hidden, &samples_hide);
         if std::env::var("DRAWN").is_ok() {
             let mut drawn: Vec<_> = parts.iter().filter(|(k, s, _)| !hidden.contains(k) && !cave(k, *s)).collect();
             drawn.sort_by_key(|p| std::cmp::Reverse(p.2));
@@ -370,70 +449,144 @@ fn culling(generator: &WorldGen, window: Window) {
 
 }
 
-/// Zones a node side the bench compares: 30, 20, 15, 12 and 10 cells.
-const GRAINS: [usize; 5] = [2, 3, 4, 5, 6];
+/// The link rules the census compares (`docs/octant-connectivity.md`), in
+/// `Rule as usize` order.
+const RULES: [Rule; 3] = [Rule::Open, Rule::Touch, Rule::Tight];
 
-/// The rock cube against the zone walk and face shadows
-/// (`docs/octant-walk.md`) at each grain, as the game hides ground: a node's
-/// one ground mesh whole. Still (the slack ball) and moving at 120 u/s
-/// along x (the box a pass allows for). On top of the cave walk and
-/// horizon, which run either way.
-#[allow(clippy::type_complexity)]
-fn occlusion(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, built: &[(NodeKey, CullData, Vec<(u16, usize)>, usize, Option<Blocks>, Vec<(ZoneFaces, ZoneSet)>)], reached: &Option<atlas_visibility::occlusion::Reached>, behind: &HashSet<NodeKey>) {
-    let ground: usize = built.iter().map(|n| n.3).sum();
+/// What the culling bench keeps of a node.
+struct Node {
+    key: NodeKey,
+    cull: CullData,
+    /// Triangles per open space.
+    per: Vec<(u16, usize)>,
+    /// Ground triangles (skirts left out), and the blocks they touch.
+    ground: usize,
+    blocks: Option<Blocks>,
+    /// Full octant faces, and the octants with triangles.
+    faces: (ZoneFaces, ZoneSet),
+    /// Links by rule ([`RULES`]), and µs to work each out.
+    links: [OctantLinks; 3],
+    link_us: [f64; 3],
+    /// Today's spaces, components of empty samples touching a face, and
+    /// spaces holding more than one of them.
+    spaces: (usize, usize, usize),
+    /// Spaces by samples touching two faces or more (the walk can pass
+    /// through them), and µs to label regions by cells and by samples.
+    through: usize,
+    regions_us: (f64, f64),
+    /// Its open spaces by samples (`SampleSpaces`), and the spaces its
+    /// mesh lies in, by cells and by samples.
+    sample_spaces: Option<std::sync::Arc<[atlas_visibility::occlusion::Space]>>,
+    meshed: (Box<[u16]>, Box<[u16]>),
+    /// Under the surface over its whole footprint.
+    buried: bool,
+}
+
+/// Whether a node's top lies under the generated surface over its whole
+/// footprint (a 5 × 5 grid of columns), less a few steps.
+fn buried(generator: &WorldGen, k: NodeKey) -> bool {
+    let (lo, hi) = (k.min().as_vec3(), k.max().as_vec3());
+    let lowest = (0..25).map(|i| generator.shape(lo.x + (hi.x - lo.x) * (i % 5) as f32 / 4.0, lo.z + (hi.z - lo.z) * (i / 5) as f32 / 4.0).height).fold(f32::INFINITY, f32::min);
+    hi.y < lowest - 4.0 * k.step() as f32
+}
+
+/// The rock cube against the octant walks (`docs/octant-walk.md`,
+/// `docs/octant-connectivity.md`), as the game hides ground: a node's one
+/// ground mesh whole. Still (the slack ball) and moving at 120 u/s along x
+/// (the box a pass allows for). On top of the cave walk and horizon, which
+/// run either way.
+fn occlusion(eye: Vec3, tree: &Tree, data: &bevy::platform::collections::HashMap<NodeKey, CullData>, built: &[Node], reached: &Option<atlas_visibility::occlusion::Reached>, behind: &HashSet<NodeKey>, by_samples: &HashSet<NodeKey>) {
+    let ground: usize = built.iter().map(|n| n.ground).sum();
     // Hidden by the cave walk: none of its spaces with triangles reached.
-    let by_walk: HashSet<NodeKey> = built.iter().filter(|n| n.3 > 0 && reached.as_ref().is_some_and(|r| n.2.iter().all(|&(s, _)| !r.sees(n.0, s)))).map(|n| n.0).collect();
+    let by_walk: HashSet<NodeKey> = built.iter().filter(|n| n.ground > 0 && reached.as_ref().is_some_and(|r| n.per.iter().all(|&(s, _)| !r.sees(n.key, s)))).map(|n| n.key).collect();
     let base: HashSet<NodeKey> = by_walk.union(behind).copied().collect();
-    let tris = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.0)).map(|n| n.3).sum::<usize>();
+    let tris = |set: &HashSet<NodeKey>| built.iter().filter(|n| set.contains(&n.key)).map(|n| n.ground).sum::<usize>();
     let with = |set: &HashSet<NodeKey>| tris(&set.union(&base).copied().collect());
     let rocks = RockMap::new(data.iter().map(|(k, d)| (*k, d.rock.clone())));
     println!("  ground {} k tris; cave walk + horizon hide {} k", ground / 1000, tris(&base) / 1000);
-    // Census: zone faces full, buried level-0 nodes (no triangles) and
-    // level-0 nodes with ground, per grain.
-    let census: Vec<String> = GRAINS
-        .iter()
-        .enumerate()
-        .map(|(g, b)| {
-            let share = |surface: bool| {
-                let (f, t) = built.iter().filter(|n| n.0.level == 0 && (n.3 > 0) == surface).map(|n| n.5[g].0.full_count()).fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
-                if t == 0 { String::from("-") } else { format!("{:.0}%", 100.0 * f as f32 / t as f32) }
-            };
-            format!("{b}: {}/{}", share(false), share(true))
-        })
-        .collect();
-    println!("  level-0 zone faces full, buried/with ground, by zones a side: {}", census.join("  "));
+    // Census: per level, buried nodes and the rest, the share of link bits
+    // 0 in octants with surface in them (uniform octants are all 0 or all
+    // 1, counted apart), by rule; full faces for comparison.
+    let mut levels: Vec<u8> = built.iter().map(|n| n.key.level).collect();
+    levels.sort();
+    levels.dedup();
+    for buried in [true, false] {
+        let mut rows = Vec::new();
+        for &l in &levels {
+            let nodes: Vec<&Node> = built.iter().filter(|n| n.key.level == l && n.buried == buried).collect();
+            let (mut mixed, mut solid, mut empty) = (0usize, 0usize, 0usize);
+            let mut zero = [0usize; 3];
+            let mut full = (0, 0);
+            for n in &nodes {
+                for o in 0..8 {
+                    let (s, e) = (n.faces.0.solid.has(o), n.faces.0.empty.has(o));
+                    if s {
+                        solid += 1;
+                    } else if e {
+                        empty += 1;
+                    } else {
+                        mixed += 1;
+                        for r in 0..3 {
+                            zero[r] += 36 - n.links[r].count_of(o);
+                        }
+                    }
+                }
+                let (f, t) = n.faces.0.full_count();
+                full = (full.0 + f, full.1 + t);
+            }
+            if nodes.is_empty() {
+                continue;
+            }
+            let pct = |z: usize| if mixed == 0 { String::from("-") } else { format!("{:.0}%", 100.0 * z as f64 / (36 * mixed) as f64) };
+            rows.push(format!(
+                "L{l}: {} nodes, octants {mixed} mixed / {solid} rock / {empty} air; links 0: open {} touch {} tight {}; faces full {:.0}%",
+                nodes.len(), pct(zero[0]), pct(zero[1]), pct(zero[2]), 100.0 * full.0 as f64 / full.1.max(1) as f64
+            ));
+        }
+        println!("  {}:", if buried { "buried nodes" } else { "nodes at the surface" });
+        for r in rows {
+            println!("    {r}");
+        }
+    }
+    let us = |r: usize| { let v: Vec<f64> = built.iter().filter(|n| n.ground > 0).map(|n| n.link_us[r]).collect(); v.iter().sum::<f64>() / v.len().max(1) as f64 };
+    let (sp, ss, split) = built.iter().fold((0, 0, 0), |a, n| (a.0 + n.spaces.0, a.1 + n.spaces.1, a.2 + n.spaces.2));
+    println!("  links per node with triangles: open {:.0} µs, touch {:.0} µs, tight {:.0} µs; spaces {sp} -> {ss} of samples ({split} split)", us(0), us(1), us(2));
+    let with_tris: Vec<&Node> = built.iter().filter(|n| n.ground > 0).collect();
+    let mean = |f: &dyn Fn(&Node) -> f64| with_tris.iter().map(|n| f(n)).sum::<f64>() / with_tris.len().max(1) as f64;
+    println!(
+        "  spaces by samples touching 2+ faces: {} of {ss}; per node with triangles: regions by cells {:.0} µs, by samples {:.0} µs",
+        built.iter().map(|n| n.through).sum::<usize>(), mean(&|n| n.regions_us.0), mean(&|n| n.regions_us.1)
+    );
     for (label, moves) in [("still", (Vec3::splat(-0.25), Vec3::splat(0.25))), ("120 u/s", (Vec3::new(-0.25, -2.0, -2.0), Vec3::new(14.0, 2.0, 2.0)))] {
         let (cube_t, _, by_cube) = time(3, || {
             let mut cube = DepthCube::new(eye, moves, &rocks);
-            built.iter().filter(|n| !base.contains(&n.0) && n.4.as_ref().is_some_and(|b| cube.hides_part(n.0, b))).map(|n| n.0).collect::<HashSet<NodeKey>>()
+            built.iter().filter(|n| !base.contains(&n.key) && n.blocks.as_ref().is_some_and(|b| cube.hides_part(n.key, b))).map(|n| n.key).collect::<HashSet<NodeKey>>()
         });
         metric(format!("occlusion {eye:.0} {label}: cube"), cube_t);
-        println!("  {label:<8} cube {cube_t:>8.2?} hides {:>5} k (with walk+horizon {:>5} k)", tris(&by_cube) / 1000, with(&by_cube) / 1000);
-        for (g, &b) in GRAINS.iter().enumerate() {
-            let zones: bevy::platform::collections::HashMap<NodeKey, (ZoneFaces, ZoneSet)> = built.iter().map(|n| (n.0, n.5[g])).collect();
-            let faces = |k: NodeKey| zones.get(&k).map(|z| z.0);
-            let (walk_t, _, reach) = time(3, || zone_walk((eye + moves.0, eye + moves.1), tree, b, faces));
-            let Some(reach) = reach else {
-                println!("  {label}: the eye's box is outside the tree");
-                break;
-            };
-            let (shadow_t, _, shadows) = time(3, || face_shadows(eye, moves, &reach, faces));
-            let hidden_if = |shadowed: bool| -> HashSet<NodeKey> {
-                built.iter().filter(|n| { let m = zones[&n.0].1; !m.is_empty() && m.iter().all(|z| !reach.has(n.0, z) || (shadowed && shadows.hides_zone(n.0, z))) }).map(|n| n.0).collect()
-            };
-            let (by_zwalk, by_zones) = (hidden_if(false), hidden_if(true));
-            let all: usize = built.iter().map(|n| n.5[g].0.b as usize).map(|b| b * b * b).sum();
-            metric(format!("occlusion {eye:.0} {label}: zone walk {b}"), walk_t);
-            metric(format!("occlusion {eye:.0} {label}: face shadows {b}"), shadow_t);
-            println!(
-                "    {b} a side: walk {walk_t:>8.2?} reaches {:>5.1}% of zones, hides {:>5} k; + shadows {shadow_t:>8.2?} ({} faces, map {:.0}%) {:>5} k (with walk+horizon {:>5} k)",
-                100.0 * reach.len() as f32 / all as f32,
-                tris(&by_zwalk) / 1000,
-                shadows.walls,
-                100.0 * shadows.map.covered() as f32 / (6 * atlas_visibility::shadows::RES.pow(2)) as f32,
-                tris(&by_zones) / 1000,
-                with(&by_zones) / 1000,
-            );
+        let samples_base: HashSet<NodeKey> = by_samples.union(behind).copied().collect();
+        let beyond_samples: usize = built.iter().filter(|n| by_cube.contains(&n.key) && !samples_base.contains(&n.key)).map(|n| n.ground).sum();
+        println!(
+            "  {label:<8} cube {cube_t:>8.2?} hides {:>5} k (with walk+horizon {:>5} k); beyond the walk by samples + horizon {:>5} k (with them {:>5} k)",
+            tris(&by_cube) / 1000, with(&by_cube) / 1000, beyond_samples / 1000, (tris(&samples_base) + beyond_samples) / 1000
+        );
+        let octants = |n: &Node| n.faces.1;
+        let all = built.len() * 8;
+        let report = |name: &str, t: Duration, reach: &atlas_visibility::zones::ZoneReach| {
+            let hidden: HashSet<NodeKey> = built.iter().filter(|n| { let m = octants(n); !m.is_empty() && m.iter().all(|o| !reach.has(n.key, o)) }).map(|n| n.key).collect();
+            metric(format!("occlusion {eye:.0} {label}: {name}"), t);
+            println!("    {name:<12} {t:>8.2?} reaches {:>5.1}% of octants, hides {:>5} k (with walk+horizon {:>5} k)", 100.0 * reach.len() as f32 / all as f32, tris(&hidden) / 1000, with(&hidden) / 1000);
+        };
+        let faces: bevy::platform::collections::HashMap<NodeKey, ZoneFaces> = built.iter().map(|n| (n.key, n.faces.0)).collect();
+        let (t, _, reach) = time(3, || zone_walk((eye + moves.0, eye + moves.1), tree, 2, |k| faces.get(&k).copied()));
+        let Some(reach) = reach else {
+            println!("  {label}: the eye's box is outside the tree");
+            continue;
+        };
+        report("full faces", t, &reach);
+        for (r, rule) in RULES.iter().enumerate() {
+            let links: bevy::platform::collections::HashMap<NodeKey, OctantLinks> = built.iter().map(|n| (n.key, n.links[r])).collect();
+            let (t, _, reach) = time(3, || link_walk((eye + moves.0, eye + moves.1), tree, |k| links.get(&k).copied()));
+            report(&format!("links {rule:?}"), t, &reach.expect("in the tree"));
         }
     }
 }

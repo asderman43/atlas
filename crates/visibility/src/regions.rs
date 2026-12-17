@@ -19,7 +19,8 @@ use atlas_mesh::Masks;
 use atlas_voxel::{VoxelBuffer, APRON};
 
 use crate::{
-    occlusion::{owned, Space, CELLS, NO_SPACE},
+    occlusion::{owned, Space, CELLS, FULL_ROW, NO_SPACE},
+    octants::Components,
     pieces::{row_cells, row_pieces, PieceSet},
 };
 
@@ -210,6 +211,147 @@ impl Regions {
                     if self.runs[i] & cut != 0 {
                         let s = self.space[i];
                         seen[if s == NO_SPACE { self.spaces.len() } else { s as usize }] = true;
+                    }
+                }
+            }
+        }
+        let mut out: Vec<u16> = (0..self.spaces.len()).filter(|&s| seen[s]).map(|s| s as u16).collect();
+        if seen[self.spaces.len()] {
+            out.push(NO_SPACE);
+        }
+        out.into()
+    }
+}
+
+/// A node's open spaces by samples instead of cells
+/// (`docs/octant-connectivity.md`, "The same fact for today's spaces"): the
+/// 6-connected components of its empty owned samples that touch a face
+/// (those touching only one face merged per face). A diagonal seam of solid
+/// samples, which open cells straddle, splits them.
+/// For comparison with [`Regions`]; nothing in the game uses it yet.
+pub struct SampleSpaces {
+    comps: Components,
+    /// Per component its space, or [`NO_SPACE`] (touches no face).
+    space: Vec<u16>,
+    /// The spaces, a face's squares where one of its samples is a corner:
+    /// a line crossing the face does so in such a square, so same-level
+    /// neighbours' masks meet where it crosses.
+    pub spaces: Arc<[Space]>,
+}
+
+impl SampleSpaces {
+    pub fn of_masks(masks: &Masks) -> SampleSpaces {
+        let n = CELLS;
+        let comps = Components::of_box(masks, UVec3::splat(APRON as u32), n);
+        // A component touching two faces or more is a space of its own.
+        // Those touching one face (nine in ten: pockets the surface cuts at
+        // the face) lead nowhere, so each face's are one space: reached
+        // when any of them is, never passing the walk on.
+        let mut space = vec![NO_SPACE; comps.len()];
+        let mut count = 0usize;
+        let mut per_face = [NO_SPACE; 6];
+        for (c, f) in comps.faces.iter().enumerate() {
+            if count >= NO_SPACE as usize || *f == 0 {
+                continue;
+            }
+            if f.count_ones() == 1 {
+                let slot = &mut per_face[f.trailing_zeros() as usize];
+                if *slot == NO_SPACE {
+                    *slot = count as u16;
+                    count += 1;
+                }
+                space[c] = *slot;
+            } else {
+                space[c] = count as u16;
+                count += 1;
+            }
+        }
+        // Per space and face, its samples on the face plane (61 × 61, the
+        // faces' layout), then squares.
+        let mut planes = vec![[[0u64; CELLS + 1]; 6]; count];
+        let mut pieces = vec![0 as PieceSet; count];
+        for z in 0..=n {
+            for y in 0..=n {
+                for (run, c) in comps.row_runs(y, z) {
+                    let Some(s) = space.get(c as usize).filter(|&&s| s != NO_SPACE).map(|&s| s as usize) else { continue };
+                    let bits = run >> APRON;
+                    pieces[s] |= row_pieces(bits & FULL_ROW, y.min(n - 1), z.min(n - 1));
+                    let p = &mut planes[s];
+                    p[0][z] |= (bits & 1) << y;
+                    p[1][z] |= (bits >> n & 1) << y;
+                    if y == 0 {
+                        p[2][z] |= bits;
+                    }
+                    if y == n {
+                        p[3][z] |= bits;
+                    }
+                    if z == 0 {
+                        p[4][y] |= bits;
+                    }
+                    if z == n {
+                        p[5][y] |= bits;
+                    }
+                }
+            }
+        }
+        let spaces: Vec<Space> = planes
+            .iter()
+            .zip(&pieces)
+            .map(|(p, &pieces)| {
+                let mut out = Space { faces: [[0; CELLS]; 6], pieces };
+                for f in 0..6 {
+                    for v in 0..n {
+                        let m = p[f][v] | p[f][v + 1];
+                        out.faces[f][v] = (m | m >> 1) & FULL_ROW;
+                    }
+                }
+                out
+            })
+            .collect();
+        SampleSpaces { comps, space, spaces: Arc::from(spaces) }
+    }
+
+    /// The spaces of the empty corners of owned cell `cell` (clamped into
+    /// the node), merged into one: the eye's space. `None` if no corner is
+    /// empty; [`Space::NONE`] if none touches a face.
+    pub fn space_at(&self, cell: UVec3) -> Option<Space> {
+        let c = cell.min(UVec3::splat(CELLS as u32 - 1));
+        let mut out: Option<Space> = None;
+        for k in 0..8u32 {
+            let p = c + UVec3::new(k & 1, k >> 1 & 1, k >> 2);
+            let Some(comp) = self.comps.at(p) else { continue };
+            let merged = out.get_or_insert(Space::NONE);
+            if let Some(s) = self.spaces.get(self.space[comp as usize] as usize) {
+                for f in 0..6 {
+                    for v in 0..CELLS {
+                        merged.faces[f][v] |= s.faces[f][v];
+                    }
+                }
+                merged.pieces |= s.pieces;
+            }
+        }
+        out
+    }
+
+    /// The spaces the node's mesh lies in: those of the empty corners of
+    /// its owned cut cells, sorted ([`NO_SPACE`] for components touching no
+    /// face). A cut cell's triangles face its empty pieces, each holding an
+    /// empty corner.
+    pub fn meshed(&self, masks: &Masks) -> Box<[u16]> {
+        let mut seen = vec![false; self.spaces.len() + 1];
+        for z in 0..CELLS {
+            for y in 0..CELLS {
+                let cut = masks.cut(APRON + y, APRON + z) & FULL_ROW << APRON;
+                if cut == 0 {
+                    continue;
+                }
+                let corners = cut | cut << 1;
+                for (dy, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    for (run, c) in self.comps.row_runs(y + dy, z + dz) {
+                        if run & corners != 0 {
+                            let s = self.space[c as usize];
+                            seen[if s == NO_SPACE { self.spaces.len() } else { s as usize }] = true;
+                        }
                     }
                 }
             }

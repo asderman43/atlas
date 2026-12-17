@@ -379,7 +379,7 @@ pub fn face_shadows(eye: Vec3, moves: (Vec3, Vec3), reach: &ZoneReach, faces: im
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         occlusion::{tests::flat, CullData, Tree},
@@ -429,16 +429,16 @@ mod tests {
     /// A scene of level-0 nodes `lo..hi` (indices) from a signed distance
     /// (positive in rock): their buffers, meshes (world positions) and cull
     /// data.
-    struct Scene {
-        nodes: Vec<(NodeKey, VoxelBuffer)>,
-        data: HashMap<NodeKey, CullData>,
+    pub(crate) struct Scene {
+        pub(crate) nodes: Vec<(NodeKey, VoxelBuffer)>,
+        pub(crate) data: HashMap<NodeKey, CullData>,
         /// World triangles, and per unit cell (`cell → triangles`) for rays.
-        triangles: Vec<[Vec3; 3]>,
+        pub(crate) triangles: Vec<[Vec3; 3]>,
         cells: HashMap<IVec3, Vec<u32>>,
     }
 
     impl Scene {
-        fn new(lo: IVec3, hi: IVec3, rock: &impl Fn(Vec3) -> f32) -> Scene {
+        pub(crate) fn new(lo: IVec3, hi: IVec3, rock: &impl Fn(Vec3) -> f32) -> Scene {
             let mut scene = Scene { nodes: Vec::new(), data: HashMap::default(), triangles: Vec::new(), cells: HashMap::default() };
             for z in lo.z..hi.z {
                 for y in lo.y..hi.y {
@@ -481,7 +481,7 @@ mod tests {
 
         /// Whether the segment from `e` to `t` hits a triangle other than
         /// `skip` before reaching `t`.
-        fn blocked(&self, e: Vec3, t: Vec3, skip: u32) -> bool {
+        pub(crate) fn blocked(&self, e: Vec3, t: Vec3, skip: u32) -> bool {
             let d = t - e;
             let len = d.length();
             let mut tested = Vec::new();
@@ -509,7 +509,7 @@ mod tests {
     }
 
     /// Möller–Trumbore: where along `o + t d` the ray meets the triangle.
-    fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+    pub(crate) fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
         let (e1, e2) = (b - a, c - a);
         let p = d.cross(e2);
         let det = e1.dot(p);

@@ -305,3 +305,121 @@ fn wanted_cells_leave_out_the_rest_exactly() {
     assert!(!got.is_empty() && got.len() < full.triangle_count());
     assert_eq!(got, want);
 }
+
+/// The table splits a cell's empty space as 6-connectivity of its empty
+/// corners does (`docs/octant-connectivity.md`, Fact 1): two empty corners
+/// lie in one piece of the cell cut by its triangles if and only if a path
+/// of empty cube edges joins them. The faces were checked in
+/// `docs/transvoxel-face-ambiguity.md`; this also covers the body
+/// diagonals. Pieces are found by flood fill over a 12³ grid of points
+/// inside the cell (none on a triangle's plane), a step
+/// blocked where it crosses a triangle (vertices at edge midpoints).
+#[test]
+fn empty_corners_join_only_along_empty_edges() {
+    use crate::tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE, VERTEX_POSITIONS};
+    use bevy_math::DVec3;
+    const N: usize = 12;
+    // Offsets per axis no small integer combination of which is a whole
+    // number: no point lies on a triangle's plane.
+    const OFFSET: [f64; 3] = [0.3141, 0.4473, 0.6211];
+    let point = |i: usize, axis: usize| (i as f64 + OFFSET[axis]) / N as f64;
+    let mid = |e: i8| {
+        let (a, b) = EDGE_VERTEX_INDICES[e as usize];
+        (VERTEX_POSITIONS[a].as_dvec3() + VERTEX_POSITIONS[b].as_dvec3()) * 0.5
+    };
+    // Whether segment p..q crosses triangle t (Möller–Trumbore).
+    let crosses = |p: DVec3, q: DVec3, [a, b, c]: [DVec3; 3]| {
+        let d = q - p;
+        let (e1, e2) = (b - a, c - a);
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-12 {
+            return false;
+        }
+        let s = p - a;
+        let u = s.dot(h) / det;
+        let k = s.cross(e1);
+        let v = d.dot(k) / det;
+        let t = e2.dot(k) / det;
+        u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)
+    };
+    let idx = |x: usize, y: usize, z: usize| x + N * (y + N * z);
+    for case in 0..256usize {
+        let row = TRIANGLE_TABLE[case];
+        let tris: Vec<[DVec3; 3]> = row.chunks(3).take_while(|t| t[0] >= 0).map(|t| [mid(t[0]), mid(t[1]), mid(t[2])]).collect();
+        // Pieces: a label per grid point.
+        let mut label = vec![usize::MAX; N * N * N];
+        let mut pieces = 0;
+        for start in 0..N * N * N {
+            if label[start] != usize::MAX {
+                continue;
+            }
+            label[start] = pieces;
+            let mut stack = vec![start];
+            while let Some(i) = stack.pop() {
+                let (x, y, z) = (i % N, i / N % N, i / (N * N));
+                let p = DVec3::new(point(x, 0), point(y, 1), point(z, 2));
+                for (axis, dir) in [(0, -1i32), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)] {
+                    let mut c = [x as i32, y as i32, z as i32];
+                    c[axis] += dir;
+                    if c[axis] < 0 || c[axis] >= N as i32 {
+                        continue;
+                    }
+                    let j = idx(c[0] as usize, c[1] as usize, c[2] as usize);
+                    if label[j] != usize::MAX {
+                        continue;
+                    }
+                    let q = DVec3::new(point(c[0] as usize, 0), point(c[1] as usize, 1), point(c[2] as usize, 2));
+                    if tris.iter().any(|&t| crosses(p, q, t)) {
+                        continue;
+                    }
+                    label[j] = pieces;
+                    stack.push(j);
+                }
+            }
+            pieces += 1;
+        }
+        let empty = |c: usize| case >> c & 1 == 1;
+        let piece_of = |c: usize| {
+            let v = VERTEX_POSITIONS[c];
+            let at = |f: f32| if f == 0.0 { 0 } else { N - 1 };
+            label[idx(at(v.x), at(v.y), at(v.z))]
+        };
+        // The fill finds the pieces: one for a uniform cell; two empty
+        // corners on a face or body diagonal each alone; two solid corners
+        // join on a face diagonal, not on the body diagonal (no face holds
+        // both).
+        match case {
+            0 | 255 => assert_eq!(pieces, 1),
+            0b1001 | 0b1000_0001 | 0b0111_1110 => assert_eq!(pieces, 3, "case {case}"),
+            0b1111_0110 => assert_eq!(pieces, 2, "case {case}: solid joins diagonally"),
+            _ => {}
+        }
+        // Every piece holds a corner, and no piece holds both kinds.
+        for p in 0..pieces {
+            let corners: Vec<usize> = (0..8).filter(|&c| piece_of(c) == p).collect();
+            assert!(!corners.is_empty(), "case {case}: piece {p} holds no corner");
+            assert!(corners.iter().all(|&c| empty(c) == empty(corners[0])), "case {case}: piece {p} holds empty and solid corners {corners:?}");
+        }
+        // Empty corners joined along empty edges, by union-find.
+        let mut root: [usize; 8] = std::array::from_fn(|c| c);
+        fn find(root: &mut [usize; 8], mut c: usize) -> usize {
+            while root[c] != c {
+                c = root[c];
+            }
+            c
+        }
+        for &(a, b) in &EDGE_VERTEX_INDICES {
+            if empty(a) && empty(b) {
+                let (ra, rb) = (find(&mut root, a), find(&mut root, b));
+                root[ra] = rb;
+            }
+        }
+        for a in (0..8).filter(|&c| empty(c)) {
+            for b in (0..8).filter(|&c| empty(c) && c > a) {
+                let joined = find(&mut root, a) == find(&mut root, b);
+                assert_eq!(piece_of(a) == piece_of(b), joined, "case {case}: corners {a} and {b} in one piece: {}, joined by empty edges: {joined}", piece_of(a) == piece_of(b));
+            }
+        }
+    }
+}
