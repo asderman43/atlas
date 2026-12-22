@@ -21,14 +21,16 @@ use bevy::{
 
 use atlas_mesh::Masks;
 use atlas_visibility::{
+    far::{FarSight, Heights, OVER},
     graph::{SpaceGraph, Spaces},
+    lines::{Openings, Solids},
     occlusion::{surely_open, CullData, Tree, EYE_SLACK, NO_SPACE},
     pieces::stand_in_faces,
     regions::SampleSpaces,
     sight::EyeBox,
 };
 use atlas_voxel::ISO;
-use atlas_world::{lod::NodeKey, terrain::Terrain};
+use atlas_world::{generator::WorldGen, lod::NodeKey, terrain::Terrain};
 
 use crate::{dev::span, render::MainCamera, terrain::stream::TerrainLod};
 
@@ -76,8 +78,17 @@ pub struct Culling {
     /// Which spaces meet (`atlas_visibility::graph`): updated and walked in
     /// each pass, away while one is in flight.
     graph: Option<SpaceGraph>,
+    /// Which openings between spaces are in sight, away with the graph.
+    openings: Openings,
+    /// The eye it stays at, whatever the camera does (F4, `probe.rs`).
+    frozen: Option<Vec3>,
+    /// Counts nodes built and gone.
+    version: u32,
     /// Nodes changed (or culling toggled) since the last pass started.
     dirty: bool,
+    /// Nodes changed since the last pass started: what is joined to the sky
+    /// may have.
+    changed: bool,
     task: Option<Task<CullResult>>,
     pub stats: CullStats,
     /// Parts whose layer or visibility changed since the recorder last
@@ -85,6 +96,50 @@ pub struct Culling {
     pub changes: u32,
     /// Buried nodes seen into: built from then on, not stand-ins.
     warm: HashSet<NodeKey>,
+    /// Which far nodes to have.
+    far: Far,
+}
+
+/// The far nodes a line over the ground touches ([`FarSight`]): worked out
+/// again off the frame when the eye has moved [`Far::STEP`], or goes
+/// elsewhere than it was going.
+struct Far {
+    sight: FarSight,
+    heights: Heights,
+    /// The eye it was last asked for, and where that was going.
+    eye: Option<[Vec3; 2]>,
+    task: Option<Task<FarSight>>,
+    /// Keep them all (`ATLAS_ALL_FAR`).
+    all: bool,
+}
+
+impl Far {
+    /// How far the eye moves between two walks, along the ground and up.
+    const STEP: Vec3 = Vec3::new(16.0, 4.0, 16.0);
+
+    /// The walk is for the eye now and where it will be this many seconds on,
+    /// at most [`Far::AHEAD`] units: what comes into view is built by then.
+    const SECS: f32 = 2.0;
+    const AHEAD: f32 = 300.0;
+
+    fn follow(&mut self, gen: &WorldGen, motion: EyeMotion) {
+        if let Some(task) = self.task.take_if(|t| t.is_finished()) {
+            self.sight = block_on(task);
+        }
+        let ahead = (motion.velocity * Self::SECS).clamp_length_max(Self::AHEAD);
+        let to = motion.eye + ahead;
+        let moved = self.eye.is_none_or(|[e, t]| (e - motion.eye).abs().cmpgt(Self::STEP).any() || (t - to).abs().cmpgt(2.0 * Self::STEP).any());
+        if self.all || self.task.is_some() || !moved {
+            return;
+        }
+        self.eye = Some([motion.eye, to]);
+        let (gen, heights) = (gen.clone(), self.heights.clone());
+        self.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+            span!("horizon walk");
+            let eyes = [motion.eye, motion.eye + ahead * 0.5, to];
+            FarSight::new(&gen, &heights, if ahead.length() > 1.0 { &eyes } else { &eyes[..1] }, OVER)
+        }));
+    }
 }
 
 /// The eye's node, its culling data's spaces when these were worked out, and
@@ -103,11 +158,16 @@ impl Default for Culling {
             last: None,
             eye_cells: None,
             graph: Some(SpaceGraph::default()),
+            openings: Openings::default(),
+            frozen: None,
+            version: 0,
             dirty: true,
+            changed: true,
             task: None,
             stats: CullStats::default(),
             changes: 0,
             warm: HashSet::default(),
+            far: Far { sight: FarSight::default(), heights: Heights::default(), eye: None, task: None, all: crate::dev::config::config().all_far },
         }
     }
 }
@@ -119,18 +179,46 @@ impl Culling {
         self.dirty = true;
     }
 
+    /// Holds the culling at an eye, and with it what is streamed and the
+    /// window; or lets it follow the camera again.
+    pub(crate) fn freeze(&mut self, eye: Option<Vec3>) {
+        self.frozen = eye;
+        self.dirty = true;
+    }
+
+    pub(crate) fn frozen(&self) -> Option<Vec3> {
+        self.frozen
+    }
+
+    /// Where the world is seen from: the camera, unless frozen elsewhere.
+    pub(crate) fn eye_for(&self, camera: Vec3) -> Vec3 {
+        self.frozen.unwrap_or(camera)
+    }
+
+    /// Changes when a node is built or goes.
+    pub(crate) fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// Whether the last pass answers for the nodes as they are.
+    pub(crate) fn settled(&self) -> bool {
+        self.task.is_none() && !self.dirty
+    }
+
     /// A node was built (or rebuilt): what the tests read of it. Its old
     /// parts (`old`) are gone.
     pub(crate) fn node_built(&mut self, key: NodeKey, data: CullData, old: impl IntoIterator<Item = Entity>) {
         self.data.insert(key, data);
-        self.dirty = true;
+        self.version = self.version.wrapping_add(1);
+        (self.dirty, self.changed) = (true, true);
         self.forget(old);
     }
 
     /// A node was retired, with its parts.
     pub(crate) fn node_gone(&mut self, key: NodeKey, parts: impl IntoIterator<Item = Entity>) {
         self.data.remove(&key);
-        self.dirty = true;
+        self.version = self.version.wrapping_add(1);
+        (self.dirty, self.changed) = (true, true);
         self.forget(parts);
     }
 
@@ -139,6 +227,20 @@ impl Culling {
             self.culled.remove(&e);
             self.dark.remove(&e);
         }
+    }
+
+    /// Works out at once which far nodes to have round `eye` (at start-up,
+    /// before anything is built).
+    pub(crate) fn look_far(&mut self, gen: &WorldGen, eye: Vec3) {
+        if !self.far.all {
+            self.far.sight = FarSight::new(gen, &self.far.heights, &[eye], OVER);
+            self.far.eye = Some([eye; 2]);
+        }
+    }
+
+    /// Whether to have a node, by the horizon walk: near ones always.
+    pub(crate) fn wants(&self, key: NodeKey) -> bool {
+        self.far.all || self.far.sight.touches(key)
     }
 
     /// Hides a part (for tests of what reads it).
@@ -261,12 +363,14 @@ struct CullResult {
     warm: Vec<NodeKey>,
     /// Ground parts with a space joined to the sky, and those with none
     /// (closed in rock: hidden, they cast no shadow worth drawing either).
-    sky: HashSet<Entity>,
-    closed: HashSet<Entity>,
+    /// Kept from pass to pass until a node changes.
+    sky: Arc<HashSet<Entity>>,
+    closed: Arc<HashSet<Entity>>,
     /// The eye node's spaces, if worked out anew.
     eye_cells: Option<EyeCells>,
     /// The graph, back for the next pass.
     graph: Option<SpaceGraph>,
+    openings: Openings,
     micros: u128,
 }
 
@@ -302,18 +406,20 @@ impl CullResult {
 /// never saw stays drawn).
 pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: Res<TerrainLod>, terrain: Res<Terrain>, camera: Query<&GlobalTransform, MainCamera>, time: Res<Time>) {
     let Ok(camera) = camera.single() else { return };
-    let eye = camera.translation();
     let culling = &mut *culling;
+    let eye = culling.eye_for(camera.translation());
     // How the eye moves: a pass takes a few frames to land, so its answer
     // must hold that far along.
     let dt = time.delta_secs().max(1e-4);
     let motion = culling.eye_motion.map_or(EyeMotion::at_rest(eye, dt), |m| m.next(eye, dt));
     culling.eye_motion = Some(motion);
+    culling.far.follow(&lod.gen, motion);
     let mut fresh = false;
     if let Some(task) = culling.task.take() {
         if task.is_finished() {
             let mut result = block_on(task);
             culling.graph = result.graph.take();
+            culling.openings = std::mem::take(&mut result.openings);
             if let Some(cells) = result.eye_cells.take() {
                 culling.eye_cells = Some(cells);
             }
@@ -342,7 +448,9 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         return;
     }
     culling.eye = Some(eye);
-    culling.dirty = false;
+    // What is joined to the sky doesn't depend on the eye.
+    let skies = culling.last.as_ref().filter(|_| !culling.changed).map(|r| (r.sky.clone(), r.closed.clone()));
+    (culling.dirty, culling.changed) = (false, false);
     // The walk runs with culling off too: it also says which caves to build.
     let (split, leaves, data) = (lod.split().clone(), lod.wanted().clone(), culling.data.clone());
     // The eye's node's buffer, when the window holds it (it nearly always
@@ -395,6 +503,8 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     // again when the pass lands.
     let parts: Vec<(Entity, NodeKey, Arc<[u16]>)> = lod.parts().iter().filter(|(k, _)| lod.wanted().contains(*k)).flat_map(|(k, parts)| parts.iter().filter(|p| !p.tree).map(move |p| (p.entity, *k, p.spaces.clone()))).collect();
     let graph = culling.graph.take();
+    let mut openings = std::mem::take(&mut culling.openings);
+    let velocity = motion.velocity;
     culling.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         span!("cull pass");
         let started = std::time::Instant::now();
@@ -427,34 +537,55 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         }
         let reached = if eye_open { graph.cave_walk(eye, space) } else { None };
         let sight = if eye_open {
-            // The eye's own chunk is left only by what a straight line from
-            // the eyes reaches: a hole dug beside them joins the caves below
-            // to the air they are in.
-            let (lo, hi) = eyes.cells();
-            let exits = cells.as_ref().and_then(|(cells, min)| cells.exits_from((cell - min).as_uvec3(), lo - min, hi - min));
-            graph.sight_walk_out(eye, eyes, space, exits.as_ref())
+            // Only through openings a line gets to, from the eye or from the
+            // far end of the way ahead.
+            let solids = Solids::new(&tree, &data, eye);
+            openings.begin();
+            let end = eye + (velocity * ahead * REACHES[open.unwrap_or(0)]);
+            let ends = [eye, end];
+            let from = if end.distance_squared(eye) > 1.0 { &ends[..] } else { &ends[..1] };
+            graph.sight_walk_through(eye, eyes, space, |lo, hi| openings.in_sight(&solids, from, lo, hi))
         } else {
             None
         };
-        let sky = graph.sky_walk();
-        // Per ground part: hidden by each walk; a space joined to the sky;
-        // none (closed in rock).
-        let (mut by_sight, mut by_walk, mut sky_parts, mut closed) = (HashSet::default(), HashSet::default(), HashSet::default(), HashSet::default());
+        // Per ground part: hidden by each walk. A node's seams come one after
+        // another and are in no space: one answer for them all.
+        let (mut by_sight, mut by_walk) = (HashSet::default(), HashSet::default());
+        let mut seams: Option<(NodeKey, (bool, bool))> = None;
         for (e, k, spaces) in &parts {
-            if reached.as_ref().is_some_and(|r| !graph.sees_any(r, *k, spaces)) {
+            let seam = spaces[..] == [NO_SPACE];
+            let (walk_hides, sight_hides) = match seams {
+                Some((of, answer)) if seam && of == *k => answer,
+                _ => (
+                    reached.as_ref().is_some_and(|r| !graph.sees_any(r, *k, spaces)),
+                    sight.as_ref().is_some_and(|r| !r.sees(&graph, *k, spaces, data.get(k).and_then(|d| d.bounds))),
+                ),
+            };
+            if seam {
+                seams = Some((*k, (walk_hides, sight_hides)));
+            }
+            if walk_hides {
                 by_walk.insert(*e);
             }
-            if sight.as_ref().is_some_and(|r| !r.sees(&graph, *k, spaces, data.get(k).and_then(|d| d.bounds))) {
+            if sight_hides {
                 by_sight.insert(*e);
             }
-            let joined = |s: u16| s != NO_SPACE && graph.space_entered(&sky, *k, s);
-            if spaces.iter().any(|&s| joined(s)) {
-                sky_parts.insert(*e);
-            }
-            if spaces.iter().all(|&s| s != NO_SPACE && !joined(s)) {
-                closed.insert(*e);
-            }
         }
+        // A space joined to the sky; none (closed in rock).
+        let (sky, closed) = skies.unwrap_or_else(|| {
+            let sky = graph.sky_walk();
+            let (mut open, mut closed) = (HashSet::default(), HashSet::default());
+            for (e, k, spaces) in parts.iter().filter(|p| p.2[..] != [NO_SPACE]) {
+                let joined = |s: u16| s != NO_SPACE && graph.space_entered(&sky, *k, s);
+                if spaces.iter().any(|&s| joined(s)) {
+                    open.insert(*e);
+                }
+                if spaces.iter().all(|&s| s != NO_SPACE && !joined(s)) {
+                    closed.insert(*e);
+                }
+            }
+            (Arc::new(open), Arc::new(closed))
+        });
         // From an eye in open space, what isn't built that is in sight: the
         // stand-ins that the spaces entered touch where a line from the eye
         // reaches them.
@@ -462,7 +593,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             stand_in_faces(&tree, &data, &graph, Some(&sight.reach), stand_ins, |n, s, lo, hi| sight.sees_box(&graph, n, s, lo, hi)).into_iter().map(|(key, _)| key).collect()
         });
         let home = home.map(|k| (k.min().as_vec3(), k.max().as_vec3()));
-        CullResult { eyes, cut, home, by_sight, by_walk, warm, sky: sky_parts, closed, eye_cells, graph: Some(graph), micros: started.elapsed().as_micros() }
+        CullResult { eyes, cut, home, by_sight, by_walk, warm, sky, closed, eye_cells, graph: Some(graph), openings, micros: started.elapsed().as_micros() }
     }));
 }
 
@@ -577,10 +708,11 @@ mod tests {
             by_sight: part(),
             by_walk: part(),
             warm: Vec::new(),
-            sky: HashSet::default(),
-            closed: HashSet::default(),
+            sky: Arc::default(),
+            closed: Arc::default(),
             eye_cells: None,
             graph: None,
+            openings: Openings::default(),
             micros: 0,
         };
         let still = |x: f32| EyeMotion::at_rest(Vec3::new(x, 30.0, 30.0), 0.01);

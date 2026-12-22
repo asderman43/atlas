@@ -304,7 +304,7 @@ fn culling(generator: &WorldGen, window: Window) {
                                     PACKED.fetch_add(mesh.count_vertices(), std::sync::atomic::Ordering::Relaxed);
                                     BYTES.fetch_add(mesh.count_vertices() * 20 + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 }), std::sync::atomic::Ordering::Relaxed);
                                 }
-                                let cull = CullData::of_node(k, &b, &surface);
+                                let cull = { let m = atlas_mesh::Masks::of_buffer(&b); CullData::of_samples(k, &m, &SampleSpaces::unsplit(&m), &surface, ALL_PIECES).0 };
                                 let regions = Regions::of_buffer(&b);
                                 let mut per: std::collections::BTreeMap<u16, usize> = Default::default();
                                 for t in surface.triangles() {
@@ -353,7 +353,7 @@ fn culling(generator: &WorldGen, window: Window) {
                                 let cells_us = t.elapsed().as_secs_f64() * 1e6;
                                 drop(cells_regions);
                                 let t = Instant::now();
-                                let by_samples = SampleSpaces::of_masks(&masks);
+                                let by_samples = SampleSpaces::unsplit(&masks);
                                 let samples_us = t.elapsed().as_secs_f64() * 1e6;
                                 let through = comps.faces.iter().filter(|f| f.count_ones() >= 2).count();
                                 let meshed = (regions.meshed(&masks, ALL_PIECES), by_samples.meshed(&masks, ALL_PIECES));
@@ -381,7 +381,7 @@ fn culling(generator: &WorldGen, window: Window) {
         println!("  {spaces} open spaces by samples ({} KB kept sparsely), at most {most} in a node", kept >> 10);
         // Today's spaces by cells and the spaces by samples the nodes keep,
         // dense, for the reference walk.
-        let cells_dense: DenseSpaces = built.iter().map(|n| (n.key, n.cell_spaces.clone().unwrap_or_else(|| n.cull.occlusion.spaces.dense()))).collect();
+        let cells_dense: DenseSpaces = built.iter().map(|n| (n.key, n.cell_spaces.clone().map_or_else(|| n.cull.occlusion.spaces.dense(), Into::into))).collect();
         let samples_dense = dense_spaces(&data);
         let leaves: HashSet<NodeKey> = s.leaves.iter().copied().collect();
         let tree = Tree { split: &s.split, leaves: &leaves };
@@ -438,7 +438,7 @@ fn culling(generator: &WorldGen, window: Window) {
         // The cave walk over spaces of samples instead of cells, against
         // today's, both counting a node's ground hidden when none of the
         // spaces its mesh lies in is reached.
-        let sample_start = home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| SampleSpaces::of_masks(&atlas_mesh::Masks::of_buffer(&b)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())));
+        let sample_start = home.and_then(|k| node_buffer(k, generator, &Overlay::default(), &cache).and_then(|b| SampleSpaces::unsplit(&atlas_mesh::Masks::of_buffer(&b)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3())));
         let (sample_t, _, by_samples) = time(5, || cave_walk(eye, &tree, &samples_dense, sample_start));
         metric(format!("cull {name}: cave walk by samples"), sample_t);
         let hidden_by = |r: &Option<atlas_visibility::occlusion::Reached>, samples: bool| -> HashSet<NodeKey> {

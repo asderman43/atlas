@@ -60,6 +60,8 @@ pub struct Config {
     pub no_cards: bool,
     /// `ATLAS_ALL_CAVES`: build every cave node (no cave LOD).
     pub all_caves: bool,
+    /// `ATLAS_ALL_FAR`: build and keep every far node, in sight or not.
+    pub all_far: bool,
     /// `ATLAS_TREE_FADE`: seconds of a level change's tree crossfade (0.4).
     pub tree_fade: f32,
     /// `ATLAS_FRAME_LOG=path`: every frame's real duration to a CSV
@@ -135,6 +137,7 @@ impl Config {
             gpu_cull: set("ATLAS_GPU_CULL"),
             no_cards: set("ATLAS_NO_CARDS"),
             all_caves: set("ATLAS_ALL_CAVES"),
+            all_far: set("ATLAS_ALL_FAR"),
             tree_fade: parse("ATLAS_TREE_FADE").unwrap_or(0.4).max(0.01),
             frame_log: get("ATLAS_FRAME_LOG").map(PathBuf::from),
             record: get("ATLAS_RECORD").map(PathBuf::from),

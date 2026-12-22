@@ -21,9 +21,9 @@
 //! - **Which way it goes.** A line runs one way along each axis, so a space
 //!   entered across a face isn't left against it; unless eyes lie on both
 //!   sides of that face, when some may look back.
-//! - **Inside a node** that keeps its samples ([`crate::inside`]: one dug
-//!   into), a line that came in by some squares leaves only by those it can
-//!   reach without turning: the links' portals are cut down to them.
+//! - **Into a cave** a line gets by its mouth (`mouths.rs`): caves are spaces
+//!   apart from the air they open to, and passing a mouth narrows the cone to
+//!   its box, as crossing a face does to a portal.
 //!
 //! Every answer holds only for eyes in open space, as the walk's do.
 
@@ -33,12 +33,10 @@ use bevy_platform::collections::HashMap;
 use atlas_world::lod::NodeKey;
 
 use crate::{
-    graph::{has, insert, GraphReach, Portal, Rows, SpaceGraph, DEAD, T},
-    inside::EVERY_WAY,
-    occlusion::{opposite, CullData, Face, Space, CELLS, FACES, NO_SPACE},
+    graph::{has, insert, GraphReach, Portal, Rows, SpaceGraph, Way, DEAD, T},
+    occlusion::{opposite, CullData, Space, CELLS, FACES, NO_SPACE},
     packed::tiles,
     pieces::{piece_bit, piece_box, pieces_in, PieceSet},
-    regions::SampleSpaces,
 };
 
 /// A monotone stand-in for the angle of `(x, y)`, on `[0, 4)`: 0 along +x,
@@ -79,8 +77,8 @@ pub(crate) enum Break {
     OneSide,
     /// Directions taken across a face that eyes lie on both sides of.
     BothSides,
-    /// A space entered again by other squares isn't walked again.
-    FirstEntry,
+    /// A mouth passed by every line, not only those to its box.
+    WideMouths,
 }
 
 /// An arc of directions in one plane: `lo` to `lo + len` steps
@@ -268,11 +266,6 @@ impl EyeBox {
         self.lo[axis] <= at as f64 && self.hi[axis] >= at as f64
     }
 
-    /// Whether any lie in or on the box `lo..hi`.
-    fn meets(&self, lo: IVec3, hi: IVec3) -> bool {
-        self.lo.cmple(hi.as_dvec3()).all() && self.hi.cmpge(lo.as_dvec3()).all()
-    }
-
     /// The box `lo..hi` less every eye: `lo − E.hi .. hi − E.lo`.
     fn minus(&self, lo: DVec3, hi: DVec3) -> (Vec3, Vec3) {
         ((lo - self.hi).as_vec3(), (hi - self.lo).as_vec3())
@@ -302,69 +295,6 @@ pub struct SightStats {
     pub popped: usize,
     pub requeued: usize,
     pub entered: usize,
-    /// Times lines were followed inside a node ([`crate::inside`]).
-    pub inside: usize,
-}
-
-/// Times a walk follows lines inside nodes at most: past it (a land dug
-/// full of holes) a space is left by every square again, which only hides
-/// less. Tens of microseconds each.
-const MAX_INSIDE: usize = if cfg!(test) { usize::MAX } else { 60 };
-
-/// The leaves whose insides a walk follows, and the squares each of their
-/// spaces was entered by.
-struct Insides<'a> {
-    leaves: Vec<(std::ops::Range<u32>, NodeKey, &'a SampleSpaces)>,
-    entries: HashMap<u32, Box<[Face; FACES]>>,
-}
-
-impl Insides<'_> {
-    /// The leaf of space `s`, if it is one of them.
-    fn of(&self, s: u32) -> Option<&(std::ops::Range<u32>, NodeKey, &SampleSpaces)> {
-        let i = self.leaves.partition_point(|(ids, ..)| ids.end <= s);
-        self.leaves.get(i).filter(|(ids, ..)| ids.contains(&s))
-    }
-
-    /// Notes that lines enter space `s` by `p`, going across `f`; whether by
-    /// new squares.
-    fn enter(&mut self, s: u32, p: &Portal, f: usize) -> bool {
-        let Some(&(_, key, _)) = self.of(s) else { return false };
-        let (bits, rows) = p.squares(key, f);
-        let face = &mut self.entries.entry(s).or_insert_with(|| Box::new([[0; CELLS]; FACES]))[opposite(f)];
-        rows.fold(false, |new, r| {
-            let more = bits & !face[r] != 0;
-            face[r] |= bits;
-            new | more
-        })
-    }
-
-    /// The squares space `s` can be left by, on lines with directions in
-    /// `cone`: `None` when it isn't followed.
-    fn exits(&self, s: u32, cone: &Cone) -> Option<(NodeKey, [Face; FACES])> {
-        let (ids, key, samples) = self.of(s)?;
-        Some((*key, samples.exits((s - ids.start) as u16, self.entries.get(&s)?, ways(cone))))
-    }
-}
-
-/// The ways along the axes (bit `s`: up along x, y, z where `s` has bits 0,
-/// 1, 2) that some direction of a cone goes.
-fn ways(cone: &Cone) -> u8 {
-    if *cone == FULL_CONE {
-        return EVERY_WAY;
-    }
-    (0..8u8).filter(|s| {
-        let up = |a: usize| s >> a & 1 != 0;
-        let quarter = PLANES.map(|(a, b)| {
-            let q = match (up(a), up(b)) {
-                (true, true) => 0,
-                (false, true) => 1,
-                (false, false) => 2,
-                (true, false) => 3,
-            };
-            Arc { lo: q * (STEPS / 4) as u16, len: (STEPS / 4) as u16 }
-        });
-        meet(cone, &quarter).is_some()
-    }).fold(0, |out, s| out | 1 << s)
 }
 
 /// A sight walk's working state.
@@ -383,10 +313,10 @@ struct Walk {
 impl Walk {
     /// Enters the space of link `t` with `cone`, having taken `dirs`: new,
     /// it is queued (unless a dead end); entered before, its cone is the
-    /// hull of both and its exits the AND, and if either loosened, or it was
-    /// entered by new squares (`more`), it is walked again.
+    /// hull of both and its exits the AND, and if either loosened it is
+    /// walked again.
     #[inline]
-    fn visit(&mut self, t: u32, cone: Cone, dirs: u8, more: bool) {
+    fn visit(&mut self, t: u32, cone: Cone, dirs: u8) {
         let s = t & !DEAD;
         let dead = t & DEAD != 0;
         if insert(&mut self.entered, s) {
@@ -405,9 +335,7 @@ impl Walk {
         #[cfg(not(test))]
         let merged = hull(&old, &cone);
         let d = self.exits[s as usize] & dirs;
-        #[cfg(test)]
-        let more = more && self.brk != Break::FirstEntry;
-        if merged == old && d == self.exits[s as usize] && !more {
+        if merged == old && d == self.exits[s as usize] {
             return;
         }
         self.cones[s as usize] = merged;
@@ -423,6 +351,12 @@ impl Walk {
     }
 }
 
+/// Whether portal `p` on face `f` is `open`.
+fn through(open: &mut impl FnMut(Vec3, Vec3) -> bool, p: &Portal, f: usize) -> bool {
+    let (lo, hi) = p.to_box(f);
+    open(lo.as_vec3(), hi.as_vec3())
+}
+
 /// What a sight walk entered, and each entered space's cone.
 pub struct SightReach {
     pub reach: GraphReach,
@@ -436,12 +370,13 @@ impl SpaceGraph {
     /// eye box `eyes` (which must hold `eye`), from `start` (the eye's
     /// space; every face without). `None` if the eye is in no leaf.
     pub fn sight_walk(&self, eye: Vec3, eyes: EyeBox, start: Option<Space>) -> Option<SightReach> {
-        self.sight_walk_out(eye, eyes, start, None)
+        self.sight_walk_through(eye, eyes, start, |_, _| true)
     }
 
-    /// The same, leaving the eye's space only by the squares of `exits`
-    /// ([`SampleSpaces::exits_from`], for the same eyes).
-    pub fn sight_walk_out(&self, eye: Vec3, eyes: EyeBox, start: Option<Space>, exits: Option<&Space>) -> Option<SightReach> {
+    /// The same, only through the openings (a link's portal or a mouth, as a
+    /// world box) that are `open` ([`crate::lines::Openings`]).
+    pub fn sight_walk_through(&self, eye: Vec3, eyes: EyeBox, start: Option<Space>, mut open: impl FnMut(Vec3, Vec3) -> bool) -> Option<SightReach> {
+
         #[cfg(test)]
         let brk = self.brk;
         let pad = {
@@ -468,24 +403,39 @@ impl SpaceGraph {
         };
         let start = start.unwrap_or(Space::ALL);
         // The eye's space, entered with every direction, as the walk does.
-        let (home_first, home_count) = (self.slot_first(first), self.slot_count(first));
-        let mut seeded = false;
-        for s in 0..home_count {
-            if self.is(first, s, &start) {
-                insert(&mut w.entered, home_first + s);
-                w.cones[(home_first + s) as usize] = FULL_CONE;
-                seeded = true;
+        let toward_mouth = |m: &Way| {
+            #[cfg(test)]
+            if brk == Break::WideMouths {
+                return FULL_CONE;
+            }
+            let (lo, hi) = eyes.minus(m.lo.as_dvec3(), m.hi.as_dvec3());
+            cone_rounded(lo, hi, pad)
+        };
+        match self.eye_spaces(first, &start) {
+            Some(mine) => {
+                for &s in &mine {
+                    insert(&mut w.entered, s);
+                    w.cones[s as usize] = FULL_CONE;
+                }
+                for m in mine.iter().flat_map(|&s| self.ways(s)).filter(|m| !mine.contains(&m.to)) {
+                    if !open(m.lo, m.hi) {
+                        continue;
+                    }
+                    w.visit(m.to, toward_mouth(m), 0);
+                }
+            }
+            None => {
+                let home = self.slot_first(first);
+                for s in home..home + self.slot_count(first) {
+                    insert(&mut w.entered, s);
+                    w.cones[s as usize] = FULL_CONE;
+                    if start != Space::NONE && !self.ways(s).is_empty() {
+                        insert(&mut w.queued, s);
+                        w.queue.push(s);
+                    }
+                }
             }
         }
-        if !seeded {
-            for s in home_first..home_first + home_count {
-                insert(&mut w.entered, s);
-                w.cones[s as usize] = FULL_CONE;
-            }
-        }
-        // Dug nodes, but for those eyes lie in: a line may begin there.
-        let mut insides = Insides { leaves: self.insides(), entries: HashMap::default() };
-        insides.leaves.retain(|(_, k, _)| !eyes.meets(k.min(), k.max()));
         // The direction taken by crossing `p`: none if eyes lie on both
         // sides, as those beyond may look back.
         let taken = |p: &Portal, f: usize| {
@@ -499,7 +449,7 @@ impl SpaceGraph {
         let mut scratch = [0u64; CELLS];
         let (mut links, mut portals) = (Vec::new(), Vec::new());
         for f in 0..FACES {
-            let face = &exits.unwrap_or(&start).faces[f];
+            let face = &start.faces[f];
             if face.iter().all(|&r| r == 0) {
                 continue;
             }
@@ -508,9 +458,11 @@ impl SpaceGraph {
             self.meeting(first, f, (tiles(face, T), Rows { r0: 0, rows: face }), &mut scratch, &mut links, &mut portals);
             for (&t, p) in links.iter().zip(&portals) {
                 w.stats.followed += 1;
+                if !through(&mut open, p, f) {
+                    continue;
+                }
                 w.stats.passed += 1;
-                let more = insides.enter(t & !DEAD, p, f);
-                w.visit(t, eyes.toward_portal(p, f, pad), taken(p, f), more);
+                w.visit(t, eyes.toward_portal(p, f, pad), taken(p, f));
             }
         }
         let mut head = 0;
@@ -520,23 +472,28 @@ impl SpaceGraph {
             w.queued[s as usize / 64] &= !(1 << (s % 64));
             let (cone, dirs) = (w.cones[s as usize], w.exits[s as usize]);
             let rec = self.recs[s as usize];
-            let out = if w.stats.inside < MAX_INSIDE { insides.exits(s, &cone) } else { None };
-            w.stats.inside += out.is_some() as usize;
+            for m in self.ways(s) {
+                w.stats.followed += 1;
+                let Some(c) = meet(&cone, &toward_mouth(m)) else { continue };
+                if !open(m.lo, m.hi) {
+                    continue;
+                }
+                w.stats.passed += 1;
+                w.visit(m.to, c, dirs);
+            }
             let mut lo = rec.start as usize;
             for f in 0..FACES {
                 let hi = rec.start as usize + rec.end[f] as usize;
                 if dirs & 1 << opposite(f) == 0 {
                     for j in lo..hi {
                         w.stats.followed += 1;
-                        let mut p = self.portals[j];
-                        if let Some((k, exits)) = &out {
-                            let Some(cut) = p.within(*k, f, &exits[f]) else { continue };
-                            p = cut;
+                        let p = &self.portals[j];
+                        let Some(c) = meet(&cone, &eyes.toward_portal(p, f, pad)) else { continue };
+                        if !through(&mut open, p, f) {
+                            continue;
                         }
-                        let Some(c) = meet(&cone, &eyes.toward_portal(&p, f, pad)) else { continue };
                         w.stats.passed += 1;
-                        let more = insides.enter(self.links[j] & !DEAD, &p, f);
-                        w.visit(self.links[j], c, dirs | taken(&p, f), more);
+                        w.visit(self.links[j], c, dirs | taken(p, f));
                     }
                 }
                 lo = hi;

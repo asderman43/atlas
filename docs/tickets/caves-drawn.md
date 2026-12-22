@@ -47,7 +47,7 @@ not fragments (`docs/frame-pacing.md`: the GPU is fragment-bound).
 - Chunks are drawn whole by rule, so the caves under any chunk in sight show in
   wire mode; that is not the culling failing.
 - After digging into a cave, whole cave systems out of sight were drawn too.
-  Fixed: `docs/culling.md`, "Holes".
+  Fixed, and in hills: `docs/culling.md`, "Mouths and openings in sight".
 
 ## To decide
 

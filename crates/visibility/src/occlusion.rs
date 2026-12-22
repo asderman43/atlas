@@ -86,7 +86,27 @@ static OPEN_SPACES: std::sync::LazyLock<Arc<[Space]>> = std::sync::LazyLock::new
 
 /// Each leaf's spaces, dense: what the reference walk ([`cave_walk`],
 /// [`sky_spaces`]) reads. The game walks the graph ([`crate::graph`]).
-pub type DenseSpaces = HashMap<NodeKey, Arc<[Space]>>;
+pub type DenseSpaces = HashMap<NodeKey, Dense>;
+
+/// A leaf's spaces, dense, and the pairs a mouth joins.
+#[derive(Clone, Debug)]
+pub struct Dense {
+    pub spaces: Arc<[Space]>,
+    pub mouths: Arc<[(u16, u16)]>,
+}
+
+impl std::ops::Deref for Dense {
+    type Target = [Space];
+    fn deref(&self) -> &[Space] {
+        &self.spaces
+    }
+}
+
+impl From<Arc<[Space]>> for Dense {
+    fn from(spaces: Arc<[Space]>) -> Dense {
+        Dense { spaces, mouths: Arc::new([]) }
+    }
+}
 
 /// The leaves' spaces, dense ([`Spaces::dense`]).
 pub fn dense_spaces(data: &HashMap<NodeKey, CullData>) -> DenseSpaces {
@@ -139,7 +159,7 @@ impl Occlusion {
 
     /// From a chunk buffer's masks and its spaces by samples.
     pub fn of_samples(samples: &SampleSpaces, masks: &Masks) -> Occlusion {
-        Occlusion { spaces: Arc::new(Spaces::pack(&samples.spaces)), roofs: roofs_of(masks) }
+        Occlusion { spaces: Arc::new(Spaces::pack(&samples.spaces).with_mouths(&samples.mouths)), roofs: roofs_of(masks) }
     }
 }
 
@@ -354,19 +374,42 @@ impl Reached {
 /// everywhere.
 pub fn cave_walk(eye: Vec3, tree: &Tree, dense: &DenseSpaces, start: Option<Space>) -> Option<Reached> {
     let first = tree.leaf_at(eye.floor().as_ivec3())?;
-    let spaces = |key: NodeKey| dense.get(&key).cloned().unwrap_or_else(|| OPEN_SPACES.clone());
-    // The eye's space to begin with (all of its leaf's without one).
-    let mut seeds: HashSet<(NodeKey, u16)> = spaces(first).iter().enumerate().filter(|(_, s)| start.is_none_or(|e| e == **s)).map(|(j, _)| (first, j as u16)).collect();
-    // None matches: the leaf's data is older than the samples the eye's
-    // space came from (a dig whose remesh hasn't landed). All of them, as
-    // without one: hiding the ground under the eye is never conservative.
-    // The walk itself still starts from the eye's space.
-    if seeds.is_empty() {
-        seeds = (0..spaces(first).len()).map(|j| (first, j as u16)).collect();
+    let home = dense.get(&first).cloned().unwrap_or_else(|| OPEN_SPACES.clone().into());
+    let start = start.unwrap_or(Space::ALL);
+    // The spaces the eye's is made of, and those a mouth leads to from them.
+    let exact = home.iter().position(|s| *s == start).map(|j| vec![j]);
+    let sealed = start == Space::NONE;
+    let mut starts = vec![(first, Dense::from(Arc::from(vec![start])), 0)];
+    let mut seeds: HashSet<(NodeKey, u16)> = HashSet::default();
+    match exact.or_else(|| crate::graph::spaces_making(&home, &start)) {
+        Some(mine) => {
+            seeds.extend(mine.iter().map(|&j| (first, j as u16)));
+            for j in mine.iter().flat_map(|&j| joined(&home, j)) {
+                if seeds.insert((first, j)) {
+                    starts.push((first, home.clone(), j as usize));
+                }
+            }
+        }
+        // The leaf's data is older than the samples the eye's space came
+        // from (a dig whose remesh hasn't landed). All of them: hiding the
+        // ground under the eye is never conservative. The walk starts from
+        // the eye's space still, and from what a mouth may lead it to.
+        None => {
+            for j in 0..home.len() {
+                seeds.insert((first, j as u16));
+                if !sealed && !joined(&home, j).is_empty() {
+                    starts.push((first, home.clone(), j));
+                }
+            }
+        }
     }
-    let start: Arc<[Space]> = Arc::from(vec![start.unwrap_or(Space::ALL)]);
-    let (nodes, spaces) = walk(tree, dense, vec![(first, start, 0)], seeds, true);
+    let (nodes, spaces) = walk(tree, dense, starts, seeds, true);
     Some(Reached { nodes, spaces })
+}
+
+/// The spaces a mouth joins to space `j`.
+fn joined(of: &Dense, j: usize) -> Vec<u16> {
+    of.mouths.iter().filter_map(|&(a, b)| if a as usize == j { Some(b) } else if b as usize == j { Some(a) } else { None }).collect()
 }
 
 /// The spaces joined to the sky through open space, any way round: those
@@ -398,17 +441,22 @@ pub fn sky_spaces(tree: &Tree, data: &HashMap<NodeKey, CullData>, dense: &DenseS
 fn walk(
     tree: &Tree,
     dense: &DenseSpaces,
-    starts: Vec<(NodeKey, Arc<[Space]>, usize)>,
+    starts: Vec<(NodeKey, Dense, usize)>,
     mut entered: HashSet<(NodeKey, u16)>,
     directional: bool,
 ) -> (HashSet<NodeKey>, HashSet<(NodeKey, u16)>) {
-    let spaces = |key: NodeKey| dense.get(&key).cloned().unwrap_or_else(|| OPEN_SPACES.clone());
+    let spaces = |key: NodeKey| dense.get(&key).cloned().unwrap_or_else(|| OPEN_SPACES.clone().into());
     let mut reached = HashSet::default();
     let mut queue: std::collections::VecDeque<_> = starts.into_iter().map(|(k, of, i)| (k, of, i, 0u8)).collect();
     let mut near = Vec::new();
     while let Some((key, of, i, directions)) = queue.pop_front() {
         reached.insert(key);
         let space = &of[i];
+        for j in joined(&of, i) {
+            if entered.insert((key, j)) {
+                queue.push_back((key, of.clone(), j as usize, directions));
+            }
+        }
         for f in 0..FACES {
             if directions & (1 << opposite(f)) != 0 || !space.touches(f) {
                 continue;
@@ -446,9 +494,15 @@ pub struct CullData {
     pub zones: ZoneFaces,
     /// The zones its ground mesh has triangles in.
     pub meshed_zones: ZoneSet,
-    /// Its open space sample by sample, for the lines the sight walk follows
-    /// inside it ([`crate::inside`]): kept for nodes holding edits only.
-    pub inside: Option<Arc<SampleSpaces>>,
+    /// Its solid samples, for lines through it ([`crate::lines`]); `None`: all
+    /// one, as its spaces say.
+    pub solid: Option<Arc<Masks>>,
+}
+
+/// A mesh's world box.
+fn bounds_of(key: NodeKey, surface: &Surface) -> Option<(Vec3, Vec3)> {
+    let bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
+    bounds.map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)))
 }
 
 impl CullData {
@@ -467,19 +521,24 @@ impl CullData {
 
     /// The same, from its spaces by samples.
     pub fn of_samples(key: NodeKey, masks: &Masks, samples: &SampleSpaces, surface: &Surface, wanted: PieceSet) -> (CullData, Box<[u16]>) {
-        let bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
-        let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
+        let bounds = bounds_of(key, surface);
         let occlusion = Occlusion::of_samples(samples, masks);
         let unmeshed = cut_pieces(masks) & !wanted;
         let zones = ZoneFaces::of_masks(masks, ZONES);
         let meshed_zones = zones_of_cells(masks, ZONES, |y, z| row_cells(wanted, y, z));
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), unmeshed, zones, meshed_zones, inside: None }, samples.meshed(masks, wanted))
+        (CullData { occlusion, bounds, unmeshed, zones, meshed_zones, solid: Some(Arc::new(masks.clone())) }, samples.meshed(masks, wanted))
+    }
+
+    /// A far node's ([`crate::far`]): open air to the walks, whatever is in it;
+    /// only its mesh's box is kept.
+    pub fn far(key: NodeKey, surface: &Surface) -> CullData {
+        CullData { bounds: bounds_of(key, surface), ..CullData::uniform(false) }
     }
 
     /// A node with no surface: all open, or all rock (a node known solid,
     /// or a buried node's stand-in, taken as solid until seen into).
     pub fn uniform(solid: bool) -> CullData {
-        CullData { occlusion: Occlusion::uniform(solid), bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(ZONES, solid), meshed_zones: ZoneSet::default(), inside: None }
+        CullData { occlusion: Occlusion::uniform(solid), bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(ZONES, solid), meshed_zones: ZoneSet::default(), solid: None }
     }
 }
 

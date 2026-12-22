@@ -18,10 +18,14 @@
 //! - [`shadows`]: the full faces as walls, in a small map round the eye.
 //! - [`sight`]: the graph walk carrying the directions a line of sight can
 //!   still take, narrowed at each link's portal.
-//! - [`inside`]: which faces a straight line can leave a node by.
+//! - [`far`]: the horizon walk: which far nodes are there at all.
+//! - [`lines`]: lines of sight to the openings: which are really in sight.
+//! - `mouths`: caves split from the sky where they open to it.
 
+pub mod far;
 pub mod graph;
-pub mod inside;
+pub mod lines;
+mod mouths;
 pub mod occlusion;
 pub mod octants;
 pub mod packed;

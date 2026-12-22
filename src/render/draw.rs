@@ -34,6 +34,7 @@ use bevy::{
     render::{
         render_resource::{ColorWrites, PolygonMode, RenderPipelineDescriptor, ShaderDefVal, WgpuFeatures},
         renderer::RenderDevice,
+        view::RenderLayers,
     },
 };
 
@@ -42,6 +43,7 @@ use crate::{
     render::{
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         terrain::material::TerrainMaterial,
+        MainCamera,
     },
     terrain::stream::TerrainLod,
 };
@@ -56,7 +58,13 @@ pub enum DrawMode {
     Faces,
     /// Edges only, the faces transparent.
     Wire,
+    /// No meshes at all: only debug lines (F4's) and the sky.
+    Off,
 }
+
+/// The render layer debug lines are on beside the usual one: with the meshes off
+/// the camera sees only this.
+pub const LINES_LAYER: usize = 2;
 
 /// The device can tell triangles apart in the fragment shader.
 static PRIMITIVE_INDEX: AtomicBool = AtomicBool::new(false);
@@ -70,6 +78,7 @@ impl DrawMode {
             "normal" | "" => Some(Self::Normal),
             "faces" | "face" => Some(Self::Faces),
             "wire" | "wireframe" => Some(Self::Wire),
+            "off" | "none" => Some(Self::Off),
             _ => None,
         }
     }
@@ -80,6 +89,7 @@ impl DrawMode {
             Self::Normal => "normal",
             Self::Faces => "faces",
             Self::Wire => "wire",
+            Self::Off => "off",
         }
     }
 
@@ -93,10 +103,11 @@ impl DrawMode {
         let next = match self {
             Self::Normal => Self::Faces,
             Self::Faces => Self::Wire,
-            Self::Wire => Self::Normal,
+            Self::Wire => Self::Off,
+            Self::Off => Self::Normal,
         };
         if next == Self::Wire && !POLYGON_LINE.load(Relaxed) {
-            return Self::Normal;
+            return Self::Off;
         }
         next
     }
@@ -109,6 +120,13 @@ impl DrawMode {
             Self::Normal
         })
     }
+}
+
+/// Startup: the immediate debug lines are seen with the meshes off too.
+pub(crate) fn lines_everywhere(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<DefaultGizmoConfigGroup>();
+    config.render_layers = RenderLayers::from_layers(&[0, LINES_LAYER]);
+    config.depth_bias = -1.0;
 }
 
 /// Startup: what the device supports (Bevy turns on every feature the
@@ -127,7 +145,7 @@ pub(crate) fn read_features(device: Res<RenderDevice>, mut mode: ResMut<DrawMode
     }
 }
 
-/// F7: normal → faces → wire → normal.
+/// F7: normal → faces → wire → off → normal.
 pub(crate) fn cycle_draw_mode(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<DrawMode>) {
     if keys.just_pressed(KeyCode::F7) {
         *mode = mode.next();
@@ -136,13 +154,16 @@ pub(crate) fn cycle_draw_mode(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<
 }
 
 /// Puts the mode into the terrain, tree and card materials whenever it or
-/// they change (a load can make new ones).
+/// they change (a load can make new ones); with the meshes off, the camera on the
+/// debug lines' layer alone.
 pub(crate) fn apply_draw_mode(
     mode: Res<DrawMode>,
     lod: Res<TerrainLod>,
     mut terrain: ResMut<Assets<TerrainMaterial>>,
     mut trees: ResMut<Assets<TreeMaterial>>,
     mut cards: ResMut<Assets<CardMaterial>>,
+    camera: Query<Entity, MainCamera>,
+    mut commands: Commands,
     mut applied: Local<Option<(DrawMode, [UntypedAssetId; 3])>>,
 ) {
     let ids = [lod.material.id().untyped(), lod.tree_material.id().untyped(), lod.card_material.id().untyped()];
@@ -150,6 +171,17 @@ pub(crate) fn apply_draw_mode(
         return;
     }
     *applied = Some((*mode, ids));
+    for e in &camera {
+        if *mode == DrawMode::Off {
+            commands.entity(e).insert(RenderLayers::layer(LINES_LAYER));
+        } else {
+            commands.entity(e).remove::<RenderLayers>();
+        }
+    }
+    // Not drawn, the materials are left as they are.
+    if *mode == DrawMode::Off {
+        return;
+    }
     // Written only where it differs: a written material is prepared again.
     if terrain.get(&lod.material).is_some_and(|m| m.extension.draw != *mode) {
         terrain.get_mut(&lod.material).unwrap().extension.draw = *mode;
@@ -170,7 +202,7 @@ pub(crate) fn apply_draw_mode(
 pub(crate) fn specialize(mode: DrawMode, descriptor: &mut RenderPipelineDescriptor) {
     let prepass = descriptor.vertex.shader_defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
     let def = match (mode, prepass) {
-        (DrawMode::Normal, _) | (DrawMode::Faces, true) => return,
+        (DrawMode::Normal | DrawMode::Off, _) | (DrawMode::Faces, true) => return,
         (DrawMode::Wire, true) => {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
                 depth.depth_write_enabled = false;
@@ -213,7 +245,8 @@ mod tests {
         assert_eq!(DrawMode::parse("normal"), Some(DrawMode::Normal));
         assert_eq!(DrawMode::parse("x"), None);
         POLYGON_LINE.store(true, Relaxed);
-        assert_eq!(DrawMode::Normal.next().next().next(), DrawMode::Normal);
+        assert_eq!(DrawMode::parse("off"), Some(DrawMode::Off));
+        assert_eq!(DrawMode::Normal.next().next().next().next(), DrawMode::Normal);
         assert_eq!(DrawMode::Faces.next(), DrawMode::Wire);
     }
 }

@@ -246,6 +246,8 @@ pub(crate) fn scripted_keys() -> Option<ScriptedKeys> {
 pub(crate) fn key_code(name: &str) -> Option<KeyCode> {
     Some(match name {
         "F1" => KeyCode::F1,
+        "F3" => KeyCode::F3,
+        "F4" => KeyCode::F4,
         "F5" => KeyCode::F5,
         "F6" => KeyCode::F6,
         "F7" => KeyCode::F7,

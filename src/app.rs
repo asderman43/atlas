@@ -117,12 +117,12 @@ impl Plugin for AtlasPlugin {
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
-        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features))
+        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
         .add_systems(Update, (follow_camera_with_window, keep_left_chunks).chain().in_set(Step::Window))
-        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, draw::cycle_draw_mode, save_on_key, finish_saves, load_on_key).chain().in_set(Step::Act))
+        .add_systems(Update, (edit, show_brush, pick_material, place_torch, toggle_culling, crate::visibility::probe::probe_keys, draw::cycle_draw_mode, save_on_key, finish_saves, load_on_key).chain().in_set(Step::Act))
         .add_systems(
             Update,
             (
@@ -142,7 +142,7 @@ impl Plugin for AtlasPlugin {
                 cave::cave_light.after(hud),
                 climate::follow_climate.run_if(resource_exists::<climate::ClimateMap>),
                 draw::apply_draw_mode.run_if(resource_exists::<TerrainLod>),
-                crate::visibility::probe::show_probe,
+                (crate::visibility::probe::show_probe, crate::visibility::probe::aim_probe).chain(),
             )
                 .in_set(Step::Show),
         )

@@ -252,7 +252,9 @@ pub(crate) fn morton(key: NodeKey) -> (u64, u8) {
 }
 
 impl<P: PackedSpace> FlatSpaces<P> {
-    /// From the tree as selected and its leaves' data. Leaves without data
+    /// From the tree as selected and its leaves' data, which must be of spaces
+    /// unsplit ([`crate::regions::SampleSpaces::unsplit`]: this walk knows no
+    /// mouths). Leaves without data
     /// (still building) are one space open everywhere, as in the walk.
     pub fn new(tree: &Tree, data: &HashMap<NodeKey, CullData>) -> Self {
         let mut keys: Vec<NodeKey> = tree.leaves.iter().copied().collect();

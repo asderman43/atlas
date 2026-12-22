@@ -82,19 +82,28 @@ impl Components {
     /// The empty samples `lo ..= lo + n` of `masks` (`lo.x + n` < 64).
     pub fn of_box(masks: &Masks, lo: UVec3, n: usize) -> Components {
         let s = n + 1;
+        let xs = (u64::MAX >> (63 - n)) << lo.x;
+        Self::of_layers(lo, n, &[(0..s * s).map(|r| !masks.row(lo.y as usize + r % s, lo.z as usize + r / s) & xs).collect()])
+    }
+
+    /// Those of several sets of samples of the box, apart (a row per (y, z),
+    /// the buffer's bits; no sample in two sets): samples of two sets are in
+    /// two components, however they touch.
+    pub(crate) fn of_layers(lo: UVec3, n: usize, layers: &[Vec<u64>]) -> Components {
+        let s = n + 1;
         let (x0, x1) = (lo.x as usize, lo.x as usize + n);
-        let xs = (u64::MAX >> (63 - n)) << x0;
         let mut starts = Vec::with_capacity(s * s + 1);
-        let mut runs = Vec::new();
-        for z in 0..s {
-            for y in 0..s {
-                starts.push(runs.len() as u32);
-                let mut bits = !masks.row(lo.y as usize + y, lo.z as usize + z) & xs;
+        let (mut runs, mut layer) = (Vec::new(), Vec::new());
+        for row in 0..s * s {
+            starts.push(runs.len() as u32);
+            for (l, rows) in layers.iter().enumerate() {
+                let mut bits = rows[row];
                 while bits != 0 {
                     let start = bits.trailing_zeros();
                     let len = (!(bits >> start)).trailing_zeros();
                     let run = (u64::MAX >> (64 - len)) << start;
                     runs.push(run);
+                    layer.push(l as u8);
                     bits &= !run;
                 }
             }
@@ -108,7 +117,7 @@ impl Components {
                 for i in row_runs(row) {
                     for other in [(y > 0).then(|| row - 1), (z > 0).then(|| row - s)].into_iter().flatten() {
                         for j in row_runs(other) {
-                            if runs[i] & runs[j] != 0 {
+                            if runs[i] & runs[j] != 0 && layer[i] == layer[j] {
                                 let (a, b) = (find(&mut parent, i as u32), find(&mut parent, j as u32));
                                 parent[a.max(b) as usize] = a.min(b);
                             }

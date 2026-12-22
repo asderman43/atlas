@@ -39,10 +39,9 @@ use bevy_platform::collections::{HashMap, HashSet};
 use atlas_world::lod::{NodeKey, LEVELS};
 
 use crate::{
-    occlusion::{beyond, face_axes, opposite, CullData, Face, Reached, Space, Tree, CELLS, FACES, FULL_ROW, NO_SPACE},
+    occlusion::{beyond, face_axes, opposite, CullData, Dense, Reached, Space, Tree, CELLS, FACES, FULL_ROW, NO_SPACE},
     packed::{morton, onto, tile_map, tiles},
     pieces::PieceSet,
-    regions::SampleSpaces,
 };
 
 /// Tiles a side for ruling out pairs.
@@ -106,40 +105,28 @@ impl Portal {
         (lo[v], hi[v]) = (self.v[0], self.v[1]);
         (lo, hi)
     }
+}
 
-    /// Its squares in the cells of leaf `k` (one of the two it joins), on
-    /// its face `f`: the bits of a row, and the rows.
-    pub(crate) fn squares(self, k: NodeKey, f: usize) -> (u64, std::ops::Range<usize>) {
-        let (u, v) = face_axes(f);
-        let (min, step) = (k.min(), k.step());
-        let cells = |[lo, hi]: [i32; 2], a: usize| {
-            let (lo, hi) = ((lo - min[a]).div_euclid(step), (hi - min[a] + step - 1).div_euclid(step));
-            lo.clamp(0, CELLS as i32) as usize..hi.clamp(0, CELLS as i32) as usize
-        };
-        let (u, v) = (cells(self.u, u), cells(self.v, v));
-        (if u.is_empty() { 0 } else { (u64::MAX >> (64 - u.len())) << u.start }, v)
-    }
+/// A mouth inside a leaf (`mouths.rs`): the two spaces it joins, and the box of
+/// its cells (first, one past the last).
+pub type Mouth = (u16, u16, UVec3, UVec3);
 
-    /// What is left of it on the squares `face` of leaf `k`'s face `f`, if
-    /// anything: the rectangle round them.
-    pub(crate) fn within(self, k: NodeKey, f: usize, face: &Face) -> Option<Portal> {
-        let (bits, rows) = self.squares(k, f);
-        let (mut all, mut r0, mut r1) = (0u64, usize::MAX, 0);
-        for r in rows {
-            if face[r] & bits != 0 {
-                all |= face[r] & bits;
-                r0 = r0.min(r);
-                r1 = r;
-            }
-        }
-        if all == 0 {
-            return None;
-        }
-        let (u, v) = face_axes(f);
-        let (min, step) = (k.min(), k.step());
-        let cut = |[lo, hi]: [i32; 2], a: usize, first: usize, last: usize| [lo.max(min[a] + first as i32 * step), hi.min(min[a] + (last as i32 + 1) * step)];
-        Some(Portal { plane: self.plane, u: cut(self.u, u, all.trailing_zeros() as usize, 63 - all.leading_zeros() as usize), v: cut(self.v, v, r0, r1) })
-    }
+/// A mouth as a walk passes it: the space it leads to, and its world box.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Way {
+    pub(crate) to: u32,
+    pub(crate) lo: Vec3,
+    pub(crate) hi: Vec3,
+}
+
+/// A way from one space into another, for tools: a link's portal or a mouth, as
+/// a world box (flat for a portal).
+#[derive(Clone, Copy, Debug)]
+pub struct Passage {
+    pub from: (NodeKey, u16),
+    pub to: (NodeKey, u16),
+    pub lo: Vec3,
+    pub hi: Vec3,
 }
 
 /// How the AND of linked spaces' face masks lies (`SpaceGraph::portal_census`):
@@ -226,11 +213,14 @@ struct ColdFace {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cold {
     pieces: PieceSet,
-    /// The faces it touches (a bit per face), and the first of their
-    /// [`ColdFace`]s, in face order.
+    /// The faces it touches (a bit per face; [`MOUTHED`] set too if it has a
+    /// mouth), and the first of their [`ColdFace`]s, in face order.
     faces: u8,
     first: u32,
 }
+
+/// In [`Cold::faces`]: it has a mouth, so it is no dead end.
+const MOUTHED: u8 = 1 << FACES;
 
 /// A leaf's open spaces, exactly and sparsely: per space its pieces and the
 /// faces it touches; per face touched, its rows from the first set one to
@@ -242,6 +232,7 @@ pub struct Spaces {
     spaces: Vec<Cold>,
     faces: Vec<ColdFace>,
     rows: Vec<u64>,
+    mouths: Vec<Mouth>,
 }
 
 impl std::fmt::Debug for Spaces {
@@ -314,6 +305,16 @@ impl Spaces {
         out
     }
 
+    /// The same, with the mouths between them.
+    pub fn with_mouths(mut self, mouths: &[Mouth]) -> Spaces {
+        for m in mouths {
+            self.spaces[m.0 as usize].faces |= MOUTHED;
+            self.spaces[m.1 as usize].faces |= MOUTHED;
+        }
+        self.mouths = mouths.to_vec();
+        self
+    }
+
     /// One space open across every face: empty space.
     pub fn open() -> Arc<Spaces> {
         OPEN.clone()
@@ -359,8 +360,8 @@ impl Spaces {
     }
 
     /// Every space, dense (for the reference walk and tools).
-    pub fn dense(&self) -> Arc<[Space]> {
-        (0..self.len()).map(|s| self.space(s)).collect()
+    pub fn dense(&self) -> Dense {
+        Dense { spaces: (0..self.len()).map(|s| self.space(s)).collect(), mouths: self.mouths.iter().map(|m| (m.0, m.1)).collect() }
     }
 
     /// One space, open across every face (the sky, or no data).
@@ -400,8 +401,6 @@ struct Slot {
     /// No surface and open everywhere: the sky walk starts here.
     sky: bool,
     cold: Arc<Spaces>,
-    /// Its open space sample by sample ([`CullData::inside`]).
-    inside: Option<Arc<SampleSpaces>>,
     /// Its neighbours (slots) across face `f`: `adj[adj_end[f - 1]..adj_end[f]]`.
     adj: Vec<u32>,
     adj_end: [u16; FACES],
@@ -433,6 +432,10 @@ pub struct SpaceGraph {
     slots: Vec<Option<Slot>>,
     free: Vec<u32>,
     pub(crate) index: HashMap<NodeKey, u32>,
+    /// The mouths' ways, by space: space `s`'s are
+    /// `ways[way_first[s]..way_first[s + 1]]`.
+    ways: Vec<Way>,
+    way_first: Vec<u32>,
     /// Records and links in use (the rest are dead blocks).
     live_recs: usize,
     live_links: usize,
@@ -584,14 +587,6 @@ impl SpaceGraph {
         &self.slot(i).cold
     }
 
-    /// The leaves with their insides kept, by first space id: their ids, and
-    /// which they are.
-    pub(crate) fn insides(&self) -> Vec<(std::ops::Range<u32>, NodeKey, &SampleSpaces)> {
-        let mut out: Vec<_> = self.slots.iter().flatten().filter_map(|s| s.inside.as_deref().map(|i| (s.ids(), s.key, i))).collect();
-        out.sort_unstable_by_key(|(ids, ..)| ids.start);
-        out
-    }
-
     fn slot(&self, i: u32) -> &Slot {
         self.slots[i as usize].as_ref().expect("a live slot")
     }
@@ -623,13 +618,11 @@ impl SpaceGraph {
         let mut changed = Vec::new();
         for k in keys {
             let (cold, source, sky) = spaces_of(data, &k);
-            let inside = data.get(&k).and_then(|d| d.inside.clone());
             // Rebuilt, but its spaces are as they were: its links hold.
             if let Some(slot) = self.index.get(&k).and_then(|&i| self.slots[i as usize].as_mut()) {
                 if slot.sky == sky && *slot.cold == *cold {
                     slot.source = source;
                     slot.cold = cold;
-                    slot.inside = inside;
                     stats.same += 1;
                     continue;
                 }
@@ -654,7 +647,7 @@ impl SpaceGraph {
             self.live_recs += cold.spaces.len();
             let old_links = self.slots[i as usize].as_ref().map_or(0..0, |s| s.links.clone());
             self.live_links -= old_links.len();
-            self.slots[i as usize] = Some(Slot { key: k, first, links: 0..0, source, sky, cold, inside, adj: Vec::new(), adj_end: [0; FACES] });
+            self.slots[i as usize] = Some(Slot { key: k, first, links: 0..0, source, sky, cold, adj: Vec::new(), adj_end: [0; FACES] });
             changed.push(i);
             stats.packed += 1;
         }
@@ -712,7 +705,56 @@ impl SpaceGraph {
             self.compact();
             stats.compacted = true;
         }
+        if stats.packed + stats.removed > 0 || stats.compacted {
+            self.set_ways();
+        }
         stats
+    }
+
+    /// Every leaf's mouths, by space, both ways.
+    fn set_ways(&mut self) {
+        let mut all: Vec<(u32, Way)> = Vec::new();
+        for slot in self.slots.iter().flatten() {
+            let (min, step) = (slot.key.min(), slot.key.step());
+            let world = |c: UVec3| (min + c.as_ivec3() * step).as_vec3();
+            for &(a, b, lo, hi) in &slot.cold.mouths {
+                let (a, b, lo, hi) = (slot.first + a as u32, slot.first + b as u32, world(lo), world(hi));
+                all.push((a, Way { to: b, lo, hi }));
+                all.push((b, Way { to: a, lo, hi }));
+            }
+        }
+        all.sort_by_key(|w| w.0);
+        self.way_first.clear();
+        self.way_first.resize(self.recs.len() + 1, 0);
+        for (s, _) in &all {
+            self.way_first[*s as usize + 1] += 1;
+        }
+        for i in 1..self.way_first.len() {
+            self.way_first[i] += self.way_first[i - 1];
+        }
+        self.ways = all.into_iter().map(|w| w.1).collect();
+    }
+
+    /// Space `s`'s mouths.
+    #[inline]
+    pub(crate) fn ways(&self, s: u32) -> &[Way] {
+        match self.way_first.get(s as usize..s as usize + 2) {
+            Some(r) => &self.ways[r[0] as usize..r[1] as usize],
+            None => &[],
+        }
+    }
+
+    /// The spaces of the eye's leaf `i` that `start` is made of: one, or
+    /// several where the eye's cell has corners of several. `None` if they don't
+    /// make it up: the leaf's data is older than the samples `start` came from
+    /// (a dig whose remesh hasn't landed). All of it counts as entered then, and
+    /// what a mouth may lead the eye to is walked from.
+    pub(crate) fn eye_spaces(&self, i: u32, start: &Space) -> Option<Vec<u32>> {
+        let slot = self.slot(i);
+        if let Some(s) = (0..slot.count()).find(|&s| self.is(i, s, start)) {
+            return Some(vec![slot.first + s]);
+        }
+        spaces_making(&(0..slot.cold.len()).map(|s| slot.cold.space(s)).collect::<Vec<_>>(), start).map(|v| v.into_iter().map(|s| slot.first + s as u32).collect())
     }
 
     fn set_neighbours(&mut self, i: u32, tree: &Tree, near: &mut Vec<NodeKey>) {
@@ -901,6 +943,41 @@ impl SpaceGraph {
         census
     }
 
+    /// Every way between two spaces, each way round, but between two leaves of
+    /// open air.
+    pub fn passages(&self) -> Vec<Passage> {
+        let mut leaf = vec![u32::MAX; self.recs.len()];
+        for (i, slot) in self.slots.iter().enumerate().filter_map(|(i, s)| Some((i, s.as_ref()?))) {
+            leaf[slot.first as usize..(slot.first + slot.count()) as usize].fill(i as u32);
+        }
+        let space = |id: u32| {
+            let slot = self.slot(leaf[id as usize]);
+            (slot.key, (id - slot.first) as u16)
+        };
+        let mut out = Vec::new();
+        for slot in self.slots.iter().flatten() {
+            for s in slot.ids() {
+                let from = (slot.key, (s - slot.first) as u16);
+                out.extend(self.ways(s).iter().map(|w| Passage { from, to: space(w.to), lo: w.lo, hi: w.hi }));
+                let rec = self.recs[s as usize];
+                let mut lo = rec.start as usize;
+                for f in 0..FACES {
+                    let hi = rec.start as usize + rec.end[f] as usize;
+                    for j in lo..hi {
+                        let t = self.links[j] & !DEAD;
+                        if slot.cold.is_open() && self.slot(leaf[t as usize]).cold.is_open() {
+                            continue;
+                        }
+                        let (a, b) = self.portals[j].to_box(f);
+                        out.push(Passage { from, to: space(t), lo: a.as_vec3(), hi: b.as_vec3() });
+                    }
+                    lo = hi;
+                }
+            }
+        }
+        out
+    }
+
     /// Bytes of the links' portals.
     pub fn portal_bytes(&self) -> usize {
         self.portals.len() * std::mem::size_of::<Portal>()
@@ -941,21 +1018,26 @@ impl SpaceGraph {
         let first = self.leaf_at(eye.floor().as_ivec3())?;
         let mut entered = vec![0u64; self.recs.len().div_ceil(64)];
         let start = start.unwrap_or(Space::ALL);
-        let home = self.slot(first);
-        let mut seeded = false;
-        for s in 0..home.count() {
-            if self.is(first, s, &start) {
-                insert(&mut entered, home.first + s);
-                seeded = true;
+        let mut queue: Vec<u32> = Vec::with_capacity(self.live_recs);
+        match self.eye_spaces(first, &start) {
+            Some(mine) => {
+                for &s in &mine {
+                    insert(&mut entered, s);
+                }
+                for w in mine.iter().flat_map(|&s| self.ways(s)) {
+                    visit(&mut entered, &mut queue, w.to, 0, true);
+                }
             }
-        }
-        if !seeded {
-            for s in home.ids() {
-                insert(&mut entered, s);
+            None => {
+                for s in self.slot(first).ids() {
+                    insert(&mut entered, s);
+                    if start != Space::NONE && !self.ways(s).is_empty() {
+                        queue.push(s << 6);
+                    }
+                }
             }
         }
         // The eye's space's links, exactly, then the walk from them.
-        let mut queue: Vec<u32> = Vec::with_capacity(self.live_recs);
         let mut scratch = [0u64; CELLS];
         let (mut links, mut portals) = (Vec::new(), Vec::new());
         for f in 0..FACES {
@@ -990,6 +1072,9 @@ impl SpaceGraph {
         while let Some(&item) = queue.get(head) {
             head += 1;
             let (s, directions) = (item >> 6, item & 63);
+            for w in self.ways(s) {
+                visit(entered, queue, w.to, directions, directional);
+            }
             let rec = self.recs[s as usize];
             let mut lo = rec.start as usize;
             for f in 0..FACES {
@@ -1049,6 +1134,25 @@ impl SpaceGraph {
         }
         out
     }
+}
+
+/// The spaces of `spaces` that `start` is made of, if some make it up: those
+/// that lie wholly in it, when together they are it.
+pub(crate) fn spaces_making(spaces: &[Space], start: &Space) -> Option<Vec<usize>> {
+    let within = |s: &Space| s.pieces & !start.pieces == 0 && (0..FACES).all(|f| s.faces[f].iter().zip(&start.faces[f]).all(|(a, b)| a & !b == 0));
+    let mine: Vec<usize> = (0..spaces.len()).filter(|&i| within(&spaces[i])).collect();
+    let mut all = Space::NONE;
+    for &i in &mine {
+        all.pieces |= spaces[i].pieces;
+        for f in 0..FACES {
+            for (a, b) in all.faces[f].iter_mut().zip(&spaces[i].faces[f]) {
+                *a |= b;
+            }
+        }
+    }
+    // None at all: an eye in a sealed pocket, whose leaf counts as seen and
+    // which sees nothing past it.
+    (!mine.is_empty() && all == *start).then_some(mine)
 }
 
 /// Enters the space of link `t`, coming with `directions`: queued, unless

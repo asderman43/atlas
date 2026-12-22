@@ -25,6 +25,7 @@ use crate::{
         foliage::{impostors::CardMaterial, trees::TreeMaterial},
         MainCamera,
     },
+    terrain::stream::TerrainLod,
     ui::Menus,
     visibility::Culling,
 };
@@ -54,20 +55,11 @@ impl Console {
     }
 }
 
-/// What the console turned off, kept applied to what spawns later.
-#[derive(Resource)]
-pub(crate) struct Toggles {
-    /// Trees, cards, grass and mushrooms (the foliage meshes).
-    foliage: bool,
-    /// The foliage was shown or hidden since [`apply_toggles`] last ran.
-    foliage_changed: bool,
-}
-
-impl Default for Toggles {
-    fn default() -> Self {
-        Toggles { foliage: true, foliage_changed: false }
-    }
-}
+/// Frames [`apply_foliage`] still runs for, after the foliage was shown or hidden:
+/// what is spawned from then on is as it should be (`TerrainLod::foliage`), but a
+/// frame's spawns are there only the next.
+#[derive(Resource, Default)]
+struct FoliageChanged(u32);
 
 #[derive(Component)]
 struct ConsolePanel;
@@ -80,11 +72,11 @@ pub(crate) struct ConsolePlugin;
 impl Plugin for ConsolePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Console>()
-            .init_resource::<Toggles>()
+            .init_resource::<FoliageChanged>()
             .add_systems(Startup, spawn_console)
             // After the keyboard's state is updated, before anything reads it.
             .add_systems(PreUpdate, type_into_console.after(InputSystem))
-            .add_systems(Update, (run_commands, apply_toggles, show_console).chain())
+            .add_systems(Update, (run_commands, apply_foliage, show_console).chain())
             .add_systems(Update, run_scripted.run_if(in_state(AppState::Playing)));
     }
 }
@@ -211,11 +203,11 @@ const COMMANDS: &[(&str, &[&str], &str, Command)] = &[
     ("culling", &[], "culling on|off: hiding terrain out of sight (C)", culling),
     ("shadows", &[], "shadows on|off: the sun's shadows", shadows),
     ("debug", &[], "debug on|off: the F1 page", debug),
-    ("draw", &["view"], "draw normal|faces|wire: debug draw mode (F7; no argument: the next)", draw),
+    ("draw", &["view"], "draw normal|faces|wire|off: debug draw mode (F7; no argument: the next)", draw),
     ("tp", &["teleport"], "tp x y z: move the camera there", teleport),
     ("speed", &[], "speed n: the camera's speed (units/s)", speed),
     ("where", &["pos"], "where: the camera's position", position),
-    ("probe", &[], "probe [here|at x y z|again|off|parts|zones|walls|range n|xray]: what the culling sees from a frozen eye, drawn", probe),
+    ("freeze", &["probe"], "freeze [on|off|at x y z|chunks|spaces|openings|all|none|range n|xray]: hold the culling here and fly round it (F4; F3 the lines)", freeze),
     ("clear", &["cls"], "clear: empty this log", clear),
 ];
 
@@ -243,10 +235,10 @@ fn help(_: &mut World, _: &[&str]) -> Result<String, String> {
 }
 
 fn trees(world: &mut World, args: &[&str]) -> Result<String, String> {
-    let mut t = world.resource_mut::<Toggles>();
-    let on = switch(args, t.foliage)?;
-    t.foliage = on;
-    t.foliage_changed = true;
+    let mut lod = world.get_resource_mut::<TerrainLod>().ok_or("no terrain yet")?;
+    let on = switch(args, lod.foliage)?;
+    lod.foliage = on;
+    world.resource_mut::<FoliageChanged>().0 = 3;
     Ok(format!("trees {}", on_off(on)))
 }
 
@@ -278,7 +270,7 @@ fn draw(world: &mut World, args: &[&str]) -> Result<String, String> {
     let current = *world.resource::<DrawMode>();
     let mode = match args.first() {
         None => current.next(),
-        Some(name) => DrawMode::parse(name).ok_or_else(|| format!("`{name}`: normal, faces or wire"))?,
+        Some(name) => DrawMode::parse(name).ok_or_else(|| format!("`{name}`: normal, faces, wire or off"))?,
     };
     if !mode.supported() {
         return Err(format!("this device can't draw {}", mode.name()));
@@ -310,7 +302,7 @@ fn position(world: &mut World, _: &[&str]) -> Result<String, String> {
     Ok(format!("camera at {:.1} {:.1} {:.1}", p.x, p.y, p.z))
 }
 
-fn probe(world: &mut World, args: &[&str]) -> Result<String, String> {
+fn freeze(world: &mut World, args: &[&str]) -> Result<String, String> {
     crate::visibility::probe::command(world, args)
 }
 
@@ -319,19 +311,17 @@ fn clear(world: &mut World, _: &[&str]) -> Result<String, String> {
     Ok(String::new())
 }
 
-/// Keeps what the console turned off off, on meshes spawned since too.
+/// Shows or hides the foliage that is there.
 /// The foliage parts' `Visibility` is free: the culling sets it only on
 /// ground parts with an open space.
 #[allow(clippy::type_complexity)]
-fn apply_toggles(mut toggles: ResMut<Toggles>, mut foliage: Query<&mut Visibility, Or<(With<MeshMaterial3d<TreeMaterial>>, With<MeshMaterial3d<CardMaterial>>)>>) {
-    if toggles.foliage && !toggles.foliage_changed {
-        return;
-    }
-    let want = if toggles.foliage { Visibility::Inherited } else { Visibility::Hidden };
+fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod>>, mut foliage: Query<&mut Visibility, Or<(With<MeshMaterial3d<TreeMaterial>>, With<MeshMaterial3d<CardMaterial>>)>>) {
+    let Some(lod) = lod.filter(|_| changed.0 > 0) else { return };
+    changed.0 -= 1;
+    let want = if lod.foliage { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut foliage {
         v.set_if_neq(want);
     }
-    toggles.foliage_changed = false;
 }
 
 fn show_console(console: Res<Console>, mut panel: Query<&mut Visibility, With<ConsolePanel>>, mut text: Query<&mut Text, With<ConsoleText>>) {

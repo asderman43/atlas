@@ -147,7 +147,7 @@ pub(crate) fn mixed_scene(rock: &impl Fn(Vec3) -> f32, leaves: &HashSet<NodeKey>
             data.insert(k, CullData::uniform(false));
             continue;
         }
-        let s = SampleSpaces::of_masks(&masks);
+        let s = SampleSpaces::unsplit(&masks);
         let mut d = CullData::uniform(false);
         d.occlusion = Occlusion { spaces: std::sync::Arc::new(crate::graph::Spaces::pack(&s.spaces)), ..Occlusion::open() };
         d.bounds = Some((Vec3::ZERO, Vec3::ONE));
@@ -259,7 +259,7 @@ fn packed_walks_hide_only_what_is_hidden() {
             .iter()
             .map(|(k, b)| {
                 let masks = Masks::of_buffer(b);
-                let s = SampleSpaces::of_masks(&masks);
+                let s = SampleSpaces::unsplit(&masks);
                 let m = s.meshed(&masks, crate::pieces::ALL_PIECES);
                 (*k, (s, m))
             })

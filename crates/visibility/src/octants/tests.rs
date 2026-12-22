@@ -468,8 +468,8 @@ fn spaces_by_samples_hide_only_what_is_hidden() {
             .collect();
         // Today's spaces by cells and spaces by samples, dense, for the
         // reference walk.
-        let by_cells: crate::occlusion::DenseSpaces = scene.nodes.iter().map(|(k, b)| (*k, Regions::of_buffer(b).spaces.clone())).collect();
-        let by_samples: crate::occlusion::DenseSpaces = samples.iter().map(|(k, s)| (*k, s.0.spaces.clone())).collect();
+        let by_cells: crate::occlusion::DenseSpaces = scene.nodes.iter().map(|(k, b)| (*k, Regions::of_buffer(b).spaces.clone().into())).collect();
+        let by_samples: crate::occlusion::DenseSpaces = samples.iter().map(|(k, s)| (*k, crate::graph::Spaces::pack(&s.0.spaces).with_mouths(&s.0.mouths).dense())).collect();
         for round in 0..10 {
             let Some(eye) = (0..400).map(|_| Vec3::new(r(), r(), r()) * (extent - 20.0) + 10.0).find(|&e| {
                 let a = e.floor().as_ivec3();

@@ -220,26 +220,41 @@ rock lies ahead, the longest of all, half, a quarter or none of the way that
 is open is answered for; when the eye leaves such a shortened box, nothing is
 hidden until the next pass lands.
 
-## Holes: lines don't turn inside a dug chunk (2026-12-22)
+## Mouths and openings in sight (2026-12-22)
 
-A hole dug into a cave makes one open space of the cave and the air. The
-sight walk came into that chunk over the ground and left it by every way out
-of the cave, whichever way it lay, down into cave systems no line reaches.
-On a real save (three chunks dug, 40 to 60 units from the eye) the camera drew
-3281 k terrain triangles where the same view undug draws 1837 k. Every check
-before had used an undug world.
+In hills, and after digging into a cave, whole cave systems out of sight were
+drawn: from one hillside 4368 k terrain triangles in view, where 1388 k do. On
+flat land the same walk was nearly exact. Two reasons, both about cave mouths:
 
-Now chunks holding edits keep their open space sample by sample
-(`CullData::inside`), and the sight walk asks which squares of their faces a
-straight line that came in by given squares can leave by (`inside.rs`: all
-chains of cells that go one way along each axis, by bit operations). The eye's
-own chunk is always asked. The same view draws 1838 k again.
+- **One range of directions a space.** A cave that opens to the air was one
+  space with it, and the air is seen every way. Now a node's space is split
+  where caves open to the sky (`mouths.rs`): a cave is entered only by its
+  mouth's box. This is proven, as the walk is, and free (the same time).
+- **Direction, not ground.** The walk knew which way a mouth lay, not that the
+  bulge of the slope the eye stood on was before it. Now an opening (a mouth, or
+  where two chunks' spaces meet) is passed only if a line from the eye gets to
+  it through the chunks' solid samples (`lines.rs`).
 
-- **Only dug chunks.** Asked of every chunk within level 0 of an undug view it
-  hid nothing more, for 8 ms.
-- **Checked:** the brute-force tests treat every chunk as dug (526 k and 126 k
-  hidden triangles, none in sight), and on/off is identical in the saved
-  view and over the hole.
+Near triangles drawn (levels 0 to 2, all round), against ray casts:
+
+| view | before | split at mouths | openings in sight | really in sight |
+|---|---|---|---|---|
+| a hillside | 8257 k | 5646 k | 2660 k | 2419 k |
+| last session's spot | 4065 k | 3898 k | 3471 k | 2853 k |
+| hills 2 | 3668 k | 2732 k | 2732 k | 1641 k |
+| mountain | 5366 k | 3636 k | 1811 k | 1425 k |
+| far range | 1917 k | 1917 k | 1917 k | 1126 k |
+
+- **The lines cheat a little.** They sample an opening, so a sliver of one can be
+  missed. They fall elsewhere each pass, and one found in sight stays open for
+  24 to 48 passes. Standing still nothing in sight was hidden in five views, and on/off
+  is identical in six; moving at Shift speed, up to 53 pixels of 921,600 differed
+  on the hillside.
+- **Time.** A pass 0.72 → 1.31 ms (median, flying at 20). Openings in sight are
+  remembered; one that is shut gets one line a pass.
+- **Tried:** several cones a space (up to 32): 0 to 19% less drawn, at twice the time
+  and more. Straight-line exits inside chunks (`inside.rs`, for dug chunks, in
+  between): mouths do its work, so it is gone.
 
 Two more things were wrong with what an answer holds for:
 
@@ -249,9 +264,39 @@ Two more things were wrong with what an answer holds for:
 - The cave walk's answer was kept after the eye left the chunk it was worked
   out in; it holds only there (`CullResult::settle`, asked every frame).
 
-What is left, by ray casts from that view: of the chunks drawn, 35 of 41 at
-level 0 and 26 of 31 at level 1 have something in sight, but only 35 of 125
-at levels 3 to 5.
+## Looking at it (F4)
+
+F4 (console `freeze`) holds the culling, the streaming and the window where the
+camera is; the camera flies on. F3 changes the lines: chunks by what became of
+them, spaces and what joins them, openings, all, none. The chunk in the middle of
+the screen is named with why it is drawn or not, and a yellow line shows one way
+the eye sees into it. F7 goes on to no meshes at all. `src/visibility/probe.rs`.
+## Far terrain: the horizon walk (2026-12-22)
+
+At the user's word: from level 3 out, what the horizon walk doesn't touch
+isn't there, neither drawn nor in memory, and it may cheat.
+
+- **Out of the graph.** Nodes of level 3 and up (`far::FAR_LEVEL`) are open air
+  to the cave and sight walks (`CullData::far`); no spaces are worked out for
+  them. Levels 0 to 2 and everything underground stay with those walks.
+- **The walk** (`far.rs`): 256 lines from the eye over the generator's heights on
+  a 32-unit grid, each keeping the steepest slope so far, touch the nodes of the
+  3D grid whose ground lies above it. No caves, overhangs or edits: a tower
+  built on far land behind a hill isn't seen over it. About 0.3 ms an eye, off
+  the frame, when the eye has moved 16 units or turned.
+- **Ahead.** It looks from the eye, where it will be in 2 s, and half-way, so
+  nodes are built before they show; one coming over the horizon is built before
+  anything else. Left behind it, a node is kept 3 s.
+- **Checked** against fine lines over the same heights: 18 of 108,082 points in
+  sight missed, 429 nodes touched where 371 are in sight. Against every far node
+  built (`ATLAS_ALL_FAR=1`): 4 of 6 views the same pixels, the others 12 and
+  626 of 921,600. 14 to 27% fewer nodes, 15 to 23% fewer triangles in
+  memory. Flying, one to five far nodes are missing for about half a second when
+  setting off from a standstill, hardly ever after.
+
+The pass went from 1.96 to 0.72 ms (median, flying at 20): the far nodes left
+the graph; the eye's own chunk's exits are asked only if it is dug into; what
+is joined to the sky is kept until a node changes; seams get one answer a node.
 
 ## Less churn (2026-12-12)
 

@@ -20,6 +20,8 @@ use atlas_voxel::{VoxelBuffer, APRON};
 
 use crate::{
     occlusion::{owned, Space, CELLS, FULL_ROW, NO_SPACE},
+    graph::Mouth,
+    mouths,
     octants::Components,
     pieces::{row_cells, row_pieces, PieceSet},
 };
@@ -227,16 +229,19 @@ impl Regions {
 /// (`docs/octant-connectivity.md`, "The same fact for today's spaces"): the
 /// 6-connected components of its empty owned samples that touch a face
 /// (those touching only one face merged per face). A diagonal seam of solid
-/// samples, which open cells straddle, splits them.
+/// samples, which open cells straddle, splits them; and so does a cave's mouth
+/// (`mouths.rs`).
 /// What the culling keeps of a node ([`crate::occlusion::Occlusion::spaces`]).
 pub struct SampleSpaces {
-    pub(crate) comps: Components,
+    comps: Components,
     /// Per component its space, or [`NO_SPACE`] (touches no face).
-    pub(crate) space: Vec<u16>,
+    space: Vec<u16>,
     /// The spaces, a face's squares where one of its samples is a corner:
     /// a line crossing the face does so in such a square, so same-level
     /// neighbours' masks meet where it crosses.
     pub spaces: Arc<[Space]>,
+    /// The mouths between two of them.
+    pub mouths: Vec<Mouth>,
 }
 
 impl std::fmt::Debug for SampleSpaces {
@@ -247,20 +252,34 @@ impl std::fmt::Debug for SampleSpaces {
 
 impl SampleSpaces {
     pub fn of_masks(masks: &Masks) -> SampleSpaces {
+        Self::of_components(mouths::split(masks))
+    }
+
+    /// With caves and the air they open to one space, for what knows no mouths
+    /// ([`crate::packed`]).
+    pub fn unsplit(masks: &Masks) -> SampleSpaces {
+        Self::of_components((Components::of_box(masks, UVec3::splat(APRON as u32), CELLS), Vec::new()))
+    }
+
+    fn of_components((comps, found): (Components, Vec<mouths::Mouth>)) -> SampleSpaces {
         let n = CELLS;
-        let comps = Components::of_box(masks, UVec3::splat(APRON as u32), n);
+        let mut mouthed = vec![false; comps.len()];
+        for m in &found {
+            (mouthed[m.0 as usize], mouthed[m.1 as usize]) = (true, true);
+        }
         // A component touching two faces or more is a space of its own.
         // Those touching one face (nine in ten: pockets the surface cuts at
         // the face) lead nowhere, so each face's are one space: reached
-        // when any of them is, never passing the walk on.
+        // when any of them is, never passing the walk on. One with a mouth is a
+        // space of its own, whatever it touches.
         let mut space = vec![NO_SPACE; comps.len()];
         let mut count = 0usize;
         let mut per_face = [NO_SPACE; 6];
         for (c, f) in comps.faces.iter().enumerate() {
-            if count >= NO_SPACE as usize || *f == 0 {
+            if count >= NO_SPACE as usize || (*f == 0 && !mouthed[c]) {
                 continue;
             }
-            if f.count_ones() == 1 {
+            if f.count_ones() == 1 && !mouthed[c] {
                 let slot = &mut per_face[f.trailing_zeros() as usize];
                 if *slot == NO_SPACE {
                     *slot = count as u16;
@@ -314,7 +333,8 @@ impl SampleSpaces {
                 out
             })
             .collect();
-        SampleSpaces { comps, space, spaces: Arc::from(spaces) }
+        let mouths = found.into_iter().map(|(a, b, lo, hi)| (space[a as usize], space[b as usize], lo, hi)).filter(|m| m.0 != NO_SPACE && m.1 != NO_SPACE).collect();
+        SampleSpaces { comps, space, spaces: Arc::from(spaces), mouths }
     }
 
     /// The spaces of the empty corners of owned cell `cell` (clamped into

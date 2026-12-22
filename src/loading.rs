@@ -65,6 +65,7 @@ pub(crate) struct World0 {
     pub(crate) terrain: Terrain,
     pub(crate) textures: Image,
     pub(crate) lod: TerrainLod,
+    pub(crate) culling: crate::visibility::Culling,
     pub(crate) chunk_saves: ChunkSaves,
     pub(crate) edits: EditStore,
     pub(crate) torches: Vec<Vec3>,
@@ -187,7 +188,9 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     let textures = terrain_textures();
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    World0 { terrain, textures, lod, chunk_saves, edits, torches, eye, focus }
+    let mut culling = crate::visibility::Culling::default();
+    culling.look_far(&generator, eye);
+    World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, eye, focus }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
@@ -245,7 +248,7 @@ pub(crate) fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { terrain, textures, mut lod, chunk_saves, edits, torches, eye, focus } = world;
+    let World0 { terrain, textures, mut lod, culling, chunk_saves, edits, torches, eye, focus } = world;
     commands.insert_resource(chunk_saves);
     commands.insert_resource(Torches(torches));
 
@@ -285,7 +288,8 @@ pub(crate) fn finish_loading(
         lod.card_extents = Some(atlas.extents);
         info!("tree cards baked in {:.1?}", started.elapsed());
     }
-    lod.start_all(&terrain, &edits, eye);
+    lod.start_all(&terrain, &edits, &culling, eye);
+    commands.insert_resource(culling);
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((
         Camera3d::default(),
