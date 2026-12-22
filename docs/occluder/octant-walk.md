@@ -4,7 +4,7 @@ Proposal, 2026-12-17. Built in the visibility crate (`octants.rs`,
 `shadows.rs`, tested) and measured; **not good enough to replace the cube**,
 so not wired into the game. Results below.
 
-Followed by `docs/octant-connectivity.md` (2026-12-17): ask which faces a
+Followed by `octant-connectivity.md` (2026-12-17): ask which faces a
 straight line can join through an octant, not whether a face is full.
 
 ## Measured (2026-12-17)
@@ -43,10 +43,10 @@ triangle from every eye of the box.
 
 ## The goal
 
-**Replace the rock depth cube** (`occluder.rs`, `culling.md` "Occlusion by
+**Replace the rock depth cube** (`occluder.rs`, `docs/culling.md` "Occlusion by
 rock"). The user's view is that it costs more than it saves:
 
-- **What it cost when it went in** (`culling.md`): the cull pass went from
+- **What it cost when it went in** (`docs/culling.md`): the cull pass went from
   4–7 ms to 9–10 ms (5.8 ms after the churn fixes), CPU went from 5.42 to
   6.83 cores, and p95 got worse (10.70 → 11.54 ms).
 - **What it saved:** the main pass is fragment-bound, so hidden triangles
@@ -57,8 +57,8 @@ rock"). The user's view is that it costs more than it saves:
   never built, so it has to be measured again (`ATLAS_EXP=norock` exists
   for that).
 - **What else depends on it:** the cube is also the "seen" test that
-  decides which cave pieces get built (`visibility.md` step 4), and which
-  stand-ins get warmed. `cave-mouths.md` uses it too. Removing it means
+  decides which cave pieces get built (`docs/visibility.md` step 4), and which
+  stand-ins get warmed. `docs/cave-mouths.md` uses it too. Removing it means
   something else must answer those questions, or more caves are built.
 
 The replacement is two cheap stages built on the same 8 bytes per node:
@@ -79,7 +79,7 @@ The replacement is two cheap stages built on the same 8 bytes per node:
 - **Why it's cheap:** the bits come from the `Masks` rows the build already
   makes (a few thousand `u64` ANDs), and both stages read 8 bytes a node.
   Nothing else that a node keeps is needed, so they also work for a node whose
-  masks, rock and mesh have been dropped (`visibility.md`, "Future work").
+  masks, rock and mesh have been dropped (`docs/visibility.md`, "Future work").
 
 ## When a face is full
 
@@ -94,7 +94,7 @@ thickness, is needed.**
   gone from air into rock on the way. It crossed a front-facing triangle
   first, so it ended there. This is the same reasoning as the rock test's
   "a line that reaches a rock cell has already met a drawn triangle"
-  (`culling.md`), with the same assumptions: the eye is in open space, and
+  (`docs/culling.md`), with the same assumptions: the eye is in open space, and
   cold stand-ins count as full.
 - The face takes all 31 × 31 samples of the quadrant, **including the samples
   on its edges.** Neighbouring quadrants share them. That covers a line through an
@@ -180,7 +180,7 @@ the walk is allowed to take. Every octant a line of sight can reach through
 non-full faces is therefore reached. The rule is stricter than the cave
 walk's "never step opposite a direction already taken". It is what stops
 the walk going round behind walls and down winding caves (the "ravine
-problem", `research/cave-occlusion.md`).
+problem", `docs/research/cave-occlusion.md`).
 
 **Ray casting instead of the walk isn't sound:** rays sample directions, and
 a hole between two rays is missed. The walk covers every direction at once.
@@ -209,13 +209,13 @@ horizon test orders nodes):
    - at the face's farthest depth;
    - each face first shrunk by the motion box, so the answer holds for every
      eye in it. This is the erosion the rock test already does
-     (`research/cave-occlusion.md`, Wonka's lemma).
+     (`docs/research/cave-occlusion.md`, Wonka's lemma).
 3. A wall drawn after a box was tested can't hide it. Going nearest first
    keeps those misses rare, and a miss only draws too much.
 
 **Why walls this big are the kind that hide things:** a single occluder hides
 little unless it is larger than the region the eye moves in (Cohen-Or, in
-`research/cave-occlusion.md`). The rock cube's walls are one-cell cells that
+`docs/research/cave-occlusion.md`). The rock cube's walls are one-cell cells that
 motion erodes away. A full face is 30 cells (more at coarse levels) and
 survives the motion box.
 
@@ -271,11 +271,11 @@ frustum).
 | draw a ground part | cave walk, horizon, rock cube | octant walk + face shadows + horizon (the space walk stays if it still hides more) |
 | a buried piece is seen, so build it | cave walk + rock cube | its octant is reached and its box isn't shadowed |
 | warm a stand-in | walk reaches its face + rock cube | the walk reaches one of its octants through an open face, and its box isn't shadowed |
-| drop hidden mouths (`cave-mouths.md`) | rock cube | face shadows |
+| drop hidden mouths (`docs/cave-mouths.md`) | rock cube | face shadows |
 
 **What goes, if the measurements agree:** `DepthCube`, `CubeMemory` (about
 1.6 MB per task), the 4 rock tasks per pass, `Rock` and `RockMap` (28.8 KB of
-rows per level-0 node today, and every node in `visibility.md`'s plan),
+rows per level-0 node today, and every node in `docs/visibility.md`'s plan),
 `Blocks`, and `occlusion_holds`' check of the rock used.
 
 ## What it doesn't know, and what to expect
@@ -286,13 +286,13 @@ rows per level-0 node today, and every node in `visibility.md`'s plan),
   would close most of that gap.
 - **Caves break faces.** One open sample in a 31 × 31 quadrant makes the face
   open. In 80–86% of today's chunks one open space touches all six faces
-  (`research/cave-occlusion.md`), and every octant the ground surface passes
+  (`docs/research/cave-occlusion.md`), and every octant the ground surface passes
   through is open. Shadows need full faces between the eye and the caves.
   Under a surface riddled with caves there may be few.
 - **Expectation, not measured:** the two stages hide less than the rock cube
   from a still eye, since rock cells are everywhere and full faces aren't. But
   the cube's walls erode under motion (its hidden share falls from 18.7% still
-  to 1.0% at ±2, `research/cave-occlusion.md`), while full faces don't. While
+  to 1.0% at ±2, `docs/research/cave-occlusion.md`), while full faces don't. While
   moving, the stages may match or beat it. The census below decides.
 - **The real risk is memory, not frames.** If the stages count more buried
   pieces as seen than the cube does, more caves get built. That is the number
@@ -323,7 +323,7 @@ rows per level-0 node today, and every node in `visibility.md`'s plan),
 ## Measure first (before any game code)
 
 1. **Census** in `examples/tri_census.rs`, at the four views of
-   `cave-mouths.md` (ticket, mountain, (9000, 9000), (−3000, 2000)): the share
+   `docs/cave-mouths.md` (ticket, mountain, (9000, 9000), (−3000, 2000)): the share
    of octant faces that are full, by level and surface or buried.
 2. **What it hides** there, still and at the motion boxes: walk alone, walk +
    shadows, the space walk, rock, and mouths + rock, in triangles and in

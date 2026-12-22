@@ -1,0 +1,158 @@
+=== x=0 z=0, 3 above ground
+classes and mouths in 97.3ms: 0 mouth cells; eye in sky
+  in pieces with no triangle in sight: 57.4% (the most any piece test can hide); of those, pieces all underground: 34.6%
+  underground pieces (what step 4 may leave unbuilt): hidden 33.1% by rock, 34.6% by mouths + rock, of 34.6% hideable
+still (±0.25): hidden triangles  rock 48.5% (wrong 0)  all mouths 34.6% (wrong 0)  open mouths 34.6% (wrong 0)  either per piece 50.0% (wrong 0)  either per box 50.0% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 30.2% by rock, 34.6% by mouths + rock, of 34.6% hideable
+60 u/s level: hidden triangles  rock 40.5% (wrong 0)  all mouths 34.6% (wrong 0)  open mouths 34.6% (wrong 0)  either per piece 44.8% (wrong 0)  either per box 44.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 29.7% by rock, 34.6% by mouths + rock, of 34.6% hideable
+60 u/s diving 45°: hidden triangles  rock 39.6% (wrong 0)  all mouths 34.6% (wrong 0)  open mouths 34.6% (wrong 0)  either per piece 44.4% (wrong 0)  either per box 44.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 30.1% by rock, 34.6% by mouths + rock, of 34.6% hideable
+120 u/s level: hidden triangles  rock 37.5% (wrong 0)  all mouths 34.6% (wrong 0)  open mouths 34.6% (wrong 0)  either per piece 42.0% (wrong 0)  either per box 42.0% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 29.4% by rock, 34.6% by mouths + rock, of 34.6% hideable
+±4 every way: hidden triangles  rock 33.2% (wrong 0)  all mouths 34.6% (wrong 0)  open mouths 34.6% (wrong 0)  either per piece 38.4% (wrong 0)  either per box 38.4% (wrong 0)
+=== x=160 z=145, 3 above ground
+classes and mouths in 84.9ms: 0 mouth cells; eye in sky
+  in pieces with no triangle in sight: 53.6% (the most any piece test can hide); of those, pieces all underground: 4.3%
+  underground pieces (what step 4 may leave unbuilt): hidden 3.8% by rock, 4.3% by mouths + rock, of 4.3% hideable
+still (±0.25): hidden triangles  rock 42.5% (wrong 0)  all mouths 4.3% (wrong 0)  open mouths 4.3% (wrong 0)  either per piece 43.1% (wrong 0)  either per box 43.1% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 3.3% by rock, 4.3% by mouths + rock, of 4.3% hideable
+60 u/s level: hidden triangles  rock 26.2% (wrong 0)  all mouths 4.3% (wrong 0)  open mouths 4.3% (wrong 0)  either per piece 27.2% (wrong 0)  either per box 27.2% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 2.4% by rock, 4.3% by mouths + rock, of 4.3% hideable
+60 u/s diving 45°: hidden triangles  rock 23.0% (wrong 0)  all mouths 4.3% (wrong 0)  open mouths 4.3% (wrong 0)  either per piece 25.0% (wrong 0)  either per box 25.0% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 2.1% by rock, 4.3% by mouths + rock, of 4.3% hideable
+120 u/s level: hidden triangles  rock 17.8% (wrong 0)  all mouths 4.3% (wrong 0)  open mouths 4.3% (wrong 0)  either per piece 20.0% (wrong 0)  either per box 20.0% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 1.3% by rock, 4.3% by mouths + rock, of 4.3% hideable
+±4 every way: hidden triangles  rock 11.0% (wrong 0)  all mouths 4.3% (wrong 0)  open mouths 4.3% (wrong 0)  either per piece 14.0% (wrong 0)  either per box 14.0% (wrong 0)
+=== x=-795 z=-194, 3 above ground
+classes and mouths in 237.7ms: 5051 mouth cells; eye in sky
+  in pieces with no triangle in sight: 92.7% (the most any piece test can hide); of those, pieces all underground: 79.4%
+  underground pieces (what step 4 may leave unbuilt): hidden 78.3% by rock, 79.1% by mouths + rock, of 79.4% hideable
+still (±0.25): hidden triangles  rock 90.0% (wrong 0)  all mouths 72.1% (wrong 0)  open mouths 76.4% (wrong 0)  either per piece 90.7% (wrong 0)  either per box 90.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 73.5% by rock, 76.9% by mouths + rock, of 79.4% hideable
+60 u/s level: hidden triangles  rock 82.7% (wrong 0)  all mouths 66.0% (wrong 0)  open mouths 71.6% (wrong 0)  either per piece 86.0% (wrong 0)  either per box 86.5% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 69.0% by rock, 75.7% by mouths + rock, of 79.4% hideable
+60 u/s diving 45°: hidden triangles  rock 76.3% (wrong 0)  all mouths 66.0% (wrong 0)  open mouths 70.2% (wrong 0)  either per piece 82.7% (wrong 0)  either per box 83.3% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 53.0% by rock, 68.4% by mouths + rock, of 79.4% hideable
+120 u/s level: hidden triangles  rock 57.1% (wrong 0)  all mouths 52.7% (wrong 0)  open mouths 55.2% (wrong 0)  either per piece 71.7% (wrong 0)  either per box 72.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 13.4% by rock, 53.0% by mouths + rock, of 79.4% hideable
+±4 every way: hidden triangles  rock 14.3% (wrong 0)  all mouths 47.2% (wrong 0)  open mouths 47.6% (wrong 0)  either per piece 52.2% (wrong 0)  either per box 53.9% (wrong 0)
+=== x=2500 z=-1800, 3 above ground
+classes and mouths in 251.9ms: 0 mouth cells; eye in sky
+  in pieces with no triangle in sight: 90.8% (the most any piece test can hide); of those, pieces all underground: 90.8%
+  underground pieces (what step 4 may leave unbuilt): hidden 90.8% by rock, 90.8% by mouths + rock, of 90.8% hideable
+still (±0.25): hidden triangles  rock 90.8% (wrong 0)  all mouths 90.8% (wrong 0)  open mouths 90.8% (wrong 0)  either per piece 90.8% (wrong 0)  either per box 90.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 90.6% by rock, 90.8% by mouths + rock, of 90.8% hideable
+60 u/s level: hidden triangles  rock 90.6% (wrong 0)  all mouths 90.8% (wrong 0)  open mouths 90.8% (wrong 0)  either per piece 90.8% (wrong 0)  either per box 90.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 88.5% by rock, 90.8% by mouths + rock, of 90.8% hideable
+60 u/s diving 45°: hidden triangles  rock 88.5% (wrong 0)  all mouths 90.8% (wrong 0)  open mouths 90.8% (wrong 0)  either per piece 90.8% (wrong 0)  either per box 90.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 79.5% by rock, 90.8% by mouths + rock, of 90.8% hideable
+120 u/s level: hidden triangles  rock 79.5% (wrong 0)  all mouths 90.8% (wrong 0)  open mouths 90.8% (wrong 0)  either per piece 90.8% (wrong 0)  either per box 90.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 32.0% by rock, 90.8% by mouths + rock, of 90.8% hideable
+±4 every way: hidden triangles  rock 32.0% (wrong 0)  all mouths 90.8% (wrong 0)  open mouths 90.8% (wrong 0)  either per piece 90.8% (wrong 0)  either per box 90.8% (wrong 0)
+=== x=-6000 z=4000, 3 above ground
+classes and mouths in 238.1ms: 11582 mouth cells; eye in sky
+  in pieces with no triangle in sight: 87.5% (the most any piece test can hide); of those, pieces all underground: 81.1%
+  underground pieces (what step 4 may leave unbuilt): hidden 80.5% by rock, 81.1% by mouths + rock, of 81.1% hideable
+still (±0.25): hidden triangles  rock 86.3% (wrong 0)  all mouths 55.0% (wrong 0)  open mouths 81.1% (wrong 0)  either per piece 86.9% (wrong 0)  either per box 86.9% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 78.6% by rock, 79.8% by mouths + rock, of 81.1% hideable
+60 u/s level: hidden triangles  rock 83.2% (wrong 0)  all mouths 47.7% (wrong 0)  open mouths 59.2% (wrong 0)  either per piece 84.4% (wrong 0)  either per box 84.5% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 75.5% by rock, 77.4% by mouths + rock, of 81.1% hideable
+60 u/s diving 45°: hidden triangles  rock 79.9% (wrong 0)  all mouths 46.0% (wrong 0)  open mouths 55.6% (wrong 0)  either per piece 81.8% (wrong 0)  either per box 81.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 55.8% by rock, 62.0% by mouths + rock, of 81.1% hideable
+120 u/s level: hidden triangles  rock 57.8% (wrong 0)  all mouths 41.3% (wrong 0)  open mouths 43.0% (wrong 0)  either per piece 63.7% (wrong 0)  either per box 64.0% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 27.6% by rock, 47.9% by mouths + rock, of 81.1% hideable
+±4 every way: hidden triangles  rock 27.9% (wrong 0)  all mouths 38.6% (wrong 0)  open mouths 39.5% (wrong 0)  either per piece 47.3% (wrong 0)  either per box 48.4% (wrong 0)
+=== x=9000 z=9000, 3 above ground
+classes and mouths in 307.0ms: 15085 mouth cells; eye in sky
+  in pieces with no triangle in sight: 92.7% (the most any piece test can hide); of those, pieces all underground: 79.4%
+  underground pieces (what step 4 may leave unbuilt): hidden 78.5% by rock, 79.0% by mouths + rock, of 79.4% hideable
+still (±0.25): hidden triangles  rock 89.9% (wrong 0)  all mouths 68.2% (wrong 0)  open mouths 74.1% (wrong 0)  either per piece 90.3% (wrong 0)  either per box 90.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 70.7% by rock, 74.9% by mouths + rock, of 79.4% hideable
+60 u/s level: hidden triangles  rock 77.8% (wrong 0)  all mouths 62.5% (wrong 0)  open mouths 64.2% (wrong 0)  either per piece 81.5% (wrong 0)  either per box 82.1% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 65.1% by rock, 72.9% by mouths + rock, of 79.4% hideable
+60 u/s diving 45°: hidden triangles  rock 71.6% (wrong 0)  all mouths 60.8% (wrong 0)  open mouths 62.9% (wrong 0)  either per piece 78.7% (wrong 0)  either per box 79.6% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 42.7% by rock, 64.4% by mouths + rock, of 79.4% hideable
+120 u/s level: hidden triangles  rock 45.7% (wrong 0)  all mouths 56.8% (wrong 0)  open mouths 58.5% (wrong 0)  either per piece 66.4% (wrong 0)  either per box 67.5% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 7.4% by rock, 53.2% by mouths + rock, of 79.4% hideable
+±4 every way: hidden triangles  rock 7.4% (wrong 0)  all mouths 50.9% (wrong 0)  open mouths 51.3% (wrong 0)  either per piece 52.4% (wrong 0)  either per box 53.3% (wrong 0)
+=== x=4000 z=-9000, 3 above ground
+classes and mouths in 275.3ms: 11462 mouth cells; eye in sky
+  in pieces with no triangle in sight: 93.3% (the most any piece test can hide); of those, pieces all underground: 78.8%
+  underground pieces (what step 4 may leave unbuilt): hidden 77.3% by rock, 78.1% by mouths + rock, of 78.8% hideable
+still (±0.25): hidden triangles  rock 90.1% (wrong 0)  all mouths 63.7% (wrong 0)  open mouths 73.8% (wrong 0)  either per piece 90.7% (wrong 0)  either per box 90.9% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 73.9% by rock, 75.2% by mouths + rock, of 78.8% hideable
+60 u/s level: hidden triangles  rock 83.2% (wrong 0)  all mouths 53.4% (wrong 0)  open mouths 60.6% (wrong 0)  either per piece 84.3% (wrong 0)  either per box 84.6% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 72.1% by rock, 73.9% by mouths + rock, of 78.8% hideable
+60 u/s diving 45°: hidden triangles  rock 79.8% (wrong 0)  all mouths 52.9% (wrong 0)  open mouths 60.3% (wrong 0)  either per piece 81.5% (wrong 0)  either per box 81.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 60.0% by rock, 65.5% by mouths + rock, of 78.8% hideable
+120 u/s level: hidden triangles  rock 62.3% (wrong 0)  all mouths 46.5% (wrong 0)  open mouths 49.3% (wrong 0)  either per piece 67.4% (wrong 0)  either per box 67.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 24.6% by rock, 48.9% by mouths + rock, of 78.8% hideable
+±4 every way: hidden triangles  rock 25.3% (wrong 0)  all mouths 39.6% (wrong 0)  open mouths 40.3% (wrong 0)  either per piece 47.9% (wrong 0)  either per box 49.7% (wrong 0)
+=== x=-12981 z=-16031, 3 above ground
+classes and mouths in 257.5ms: 440 mouth cells; eye in sky
+  in pieces with no triangle in sight: 86.5% (the most any piece test can hide); of those, pieces all underground: 85.5%
+  underground pieces (what step 4 may leave unbuilt): hidden 84.8% by rock, 85.4% by mouths + rock, of 85.5% hideable
+still (±0.25): hidden triangles  rock 84.8% (wrong 0)  all mouths 85.4% (wrong 0)  open mouths 85.4% (wrong 0)  either per piece 85.4% (wrong 0)  either per box 85.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 82.5% by rock, 85.4% by mouths + rock, of 85.5% hideable
+60 u/s level: hidden triangles  rock 82.5% (wrong 0)  all mouths 85.4% (wrong 0)  open mouths 85.4% (wrong 0)  either per piece 85.4% (wrong 0)  either per box 85.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 75.1% by rock, 85.3% by mouths + rock, of 85.5% hideable
+60 u/s diving 45°: hidden triangles  rock 75.1% (wrong 0)  all mouths 85.3% (wrong 0)  open mouths 85.3% (wrong 0)  either per piece 85.3% (wrong 0)  either per box 85.3% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 54.8% by rock, 85.4% by mouths + rock, of 85.5% hideable
+120 u/s level: hidden triangles  rock 54.8% (wrong 0)  all mouths 85.4% (wrong 0)  open mouths 85.4% (wrong 0)  either per piece 85.4% (wrong 0)  either per box 85.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 11.9% by rock, 85.2% by mouths + rock, of 85.5% hideable
+±4 every way: hidden triangles  rock 11.9% (wrong 0)  all mouths 85.2% (wrong 0)  open mouths 85.2% (wrong 0)  either per piece 85.2% (wrong 0)  either per box 85.2% (wrong 0)
+=== x=-3000 z=2000, 40 above ground
+classes and mouths in 258.1ms: 2013 mouth cells; eye in sky
+  in pieces with no triangle in sight: 86.8% (the most any piece test can hide); of those, pieces all underground: 81.7%
+  underground pieces (what step 4 may leave unbuilt): hidden 79.7% by rock, 80.9% by mouths + rock, of 81.7% hideable
+still (±0.25): hidden triangles  rock 82.9% (wrong 0)  all mouths 63.2% (wrong 0)  open mouths 65.8% (wrong 0)  either per piece 83.8% (wrong 0)  either per box 84.1% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 68.4% by rock, 75.3% by mouths + rock, of 81.7% hideable
+60 u/s level: hidden triangles  rock 69.3% (wrong 0)  all mouths 53.2% (wrong 0)  open mouths 53.3% (wrong 0)  either per piece 75.3% (wrong 0)  either per box 76.3% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 60.6% by rock, 72.2% by mouths + rock, of 81.7% hideable
+60 u/s diving 45°: hidden triangles  rock 61.3% (wrong 0)  all mouths 52.2% (wrong 0)  open mouths 52.5% (wrong 0)  either per piece 71.0% (wrong 0)  either per box 72.9% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 33.4% by rock, 59.0% by mouths + rock, of 81.7% hideable
+120 u/s level: hidden triangles  rock 33.5% (wrong 0)  all mouths 42.1% (wrong 0)  open mouths 42.1% (wrong 0)  either per piece 55.8% (wrong 0)  either per box 59.1% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 7.3% by rock, 43.1% by mouths + rock, of 81.7% hideable
+±4 every way: hidden triangles  rock 7.3% (wrong 0)  all mouths 38.9% (wrong 0)  open mouths 38.9% (wrong 0)  either per piece 41.8% (wrong 0)  either per box 43.1% (wrong 0)
+=== x=1500 z=1500, 120 above ground
+classes and mouths in 107.1ms: 406 mouth cells; eye in sky
+  in pieces with no triangle in sight: 59.5% (the most any piece test can hide); of those, pieces all underground: 59.5%
+  underground pieces (what step 4 may leave unbuilt): hidden 43.3% by rock, 58.7% by mouths + rock, of 59.5% hideable
+still (±0.25): hidden triangles  rock 43.3% (wrong 0)  all mouths 57.3% (wrong 0)  open mouths 57.3% (wrong 0)  either per piece 58.7% (wrong 0)  either per box 58.7% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 11.5% by rock, 57.5% by mouths + rock, of 59.5% hideable
+60 u/s level: hidden triangles  rock 11.5% (wrong 0)  all mouths 57.1% (wrong 0)  open mouths 57.1% (wrong 0)  either per piece 57.5% (wrong 0)  either per box 57.5% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 1.0% by rock, 57.1% by mouths + rock, of 59.5% hideable
+60 u/s diving 45°: hidden triangles  rock 1.0% (wrong 0)  all mouths 56.7% (wrong 0)  open mouths 56.7% (wrong 0)  either per piece 56.7% (wrong 0)  either per box 57.1% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 0.3% by rock, 55.7% by mouths + rock, of 59.5% hideable
+120 u/s level: hidden triangles  rock 0.3% (wrong 0)  all mouths 55.7% (wrong 0)  open mouths 55.7% (wrong 0)  either per piece 55.7% (wrong 0)  either per box 55.7% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 0.0% by rock, 56.3% by mouths + rock, of 59.5% hideable
+±4 every way: hidden triangles  rock 0.0% (wrong 0)  all mouths 56.3% (wrong 0)  open mouths 56.3% (wrong 0)  either per piece 56.3% (wrong 0)  either per box 56.3% (wrong 0)
+=== x=-2200 z=-700, 15 above ground
+classes and mouths in 256.8ms: 0 mouth cells; eye in sky
+  in pieces with no triangle in sight: 89.7% (the most any piece test can hide); of those, pieces all underground: 89.4%
+  underground pieces (what step 4 may leave unbuilt): hidden 86.0% by rock, 89.4% by mouths + rock, of 89.4% hideable
+still (±0.25): hidden triangles  rock 86.0% (wrong 0)  all mouths 89.4% (wrong 0)  open mouths 89.4% (wrong 0)  either per piece 89.4% (wrong 0)  either per box 89.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 83.0% by rock, 89.4% by mouths + rock, of 89.4% hideable
+60 u/s level: hidden triangles  rock 83.0% (wrong 0)  all mouths 89.4% (wrong 0)  open mouths 89.4% (wrong 0)  either per piece 89.4% (wrong 0)  either per box 89.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 72.5% by rock, 89.4% by mouths + rock, of 89.4% hideable
+60 u/s diving 45°: hidden triangles  rock 72.5% (wrong 0)  all mouths 89.4% (wrong 0)  open mouths 89.4% (wrong 0)  either per piece 89.4% (wrong 0)  either per box 89.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 48.7% by rock, 89.4% by mouths + rock, of 89.4% hideable
+120 u/s level: hidden triangles  rock 48.7% (wrong 0)  all mouths 89.4% (wrong 0)  open mouths 89.4% (wrong 0)  either per piece 89.4% (wrong 0)  either per box 89.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 8.4% by rock, 89.4% by mouths + rock, of 89.4% hideable
+±4 every way: hidden triangles  rock 8.4% (wrong 0)  all mouths 89.4% (wrong 0)  open mouths 89.4% (wrong 0)  either per piece 89.4% (wrong 0)  either per box 89.4% (wrong 0)
+=== x=7000 z=-3000, 8 above ground
+classes and mouths in 247.5ms: 13751 mouth cells; eye in sky
+  in pieces with no triangle in sight: 90.7% (the most any piece test can hide); of those, pieces all underground: 82.1%
+  underground pieces (what step 4 may leave unbuilt): hidden 78.3% by rock, 81.9% by mouths + rock, of 82.1% hideable
+still (±0.25): hidden triangles  rock 85.8% (wrong 0)  all mouths 58.9% (wrong 0)  open mouths 81.0% (wrong 0)  either per piece 89.1% (wrong 0)  either per box 89.5% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 75.4% by rock, 80.7% by mouths + rock, of 82.1% hideable
+60 u/s level: hidden triangles  rock 82.5% (wrong 0)  all mouths 55.9% (wrong 0)  open mouths 76.7% (wrong 0)  either per piece 87.6% (wrong 0)  either per box 87.8% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 71.6% by rock, 78.8% by mouths + rock, of 82.1% hideable
+60 u/s diving 45°: hidden triangles  rock 77.2% (wrong 0)  all mouths 55.4% (wrong 0)  open mouths 72.0% (wrong 0)  either per piece 84.1% (wrong 0)  either per box 84.4% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 60.3% by rock, 72.0% by mouths + rock, of 82.1% hideable
+120 u/s level: hidden triangles  rock 63.6% (wrong 0)  all mouths 52.7% (wrong 0)  open mouths 63.0% (wrong 0)  either per piece 75.1% (wrong 0)  either per box 75.7% (wrong 0)
+  underground pieces (what step 4 may leave unbuilt): hidden 18.0% by rock, 59.7% by mouths + rock, of 82.1% hideable
+±4 every way: hidden triangles  rock 18.7% (wrong 0)  all mouths 52.2% (wrong 0)  open mouths 56.7% (wrong 0)  either per piece 60.3% (wrong 0)  either per box 60.6% (wrong 0)
+
+[exited with code 0]

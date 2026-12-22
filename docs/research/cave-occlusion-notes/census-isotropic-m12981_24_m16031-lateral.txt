@@ -1,0 +1,35 @@
+eye [-12981, 24, -16031]: 5x5x5 level-0 nodes, 3554 k triangles
+middles in sight: 169 k (4.8%); in parts with any in sight: 257 k (7.2%)
+zero-area triangles 0 k, area < 0.05 cell² 400 k
+  parts by space and octants (1152 parts): hidden 3014 k (84.8%)
+  parts by space and 16-blocks (4939 parts): hidden 3064 k (86.2%)
+  parts by space and octants, 8-sample tests: hidden 3051 k (85.8%)
+  parts by space and 16-blocks, 8-sample tests: hidden 3109 k (87.5%)
+rock occlusion, slack ±0: 22.77ms; blocks hidden 4186 of 4951; parts hidden 2984 k triangles (84.0%), of them parts with a triangle in sight: 0
+  parts by space and octants (1152 parts): hidden 2871 k (80.8%)
+  parts by space and 16-blocks (4939 parts): hidden 2987 k (84.0%)
+  parts by space and octants, 8-sample tests: hidden 2960 k (83.3%)
+  parts by space and 16-blocks, 8-sample tests: hidden 3051 k (85.8%)
+rock occlusion, slack ±0.5: 25.80ms; blocks hidden 4079 of 4951; parts hidden 2722 k triangles (76.6%), of them parts with a triangle in sight: 0
+  parts by space and octants (1152 parts): hidden 2772 k (78.0%)
+  parts by space and 16-blocks (4939 parts): hidden 2900 k (81.6%)
+  parts by space and octants, 8-sample tests: hidden 2846 k (80.1%)
+  parts by space and 16-blocks, 8-sample tests: hidden 2988 k (84.1%)
+rock occlusion, slack ±1: 29.97ms; blocks hidden 3951 of 4951; parts hidden 2470 k triangles (69.5%), of them parts with a triangle in sight: 0
+  parts by space and octants (1152 parts): hidden 2519 k (70.9%)
+  parts by space and 16-blocks (4939 parts): hidden 2709 k (76.2%)
+  parts by space and octants, 8-sample tests: hidden 2631 k (74.0%)
+  parts by space and 16-blocks, 8-sample tests: hidden 2819 k (79.3%)
+rock occlusion, slack ±2: 38.75ms; blocks hidden 3690 of 4951; parts hidden 2097 k triangles (59.0%), of them parts with a triangle in sight: 0
+  parts by space and octants (1152 parts): hidden 611 k (17.2%)
+  parts by space and 16-blocks (4939 parts): hidden 972 k (27.3%)
+  parts by space and octants, 8-sample tests: hidden 798 k (22.5%)
+  parts by space and 16-blocks, 8-sample tests: hidden 1324 k (37.3%)
+rock occlusion, slack ±4: 82.40ms; blocks hidden 1980 of 4951; parts hidden 152 k triangles (4.3%), of them parts with a triangle in sight: 0
+  parts split by 30-cell sub-blocks: in seen parts 243 k (6.9%)
+  parts split by 20-cell sub-blocks: in seen parts 216 k (6.1%)
+  parts split by 15-cell sub-blocks: in seen parts 212 k (6.0%)
+  row y -2: 1406 k, in sight 0 k, in seen parts 0 k
+  row y -1: 1559 k, in sight 0 k, in seen parts 0 k
+  row y 0: 588 k, in sight 169 k, in seen parts 257 k
+  row y 1: 0 k, in sight 0 k, in seen parts 0 k

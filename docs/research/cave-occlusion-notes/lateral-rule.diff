@@ -1,0 +1,224 @@
+--- a/crates/visibility/src/occluder.rs
++++ b/crates/visibility/src/occluder.rs
+@@ -358,6 +358,9 @@
+     known: [Vec<Option<Known>>; LEVELS],
+     /// The map's rock it read: its answers hold while that rock does.
+     used: Vec<bool>,
++    /// Experiment (ATLAS_LATERAL=1): eye motion widens footprints across
++    /// the face's axis only (per-face erosion); tested boxes not grown.
++    lateral: bool,
+ }
+ 
+ /// A cube's pixel memory (about 1.6 MB), kept from one cube to the next so
+@@ -378,7 +381,13 @@
+             k.clear();
+             k.resize(6 * res(l) * res(l), None);
+         }
+-        DepthCube { eye, moves, rock, known, used: vec![false; rock.rocks.len()] }
++        let lateral = std::env::var("ATLAS_LATERAL").is_ok_and(|v| v == "1");
++        DepthCube { eye, moves, rock, known, used: vec![false; rock.rocks.len()], lateral }
++    }
++
++    /// Experiment: choose the rule (before any test).
++    pub fn set_lateral(&mut self, on: bool) {
++        self.lateral = on;
+     }
+ 
+     /// Its memory, for the next cube.
+@@ -414,6 +423,19 @@
+         let (u0, v0) = (i as f32 * pixel - 1.0, j as f32 * pixel - 1.0);
+         let (u1, v1) = (u0 + pixel, v0 + pixel);
+         let (w0, w1) = self.moves;
++        let lateral = self.lateral;
++        // Lateral rule: the eye's motion toward the face (depth) is m in
++        // m0..m1. A line from the eye moved by v crosses the plane at depth
++        // t at the reference line's point plus (1 - σ)(v_u - k_u m), k_u the
++        // reference line's slope (in u0..u1 for this pixel), σ in [0, 1).
++        let (m0, m1) = if s > 0.0 { (w0[a], w1[a]) } else { (-w1[a], -w0[a]) };
++        let grow = |k0: f32, k1: f32, v0: f32, v1: f32| {
++            let km = [k0 * m0, k0 * m1, k1 * m0, k1 * m1];
++            let (kmin, kmax) = (km.iter().cloned().fold(f32::MAX, f32::min), km.iter().cloned().fold(f32::MIN, f32::max));
++            ((v0 - kmax).min(0.0), (v1 - kmin).max(0.0))
++        };
++        let (gu, gv) = (grow(u0, u1, w0[u], w1[u]), grow(v0, v1, w0[v], w1[v]));
++        let near = if lateral { NEAR + m1.max(0.0) } else { NEAR };
+         // The map's extent along the axis: past it nothing blocks.
+         let (map_lo, map_hi) = (self.rock.lo, self.rock.hi);
+         // The cells layer `c`'s footprint must have all rock: on the plane,
+@@ -429,6 +451,13 @@
+             hi[u] = eye[u] + t * u1;
+             lo[v] = eye[v] + t * v0;
+             hi[v] = eye[v] + t * v1;
++            if lateral {
++                lo[u] += gu.0;
++                hi[u] += gu.1;
++                lo[v] += gv.0;
++                hi[v] += gv.1;
++                return (t, lo.floor().as_ivec3(), hi.floor().as_ivec3());
++            }
+             (t, (lo + w0).floor().as_ivec3(), (hi + w1).floor().as_ivec3())
+         };
+         let past = |c: i32| (s > 0.0 && c >= map_hi[a]) || (s < 0.0 && c < map_lo[a]);
+@@ -442,7 +471,7 @@
+                 self.known[l][slot] = Some(Known::Clear(t, c));
+                 return false;
+             }
+-            if t < NEAR {
++            if t < near {
+                 c += step;
+                 continue;
+             }
+@@ -519,11 +548,12 @@
+     /// eye the cube allows for, is in rock before it.
+     pub fn hides(&mut self, lo: Vec3, hi: Vec3) -> bool {
+         // Seen from an eye moved by `w`, the box is as if moved by `−w`.
+-        let (lo, hi) = (lo - self.moves.1, hi - self.moves.0);
++        let (glo, ghi) = (lo - self.moves.1, hi - self.moves.0);
+         let eye = self.eye;
+-        if eye.clamp(lo, hi).distance(eye) < 2.0 * NEAR {
++        if eye.clamp(glo, ghi).distance(eye) < 2.0 * NEAR {
+             return false;
+         }
++        let (lo, hi) = if self.lateral { (lo, hi) } else { (glo, ghi) };
+         let mut shown = false;
+         for f in 0..6 {
+             let Some((near, far, o0, o1)) = in_front(eye, lo, hi, f) else { continue };
+@@ -623,6 +653,83 @@
+         assert!(!DepthCube::new(Vec3::splat(0.5), (Vec3::ZERO, Vec3::ZERO), &holed).hides(Vec3::new(20.0, -0.5, -0.5), Vec3::new(22.0, 1.5, 1.5)));
+     }
+ 
++    /// Brute force with wide motion boxes (±2, ±4 every way, long along an
++    /// axis), eyes on the box's 27 grid points and 30 random points in it,
++    /// on blobs and on thin slabs pierced by shafts (ground over caves).
++    /// Truth is the game's: a line is blocked if it passes a cell with all
++    /// eight corners solid (behind a drawn triangle).
++    #[test]
++    fn hidden_boxes_are_behind_rock_wide() {
++        let mut seed = 4242u64;
++        let mut rand = move || {
++            seed ^= seed << 13;
++            seed ^= seed >> 7;
++            seed ^= seed << 17;
++            (seed >> 11) as f32 / (1u64 << 53) as f32
++        };
++        let blobs: Vec<(Vec3, f32)> = (0..40).map(|_| (Vec3::new(rand(), rand(), rand()) * 100.0 - 50.0, rand() * 12.0 + 3.0)).collect();
++        let shafts: Vec<(Vec2, f32)> = (0..25).map(|_| (Vec2::new(rand(), rand()) * 100.0 - 50.0, rand() * 4.0 + 1.0)).collect();
++        let mut total = 0;
++        for scene in 0..2 {
++            let solid = |c: IVec3| -> bool {
++                if scene == 0 {
++                    blobs.iter().any(|(p, r)| (c.as_vec3() + 0.5).distance(*p) < *r)
++                } else {
++                    let slab = (c.y >= -4 && c.y < -1) || (c.y >= -20 && c.y < -18) || (c.x >= 10 && c.x < 12);
++                    let q = Vec2::new(c.x as f32 + 0.5, c.z as f32 + 0.5);
++                    slab && !shafts.iter().any(|(s, r)| q.distance(*s) < *r)
++                }
++            };
++            // As `map` makes it: a sample is solid if a solid cell has it as
++            // a corner; rock is a cell with eight solid corners.
++            let sample = |p: IVec3| (0..8).any(|c| solid(p - IVec3::new(c & 1, c >> 1 & 1, c >> 2 & 1)));
++            let rock_cell = |c: IVec3| (0..8).all(|k| sample(c + IVec3::new(k & 1, k >> 1 & 1, k >> 2 & 1)));
++            let open_cell = |c: IVec3| (0..8).all(|k| !sample(c + IVec3::new(k & 1, k >> 1 & 1, k >> 2 & 1)));
++            let rock = map(IVec3::splat(-1), IVec3::splat(1), solid);
++            let (mut checked, mut rounds) = (0, 0);
++            for round in 0..80 {
++                let mut eye = Vec3::new(rand(), rand(), rand()) * 60.0 - 30.0;
++                if scene == 1 {
++                    eye.y = rand() * 20.0 + 2.0;
++                }
++                let moves = [(Vec3::splat(-2.0), Vec3::splat(2.0)), (Vec3::splat(-4.0), Vec3::splat(4.0)), (Vec3::new(-0.5, -8.0, -0.5), Vec3::new(0.5, 0.0, 0.5)), (Vec3::new(-0.3, -0.3, 0.0), Vec3::new(0.3, 0.3, 6.0))][round % 4];
++                let grid: Vec<Vec3> = (0..27)
++                    .map(|k| {
++                        let pick = |i: usize, axis: usize| [moves.0[axis], (moves.0[axis] + moves.1[axis]) * 0.5, moves.1[axis]][i];
++                        eye + Vec3::new(pick(k % 3, 0), pick(k / 3 % 3, 1), pick(k / 9, 2))
++                    })
++                    .collect();
++                // The game tests only from eyes in open space.
++                if !grid.iter().all(|e| open_cell(e.floor().as_ivec3())) {
++                    continue;
++                }
++                rounds += 1;
++                let mut cube = DepthCube::new(eye, moves, &rock);
++                let mut eyes = grid.clone();
++                eyes.extend((0..30).map(|_| eye + moves.0 + (moves.1 - moves.0) * Vec3::new(rand(), rand(), rand())));
++                for _ in 0..300 {
++                    let c = Vec3::new(rand(), rand(), rand()) * 100.0 - 50.0;
++                    let h = Vec3::new(rand(), rand(), rand()) * 3.0 + 0.3;
++                    if !cube.hides(c - h, c + h) {
++                        continue;
++                    }
++                    checked += 1;
++                    for e in &eyes {
++                        for m in 0..9 {
++                            let t = if m == 8 { c } else { c + h * Vec3::new([-1.0, 1.0][m & 1], [-1.0, 1.0][m >> 1 & 1], [-1.0, 1.0][m >> 2]) * 0.999 };
++                            let steps = (e.distance(t) / 0.02) as usize + 1;
++                            let blocked = (0..steps).any(|s| rock_cell((*e + (t - *e) * (s as f32 / steps as f32)).floor().as_ivec3()));
++                            assert!(blocked, "scene {scene} round {round}: box {c}±{h} called hidden, but {t} is in sight from {e}");
++                        }
++                    }
++                }
++            }
++            println!("scene {scene}: {rounds} rounds, {checked} boxes hidden and checked");
++            total += checked;
++        }
++        assert!(total > 100);
++    }
++
+     #[test]
+     fn coarse_rock_hides_too() {
+         // Level-1 leaves holding a wall of rock x 40..60 (world), y and z
+--- a/examples/tri_census.rs
++++ b/examples/tri_census.rs
+@@ -160,13 +160,35 @@
+     let map = atlas_visibility::occluder::RockMap::new(all_occ.iter().map(|(k, r)| (*k, Some(r.clone()))));
+     let fly = Vec3::new(-95.0, 0.0, -31.0) * 0.07;
+     let reach: Vec<(String, (Vec3, Vec3))> = match std::env::var("REACH") {
+-        Ok(list) => list.split(',').filter_map(|r| r.parse::<f32>().ok()).map(|r| (format!("±{r}"), (Vec3::splat(-r), Vec3::splat(r)))).collect(),
++        Ok(list) if !list.is_empty() => list.split(',').filter_map(|r| r.parse::<f32>().ok()).map(|r| (format!("±{r}"), (Vec3::splat(-r), Vec3::splat(r)))).collect(),
++        Ok(_) => {
++            // The game's box (src/visibility/mod.rs): along the velocity for
++            // `ahead` (a 12 ms pass and 4 frames at 80 fps) and a quarter
++            // further, a margin round it. VEL="60:-1,0,0;30:0,-1,0".
++            let ahead = 0.012 + 4.0 * 0.0125;
++            std::env::var("VEL").unwrap_or_default().split(';').filter(|e| !e.is_empty()).map(|e| {
++                let (sp, d) = e.split_once(':').unwrap();
++                let d: Vec<f32> = d.split(',').map(|x| x.parse().unwrap()).collect();
++                let vel = Vec3::new(d[0], d[1], d[2]).normalize() * sp.parse::<f32>().unwrap();
++                let along = vel * ahead * 1.25;
++                let margin = 0.25 + 0.15 * along.length();
++                (format!("{sp} u/s along {:?}", (d[0], d[1], d[2])), (along.min(Vec3::ZERO) - margin, along.max(Vec3::ZERO) + margin))
++            }).collect()
++        }
+         Err(_) => vec![("still".into(), (Vec3::ZERO, Vec3::ZERO)), ("±1".into(), (Vec3::splat(-1.0), Vec3::splat(1.0))), ("flying 100 u/s, 70 ms".into(), (fly.min(Vec3::ZERO) - 0.25, fly.max(Vec3::ZERO) + 0.25))],
+     };
+     for (name, moves) in reach {
+         let slack = &name;
+         let t = std::time::Instant::now();
+-        let mut cube = atlas_visibility::occluder::DepthCube::new(eye, moves, &map);
++        let mode = std::env::var("CENSUS_MODE").unwrap_or("current".into());
++        let mut first = atlas_visibility::occluder::DepthCube::new(eye, moves, &map);
++        first.set_lateral(mode == "lateral");
++        let second = (mode == "either").then(|| {
++            let mut c = atlas_visibility::occluder::DepthCube::new(eye, moves, &map);
++            c.set_lateral(true);
++            c
++        });
++        let mut cube = Either { a: first, b: second };
+         let (mut hid, mut wrong) = (0usize, 0usize);
+         let (mut blocks, mut blocks_hidden) = (0usize, 0usize);
+         for (k, m, n, seen) in &all_parts {
+@@ -205,3 +227,14 @@
+     }
+     for (y, (n, s, p)) in by_row { println!("  row y {y}: {} k, in sight {} k, in seen parts {} k", k(n), k(s), k(p)); }
+ }
++
++struct Either<'a> {
++    a: atlas_visibility::occluder::DepthCube<'a>,
++    b: Option<atlas_visibility::occluder::DepthCube<'a>>,
++}
++
++impl Either<'_> {
++    fn hides(&mut self, lo: Vec3, hi: Vec3) -> bool {
++        self.a.hides(lo, hi) || self.b.as_mut().is_some_and(|b| b.hides(lo, hi))
++    }
++}

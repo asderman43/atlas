@@ -1,0 +1,120 @@
+=== level 0, x=-12981 z=-16031, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 94.1% of all; of the caves, in sight 0.2%, hideable per piece 99.8%, hidden by rock 94.1%, mouths 99.5%, either 99.6% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 94.1% of all; of the caves, in sight 0.2%, hideable per piece 99.8%, hidden by rock 88.2%, mouths 99.5%, either 99.5% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 94.1% of all; of the caves, in sight 0.2%, hideable per piece 99.8%, hidden by rock 80.0%, mouths 99.3%, either 99.3% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 94.1% of all; of the caves, in sight 0.2%, hideable per piece 99.8%, hidden by rock 58.4%, mouths 99.4%, either 99.4% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 94.1% of all; of the caves, in sight 0.2%, hideable per piece 99.8%, hidden by rock 12.7%, mouths 99.2%, either 99.2% (wrong [0, 0, 0])
+=== level 0, x=-795 z=-194, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 89.5% of all; of the caves, in sight 0.6%, hideable per piece 99.4%, hidden by rock 95.0%, mouths 93.5%, either 97.8% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 89.5% of all; of the caves, in sight 0.6%, hideable per piece 99.4%, hidden by rock 87.8%, mouths 87.0%, either 93.8% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 89.5% of all; of the caves, in sight 0.6%, hideable per piece 99.4%, hidden by rock 81.8%, mouths 84.6%, either 91.4% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 89.5% of all; of the caves, in sight 0.6%, hideable per piece 99.4%, hidden by rock 61.8%, mouths 65.8%, either 81.1% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 89.5% of all; of the caves, in sight 0.6%, hideable per piece 99.4%, hidden by rock 15.7%, mouths 54.3%, either 61.1% (wrong [0, 0, 0])
+=== level 0, x=9000 z=9000, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 89.6% of all; of the caves, in sight 0.7%, hideable per piece 99.3%, hidden by rock 95.0%, mouths 88.3%, either 97.0% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 89.6% of all; of the caves, in sight 0.7%, hideable per piece 99.3%, hidden by rock 83.6%, mouths 74.5%, either 88.9% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 89.6% of all; of the caves, in sight 0.7%, hideable per piece 99.3%, hidden by rock 76.7%, mouths 72.8%, either 86.1% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 89.6% of all; of the caves, in sight 0.7%, hideable per piece 99.3%, hidden by rock 49.5%, mouths 66.3%, either 74.1% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 89.6% of all; of the caves, in sight 0.7%, hideable per piece 99.3%, hidden by rock 8.5%, mouths 57.4%, either 59.8% (wrong [0, 0, 0])
+=== level 0, x=-3000 z=2000, 40 above ground
+still (±0.25)
+  caves split from ground: cave triangles 90.5% of all; of the caves, in sight 0.8%, hideable per piece 99.2%, hidden by rock 91.7%, mouths 77.2%, either 96.2% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 90.5% of all; of the caves, in sight 0.8%, hideable per piece 99.2%, hidden by rock 76.6%, mouths 61.1%, either 86.5% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 90.5% of all; of the caves, in sight 0.8%, hideable per piece 99.2%, hidden by rock 68.0%, mouths 59.9%, either 82.7% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 90.5% of all; of the caves, in sight 0.8%, hideable per piece 99.2%, hidden by rock 37.2%, mouths 48.0%, either 66.9% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 90.5% of all; of the caves, in sight 0.8%, hideable per piece 99.2%, hidden by rock 8.1%, mouths 43.9%, either 48.6% (wrong [0, 0, 0])
+=== level 2, x=-12981 z=-16031, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 86.3% of all; of the caves, in sight 9.2%, hideable per piece 90.8%, hidden by rock 79.0%, mouths 7.8%, either 79.0% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 86.3% of all; of the caves, in sight 9.2%, hideable per piece 90.8%, hidden by rock 66.5%, mouths 0.5%, either 66.5% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 86.3% of all; of the caves, in sight 9.2%, hideable per piece 90.8%, hidden by rock 56.5%, mouths 0.2%, either 56.5% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 86.3% of all; of the caves, in sight 9.2%, hideable per piece 90.8%, hidden by rock 28.0%, mouths 0.0%, either 28.0% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 86.3% of all; of the caves, in sight 9.2%, hideable per piece 90.8%, hidden by rock 1.3%, mouths 0.0%, either 1.3% (wrong [0, 0, 0])
+=== level 2, x=-795 z=-194, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 86.8% of all; of the caves, in sight 3.0%, hideable per piece 97.0%, hidden by rock 80.4%, mouths 12.4%, either 80.4% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 86.8% of all; of the caves, in sight 3.0%, hideable per piece 97.0%, hidden by rock 59.3%, mouths 0.0%, either 59.3% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 86.8% of all; of the caves, in sight 3.0%, hideable per piece 97.0%, hidden by rock 50.3%, mouths 0.0%, either 50.3% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 86.8% of all; of the caves, in sight 3.0%, hideable per piece 97.0%, hidden by rock 18.6%, mouths 0.0%, either 18.6% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 86.8% of all; of the caves, in sight 3.0%, hideable per piece 97.0%, hidden by rock 0.9%, mouths 0.0%, either 0.9% (wrong [0, 0, 0])
+=== level 2, x=9000 z=9000, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 85.1% of all; of the caves, in sight 2.0%, hideable per piece 98.0%, hidden by rock 91.5%, mouths 0.0%, either 91.5% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 85.1% of all; of the caves, in sight 2.0%, hideable per piece 98.0%, hidden by rock 81.6%, mouths 0.0%, either 81.6% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 85.1% of all; of the caves, in sight 2.0%, hideable per piece 98.0%, hidden by rock 65.4%, mouths 0.0%, either 65.4% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 85.1% of all; of the caves, in sight 2.0%, hideable per piece 98.0%, hidden by rock 25.6%, mouths 0.0%, either 25.6% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 85.1% of all; of the caves, in sight 2.0%, hideable per piece 98.0%, hidden by rock 0.1%, mouths 0.0%, either 0.1% (wrong [0, 0, 0])
+=== level 2, x=-3000 z=2000, 40 above ground
+still (±0.25)
+  caves split from ground: cave triangles 85.8% of all; of the caves, in sight 5.4%, hideable per piece 94.6%, hidden by rock 71.3%, mouths 0.6%, either 71.5% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 85.8% of all; of the caves, in sight 5.4%, hideable per piece 94.6%, hidden by rock 45.1%, mouths 0.0%, either 45.1% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 85.8% of all; of the caves, in sight 5.4%, hideable per piece 94.6%, hidden by rock 25.0%, mouths 0.0%, either 25.0% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 85.8% of all; of the caves, in sight 5.4%, hideable per piece 94.6%, hidden by rock 6.7%, mouths 0.0%, either 6.7% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 85.8% of all; of the caves, in sight 5.4%, hideable per piece 94.6%, hidden by rock 0.0%, mouths 0.0%, either 0.0% (wrong [0, 0, 0])
+=== level 3, x=-12981 z=-16031, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 73.5% of all; of the caves, in sight 12.3%, hideable per piece 87.7%, hidden by rock 70.6%, mouths 0.5%, either 70.6% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 73.5% of all; of the caves, in sight 12.3%, hideable per piece 87.7%, hidden by rock 39.4%, mouths 0.0%, either 39.4% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 73.5% of all; of the caves, in sight 12.3%, hideable per piece 87.7%, hidden by rock 28.6%, mouths 0.0%, either 28.6% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 73.5% of all; of the caves, in sight 12.3%, hideable per piece 87.7%, hidden by rock 17.8%, mouths 0.0%, either 17.8% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 73.5% of all; of the caves, in sight 12.3%, hideable per piece 87.7%, hidden by rock 0.0%, mouths 0.0%, either 0.0% (wrong [0, 0, 0])
+=== level 3, x=-795 z=-194, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 70.1% of all; of the caves, in sight 7.3%, hideable per piece 92.7%, hidden by rock 45.9%, mouths 0.0%, either 45.9% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 70.1% of all; of the caves, in sight 7.3%, hideable per piece 92.7%, hidden by rock 13.8%, mouths 0.0%, either 13.8% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 70.1% of all; of the caves, in sight 7.3%, hideable per piece 92.7%, hidden by rock 3.2%, mouths 0.0%, either 3.2% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 70.1% of all; of the caves, in sight 7.3%, hideable per piece 92.7%, hidden by rock 2.9%, mouths 0.0%, either 2.9% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 70.1% of all; of the caves, in sight 7.3%, hideable per piece 92.7%, hidden by rock 0.8%, mouths 0.0%, either 0.8% (wrong [0, 0, 0])
+=== level 3, x=9000 z=9000, 3 above ground
+still (±0.25)
+  caves split from ground: cave triangles 72.1% of all; of the caves, in sight 2.1%, hideable per piece 97.9%, hidden by rock 86.6%, mouths 1.7%, either 86.7% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 72.1% of all; of the caves, in sight 2.1%, hideable per piece 97.9%, hidden by rock 51.6%, mouths 0.0%, either 51.6% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 72.1% of all; of the caves, in sight 2.1%, hideable per piece 97.9%, hidden by rock 46.8%, mouths 0.0%, either 46.8% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 72.1% of all; of the caves, in sight 2.1%, hideable per piece 97.9%, hidden by rock 36.7%, mouths 0.0%, either 36.7% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 72.1% of all; of the caves, in sight 2.1%, hideable per piece 97.9%, hidden by rock 2.7%, mouths 0.0%, either 2.7% (wrong [0, 0, 0])
+=== level 3, x=-3000 z=2000, 40 above ground
+still (±0.25)
+  caves split from ground: cave triangles 70.5% of all; of the caves, in sight 11.0%, hideable per piece 89.0%, hidden by rock 13.9%, mouths 0.0%, either 13.9% (wrong [0, 0, 0])
+60 u/s level
+  caves split from ground: cave triangles 70.5% of all; of the caves, in sight 11.0%, hideable per piece 89.0%, hidden by rock 0.0%, mouths 0.0%, either 0.0% (wrong [0, 0, 0])
+  caves split from ground: cave triangles 70.5% of all; of the caves, in sight 11.0%, hideable per piece 89.0%, hidden by rock 0.4%, mouths 0.0%, either 0.4% (wrong [0, 0, 0])
+120 u/s level
+  caves split from ground: cave triangles 70.5% of all; of the caves, in sight 11.0%, hideable per piece 89.0%, hidden by rock 0.0%, mouths 0.0%, either 0.0% (wrong [0, 0, 0])
+±4 every way
+  caves split from ground: cave triangles 70.5% of all; of the caves, in sight 11.0%, hideable per piece 89.0%, hidden by rock 0.0%, mouths 0.0%, either 0.0% (wrong [0, 0, 0])

@@ -1,0 +1,458 @@
+//! Prototype: caves are seen only through their mouths.
+//!
+//! Cells: rock = eight solid corners (a line through one is blocked).
+//! Per column, top down: open cells above its topmost rock run are SKY,
+//! open cells below that run are UNDER. A straight line from an eye in SKY
+//! to an UNDER cell, through open cells only, must step from a SKY cell to an
+//! UNDER cell somewhere (inside a column it would cross the rock run; between
+//! columns that step is the only way). The UNDER cell of that step is a
+//! MOUTH: an UNDER cell with a SKY cell among its 26 neighbours.
+//!
+//! So from a SKY eye, a box of UNDER triangles is hidden if no mouth lies
+//! between the eye and it: rasterise the mouths into a cube map round the
+//! eye (nearest depth per pixel), and test the box's pixels. For an eye
+//! anywhere in `eye + moves`, grow the mouths and the box by the moves
+//! (moving the eye by w is moving the scene by −w): openings grow, nothing
+//! erodes.
+//!
+//! Truth: each triangle's middle ray-cast through the rock cells (as
+//! tri_census), from the eye, and for hidden pieces from 9 eyes over the
+//! motion box. `cargo run --release --example mouths -- x y z` (ABOVE=h puts the eye h above the ground; LEVEL=L builds the region at level L)
+
+use std::time::Instant;
+
+use atlas_mesh::flying_edges;
+use atlas_visibility::occluder::{DepthCube, Rock, RockMap};
+use atlas_voxel::{VoxelBuffer, APRON, ISO};
+use atlas_world::{
+    edits::Overlay,
+    generator::WorldGen,
+    lod::{node_buffer, BoundsCache, NodeKey},
+    terrain::STRIDE,
+};
+use bevy::math::{IVec3, UVec2, Vec2, Vec3};
+use bevy::platform::collections::{HashMap, HashSet};
+
+const C: i32 = STRIDE as i32;
+const HALF: i32 = 2;
+const S: i32 = (2 * HALF + 1) * C;
+const RES: usize = 128;
+const NEAR: f32 = 0.5;
+const PIECE: i32 = 20;
+const BRICK: i32 = 4;
+
+const ROCK: u8 = 0;
+const SKY: u8 = 1;
+const UNDER: u8 = 2;
+
+struct Region {
+    base: IVec3,
+    class: Vec<u8>,
+}
+
+impl Region {
+    fn idx(&self, c: IVec3) -> Option<usize> {
+        let l = c - self.base;
+        if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(S)).any() {
+            None
+        } else {
+            Some((l.x + S * (l.y + S * l.z)) as usize)
+        }
+    }
+    fn class(&self, c: IVec3) -> Option<u8> {
+        self.idx(c).map(|i| self.class[i])
+    }
+    fn rock(&self, c: IVec3) -> bool {
+        self.class(c) == Some(ROCK)
+    }
+    /// Through the cells from `eye` to half a unit short of `target`, no rock.
+    fn clear(&self, eye: Vec3, target: Vec3) -> bool {
+        let d = target - eye;
+        let len = d.length();
+        let end = len - 0.5;
+        if end <= 0.0 {
+            return true;
+        }
+        let dir = d / len;
+        let mut c = eye.floor().as_ivec3();
+        let step = dir.signum().as_ivec3();
+        let next = |c: IVec3, i: usize| {
+            if dir[i] > 0.0 {
+                (c[i] as f32 + 1.0 - eye[i]) / dir[i]
+            } else if dir[i] < 0.0 {
+                (c[i] as f32 - eye[i]) / dir[i]
+            } else {
+                f32::INFINITY
+            }
+        };
+        let mut t_max = Vec3::new(next(c, 0), next(c, 1), next(c, 2));
+        let t_delta = Vec3::new(1.0 / dir.x.abs(), 1.0 / dir.y.abs(), 1.0 / dir.z.abs());
+        loop {
+            if self.rock(c) {
+                return false;
+            }
+            let i = if t_max.x < t_max.y && t_max.x < t_max.z { 0 } else if t_max.y < t_max.z { 1 } else { 2 };
+            if t_max[i] > end {
+                return true;
+            }
+            c[i] += step[i];
+            t_max[i] += t_delta[i];
+        }
+    }
+}
+
+fn face(f: usize) -> (usize, f32, usize, usize) {
+    let a = f / 2;
+    let (u, v) = match a {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    (a, if f % 2 == 0 { 1.0 } else { -1.0 }, u, v)
+}
+
+/// A box's pixels in face `f` and its depth range there (clipped to NEAR).
+fn project(eye: Vec3, lo: Vec3, hi: Vec3, f: usize) -> Option<(f32, f32, UVec2, UVec2)> {
+    let (a, s, u, v) = face(f);
+    let (d0, d1) = (s * (lo[a] - eye[a]), s * (hi[a] - eye[a]));
+    let (near, far) = (d0.min(d1).max(NEAR), d0.max(d1));
+    if near >= far {
+        return None;
+    }
+    let o0 = Vec2::new(lo[u] - eye[u], lo[v] - eye[v]);
+    let o1 = Vec2::new(hi[u] - eye[u], hi[v] - eye[v]);
+    let (p0, p1) = ((o0 / near).min(o0 / far), (o1 / near).max(o1 / far));
+    if p0.cmpgt(Vec2::ONE).any() || p1.cmplt(-Vec2::ONE).any() {
+        return None;
+    }
+    let px = |t: Vec2| ((t + 1.0) * 0.5 * RES as f32).floor().clamp(Vec2::ZERO, Vec2::splat(RES as f32 - 1.0)).as_uvec2();
+    Some((near, far, px(p0), px(p1)))
+}
+
+/// Nearest mouth depth per pixel of the cube round the eye.
+struct MouthMap {
+    eye: Vec3,
+    moves: (Vec3, Vec3),
+    depth: Vec<f32>,
+    all: bool,
+}
+
+impl MouthMap {
+    fn new(eye: Vec3, moves: (Vec3, Vec3), mouths: &[IVec3]) -> MouthMap {
+        let mut m = MouthMap { eye, moves, depth: vec![f32::INFINITY; 6 * RES * RES], all: false };
+        for &c in mouths {
+            let (lo, hi) = (c.as_vec3() - moves.1, c.as_vec3() + 1.0 - moves.0);
+            if eye.clamp(lo, hi).distance(eye) < 2.0 * NEAR {
+                m.all = true;
+                return m;
+            }
+            for f in 0..6 {
+                let Some((near, _, i0, i1)) = project(eye, lo, hi, f) else { continue };
+                for j in i0.y..=i1.y {
+                    for i in i0.x..=i1.x {
+                        let d = &mut m.depth[f * RES * RES + i as usize + RES * j as usize];
+                        *d = d.min(near);
+                    }
+                }
+            }
+        }
+        m
+    }
+
+    /// Whether a line from some allowed eye to the box could pass a mouth
+    /// before reaching it.
+    fn visible(&self, lo: Vec3, hi: Vec3) -> bool {
+        if self.all {
+            return true;
+        }
+        let (lo, hi) = (lo - self.moves.1, hi - self.moves.0);
+        if self.eye.clamp(lo, hi).distance(self.eye) < 2.0 * NEAR {
+            return true;
+        }
+        let mut shown = false;
+        for f in 0..6 {
+            let Some((_, far, i0, i1)) = project(self.eye, lo, hi, f) else { continue };
+            shown = true;
+            for j in i0.y..=i1.y {
+                for i in i0.x..=i1.x {
+                    if self.depth[f * RES * RES + i as usize + RES * j as usize] < far {
+                        return true;
+                    }
+                }
+            }
+        }
+        !shown
+    }
+}
+
+#[derive(Default)]
+struct Piece {
+    middles: Vec<Vec3>,
+    any_sky: bool,
+    seen: bool,
+    /// Its 4-cell boxes holding triangles, and whether one of those is SKY.
+    bricks: HashMap<IVec3, bool>,
+    /// Its UNDER triangles alone (caves): how many, any in sight, their boxes.
+    under: usize,
+    under_seen: bool,
+    under_bricks: HashSet<IVec3>,
+}
+
+fn main() {
+    let a: Vec<f32> = std::env::args().skip(1).filter_map(|s| s.parse().ok()).collect();
+    let mut eye = if a.len() >= 3 { Vec3::new(a[0], a[1], a[2]) } else { Vec3::new(-795.0, 131.0, -194.0) };
+    let gen = WorldGen::default();
+    // ABOVE=h: the eye h above the generated ground at (x, z).
+    if let Some(h) = std::env::var("ABOVE").ok().and_then(|h| h.parse::<f32>().ok()) {
+        eye.y = gen.shape(eye.x, eye.z).height + h;
+    }
+    let cache = BoundsCache::default();
+    let level: u8 = std::env::var("LEVEL").ok().and_then(|l| l.parse().ok()).unwrap_or(0);
+    let step = (1 << level) as f32;
+    let world_eye = eye;
+    let at = NodeKey::holding(eye.floor().as_ivec3(), level).index;
+    let eye = (eye - 2.0) / step + 2.0;
+    let t0 = Instant::now();
+    let mut nodes: HashMap<NodeKey, (Option<VoxelBuffer>, bool)> = HashMap::default();
+    for y in at.y - HALF..=at.y + HALF {
+        let keys: Vec<NodeKey> = (at.z - HALF..=at.z + HALF).flat_map(|z| (at.x - HALF..=at.x + HALF).map(move |x| NodeKey { level: 0, index: IVec3::new(x, y, z) })).collect();
+        let built: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = keys
+                .iter()
+                .map(|&k| {
+                    let (gen, cache) = (&gen, &cache);
+                    s.spawn(move || (k, node_buffer(NodeKey { level, ..k }, gen, &Overlay::default(), cache)))
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        for (k, b) in built {
+            let solid = b.is_none() && cache.known_uniform(NodeKey { level, ..k }).unwrap_or(false);
+            nodes.insert(k, (b, solid));
+        }
+    }
+    let base = NodeKey { level: 0, index: at - IVec3::splat(HALF) }.min();
+    println!("eye {world_eye}: {}³ level-{level} nodes ({} units a side) generated in {:.1?}", 2 * HALF + 1, S as f32 * step, t0.elapsed());
+
+    // Rock cells, then the classes, column by column.
+    let t1 = Instant::now();
+    let mut class = vec![UNDER; (S * S * S) as usize];
+    for (k, (b, solid)) in &nodes {
+        let o = k.min() - base;
+        for z in 0..C {
+            for y in 0..C {
+                for x in 0..C {
+                    let rock = match b {
+                        Some(b) => {
+                            let (bx, by, bz) = ((x + APRON as i32) as usize, (y + APRON as i32) as usize, (z + APRON as i32) as usize);
+                            (0..8).all(|i| b.get(bx + (i & 1), by + (i >> 1 & 1), bz + (i >> 2)).density() > ISO)
+                        }
+                        None => *solid,
+                    };
+                    let p = o + IVec3::new(x, y, z);
+                    class[(p.x + S * (p.y + S * p.z)) as usize] = if rock { ROCK } else { UNDER };
+                }
+            }
+        }
+    }
+    for z in 0..S {
+        for x in 0..S {
+            let mut y = S - 1;
+            while y >= 0 && class[(x + S * (y + S * z)) as usize] != ROCK {
+                class[(x + S * (y + S * z)) as usize] = SKY;
+                y -= 1;
+            }
+        }
+    }
+    let region = Region { base, class };
+    let mut mouths = Vec::new();
+    for z in 0..S {
+        for y in 0..S {
+            for x in 0..S {
+                let c = base + IVec3::new(x, y, z);
+                if region.class(c) != Some(UNDER) {
+                    continue;
+                }
+                let near_sky = (0..27).any(|n| n != 13 && region.class(c + IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1)) == Some(SKY));
+                if near_sky {
+                    mouths.push(c);
+                }
+            }
+        }
+    }
+    let eye_class = region.class(eye.floor().as_ivec3());
+    println!(
+        "classes and mouths in {:.1?}: {} mouth cells; eye in {}",
+        t1.elapsed(),
+        mouths.len(),
+        match eye_class {
+            Some(SKY) => "sky",
+            Some(UNDER) => "a cave (the mouth test doesn't apply)",
+            _ => "rock",
+        }
+    );
+
+    // Triangles into pieces (node, 20-cell cube), each middle's class and
+    // truth from the eye.
+    let t2 = Instant::now();
+    let meshes: Vec<_> = nodes.iter().filter_map(|(k, (b, _))| b.as_ref().map(|b| (*k, b))).collect();
+    let region = &region;
+    let built: Vec<(NodeKey, Vec<Piece>, Option<std::sync::Arc<Rock>>)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = meshes
+            .iter()
+            .map(|&(k, b)| {
+                s.spawn(move || {
+                    let surface = flying_edges::mesh_chunk(b);
+                    let mut pieces: Vec<Piece> = (0..27).map(|_| Piece::default()).collect();
+                    for tri in surface.indices.chunks(3) {
+                        let m = k.to_world(tri.iter().map(|&i| surface.positions[i as usize]).sum::<Vec3>() / 3.0);
+                        let cell = m.floor().as_ivec3();
+                        let local = (cell - k.min()).clamp(IVec3::ZERO, IVec3::splat(C - 1));
+                        let p = local / PIECE;
+                        let piece = &mut pieces[(p.x + 3 * (p.y + 3 * p.z)) as usize];
+                        piece.middles.push(m);
+                        if region.class(cell) == Some(UNDER) {
+                            piece.under += 1;
+                            piece.under_seen |= region.clear(eye, m);
+                            piece.under_bricks.insert(k.min() + local / BRICK * BRICK);
+                        }
+                        piece.any_sky |= region.class(cell) == Some(SKY);
+                        piece.seen |= region.clear(eye, m);
+                        *piece.bricks.entry(k.min() + local / BRICK * BRICK).or_default() |= region.class(cell) == Some(SKY);
+                    }
+                    (k, pieces, Rock::of_buffer(b))
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let mut rocks: Vec<(NodeKey, Option<std::sync::Arc<Rock>>)> = Vec::new();
+    let mut pieces: Vec<(NodeKey, Piece)> = Vec::new();
+    for (k, ps, r) in built {
+        rocks.push((k, r));
+        pieces.extend(ps.into_iter().filter(|p| !p.middles.is_empty()).map(|p| (k, p)));
+    }
+    for (k, (b, solid)) in &nodes {
+        if b.is_none() && *solid {
+            rocks.push((*k, Some(Rock::full())));
+        }
+    }
+    let map = RockMap::new(rocks);
+    let tris = |f: &dyn Fn(&Piece) -> bool| pieces.iter().filter(|(_, p)| f(p)).map(|(_, p)| p.middles.len()).sum::<usize>();
+    let total = tris(&|_| true);
+    let pct = |n: usize| 100.0 * n as f64 / total as f64;
+    let under_unseen = tris(&|p| !p.any_sky && !p.seen);
+    println!("meshed and ray-cast in {:.1?}: {} k triangles in {} pieces", t2.elapsed(), total / 1000, pieces.len());
+    println!(
+        "  in pieces with no triangle in sight: {:.1}% (the most any piece test can hide); of those, pieces all underground: {:.1}%",
+        pct(tris(&|p| !p.seen)),
+        pct(under_unseen)
+    );
+
+    // Motion boxes: still, the game's box at speeds, isotropic ±4.
+    let ahead = 0.012 + 4.0 * 0.0125;
+    let game = |speed: f32, d: Vec3| {
+        let along = d.normalize() * speed * ahead * 1.25;
+        let margin = 0.25 + 0.15 * along.length();
+        ((along.min(Vec3::ZERO) - margin) / step, (along.max(Vec3::ZERO) + margin) / step)
+    };
+    let boxes: Vec<(&str, (Vec3, Vec3))> = vec![
+        ("still (±0.25)", game(0.0, Vec3::X)),
+        ("60 u/s level", game(60.0, -Vec3::X)),
+        ("60 u/s diving 45°", game(60.0, Vec3::new(-1.0, -1.0, 0.0))),
+        ("120 u/s level", game(120.0, -Vec3::X)),
+        ("±4 every way", (Vec3::splat(-4.0 / step), Vec3::splat(4.0 / step))),
+    ];
+    let eye_sky = eye_class == Some(SKY);
+    for (name, moves) in boxes {
+        // Mouths rock hides from every allowed eye can't be on a visible
+        // line (the line's part up to its mouth would be visible too).
+        let t3 = Instant::now();
+        let mut cube = DepthCube::new(eye, moves, &map);
+        let open_mouths: Vec<IVec3> = mouths.iter().copied().filter(|c| !cube.hides(c.as_vec3(), c.as_vec3() + 1.0)).collect();
+        let mouth = MouthMap::new(eye, moves, &open_mouths);
+        let raw = MouthMap::new(eye, moves, &mouths);
+        let raster = t3.elapsed();
+        let t4 = Instant::now();
+        let by_raw: Vec<bool> = pieces.iter().map(|(_, p)| eye_sky && !p.any_sky && p.bricks.keys().all(|b| !raw.visible(b.as_vec3(), (b + BRICK).as_vec3()))).collect();
+        let by_mouth: Vec<bool> = pieces.iter().map(|(_, p)| eye_sky && !p.any_sky && p.bricks.keys().all(|b| !mouth.visible(b.as_vec3(), (b + BRICK).as_vec3()))).collect();
+        let mouth_ms = t4.elapsed();
+        let t5 = Instant::now();
+        let by_rock: Vec<bool> = pieces.iter().map(|(_, p)| p.bricks.keys().all(|b| cube.hides(b.as_vec3(), (b + BRICK).as_vec3()))).collect();
+        let rock_ms = t5.elapsed();
+        // Per box: hidden by rock, or (no SKY triangle in it) by the mouths.
+        let by_box: Vec<bool> = pieces
+            .iter()
+            .map(|(_, p)| p.bricks.iter().all(|(b, sky)| (eye_sky && !sky && !mouth.visible(b.as_vec3(), (b + BRICK).as_vec3())) || cube.hides(b.as_vec3(), (b + BRICK).as_vec3())))
+            .collect();
+        // Truth over the box: 8 corners and the middle.
+        let eyes: Vec<Vec3> = (0..9).map(|i| if i == 8 { eye + (moves.0 + moves.1) * 0.5 } else { eye + Vec3::new([moves.0.x, moves.1.x][i & 1], [moves.0.y, moves.1.y][i >> 1 & 1], [moves.0.z, moves.1.z][i >> 2]) }).collect();
+        let hidden: Vec<usize> = (0..pieces.len()).filter(|&i| by_mouth[i] || by_rock[i] || by_box[i] || by_raw[i]).collect();
+        let wrong_of: Vec<bool> = std::thread::scope(|s| {
+            let per = hidden.len().div_ceil(16).max(1);
+            let jobs: Vec<_> = hidden
+                .chunks(per)
+                .map(|chunk| {
+                    let (pieces, eyes, region) = (&pieces, &eyes, region);
+                    s.spawn(move || chunk.iter().map(|&i| pieces[i].1.middles.iter().any(|&m| eyes.iter().any(|&e| region.clear(e, m)))).collect::<Vec<_>>())
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        let wrong: HashMap<usize, bool> = hidden.iter().copied().zip(wrong_of).collect();
+        let sum = |f: &dyn Fn(usize) -> bool| -> (usize, usize) {
+            let idx: Vec<usize> = (0..pieces.len()).filter(|&i| f(i)).collect();
+            (idx.iter().map(|&i| pieces[i].1.middles.len()).sum(), idx.iter().filter(|&&i| wrong[&i]).count())
+        };
+        let (m, mw) = sum(&|i| by_mouth[i]);
+        let (r, rw) = sum(&|i| by_rock[i]);
+        let (e, ew) = sum(&|i| by_mouth[i] || by_rock[i]);
+        let (w, ww) = sum(&|i| by_raw[i]);
+        let (bx, bw) = sum(&|i| by_box[i] || by_mouth[i]);
+        let (ug, _) = sum(&|i| !pieces[i].1.any_sky && (by_box[i] || by_mouth[i]));
+        let (ug_rock, _) = sum(&|i| !pieces[i].1.any_sky && by_rock[i]);
+        let ug_max = pieces.iter().filter(|(_, p)| !p.any_sky && !p.seen).map(|(_, p)| p.middles.len()).sum::<usize>();
+        println!("  underground pieces (what step 4 may leave unbuilt): hidden {:.1}% by rock, {:.1}% by mouths + rock, of {:.1}% hideable", pct(ug_rock), pct(ug), pct(ug_max));
+        println!("{name}: hidden triangles  rock {:.1}% (wrong {rw})  all mouths {:.1}% (wrong {ww})  open mouths {:.1}% (wrong {mw})  either per piece {:.1}% (wrong {ew})  either per box {:.1}% (wrong {bw})", pct(r), pct(w), pct(m), pct(e), pct(bx));
+        println!("  {} of {} mouths open; mouth maps {:.1?}, mouth tests {:.1?}, rock tests {:.1?}", open_mouths.len(), mouths.len(), raster, mouth_ms, rock_ms);
+        // Split build: ground (SKY cells) always, a piece's caves (UNDER
+        // cells) only if not hidden. Truth here from the eye only.
+        let under_total: usize = pieces.iter().map(|(_, p)| p.under).sum();
+        let under_max: usize = pieces.iter().filter(|(_, p)| !p.under_seen).map(|(_, p)| p.under).sum();
+        let mut split = [0usize; 3];
+        let mut split_wrong = [0usize; 3];
+        for (_, p) in &pieces {
+            if p.under == 0 {
+                continue;
+            }
+            let rock_all = p.under_bricks.iter().all(|b| cube.hides(b.as_vec3(), (b + BRICK).as_vec3()));
+            let mouth_all = eye_sky && p.under_bricks.iter().all(|b| !mouth.visible(b.as_vec3(), (b + BRICK).as_vec3()));
+            let either = p.under_bricks.iter().all(|b| (eye_sky && !mouth.visible(b.as_vec3(), (b + BRICK).as_vec3())) || cube.hides(b.as_vec3(), (b + BRICK).as_vec3()));
+            for (i, h) in [rock_all, mouth_all, either].into_iter().enumerate() {
+                if h {
+                    split[i] += p.under;
+                    split_wrong[i] += p.under_seen as usize;
+                }
+            }
+        }
+        println!(
+            "  caves split from ground: cave triangles {:.1}% of all; of the caves, in pieces with one in sight {:.1}%, hideable per piece {:.1}%, hidden by rock {:.1}%, mouths {:.1}%, either {:.1}% (wrong, from the eye: {:?})",
+            pct(under_total),
+            100.0 * (under_total - under_max) as f64 / under_total.max(1) as f64,
+            100.0 * under_max as f64 / under_total.max(1) as f64,
+            100.0 * split[0] as f64 / under_total.max(1) as f64,
+            100.0 * split[1] as f64 / under_total.max(1) as f64,
+            100.0 * split[2] as f64 / under_total.max(1) as f64,
+            split_wrong
+        );
+        // Whole nodes (chunks): hidden if every piece with triangles is.
+        let mut per_node: HashMap<NodeKey, (bool, usize)> = HashMap::default();
+        for (i, (k, p)) in pieces.iter().enumerate() {
+            let n = per_node.entry(*k).or_insert((true, 0));
+            n.0 &= by_box[i] || by_mouth[i];
+            n.1 += p.middles.len();
+        }
+        let whole: usize = per_node.values().filter(|n| n.0).map(|n| n.1).sum();
+        println!("  whole chunks hidden (either): {} of {} chunks with triangles, {:.1}% of triangles", per_node.values().filter(|n| n.0).count(), per_node.len(), pct(whole));
+    }
+}

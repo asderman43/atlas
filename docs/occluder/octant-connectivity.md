@@ -2,7 +2,7 @@
 
 Proposal, 2026-12-17. It follows the octant walk (`octant-walk.md`:
 built, measured, full faces hid nothing) and the research in
-`research/occluder-policies.md`. **Built in the visibility crate and
+`occluder-policies.md`. **Built in the visibility crate and
 measured the same day, not wired into the game.** Results first.
 
 ## Measured (2026-12-17)
@@ -112,7 +112,7 @@ pieces then reads `SampleSpaces`. Then measure the cube against
 
 **The rule.** The table keeps empty corners apart on every ambiguous face:
 set bit = empty, set corners separated in all 192 (case, face) pairs
-(`transvoxel-face-ambiguity.md`). So solid joins diagonally, and two empty
+(`docs/transvoxel-face-ambiguity.md`). So solid joins diagonally, and two empty
 samples lie in the same open **component** only if a chain of empty samples
 joins them, each step ±1 along one axis (6-connectivity).
 
@@ -138,7 +138,7 @@ values           components
 **Why it blocks sight.** The surface is closed and consistently wound. It
 separates the components. A line from one component to another crosses it
 from empty to solid, so it meets a front-facing triangle first. The
-assumptions are the rock test's (`culling.md`): the eye is in open space,
+assumptions are the rock test's (`docs/culling.md`): the eye is in open space,
 and cold stand-ins count as full.
 
 **Stronger than what we have.**
@@ -249,7 +249,7 @@ for z in 0..60 {
    through any face that isn't full. That is the full-face walk's
    assumption, and the rock cube's.
 5. **Later, storing nothing:** the straight-through rule and slope intervals
-   (`research/occluder-policies.md`) go in the same walk.
+   (`occluder-policies.md`) go in the same walk.
 
 Face shadows (`shadows.rs`) go: they hid 601 k triangles in one view and
 nothing in four, at 4.2–4.6 ms a pass.
