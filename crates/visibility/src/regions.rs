@@ -230,13 +230,19 @@ impl Regions {
 /// samples, which open cells straddle, splits them.
 /// What the culling keeps of a node ([`crate::occlusion::Occlusion::spaces`]).
 pub struct SampleSpaces {
-    comps: Components,
+    pub(crate) comps: Components,
     /// Per component its space, or [`NO_SPACE`] (touches no face).
-    space: Vec<u16>,
+    pub(crate) space: Vec<u16>,
     /// The spaces, a face's squares where one of its samples is a corner:
     /// a line crossing the face does so in such a square, so same-level
     /// neighbours' masks meet where it crosses.
     pub spaces: Arc<[Space]>,
+}
+
+impl std::fmt::Debug for SampleSpaces {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SampleSpaces({} components, {} spaces)", self.comps.len(), self.spaces.len())
+    }
 }
 
 impl SampleSpaces {
@@ -315,11 +321,8 @@ impl SampleSpaces {
     /// the node), merged into one: the eye's space. `None` if no corner is
     /// empty; [`Space::NONE`] if none touches a face.
     pub fn space_at(&self, cell: UVec3) -> Option<Space> {
-        let c = cell.min(UVec3::splat(CELLS as u32 - 1));
         let mut out: Option<Space> = None;
-        for k in 0..8u32 {
-            let p = c + UVec3::new(k & 1, k >> 1 & 1, k >> 2);
-            let Some(comp) = self.comps.at(p) else { continue };
+        for comp in self.corner_components(cell) {
             let merged = out.get_or_insert(Space::NONE);
             if let Some(s) = self.spaces.get(self.space[comp as usize] as usize) {
                 for f in 0..6 {
@@ -331,6 +334,13 @@ impl SampleSpaces {
             }
         }
         out
+    }
+
+    /// The components of the empty corners of owned cell `cell` (clamped into
+    /// the node).
+    pub(crate) fn corner_components(&self, cell: UVec3) -> impl Iterator<Item = u32> + '_ {
+        let c = cell.min(UVec3::splat(CELLS as u32 - 1));
+        (0..8u32).filter_map(move |k| self.comps.at(c + UVec3::new(k & 1, k >> 1 & 1, k >> 2)))
     }
 
     /// The spaces the node's mesh lies in: those of the empty corners of

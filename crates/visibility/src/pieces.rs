@@ -10,20 +10,15 @@
 //! a [`PieceSet`]. Twenty rather than sixteen, so pieces line up across
 //! nodes and levels: a node's pieces sit on a world grid per level (piece
 //! `3 · index + local`), and a piece one level coarser is exactly 2×2×2
-//! pieces of the level below. So what has been seen is kept in world
-//! space exactly ([`SeenPieces`]), and stays seen when the LOD changes.
-//!
-//! A piece is meshed if it is at the surface ([`surface_pieces`]), in the
-//! padding round the eye or an edit, or has been seen. The mesh is still
-//! one per node: the mesher is given the cells of the wanted pieces
-//! ([`mesh_options`]) and leaves the rest out.
+//! pieces of the level below. The mesher can be given the cells of some
+//! pieces ([`mesh_options`]) and leaves the rest out.
 
 use bevy_math::prelude::*;
-use bevy_platform::collections::{HashMap, HashSet};
+use bevy_platform::collections::HashMap;
 
 use atlas_mesh::{Masks, MeshOptions};
 use atlas_voxel::APRON;
-use atlas_world::lod::{NodeKey, LEVELS};
+use atlas_world::lod::NodeKey;
 
 use crate::{
     graph::{GraphReach, SpaceGraph},
@@ -70,16 +65,6 @@ pub fn piece_box(key: NodeKey, p: UVec3) -> (Vec3, Vec3) {
 pub fn piece_at(key: NodeKey, p: Vec3) -> Option<UVec3> {
     let c = ((p - key.min().as_vec3()) / key.step() as f32).floor().as_ivec3();
     (c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(CELLS as i32)).all()).then(|| (c / PIECE as i32).as_uvec3())
-}
-
-/// The pieces of `key` whose boxes meet the world box `lo..hi`.
-pub fn pieces_meeting(key: NodeKey, lo: Vec3, hi: Vec3) -> PieceSet {
-    pieces_in(ALL_PIECES)
-        .filter(|&p| {
-            let (a, b) = piece_box(key, p);
-            a.cmplt(hi).all() && b.cmpgt(lo).all()
-        })
-        .fold(0, |set, p| set | piece_bit(p))
 }
 
 /// The owned cells of owned row (y, z) that lie in pieces of `set`, as
@@ -162,8 +147,7 @@ fn wanted_rows(size: usize, set: PieceSet) -> Vec<u64> {
 
 /// The pieces seen, per built leaf: those with surface left out of its mesh
 /// that a space the cave walk reached covers (`reached`: `None` when the
-/// walk reaches everywhere). The culling would draw them, so they are built
-/// ([`SeenPieces`]).
+/// walk reaches everywhere).
 pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>) -> Vec<(NodeKey, PieceSet)> {
     let mut out = Vec::new();
     for key in leaves {
@@ -186,8 +170,7 @@ pub fn unseen(leaves: impl IntoIterator<Item = NodeKey>, data: &HashMap<NodeKey,
 /// Where a space the walk reached meets a stand-in (`docs/visibility.md`):
 /// per stand-in, boxes on its faces (thin, across the face plane) over the
 /// cells where a reached space of the leaf beyond touches that face. A
-/// stand-in with any is seen into, and built with the pieces those boxes
-/// meet ([`pieces_meeting`]); one with none stays unbuilt. Only boxes that
+/// stand-in with any is seen into, and built; one with none stays unbuilt. Only boxes that
 /// `fits` (leaf beyond, its space, the box) keeps count: the sight walk's
 /// lines from the eye ([`crate::sight::SightReach::sees_box`]).
 pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &SpaceGraph, reached: Option<&GraphReach>, stand_ins: impl IntoIterator<Item = NodeKey>, fits: impl Fn(NodeKey, u16, Vec3, Vec3) -> bool) -> Vec<(NodeKey, Vec<(Vec3, Vec3)>)> {
@@ -240,73 +223,6 @@ pub fn stand_in_faces(tree: &Tree, data: &HashMap<NodeKey, CullData>, graph: &Sp
     out
 }
 
-/// The pieces seen, in world space, for the session: per level, a piece is
-/// at `3 · node index + local piece`, so a piece of level L + 1 at `q`
-/// covers the level-L pieces `2q .. 2q + 1`. A piece counts as seen if it,
-/// a piece over it at a coarser level, or one inside it at a finer level
-/// was seen.
-pub struct SeenPieces {
-    /// Per level, the pieces seen.
-    seen: Vec<HashSet<IVec3>>,
-    /// Per level, the pieces with a finer piece inside them seen.
-    inside: Vec<HashSet<IVec3>>,
-}
-
-impl Default for SeenPieces {
-    fn default() -> Self {
-        SeenPieces { seen: vec![HashSet::default(); LEVELS as usize], inside: vec![HashSet::default(); LEVELS as usize] }
-    }
-}
-
-impl SeenPieces {
-    fn world(key: NodeKey, p: UVec3) -> IVec3 {
-        key.index * PIECES as i32 + p.as_ivec3()
-    }
-
-    /// Marks pieces of `key` seen; whether any was new.
-    pub fn insert(&mut self, key: NodeKey, set: PieceSet) -> bool {
-        let mut new = false;
-        for p in pieces_in(set) {
-            let w = Self::world(key, p);
-            if !self.seen[key.level as usize].insert(w) {
-                continue;
-            }
-            new = true;
-            for up in key.level + 1..LEVELS {
-                if !self.inside[up as usize].insert(w >> (up - key.level) as i32) {
-                    break;
-                }
-            }
-        }
-        new
-    }
-
-    /// The pieces of `key` that count as seen.
-    pub fn of(&self, key: NodeKey) -> PieceSet {
-        let l = key.level as usize;
-        // Only the levels anything was seen at.
-        let coarser: Vec<usize> = (l + 1..LEVELS as usize).filter(|&up| !self.seen[up].is_empty()).collect();
-        if self.seen[l].is_empty() && self.inside[l].is_empty() && coarser.is_empty() {
-            return 0;
-        }
-        pieces_in(ALL_PIECES)
-            .filter(|&p| {
-                let w = Self::world(key, p);
-                self.seen[l].contains(&w) || self.inside[l].contains(&w) || coarser.iter().any(|&up| self.seen[up].contains(&(w >> (up - l) as i32)))
-            })
-            .fold(0, |set, p| set | piece_bit(p))
-    }
-
-    /// Pieces seen, over all levels.
-    pub fn len(&self) -> usize {
-        self.seen.iter().map(HashSet::len).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +263,7 @@ mod tests {
         let stand_in = NodeKey { level: 0, index: IVec3::X };
         let tunnel = Occlusion::of_buffer(&buffer(|_, y, z| !(30..34).contains(&y) || !(30..34).contains(&z)));
         let mut data: HashMap<NodeKey, CullData> = HashMap::default();
-        data.insert(open, CullData { occlusion: tunnel, bounds: None, unmeshed: 0, zones: crate::zones::ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: Default::default() });
+        data.insert(open, CullData { occlusion: tunnel, ..CullData::uniform(false) });
         data.insert(stand_in, CullData::uniform(true));
         let (split, leaves) = flat(IVec3::ZERO, IVec3::new(2, 1, 1));
         let tree = Tree { split: &split, leaves: &leaves };
@@ -384,26 +300,6 @@ mod tests {
             fine_hi = fine_hi.max(b);
         }
         assert_eq!((lo, hi), (fine_lo, fine_hi));
-    }
-
-    #[test]
-    fn seen_pieces_carry_across_levels() {
-        let mut seen = SeenPieces::default();
-        let fine = NodeKey { level: 0, index: IVec3::new(5, -1, -7) };
-        assert!(seen.insert(fine, bit(2, 0, 1)));
-        assert!(!seen.insert(fine, bit(2, 0, 1)));
-        assert_eq!(seen.of(fine), bit(2, 0, 1));
-        // The level-2 node over it: the piece holding that one counts.
-        let w = fine.index * 3 + IVec3::new(2, 0, 1);
-        let q = w >> 2i32;
-        let coarse = NodeKey { level: 2, index: q.div_euclid(IVec3::splat(3)) };
-        let local = q.rem_euclid(IVec3::splat(3)).as_uvec3();
-        assert_eq!(seen.of(coarse), piece_bit(local));
-        // Seen at level 2, every level-0 piece inside it counts.
-        let mut seen = SeenPieces::default();
-        seen.insert(coarse, piece_bit(local));
-        assert_ne!(seen.of(fine) & bit(2, 0, 1), 0);
-        assert_eq!(seen.of(NodeKey { level: 0, index: fine.index + IVec3::new(9, 0, 0) }), 0);
     }
 
     #[test]

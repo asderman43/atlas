@@ -6,8 +6,8 @@
 //! build for the mesher and the culling alike.
 //!
 //! - [`regions`]: a node's open regions, by runs of open cells.
-//! - [`pieces`]: what of a node is meshed: the surface, the padding, and
-//!   what has been seen.
+//! - [`pieces`]: parts of a node; the game only asks which buried nodes to
+//!   build ([`pieces::stand_in_faces`]).
 //! - [`occlusion`]: each node's open spaces and roofs, and the cave walk
 //!   between spaces (the reference).
 //! - [`packed`]: the walk's spaces in 16 or 32 bytes, on flat arrays.
@@ -18,8 +18,10 @@
 //! - [`shadows`]: the full faces as walls, in a small map round the eye.
 //! - [`sight`]: the graph walk carrying the directions a line of sight can
 //!   still take, narrowed at each link's portal.
+//! - [`inside`]: which faces a straight line can leave a node by.
 
 pub mod graph;
+pub mod inside;
 pub mod occlusion;
 pub mod octants;
 pub mod packed;

@@ -2,7 +2,7 @@
 name = "atlas-visibility"
 version = "0.1.0"
 edition = "2021"
-description = "What the camera can see of the terrain, without the engine: open spaces, the cave walk and the horizon (docs/culling.md, docs/visibility.md)"
+description = "What the camera can see of the terrain, without the engine: open spaces, the cave walk and the sight walk (docs/culling.md, docs/visibility.md)"
 
 [dependencies]
 atlas-voxel = { workspace = true }

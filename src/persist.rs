@@ -71,7 +71,17 @@ pub(crate) struct SaveSources<'w, 's> {
     pub(crate) edits: ResMut<'w, EditStore>,
     pub(crate) chunk_saves: ResMut<'w, ChunkSaves>,
     pub(crate) torches: Res<'w, Torches>,
+    pub(crate) moving: Res<'w, WindowMove>,
     pub(crate) camera: Query<'w, 's, &'static Transform, MainCamera>,
+}
+
+impl SaveSources<'_, '_> {
+    /// F9's world is still coming in: the window holds the old one's terrain
+    /// yet, which must not be saved as the new one's. Nothing can have been
+    /// changed since, so there is nothing to save.
+    fn loading(&self) -> bool {
+        self.moving.0.as_ref().is_some_and(|m| m.load)
+    }
 }
 
 /// A save being written on a thread of its own: the chunks it writes
@@ -199,8 +209,12 @@ pub(crate) fn finish_saves(time: Res<Time>, mut saving: ResMut<Saving>, mut chun
     info!("{}", status.message);
 }
 
-/// Every chunk the window holds is one the save keeps (`regions.rs`).
-pub(crate) fn track_visited(lod: Res<TerrainLod>, mut saves: ResMut<ChunkSaves>) {
+/// Every chunk the window holds is one the save keeps (`regions.rs`): not
+/// while a load comes in, when it is still the old world's.
+pub(crate) fn track_visited(lod: Res<TerrainLod>, moving: Res<WindowMove>, mut saves: ResMut<ChunkSaves>) {
+    if moving.0.as_ref().is_some_and(|m| m.load) {
+        return;
+    }
     let w = lod.window;
     for z in 0..w.chunks.z as i32 {
         for y in 0..w.chunks.y as i32 {
@@ -223,6 +237,8 @@ pub(crate) fn save_on_key(
     if keys.just_pressed(KeyCode::F5) && scripted_without_save() {
         status.message = "not saving: a scripted run without ATLAS_SAVE".into();
         status.shown_until = time.elapsed_secs() + 4.0;
+    } else if keys.just_pressed(KeyCode::F5) && sources.loading() {
+        status.message = "not saving: still loading".into();
     } else if keys.just_pressed(KeyCode::F5) {
         // One save at a time: a second F5 waits for the first.
         if let Some(task) = saving.0.take() {
@@ -252,7 +268,7 @@ pub(crate) fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSou
     if let Some(task) = saving.0.take() {
         info!("{}", finish_save(task, &mut sources.chunk_saves));
     }
-    if saves_enabled() {
+    if saves_enabled() && !sources.loading() {
         info!("{}", save_world(&mut sources, slot.0));
     }
 }

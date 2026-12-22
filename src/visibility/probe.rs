@@ -226,10 +226,13 @@ fn work(s: Snapshot) -> Drawing {
     let mut layers: [GizmoAsset; 3] = Default::default();
 
     // The cave walk and the sight walk, as the culling pass runs them.
-    let space = s.eye_node.as_ref().and_then(|(k, buffer)| SampleSpaces::of_masks(&Masks::of_buffer(buffer)).space_at((eye.floor().as_ivec3() - k.min()).as_uvec3()));
+    let cells = s.eye_node.as_ref().map(|(k, buffer)| (SampleSpaces::of_masks(&Masks::of_buffer(buffer)), k.min()));
+    let cell = |min: &IVec3| (eye.floor().as_ivec3() - min).as_uvec3();
+    let space = cells.as_ref().and_then(|(c, min)| c.space_at(cell(min)));
+    let exits = cells.as_ref().and_then(|(c, min)| c.exits_from(cell(min), cell_lo - min, cell_hi - min));
     let graph = SpaceGraph::new(&tree, &s.data);
     let reached = graph.cave_walk(eye, space);
-    let sight = graph.sight_walk(eye, EyeBox::new(eye, EYE_SLACK), space);
+    let sight = graph.sight_walk_out(eye, EyeBox::new(eye, EYE_SLACK), space, exits.as_ref());
 
     let mut counts = [(0usize, 0usize); 3];
     for (key, spaces, triangles) in &s.parts {

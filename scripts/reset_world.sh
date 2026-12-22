@@ -32,7 +32,7 @@ fi
 removed=0
 for s in "${slots[@]}"; do
     targets=("$s.$ext" "$s.regions")
-    [[ "${1:-}" == "--all" ]] && targets+=("$s.$ext.unloaded" "$s.regions.unloaded")
+    [[ "${1:-}" == "--all" ]] && targets+=("$s.$ext.unloaded"* "$s.regions.unloaded"*)
     for t in "${targets[@]}"; do
         if [[ -e "$t" ]]; then
             rm -rf -- "$t"

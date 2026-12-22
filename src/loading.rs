@@ -100,6 +100,17 @@ pub(crate) fn setup(mut commands: Commands) {
     ));
 }
 
+/// Names to keep a save and its regions under when they won't load, with
+/// `.unloaded` after them: neither taken yet (`.unloaded-2`, ... then).
+fn free_aside(save: &std::path::Path, regions: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let named = |p: &std::path::Path, n: u32| {
+        let mut name = p.to_path_buf().into_os_string();
+        name.push(if n == 1 { ".unloaded".into() } else { format!(".unloaded-{n}") });
+        std::path::PathBuf::from(name)
+    };
+    (1..).map(|n| (named(save, n), named(regions, n))).find(|(a, b)| !a.exists() && !b.exists()).expect("a free name")
+}
+
 /// The startup build, off the main thread: the save, the window, and every
 /// terrain node around the camera.
 pub(crate) fn build_world(progress: &StartProgress) -> World0 {
@@ -117,11 +128,10 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
                 // Kept aside, so the next save doesn't overwrite it.
                 // Its chunks too: the next save to a slot not loaded this
                 // session wipes the slot's regions.
-                let aside = path.with_extension("bvs.unloaded");
-                let mut kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
                 let regions = Regions::beside(&path).dir;
+                let (aside, to) = free_aside(&path, &regions);
+                let mut kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
                 if regions.exists() {
-                    let to = path.with_extension("regions.unloaded");
                     if let Err(e) = std::fs::rename(&regions, &to) {
                         kept += &format!("; could not move its regions aside: {e}");
                     }

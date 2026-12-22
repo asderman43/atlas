@@ -2,7 +2,7 @@
 name = "atlas-mesh"
 version = "0.1.0"
 edition = "2021"
-description = "Flying-edges marching cubes and LOD skirts over atlas-voxel buffers"
+description = "Flying-edges marching cubes and LOD transition patches over atlas-voxel buffers"
 
 [dependencies]
 atlas-voxel = { workspace = true }

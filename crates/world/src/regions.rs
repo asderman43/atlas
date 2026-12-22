@@ -337,7 +337,14 @@ impl Regions {
     /// Every saved chunk, compressed, and whether it holds edits (`None`:
     /// a version-1 file, which didn't say).
     pub fn read_all(&self) -> Result<Vec<(IVec3, Vec<u8>, Option<bool>)>, String> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Ok(Vec::new()) };
+        self.recover()?;
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            // Only a missing directory is an empty world: one that can't be
+            // read is not to be saved over as if it were.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", self.dir.display())),
+        };
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -350,12 +357,54 @@ impl Regions {
 
     /// Writes chunks into their region files, keeping the other chunks
     /// there (one a version-1 file left unflagged is taken to hold edits).
-    /// With `wipe`, the regions are emptied first: the save is a whole
-    /// world.
+    /// With `wipe`, the save is a whole world: it is written beside the old
+    /// one, which goes only once every file of the new one is there.
     pub fn write(&self, chunks: Vec<(IVec3, Arc<Blob>)>, wipe: bool) -> Result<(), String> {
-        if wipe && self.dir.exists() {
-            std::fs::remove_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        self.recover()?;
+        if !wipe {
+            return self.write_into(chunks);
         }
+        let new = Regions { dir: self.beside_dir("new") };
+        let at = |dir: &Path, e: std::io::Error| format!("{}: {e}", dir.display());
+        if new.dir.exists() {
+            std::fs::remove_dir_all(&new.dir).map_err(|e| at(&new.dir, e))?;
+        }
+        new.write_into(chunks)?;
+        let old = self.beside_dir("old");
+        if self.dir.exists() {
+            if old.exists() {
+                std::fs::remove_dir_all(&old).map_err(|e| at(&old, e))?;
+            }
+            std::fs::rename(&self.dir, &old).map_err(|e| at(&self.dir, e))?;
+        }
+        std::fs::rename(&new.dir, &self.dir).map_err(|e| {
+            // The old world back in its place.
+            let _ = std::fs::rename(&old, &self.dir);
+            at(&self.dir, e)
+        })?;
+        // The save is in place: what is left of the old one does no harm.
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(())
+    }
+
+    /// The directory's name with `.what` after it.
+    fn beside_dir(&self, what: &str) -> PathBuf {
+        let mut name = self.dir.clone().into_os_string();
+        name.push(format!(".{what}"));
+        name.into()
+    }
+
+    /// A save cut off between moving the old world aside and the new one in:
+    /// the old one goes back.
+    fn recover(&self) -> Result<(), String> {
+        let old = self.beside_dir("old");
+        if !self.dir.exists() && old.exists() {
+            std::fs::rename(&old, &self.dir).map_err(|e| format!("{}: {e}", old.display()))?;
+        }
+        Ok(())
+    }
+
+    fn write_into(&self, chunks: Vec<(IVec3, Arc<Blob>)>) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let mut by_region: HashMap<IVec2, Vec<(IVec3, Arc<Blob>)>> = HashMap::default();
         for (c, blob) in chunks {
@@ -388,6 +437,10 @@ fn read_region(path: &Path) -> Result<Vec<(IVec3, Vec<u8>, Option<bool>)>, Strin
     }
     let entry = if version == 1 { 24 } else { 28 };
     let count = u32_at(8)? as usize;
+    // Garbage would ask for gigabytes.
+    if count > (bytes.len() - 12) / entry {
+        return Err(err("cut short".into()));
+    }
     let mut out = Vec::with_capacity(count);
     for k in 0..count {
         let e = 12 + k * entry;
@@ -395,7 +448,7 @@ fn read_region(path: &Path) -> Result<Vec<(IVec3, Vec<u8>, Option<bool>)>, Strin
         let offset = u32_at(e + 12)? as usize | (u32_at(e + 16)? as usize) << 32;
         let len = u32_at(e + 20)? as usize;
         let edited = if version == 1 { None } else { Some(u32_at(e + 24)? & 1 != 0) };
-        let blob = bytes.get(offset..offset + len).ok_or_else(|| err("chunk past the end".into()))?;
+        let blob = offset.checked_add(len).and_then(|end| bytes.get(offset..end)).ok_or_else(|| err("chunk past the end".into()))?;
         out.push((c, blob.to_vec(), edited));
     }
     Ok(out)
@@ -665,6 +718,48 @@ mod tests {
         all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
         assert_eq!(all, vec![(a.0, vec![7], Some(true)), (IVec3::new(40, 0, 5), vec![8, 9], None)]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A whole-world save that fails half-way leaves the old one whole.
+    #[test]
+    fn a_failed_save_keeps_the_old_world() {
+        let dir = std::env::temp_dir().join(format!("atlas-regions-failed-{}", std::process::id()));
+        let regions = Regions { dir: dir.clone() };
+        let blob = |n: u8| Arc::new(Blob { bytes: vec![n], edited: true });
+        let (near, far) = (IVec3::ZERO, IVec3::new(40, 0, 0));
+        regions.write(vec![(near, blob(1)), (far, blob(2))], true).unwrap();
+        // Something in the way of writing the new world.
+        std::fs::write(regions.beside_dir("new"), "in the way").unwrap();
+        assert!(regions.write(vec![(near, blob(3))], true).is_err());
+        let mut all = regions.read_all().unwrap();
+        all.sort_by_key(|c| c.0.x);
+        assert_eq!(all, vec![(near, vec![1], Some(true)), (far, vec![2], Some(true))]);
+        std::fs::remove_file(regions.beside_dir("new")).unwrap();
+        // Cut off with the old world aside and the new one not in yet.
+        std::fs::rename(&dir, regions.beside_dir("old")).unwrap();
+        assert_eq!(regions.read_all().unwrap().len(), 2);
+        // Done, it leaves only the new one.
+        regions.write(vec![(near, blob(3))], true).unwrap();
+        assert_eq!(regions.read_all().unwrap(), vec![(near, vec![3], Some(true))]);
+        assert!(!regions.beside_dir("old").exists() && !regions.beside_dir("new").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Garbage is an error, not a panic or an allocation of its size.
+    #[test]
+    fn a_broken_region_file_is_an_error() {
+        let path = std::env::temp_dir().join(format!("atlas-region-broken-{}.bvr", std::process::id()));
+        let head = |count: u32| [&MAGIC[..], &VERSION.to_le_bytes(), &count.to_le_bytes()].concat();
+        let mut wild = head(1);
+        wild.extend([0; 12]);
+        wild.extend(u64::MAX.to_le_bytes());
+        wild.extend(9u32.to_le_bytes());
+        wild.extend(1u32.to_le_bytes());
+        for bytes in [Vec::new(), b"not one".to_vec(), MAGIC.to_vec(), head(u32::MAX), head(1), wild] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(read_region(&path).is_err(), "{} bytes", bytes.len());
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

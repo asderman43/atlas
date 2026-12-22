@@ -239,6 +239,16 @@ impl Overlay {
         self.bricks.is_empty() && !self.chunks.iter().any(|c| c.1)
     }
 
+    /// Whether edits lie in the box `lo..hi` itself (whole bricks, and saved
+    /// chunks holding edits), not only in the samples round it.
+    pub fn edits_in(&self, lo: IVec3, hi: IVec3) -> bool {
+        let meets = |a: IVec3, b: IVec3| a.cmplt(hi).all() && b.cmpgt(lo).all();
+        self.bricks.iter().any(|(b, _)| meets(*b * BRICK, *b * BRICK + BRICK))
+            || self.chunks.iter().filter(|c| c.1).any(|(c, _)| {
+                let key = super::lod::NodeKey { level: 0, index: *c };
+                meets(key.min(), key.max())
+            })
+    }
     /// Whether [`lay_over_step`](Self::lay_over_step) at `step` writes
     /// anything: level 0 takes every saved chunk, coarser blocks only those
     /// holding edits.
@@ -295,6 +305,18 @@ mod tests {
     use super::*;
     use atlas_voxel::Material;
 
+    /// A chunk reads samples past its own: an edit there is in its overlay,
+    /// but not in it.
+    #[test]
+    fn a_neighbours_edits_are_not_a_chunks_own() {
+        let key = |x| super::super::lod::NodeKey { level: 0, index: IVec3::new(x, 0, 0) };
+        // In the last brick that lies wholly in chunk 0's neighbour.
+        let mut store = EditStore::default();
+        store.set(IVec3::new(64, 20, 20), Sample::new(0, Material::Air));
+        let overlay = |k: super::super::lod::NodeKey| store.overlay(k.sample_origin(), k.sample_origin() + 70);
+        assert!(!overlay(key(0)).is_empty() && !overlay(key(0)).edits_in(key(0).min(), key(0).max()));
+        assert!(overlay(key(1)).edits_in(key(1).min(), key(1).max()));
+    }
     #[test]
     fn edits_land_where_they_were_made() {
         let mut store = EditStore::default();

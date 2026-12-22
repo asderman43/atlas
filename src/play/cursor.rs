@@ -6,7 +6,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
 
-use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{Terrain, STRIDE}};
+use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, STRIDE}};
 
 /// The cursor's ray, in world space: origin and direction.
 pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
@@ -95,6 +95,20 @@ pub(crate) enum CursorHit {
     Far(Vec3),
 }
 
+impl CursorHit {
+    /// Where it is in the world.
+    pub(crate) fn world(&self, terrain: &Terrain, patch: &FarPatch) -> Vec3 {
+        match self {
+            CursorHit::Window(h) => *h + terrain.origin().as_vec3(),
+            CursorHit::Far(h) => *h + patch.0.as_ref().expect("a far hit has its patch").origin().as_vec3(),
+        }
+    }
+}
+
+/// The largest brush (the dig's): a hit nearer the window's edge than it
+/// reaches gets a patch round it too, or the window's edge would cut it off.
+pub(crate) const LARGEST_BRUSH: f32 = 3.0;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cursor_hit(
     windows: &Query<&Window>,
@@ -110,10 +124,12 @@ pub(crate) fn cursor_hit(
     let near = terrain.raycast(origin - o, dir, CURSOR_REACH);
     let near_t = near.map_or(CURSOR_REACH, |h| (h + o - origin).length());
     let dims = Vec3::from_array(terrain.dims().map(|d| d as f32));
-    let Some(t) = ground_hit(gen, origin, dir, near_t, (o, o + dims)) else {
-        return near.map(|h| (CursorHit::Window(h), dir));
+    let t = match (ground_hit(gen, origin, dir, near_t, (o, o + dims)), near) {
+        (Some(t), _) => t,
+        (None, Some(h)) if !brush_fits(terrain, h, LARGEST_BRUSH) => near_t,
+        (None, near) => return near.map(|h| (CursorHit::Window(h), dir)),
     };
-    // Beyond the window: a patch around the hit, the hit at least 32
+    // Beyond the window or at its edge: a patch around the hit, the hit at least 32
     // samples in from its sides.
     let p = origin + dir * t;
     let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
@@ -150,7 +166,6 @@ pub(crate) fn cursor_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    
 
     /// The cursor reaches past the window: the height-field march finds the
     /// ground far away, skipping the window's box, and the patch built

@@ -39,9 +39,10 @@ use bevy_platform::collections::{HashMap, HashSet};
 use atlas_world::lod::{NodeKey, LEVELS};
 
 use crate::{
-    occlusion::{beyond, face_axes, opposite, CullData, Reached, Space, Tree, CELLS, FACES, FULL_ROW, NO_SPACE},
+    occlusion::{beyond, face_axes, opposite, CullData, Face, Reached, Space, Tree, CELLS, FACES, FULL_ROW, NO_SPACE},
     packed::{morton, onto, tile_map, tiles},
     pieces::PieceSet,
+    regions::SampleSpaces,
 };
 
 /// Tiles a side for ruling out pairs.
@@ -104,6 +105,40 @@ impl Portal {
         (lo[u], hi[u]) = (self.u[0], self.u[1]);
         (lo[v], hi[v]) = (self.v[0], self.v[1]);
         (lo, hi)
+    }
+
+    /// Its squares in the cells of leaf `k` (one of the two it joins), on
+    /// its face `f`: the bits of a row, and the rows.
+    pub(crate) fn squares(self, k: NodeKey, f: usize) -> (u64, std::ops::Range<usize>) {
+        let (u, v) = face_axes(f);
+        let (min, step) = (k.min(), k.step());
+        let cells = |[lo, hi]: [i32; 2], a: usize| {
+            let (lo, hi) = ((lo - min[a]).div_euclid(step), (hi - min[a] + step - 1).div_euclid(step));
+            lo.clamp(0, CELLS as i32) as usize..hi.clamp(0, CELLS as i32) as usize
+        };
+        let (u, v) = (cells(self.u, u), cells(self.v, v));
+        (if u.is_empty() { 0 } else { (u64::MAX >> (64 - u.len())) << u.start }, v)
+    }
+
+    /// What is left of it on the squares `face` of leaf `k`'s face `f`, if
+    /// anything: the rectangle round them.
+    pub(crate) fn within(self, k: NodeKey, f: usize, face: &Face) -> Option<Portal> {
+        let (bits, rows) = self.squares(k, f);
+        let (mut all, mut r0, mut r1) = (0u64, usize::MAX, 0);
+        for r in rows {
+            if face[r] & bits != 0 {
+                all |= face[r] & bits;
+                r0 = r0.min(r);
+                r1 = r;
+            }
+        }
+        if all == 0 {
+            return None;
+        }
+        let (u, v) = face_axes(f);
+        let (min, step) = (k.min(), k.step());
+        let cut = |[lo, hi]: [i32; 2], a: usize, first: usize, last: usize| [lo.max(min[a] + first as i32 * step), hi.min(min[a] + (last as i32 + 1) * step)];
+        Some(Portal { plane: self.plane, u: cut(self.u, u, all.trailing_zeros() as usize, 63 - all.leading_zeros() as usize), v: cut(self.v, v, r0, r1) })
     }
 }
 
@@ -365,6 +400,8 @@ struct Slot {
     /// No surface and open everywhere: the sky walk starts here.
     sky: bool,
     cold: Arc<Spaces>,
+    /// Its open space sample by sample ([`CullData::inside`]).
+    inside: Option<Arc<SampleSpaces>>,
     /// Its neighbours (slots) across face `f`: `adj[adj_end[f - 1]..adj_end[f]]`.
     adj: Vec<u32>,
     adj_end: [u16; FACES],
@@ -547,6 +584,14 @@ impl SpaceGraph {
         &self.slot(i).cold
     }
 
+    /// The leaves with their insides kept, by first space id: their ids, and
+    /// which they are.
+    pub(crate) fn insides(&self) -> Vec<(std::ops::Range<u32>, NodeKey, &SampleSpaces)> {
+        let mut out: Vec<_> = self.slots.iter().flatten().filter_map(|s| s.inside.as_deref().map(|i| (s.ids(), s.key, i))).collect();
+        out.sort_unstable_by_key(|(ids, ..)| ids.start);
+        out
+    }
+
     fn slot(&self, i: u32) -> &Slot {
         self.slots[i as usize].as_ref().expect("a live slot")
     }
@@ -578,11 +623,13 @@ impl SpaceGraph {
         let mut changed = Vec::new();
         for k in keys {
             let (cold, source, sky) = spaces_of(data, &k);
+            let inside = data.get(&k).and_then(|d| d.inside.clone());
             // Rebuilt, but its spaces are as they were: its links hold.
             if let Some(slot) = self.index.get(&k).and_then(|&i| self.slots[i as usize].as_mut()) {
                 if slot.sky == sky && *slot.cold == *cold {
                     slot.source = source;
                     slot.cold = cold;
+                    slot.inside = inside;
                     stats.same += 1;
                     continue;
                 }
@@ -607,7 +654,7 @@ impl SpaceGraph {
             self.live_recs += cold.spaces.len();
             let old_links = self.slots[i as usize].as_ref().map_or(0..0, |s| s.links.clone());
             self.live_links -= old_links.len();
-            self.slots[i as usize] = Some(Slot { key: k, first, links: 0..0, source, sky, cold, adj: Vec::new(), adj_end: [0; FACES] });
+            self.slots[i as usize] = Some(Slot { key: k, first, links: 0..0, source, sky, cold, inside, adj: Vec::new(), adj_end: [0; FACES] });
             changed.push(i);
             stats.packed += 1;
         }

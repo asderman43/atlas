@@ -446,6 +446,9 @@ pub struct CullData {
     pub zones: ZoneFaces,
     /// The zones its ground mesh has triangles in.
     pub meshed_zones: ZoneSet,
+    /// Its open space sample by sample, for the lines the sight walk follows
+    /// inside it ([`crate::inside`]): kept for nodes holding edits only.
+    pub inside: Option<Arc<SampleSpaces>>,
 }
 
 impl CullData {
@@ -459,20 +462,24 @@ impl CullData {
     /// holds the pieces `wanted` (of those with surface); with the spaces
     /// the mesh's own cells lie in ([`SampleSpaces::meshed`]).
     pub fn of_masks(key: NodeKey, masks: &Masks, surface: &Surface, wanted: PieceSet) -> (CullData, Box<[u16]>) {
+        Self::of_samples(key, masks, &SampleSpaces::of_masks(masks), surface, wanted)
+    }
+
+    /// The same, from its spaces by samples.
+    pub fn of_samples(key: NodeKey, masks: &Masks, samples: &SampleSpaces, surface: &Surface, wanted: PieceSet) -> (CullData, Box<[u16]>) {
         let bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
-        let samples = SampleSpaces::of_masks(masks);
-        let occlusion = Occlusion::of_samples(&samples, masks);
+        let occlusion = Occlusion::of_samples(samples, masks);
         let unmeshed = cut_pieces(masks) & !wanted;
         let zones = ZoneFaces::of_masks(masks, ZONES);
         let meshed_zones = zones_of_cells(masks, ZONES, |y, z| row_cells(wanted, y, z));
-        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), unmeshed, zones, meshed_zones }, samples.meshed(masks, wanted))
+        (CullData { occlusion, bounds: bounds.map(|(lo, hi)| (o + lo * step, o + hi * step)), unmeshed, zones, meshed_zones, inside: None }, samples.meshed(masks, wanted))
     }
 
     /// A node with no surface: all open, or all rock (a node known solid,
     /// or a buried node's stand-in, taken as solid until seen into).
     pub fn uniform(solid: bool) -> CullData {
-        CullData { occlusion: Occlusion::uniform(solid), bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(ZONES, solid), meshed_zones: ZoneSet::default() }
+        CullData { occlusion: Occlusion::uniform(solid), bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(ZONES, solid), meshed_zones: ZoneSet::default(), inside: None }
     }
 }
 
@@ -706,7 +713,7 @@ pub(crate) mod tests {
         let key = NodeKey { level: 0, index: IVec3::ZERO };
         let (split, leaves) = flat(IVec3::ZERO, IVec3::ONE);
         let tree = Tree { split: &split, leaves: &leaves };
-        let data: HashMap<NodeKey, CullData> = [(key, CullData { occlusion: ground, bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: ZoneSet::default() })].into_iter().collect();
+        let data: HashMap<NodeKey, CullData> = [(key, CullData { occlusion: ground, ..CullData::uniform(false) })].into_iter().collect();
         let at = |y: i32| key.min() + IVec3::new(20, y, 20);
         assert!(surely_open(&tree, &data, at(31), at(40)));
         assert!(!surely_open(&tree, &data, at(30), at(40)));
@@ -742,7 +749,7 @@ pub(crate) mod tests {
         let (split, leaves) = flat(IVec3::splat(-3), IVec3::splat(4));
         let tree = Tree { split: &split, leaves: &leaves };
         // Everything solid except the camera's node.
-        let data = |o: Occlusion| CullData { occlusion: o, bounds: None, unmeshed: 0, zones: ZoneFaces::uniform(crate::zones::ZONES, false), meshed_zones: ZoneSet::default() };
+        let data = |o: Occlusion| CullData { occlusion: o, ..CullData::uniform(false) };
         let mut occ: HashMap<NodeKey, CullData> = leaves.iter().map(|&k| (k, data(Occlusion::solid()))).collect();
         let home = NodeKey { level: 0, index: IVec3::ZERO };
         occ.insert(home, data(Occlusion::open()));

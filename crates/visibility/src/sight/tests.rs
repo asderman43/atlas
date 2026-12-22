@@ -208,6 +208,23 @@ impl Culled {
         Culled { data: scene.data.clone(), samples }
     }
 
+    /// The same with every node's inside kept, as if all were dug.
+    fn dug(scene: &Scene) -> Culled {
+        let mut out = Culled::of(scene);
+        for (k, b) in &scene.nodes {
+            out.data.get_mut(k).unwrap().inside = Some(std::sync::Arc::new(SampleSpaces::of_masks(&Masks::of_buffer(b))));
+        }
+        out
+    }
+
+    /// The eye's space, and the squares lines from `eyes` leave it by.
+    fn exits(&self, tree: &Tree, eye: Vec3, eyes: &EyeBox) -> Option<Space> {
+        let home = tree.leaf_at(eye.floor().as_ivec3())?;
+        let cell = |p: IVec3| (p - home.min()).div_euclid(IVec3::splat(home.step()));
+        let (lo, hi) = eyes.cells();
+        self.samples.get(&home).and_then(|s| s.0.exits_from(cell(eye.floor().as_ivec3()).as_uvec3(), cell(lo), cell(hi)))
+    }
+
     fn start(&self, tree: &Tree, eye: Vec3) -> Option<Space> {
         let home = tree.leaf_at(eye.floor().as_ivec3())?;
         self.samples.get(&home).and_then(|s| s.0.space_at(((eye.floor().as_ivec3() - home.min()) / home.step()).as_uvec3()))
@@ -221,7 +238,7 @@ impl Culled {
 /// crossing of a node face by a line in sight lies in a portal of a link
 /// between the two leaves. Returns (triangles checked, failures).
 fn hidden_is_hidden(scene: &Scene, tree: &Tree, eyes: &[(Vec3, f32)], brk: Break) -> (usize, usize, Vec<String>) {
-    let culled = Culled::of(scene);
+    let culled = Culled::dug(scene);
     let mut graph = SpaceGraph::breaking(brk);
     graph.update(tree, &culled.data);
     let (mut checked, mut crossings, mut bad) = (0, 0, Vec::new());
@@ -229,7 +246,8 @@ fn hidden_is_hidden(scene: &Scene, tree: &Tree, eyes: &[(Vec3, f32)], brk: Break
     for &(eye, slack) in eyes {
         let start = culled.start(tree, eye);
         let walk = graph.cave_walk(eye, start).expect("in the tree");
-        let sight = graph.sight_walk(eye, EyeBox::new(eye, slack), start).expect("in the tree");
+        let eyes = EyeBox::new(eye, slack);
+        let sight = graph.sight_walk_out(eye, eyes, start, culled.exits(tree, eye, &eyes).as_ref()).expect("in the tree");
         let corners = eyes_of(eye, slack);
         for (k, (_, meshed)) in &culled.samples {
             let bounds = culled.data[k].bounds;
@@ -435,7 +453,10 @@ fn with_every_direction_it_is_the_walk() {
     let rock = |p: Vec3| -blobs.iter().map(|(c, r)| r - p.distance(*c)).fold(f32::NEG_INFINITY, f32::max).max(1.5 - (p.y - 60.0).abs());
     let scene = Scene::new(IVec3::ZERO, IVec3::new(3, 2, 3), &rock);
     let culled = Culled::of(&scene);
-    let g = SpaceGraph::new(&tree, &culled.data);
+    // Eyes everywhere lie on both sides of every face: the directions
+    // are kept all the same here, as the walk from one eye keeps them.
+    let mut g = SpaceGraph::breaking(Break::BothSides);
+    g.update(&tree, &culled.data);
     for _ in 0..30 {
         let eye = Vec3::new(r() * 172.0 + 4.0, r() * 112.0 + 4.0, r() * 172.0 + 4.0);
         let start = culled.start(&tree, eye);
@@ -452,7 +473,8 @@ fn with_every_direction_it_is_the_walk() {
     let tubes: Vec<(Vec3, Vec3, f32)> = (0..24).map(|_| (Vec3::new(r(), r(), r()) * extent, Vec3::new(r(), r(), r()) * extent, 1.0 + 4.0 * r())).collect();
     let rock = |p: Vec3| tubes.iter().map(|(a, b, r)| tube(p, *a, *b) - r).fold(f32::INFINITY, f32::min).min(150.0 + 25.0 * (p.x * 0.02).sin() * (p.z * 0.03).cos() - p.y);
     let (data, samples) = crate::packed::tests::mixed_scene(&rock, &leaves);
-    let g = SpaceGraph::new(&tree, &data);
+    let mut g = SpaceGraph::breaking(Break::BothSides);
+    g.update(&tree, &data);
     let mut more = 0;
     for _ in 0..40 {
         let eye = Vec3::new(r(), r(), r()) * (extent - 8.0) + 4.0;
@@ -496,14 +518,15 @@ fn across_levels_it_hides_nothing_in_sight() {
             if kind == 0 { t.min(130.0 + 30.0 * (p.x * 0.02).sin() * (p.z * 0.03).cos() - p.y) } else { t }
         };
         let scene = Scene::of_leaves(leaves.iter().copied(), &rock, true);
-        let culled = Culled::of(&scene);
+        let culled = Culled::dug(&scene);
         let g = SpaceGraph::new(&tree, &culled.data);
         let node_of: HashMap<NodeKey, u32> = scene.nodes.iter().enumerate().map(|(i, (k, _))| (*k, i as u32)).collect();
         let eyes: Vec<(Vec3, f32)> = eyes_in(&rock, Vec3::splat(10.0), extent - 10.0, 400, 300 + kind, &[0.25, 1.0]).into_iter().filter(|(e, _)| tree.leaf_at(e.floor().as_ivec3()).is_some_and(|k| k.level == 0)).take(10).collect();
         for (eye, slack) in eyes {
             let start = culled.start(&tree, eye);
             let walk = g.cave_walk(eye, start).unwrap();
-            let sight = g.sight_walk(eye, EyeBox::new(eye, slack), start).unwrap();
+            let eyes = EyeBox::new(eye, slack);
+            let sight = g.sight_walk_out(eye, eyes, start, culled.exits(&tree, eye, &eyes).as_ref()).unwrap();
             for (k, (_, meshed)) in &culled.samples {
                 if sight.sees(&g, *k, meshed, culled.data[k].bounds) || !g.sees_any(&walk, *k, meshed) {
                     continue;
@@ -649,9 +672,68 @@ fn portals_are_the_rectangles_of_the_and() {
     assert!(bad.is_empty(), "{} failures: {:#?}", bad.len(), &bad[..bad.len().min(8)]);
 }
 
+/// A hole dug from the ground into a cave: from its foot the cave goes
+/// aside, on, and back in line with the eye before it drops into the chunk
+/// below. One space with the air, and its last drop lies where the eye looks,
+/// so the walk draws what is below; but no line turns twice.
+#[test]
+fn a_hole_dug_into_a_cave_shows_only_what_lies_ahead() {
+    let (lo, hi) = (IVec3::ZERO, IVec3::new(4, 2, 2));
+    let (split, leaves) = flat(lo, hi);
+    let tree = Tree { split: &split, leaves: &leaves };
+    let way = [Vec3::new(135.0, 100.0, 30.0), Vec3::new(135.0, 76.0, 30.0), Vec3::new(135.0, 76.0, 50.0), Vec3::new(165.0, 76.0, 50.0), Vec3::new(165.0, 76.0, 30.0), Vec3::new(165.0, 25.0, 30.0)];
+    let rock = |p: Vec3| way.windows(2).map(|w| tube(p, w[0], w[1]) - 4.0).fold(90.0 - p.y, f32::min);
+    let eye = Vec3::new(110.0, 100.0, 30.0);
+    let scene = Scene::new(lo, hi, &rock);
+    let under = NodeKey { level: 0, index: IVec3::new(2, 0, 0) };
+    let sees = |culled: &Culled| {
+        let g = SpaceGraph::new(&tree, &culled.data);
+        let eyes = EyeBox::new(eye, 0.25);
+        let sight = g.sight_walk_out(eye, eyes, culled.start(&tree, eye), culled.exits(&tree, eye, &eyes).as_ref()).unwrap();
+        (sight.sees(&g, under, &culled.samples[&under].1, culled.data[&under].bounds), sight.stats.inside)
+    };
+    assert_eq!(sees(&Culled::of(&scene)), (true, 0), "without the insides the chunk below is drawn: the scene proves nothing");
+    let (seen, inside) = sees(&Culled::dug(&scene));
+    assert!(!seen && inside > 0, "drawn: {seen}, {inside} insides followed");
+}
+
+/// Eyes on both sides of a face: one of them looks back across it. Air goes
+/// from the eye's leaf +x into the next, up, and back âˆ’x over the first's
+/// solid ceiling. An eye a step into the next leaf sees up into that.
+fn looking_back(brk: Break) -> bool {
+    let (lo, hi) = (IVec3::ZERO, IVec3::new(2, 2, 1));
+    let (split, leaves) = flat(lo, hi);
+    let tree = Tree { split: &split, leaves: &leaves };
+    // A hall over the plane x = 62, its ceiling open to one side only.
+    let rock = |p: Vec3| {
+        let low = (Vec3::new(40.0, 30.0, 20.0) - p).max(p - Vec3::new(80.0, 45.0, 40.0)).max_element();
+        let up = (Vec3::new(64.0, 40.0, 20.0) - p).max(p - Vec3::new(80.0, 90.0, 40.0)).max_element();
+        let back = (Vec3::new(20.0, 55.0, 20.0) - p).max(p - Vec3::new(80.0, 90.0, 40.0)).max_element();
+        low.min(up).min(back)
+    };
+    let scene = Scene::new(lo, hi, &rock);
+    let culled = Culled::of(&scene);
+    let mut g = SpaceGraph::breaking(brk);
+    g.update(&tree, &culled.data);
+    let (eye, slack) = (Vec3::new(58.0, 34.0, 30.0), 10.0);
+    let over = NodeKey { level: 0, index: IVec3::new(0, 1, 0) };
+    // It is in sight from the box's far side.
+    let n = scene.nodes.iter().position(|(k, _)| *k == over).unwrap() as u32;
+    let from = Vec3::new(eye.x + slack, eye.y, eye.z);
+    assert!(scene.triangles.iter().enumerate().any(|(i, t)| scene.owner[i] == (n, false) && !scene.blocked(from, (t[0] + t[1] + t[2]) / 3.0, i as u32)), "the scene is wrong: nothing over the ceiling is in sight");
+    let sight = g.sight_walk(eye, EyeBox::new(eye, slack), culled.start(&tree, eye)).unwrap();
+    sight.sees(&g, over, &culled.samples[&over].1, culled.data[&over].bounds)
+}
+
+#[test]
+fn eyes_past_a_face_may_look_back() {
+    assert!(looking_back(Break::None));
+}
+
 /// Each rule broken on purpose is caught by a test above.
 #[test]
 fn each_broken_rule_is_caught() {
+    assert!(!looking_back(Break::BothSides), "a direction taken for eyes on both sides went unnoticed");
     assert!(!two_routes(Break::Intersect).0.is_empty(), "intersecting routes went unnoticed");
     assert!(!two_routes(Break::NoRequeue).0.is_empty(), "dropping the requeue went unnoticed");
     assert!(!arcs_hold(-2).is_empty(), "rounding inward went unnoticed");

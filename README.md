@@ -410,8 +410,9 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   hull of their cones. A part is hidden when no space it lies in was entered
   with a direction toward its node's box: valleys over ridges, the surface
   from a cave with a shaft, caves round corners. Conservative for every eye
-  within the slack (0.25 units, more when moving); once the eye is
-  further away than that the cave walk's answer is used.
+  the pass allows for: 0.25 units round the eye, and when moving the way
+  ahead of it (as much of it as is open space); once the eye leaves that
+  the cave walk's answer is used.
 - **Applying it:** the pass runs on the async pool from copies (2–4 ms)
   whenever the camera has moved 0.25 units or nodes changed, and moves
   hidden nodes to render layer 1, which the sun's shadows see and the
@@ -828,7 +829,7 @@ Not done:
   bounds only when it has none, so swapping `Mesh3d` on an entity keeps
   the old box, and frustum culling drops a mesh that grew past it when the
   old box leaves the view (whole chunks vanishing at some angles).
-  Use `stream::replace_mesh`, which inserts the new mesh's box with it.
+  Give the new mesh's box with it (the stream spawns parts afresh).
 - **The sign convention is load-bearing.** Density `<= ISO` is empty. Faces
   are wound to face the empty side. Get it backwards and the mesh is
   inside-out, which under back-face culling looks like nothing rendering.

@@ -4,6 +4,7 @@
 use crate::play::cursor::CURSOR_REACH;
 use crate::play::cursor::CursorHit;
 use crate::play::cursor::FarPatch;
+use crate::play::cursor::LARGEST_BRUSH;
 use crate::play::cursor::copy_box;
 use crate::play::cursor::cursor_hit;
 use crate::play::cursor::cursor_ray;
@@ -14,7 +15,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 
 use atlas_voxel::{Material, CHANNELS};
-use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, brush_fits, Terrain}};
 use crate::{render::light::torches::{Torches, TAKE_REACH}, terrain::stream::TerrainLod};
 
 /// Brush speed: density units per second at the brush centre. A sample
@@ -112,8 +113,8 @@ pub(crate) fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut build: ResMut<B
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Q: a torch where the cursor points, or the one there taken back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn place_torch(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
@@ -128,13 +129,7 @@ pub(crate) fn place_torch(
         return;
     }
     let Some((hit, dir)) = cursor_hit(&windows, &cameras, &terrain, &lod.gen, &edits, &mut patch) else { return };
-    let at = match hit {
-        CursorHit::Window(h) => h + terrain.origin().as_vec3(),
-        CursorHit::Far(h) => match patch.0.as_ref() {
-            Some(p) => h + p.origin().as_vec3(),
-            None => return,
-        },
-    };
+    let at = hit.world(&terrain, &patch);
     if !torches.take_near(at, TAKE_REACH) {
         // Its foot a little out of the ground, toward the camera.
         torches.0.push(at - dir * 0.25);
@@ -171,10 +166,7 @@ pub(crate) fn edit(
     // E on a tree fells it, if it is nearer than the ground.
     if dig {
         if let Some((origin, ray)) = cursor_ray(&windows, &cameras) {
-            let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| match hit {
-                CursorHit::Window(h) => (*h + terrain.origin().as_vec3()).distance(origin),
-                CursorHit::Far(h) => patch.0.as_ref().map_or(CURSOR_REACH, |p| (*h + p.origin().as_vec3()).distance(origin)),
-            });
+            let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| hit.world(&terrain, &patch).distance(origin));
             if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
                 if lod.fell(&tree) {
                     dirty.0.insert(key);
@@ -184,15 +176,16 @@ pub(crate) fn edit(
         }
     }
     let Some((hit, _)) = found else { return };
+    // At the window's edge, wait the moment until the patch round it is in.
+    if matches!(hit, CursorHit::Window(h) if !brush_fits(&terrain, h, LARGEST_BRUSH)) {
+        return;
+    }
     let dt = time.delta_secs().min(0.05);
-    let (radius, strength) = (if dig { 3.0 } else { 2.2 }, BRUSH_RATE * dt);
+    let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * dt);
     // Never build into the camera: held, R grows a column
     // toward the eye until the camera sits inside it.
     if action == KeyCode::KeyR {
-        let world = match hit {
-            CursorHit::Window(h) => h + terrain.origin().as_vec3(),
-            CursorHit::Far(h) => patch.0.as_ref().map_or(Vec3::splat(f32::MAX), |p| h + p.origin().as_vec3()),
-        };
+        let world = hit.world(&terrain, &patch);
         let clear = radius + BUILD_CLEARANCE;
         let eye = cameras.single().map(|(_, t)| t.translation());
         let near_eye = eye.is_ok_and(|e| e.distance(world) < clear);

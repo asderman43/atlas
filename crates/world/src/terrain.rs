@@ -171,6 +171,19 @@ impl Terrain {
     }
 }
 
+/// How far from its centre a brush of `radius` changes samples.
+fn brush_reach(radius: f32) -> f32 {
+    radius + 2.0
+}
+
+/// Whether a brush of `radius` at `centre` lies wholly in `terrain`: past
+/// its edge [`brush`] cuts the sphere off flat.
+pub fn brush_fits(terrain: &Terrain, centre: Vec3, radius: f32) -> bool {
+    let reach = brush_reach(radius);
+    let last = IVec3::from_array(terrain.dims().map(|d| d as i32 - 1));
+    (centre - reach).floor().as_ivec3().cmpge(IVec3::ZERO).all() && (centre + reach).ceil().as_ivec3().cmple(last).all()
+}
+
 /// Applies a sphere brush: `dig` carves, otherwise fills with `material`.
 ///
 /// Each sample moves toward the sphere's density by at most `strength`
@@ -180,7 +193,7 @@ impl Terrain {
 /// Returns the sample box it touched.
 pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, material: Material, strength: f32) -> (IVec3, IVec3) {
     let dims = IVec3::from_array(terrain.dims().map(|d| d as i32));
-    let reach = radius + 2.0;
+    let reach = brush_reach(radius);
     let min = (centre - Vec3::splat(reach)).floor().as_ivec3().max(IVec3::ZERO);
     let max = (centre + Vec3::splat(reach)).ceil().as_ivec3().min(dims - IVec3::ONE);
     for z in min.z..=max.z {
@@ -223,6 +236,19 @@ pub fn brush(terrain: &mut Terrain, centre: Vec3, radius: f32, dig: bool, materi
 mod tests {
     use super::*;
     use atlas_voxel::S_MAX;
+
+    #[test]
+    fn a_brush_over_the_edge_does_not_fit() {
+        let terrain = Terrain::new(UVec3::new(1, 1, 1));
+        assert!(brush_fits(&terrain, Vec3::splat(5.0), 3.0) && brush_fits(&terrain, Vec3::splat(58.0), 3.0));
+        for axis in 0..3 {
+            for at in [4.5, 58.5] {
+                let mut c = Vec3::splat(30.0);
+                c[axis] = at;
+                assert!(!brush_fits(&terrain, c, 3.0), "{c}");
+            }
+        }
+    }
 
     /// Digging a pit remeshes the chunks it touches, and they still have
     /// a surface.

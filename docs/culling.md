@@ -212,6 +212,47 @@ from the window's samples or, outside the window, from the leaves' `roofs`
 (`Occlusion::roofs`: per occluder box, the cell from which none has a solid
 corner; `surely_open`). Otherwise nothing is hidden for that pass.
 
+Since 2026-12-22 the eyes allowed for are not a ball but a box swept along
+the way the camera is going (`EyeMotion::ahead`), `EYE_SLACK` and a twentieth
+of the way wide to each side. The ball grew with speed in every direction,
+so flying low and fast it reached the ground and nothing was hidden. Where
+rock lies ahead, the longest of all, half, a quarter or none of the way that
+is open is answered for; when the eye leaves such a shortened box, nothing is
+hidden until the next pass lands.
+
+## Holes: lines don't turn inside a dug chunk (2026-12-22)
+
+A hole dug into a cave makes one open space of the cave and the air. The
+sight walk came into that chunk over the ground and left it by every way out
+of the cave, whichever way it lay, down into cave systems no line reaches.
+On a real save (three chunks dug, 40 to 60 units from the eye) the camera drew
+3281 k terrain triangles where the same view undug draws 1837 k. Every check
+before had used an undug world.
+
+Now chunks holding edits keep their open space sample by sample
+(`CullData::inside`), and the sight walk asks which squares of their faces a
+straight line that came in by given squares can leave by (`inside.rs`: all
+chains of cells that go one way along each axis, by bit operations). The eye's
+own chunk is always asked. The same view draws 1838 k again.
+
+- **Only dug chunks.** Asked of every chunk within level 0 of an undug view it
+  hid nothing more, for 8 ms.
+- **Checked:** the brute-force tests treat every chunk as dug (526 k and 126 k
+  hidden triangles, none in sight), and on/off is identical in the saved
+  view and over the hole.
+
+Two more things were wrong with what an answer holds for:
+
+- A line never goes back against a face it crossed, but that was asked of the
+  eye alone: eyes on both sides of a face (moving across it) may look back.
+  The sight walk now takes no direction from such a face.
+- The cave walk's answer was kept after the eye left the chunk it was worked
+  out in; it holds only there (`CullResult::settle`, asked every frame).
+
+What is left, by ray casts from that view: of the chunks drawn, 35 of 41 at
+level 0 and 26 of 31 at level 1 have something in sight, but only 35 of 125
+at levels 3 to 5.
+
 ## Less churn (2026-12-12)
 
 The pass and the builds allocated about 49 MB a frame (mean, flying), and
