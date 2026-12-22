@@ -76,9 +76,9 @@ are gone; they are in git history). How each was settled:
 - **Textures:** 32×32 procedural pixel-art textures per material, 4 variants each
   (`render/terrain/textures.rs`), sampled linearly with the texels kept hard-edged
   in the shader.
-- **LOD swap:** trees crossfade by a dither (0.4 s). Terrain swaps hard: skirts hide
-  the cracks between levels, and a replaced mesh stays drawn 3 more frames
-  (`OVERLAP_FRAMES`).
+- **LOD swap:** trees crossfade by a dither (0.4 s). Terrain swaps hard:
+  transition patches close the seams between levels, and a replaced mesh
+  stays drawn 3 more frames (`OVERLAP_FRAMES`).
 - **Mesh compression:** packed 24-byte vertices, 16-bit indices where they fit
   (`render/terrain/material.rs` `terrain_mesh`).
 

@@ -93,9 +93,7 @@ pub(crate) fn screenshot_and_exit(
                     c.micros
                 );
                 info!(
-                    "caves: {} pieces reached unbuilt; {} pieces seen, {} stand-ins, {} seen into",
-                    c.pieces_seen,
-                    culling.seen_count(),
+                    "caves: {} stand-ins, {} seen into",
                     lod.stand_in_count(),
                     culling.warm_count()
                 );

@@ -153,7 +153,7 @@ pub(crate) fn face_axes(f: usize) -> (usize, usize) {
 }
 
 /// No space: a solid cell, a sealed pocket, a triangle outside the owned
-/// cells (skirts).
+/// cells (seams).
 pub const NO_SPACE: u16 = u16::MAX;
 
 /// Per owned sample column (`x + 61 z`), one past its highest solid sample
@@ -449,8 +449,8 @@ pub struct CullData {
 }
 
 impl CullData {
-    /// A built node's: from its buffer, and its mesh (skirts included) in
-    /// node cells. (For tests and tools: a build calls [`CullData::of_masks`].)
+    /// A built node's: from its buffer, and its mesh in node cells.
+    /// (For tests and tools: a build calls [`CullData::of_masks`].)
     pub fn of_node(key: NodeKey, buffer: &VoxelBuffer, surface: &Surface) -> CullData {
         Self::of_masks(key, &Masks::of_buffer(buffer), surface, ALL_PIECES).0
     }

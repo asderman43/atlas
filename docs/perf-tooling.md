@@ -24,7 +24,7 @@ are separate Cargo features.
 ## Spans
 
 The game marks its own work with `dev::span!("name")` (compiled only with
-`profile` or `tracy`): the phases of a node build (generate, mesh, skirts,
+`profile` or `tracy`): the phases of a node build (generate, mesh, patches,
 foliage, sky light, occlusion, packing), edit remeshes, the window build,
 chunk compression, the culling pass, a save's compression and writing. The
 pure crates stay without `tracing`; the spans are where the game calls them.

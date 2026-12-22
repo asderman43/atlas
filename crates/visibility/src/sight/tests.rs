@@ -479,8 +479,8 @@ fn tree_with(lo: IVec3, hi: IVec3, merged: &[NodeKey]) -> (HashSet<NodeKey>, Has
     (split, leaves)
 }
 
-/// Brute force across levels (gaps of one and two, skirts closing the
-/// cracks): every ground triangle of a node the sight walk hides and the
+/// Brute force across levels (gaps of one and two, patches closing the
+/// seams): every ground triangle of a node the sight walk hides and the
 /// walk doesn't is behind another from every corner of the eye box.
 #[test]
 fn across_levels_it_hides_nothing_in_sight() {

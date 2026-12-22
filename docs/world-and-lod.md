@@ -125,29 +125,17 @@ terraces with one step height.
   - Swapping without holes or double-draw: a ready node stays hidden while
     a node it overlaps is still shown. An old node stays until every wanted
     node overlapping it is ready.
-- **Seams between levels: skirts.**
+- **Seams between levels: transition patches** (`mesh/transition.rs`).
   - Same-level neighbours are seamless (same samples, same mesher).
-  - Across a level change, each chunk's open boundary edges, the edges with
-    only one triangle (found by position, since flat-shaded corners are
-    duplicated), get curtains into the solid: one along the negative
-    vertex normal, 3 cells long (a neighbour one level coarser strays up to
-    2 of this chunk's cells), and one in the plane of each chunk face the
-    edge is near, longer the more the surface grazes that plane (up to 4×).
-    Where there's no crack they hide inside the terrain.
-  - Why both: the first version had only the normal curtain, 1.5 cells.
-    On mountains below a high window, a slope crossing a horizontal face at
-    a slant showed a line of holes seen from above: the crack lies in the
-    face's plane, and two curtains standing across that plane leave it
-    open between them. An in-plane curtain alone is edge-on seen along the
-    face. Along a chunk's edge the crack runs in both faces' planes.
-  - Curtains hang from one normal per position (the mean of the copies'
-    normals): a flat-shaded corner's copies carry their faces' normals, and
-    curtains hung from them splay apart, opening wedges.
-  - Each curtain is cut half a cell before the node's nearest samples along
-    it turn to air (`trim`), so a curtain longer than a rock fin is thick
-    never pokes out of its far side as a flap.
-  - Window chunks get skirts only on faces at the window border, so a dug
-    tunnel never shows one.
+  - Across a level change the finer node's patch fills the gap between the
+    two contours, in the plane of the face they share. One per face, shown
+    only while the node there is a level coarser. An edit's remesh in the
+    window makes only the border faces', to be quicker.
+  - While nodes load, two more than a level apart can be drawn side by side
+    for a moment; that seam is open.
+  - Skirts did this until 2026-12-22 (removed at the user's request): two-
+    sided curtains hung from every open edge into the rock. A cave's ceiling
+    has its rock above it, so in coarse nodes they came out of the ground.
 - **Edits.** These remesh the `L = 0` nodes whose buffers contain the edit
   box: window chunks and the generator-fed chunks just outside, which read
   the dense apron.
@@ -180,7 +168,7 @@ editable, and keeps what was done wherever it was done.
 - Level-0 nodes outside the window lay the store's bricks over the
   generator. A window chunk and the same chunk built outside are therefore
   identical sample for sample (tested), so moving the window redraws
-  nothing; only skirts change, in the background.
+  nothing.
 - Coarse nodes lay over the edits that fall on their lattice
   (`Overlay::lay_over_step`), each density rescaled from distance in samples
   to distance in the node's cells (`density_from_distance(d / step)`; air
@@ -211,8 +199,10 @@ On the main thread that was a visible hitch, so:
 3. **Meanwhile** the old window keeps taking edits; each edit box is noted.
 4. **Swap:**
    - The new window takes the edits made meanwhile (`EditStore::apply`).
-   - `TerrainLod::set_window` marks the old and new window chunks for a
-     skirt rebuild.
+   - `TerrainLod::set_window` marks for a rebuild only chunks lacking a
+     transition patch they now need (edited in the old window). Until
+     2026-12-22 it rebuilt every chunk of both windows and of the ring where
+     grass changed: over half of all builds in flight.
 
    One move runs at a time.
 

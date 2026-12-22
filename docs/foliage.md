@@ -19,8 +19,8 @@ own, made in code like the terrain textures.
   
   Each tree varies by hash: height 0.7–1.4×, rotation, lean, canopy tint.
 - **Bushes:** small canopy blobs with no trunk.
-- **Grass:** tufts of a few blades, on grass-weighted ground only, near the
-  camera.
+- **Grass:** tufts of a few blades, on grass-weighted ground only, on every
+  level-0 node, in its trees' mesh; the shader fades it out with distance.
 - **Flowers:** sparse tufts of colour among the grass.
 - **Rocks:** boulders, as small meshes, optional.
 
@@ -138,8 +138,8 @@ level, every chunk and every reload agrees without storing anything.
 
 ## Glowing cave mushrooms (2026-12-06)
 
-`foliage::mushrooms(gen, key, buffer)`, built with the grass (level 0, window
-and ring only) into the same mesh: one jittered candidate per 2.5-unit cell,
+`foliage::mushrooms(gen, key, buffer)`, built with the grass (level 0) into
+the same mesh: one jittered candidate per 2.5-unit cell,
 kept in patches (19-unit noise, about half a patch's cells), on a floor down
 the buffer column that has rock over it (solid seen above in the column, or a
 node wholly 6 units under the generated surface, for caves crossing a node's

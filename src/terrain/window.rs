@@ -108,7 +108,7 @@ pub(crate) fn keep_left_chunks(mut left: ResMut<LeftChunks>, mut saves: ResMut<C
 /// on the async pool from a copy of the edits; meanwhile the old window
 /// keeps taking edits, laid over the new one at the swap. Terrain chunks
 /// are drawn the same either way (window or not, they are the generator
-/// plus the edits); only their skirts change, in the background.
+/// plus the edits), and stay as built ([TerrainLod::set_window]).
 pub(crate) fn follow_camera_with_window(
     mut pending: ResMut<WindowMove>,
     camera: Query<&Transform, MainCamera>,
@@ -176,5 +176,5 @@ pub(crate) fn remesh_dirty_chunks(
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
-    lod.remesh(&terrain, &edits, &culling, dirty.0.drain());
+    lod.remesh(&terrain, &edits, dirty.0.drain());
 }

@@ -46,7 +46,7 @@ of `docs/foliage.md`.
   built. The change is in the order:
   - new nodes are shown at once, fading in;
   - the old nodes' trees retire `FADE` later;
-  - the terrain itself still swaps at once (skirts hide its seam).
+  - the terrain itself still swaps at once.
 - **Shadows.** In shadow passes, use the dither too, or the shadow pops
   instead. Shadow views are orthographic, and today `trees.wgsl` skips the
   dither there. The fade test would run in every pass; the canopy fade near

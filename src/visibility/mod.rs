@@ -5,9 +5,8 @@
 //! async pool from copies of the stream's nodes, and their answer moves the
 //! hidden parts to [`CULLED_LAYER`]. The stream hands each node it builds
 //! over ([`Culling::node_built`], [`Culling::node_gone`]) and asks which
-//! pieces of a node were seen ([`Culling::seen_of`]), which nodes to
-//! rebuild with more of them ([`Culling::take_rebuilds`]) and which stand-ins
-//! to build ([`Culling::is_warm`]); it knows nothing else about culling.
+//! stand-ins to build ([`Culling::is_warm`]); it knows nothing else about
+//! culling. A node is built whole and hidden whole.
 
 pub(crate) mod probe;
 
@@ -24,9 +23,9 @@ use atlas_mesh::Masks;
 use atlas_visibility::{
     graph::SpaceGraph,
     occlusion::{surely_open, CullData, Tree, EYE_SLACK, NO_SPACE},
-    pieces::{pieces_meeting, stand_in_faces, PieceSet, SeenPieces},
+    pieces::stand_in_faces,
     regions::SampleSpaces,
-    sight::{unseen_in_sight, EyeBox},
+    sight::EyeBox,
 };
 use atlas_voxel::ISO;
 use atlas_world::{lod::NodeKey, terrain::Terrain};
@@ -48,9 +47,6 @@ pub struct CullStats {
     pub by_sight: usize,
     pub triangles: usize,
     pub hidden_triangles: usize,
-    /// Unbuilt cave pieces the walk reached (with those on stand-in faces
-    /// seen into): built now.
-    pub pieces_seen: usize,
     /// The pass.
     pub micros: u128,
 }
@@ -70,9 +66,9 @@ pub struct Culling {
     dark: HashSet<Entity>,
     /// The eye the last pass started from.
     eye: Option<Vec3>,
-    /// The eye last frame and its speed (smoothed), for the slack a pass
-    /// needs (the eye box of [`EyeBox`]).
-    eye_motion: Option<(Vec3, f32)>,
+    /// How the eye moves, for the slack a pass needs (the eye box of
+    /// [`EyeBox`]).
+    eye_motion: Option<EyeMotion>,
     /// The last pass applied (the census reads it).
     last: Option<CullResult>,
     /// The eye's node's spaces by samples ([`SampleSpaces`]), while it
@@ -89,13 +85,8 @@ pub struct Culling {
     /// Parts whose layer or visibility changed since the recorder last
     /// took it.
     pub changes: u32,
-    /// The pieces of caves seen this session: meshed from then on
-    /// (`docs/visibility.md`).
-    seen: SeenPieces,
     /// Buried nodes seen into: built from then on, not stand-ins.
     warm: HashSet<NodeKey>,
-    /// Nodes with pieces newly seen, for the stream to rebuild.
-    rebuild: Vec<NodeKey>,
 }
 
 impl Default for Culling {
@@ -114,9 +105,7 @@ impl Default for Culling {
             task: None,
             stats: CullStats::default(),
             changes: 0,
-            seen: SeenPieces::default(),
             warm: HashSet::default(),
-            rebuild: Vec::new(),
         }
     }
 }
@@ -150,44 +139,14 @@ impl Culling {
         }
     }
 
-    /// The pieces of `key` seen: a build meshes them.
-    pub(crate) fn seen_of(&self, key: NodeKey) -> PieceSet {
-        self.seen.of(key)
-    }
-
-    /// Pieces of a built node with surface left out of its mesh.
-    pub(crate) fn unmeshed(&self, key: NodeKey) -> PieceSet {
-        self.data.get(&key).map_or(0, |d| d.unmeshed)
-    }
-
-    /// Nodes with pieces seen since the last call: to rebuild.
-    pub(crate) fn take_rebuilds(&mut self) -> Vec<NodeKey> {
-        std::mem::take(&mut self.rebuild)
-    }
-
     /// Whether a buried level-0 node was seen into: built, not a stand-in.
     pub(crate) fn is_warm(&self, key: NodeKey) -> bool {
         self.warm.contains(&key)
     }
 
-    /// Buried nodes seen into, and cave pieces seen, this session.
+    /// Buried nodes seen into this session.
     pub fn warm_count(&self) -> usize {
         self.warm.len()
-    }
-
-    pub fn seen_count(&self) -> usize {
-        self.seen.len()
-    }
-
-    /// Records what a pass found in sight that isn't built: the nodes with
-    /// new pieces rebuild, the stand-ins seen into get built.
-    fn found(&mut self, seen: Vec<(NodeKey, PieceSet)>, warm: Vec<NodeKey>) {
-        for (key, set) in seen {
-            if self.seen.insert(key, set) {
-                self.rebuild.push(key);
-            }
-        }
-        self.warm.extend(warm);
     }
 
     /// Per level of the shown nodes: nodes, ground and seam parts, their
@@ -224,6 +183,33 @@ impl Culling {
     }
 }
 
+/// The eye as of a frame, and its speed.
+#[derive(Clone, Copy, Debug)]
+struct EyeMotion {
+    eye: Vec3,
+    /// Units per second: a rise counts at once, a fall eases off.
+    speed: f32,
+    /// That frame's time step.
+    dt: f32,
+}
+
+impl EyeMotion {
+    fn at_rest(eye: Vec3, dt: f32) -> Self {
+        EyeMotion { eye, speed: 0.0, dt }
+    }
+
+    /// A frame on. The culling reads the camera's `GlobalTransform`, which
+    /// Bevy works out at the end of a frame: the eye it sees is the last
+    /// frame's, moved by *that* frame's time step. Over this frame's, a long
+    /// frame before a short one read as a burst of speed, and since falls
+    /// ease off the speed stayed at about five times the true one.
+    fn next(self, eye: Vec3, dt: f32) -> Self {
+        let now = (eye.distance(self.eye) / self.dt).min(2000.0);
+        let speed = if now > self.speed { now } else { self.speed + (now - self.speed) * (dt * 2.0).min(1.0) };
+        EyeMotion { eye, speed, dt }
+    }
+}
+
 struct CullResult {
     /// The eye it worked from, and how far from it its sight answer holds.
     eye: Vec3,
@@ -235,11 +221,8 @@ struct CullResult {
     /// the pass lands.
     by_sight: HashSet<Entity>,
     by_walk: HashSet<Entity>,
-    /// Pieces of caves left unbuilt that are in sight, and stand-ins seen
-    /// into (with the pieces on the faces seen).
-    seen: Vec<(NodeKey, PieceSet)>,
+    /// Stand-ins seen into.
     warm: Vec<NodeKey>,
-    pieces_seen: usize,
     /// Ground parts with a space joined to the sky, and those with none
     /// (closed in rock: hidden, they cast no shadow worth drawing either).
     sky: HashSet<Entity>,
@@ -261,19 +244,21 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let eye = camera.translation();
     let culling = &mut *culling;
     // The eye's speed: a pass takes a few frames to land, so its answer
-    // must hold that far along (faster rises at once, slower eases off).
+    // must hold that far along.
     let dt = time.delta_secs().max(1e-4);
-    let speed = match culling.eye_motion {
-        Some((last, v)) => {
-            let now = (eye.distance(last) / dt).min(2000.0);
-            if now > v { now } else { v + (now - v) * (dt * 2.0).min(1.0) }
-        }
-        None => 0.0,
-    };
-    culling.eye_motion = Some((eye, speed));
+    let motion = culling.eye_motion.map_or(EyeMotion::at_rest(eye, dt), |m| m.next(eye, dt));
+    let speed = motion.speed;
+    culling.eye_motion = Some(motion);
     if let Some(task) = culling.task.take() {
         if !task.is_finished() {
             culling.task = Some(task);
+            // The eye has left the box the answer in use holds for, and the
+            // next one isn't in: the cave walk's alone until it is.
+            if culling.last.as_ref().is_some_and(|r| !r.by_sight.is_empty() && eye.distance(r.eye) > r.slack) {
+                let mut last = culling.last.take().unwrap();
+                last.by_sight.clear();
+                apply_culling(&mut commands, culling, &lod, last);
+            }
             return;
         }
         let mut result = block_on(task);
@@ -287,7 +272,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         if eye.distance(result.eye) > result.slack {
             result.by_sight.clear();
         }
-        culling.found(std::mem::take(&mut result.seen), std::mem::take(&mut result.warm));
+        culling.warm.extend(std::mem::take(&mut result.warm));
         apply_culling(&mut commands, culling, &lod, result);
     }
     let moved = culling.eye.is_none_or(|e| e.distance(eye) > EYE_SLACK);
@@ -384,22 +369,12 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             }
         }
         // From an eye in open space, what isn't built that is in sight: the
-        // unbuilt pieces a line from the eye reaches in the spaces entered,
-        // and the stand-ins those spaces touch where a line reaches them
-        // (built, with the pieces on those faces).
-        let (mut seen, mut warm) = (Vec::new(), Vec::new());
-        if let Some(sight) = sight.as_ref() {
-            seen = unseen_in_sight(leaves.iter().copied(), &data, &graph, Some(sight));
-            for (key, faces) in stand_in_faces(&tree, &data, &graph, Some(&sight.reach), stand_ins, |n, s, lo, hi| sight.sees_box(&graph, n, s, lo, hi)) {
-                if faces.is_empty() {
-                    continue;
-                }
-                warm.push(key);
-                seen.push((key, faces.iter().fold(0, |set, &(lo, hi)| set | pieces_meeting(key, lo, hi))));
-            }
-        }
-        let pieces_seen = seen.iter().map(|(_, s)| s.count_ones() as usize).sum();
-        CullResult { eye, slack, by_sight, by_walk, seen, warm, pieces_seen, sky: sky_parts, closed, eye_cells, graph: Some(graph), micros: started.elapsed().as_micros() }
+        // stand-ins that the spaces entered touch where a line from the eye
+        // reaches them.
+        let warm = sight.as_ref().map_or_else(Vec::new, |sight| {
+            stand_in_faces(&tree, &data, &graph, Some(&sight.reach), stand_ins, |n, s, lo, hi| sight.sees_box(&graph, n, s, lo, hi)).into_iter().map(|(key, _)| key).collect()
+        });
+        CullResult { eye, slack, by_sight, by_walk, warm, sky: sky_parts, closed, eye_cells, graph: Some(graph), micros: started.elapsed().as_micros() }
     }));
 }
 
@@ -447,9 +422,40 @@ fn apply_culling(commands: &mut Commands, culling: &mut Culling, lod: &TerrainLo
         by_sight,
         triangles,
         hidden_triangles,
-        pieces_seen: result.pieces_seen,
         micros: result.micros,
     };
     culling.culled = hidden;
     culling.last = Some(result);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The culling sees the eye a frame late: at frame `i` it has moved by
+    /// frame `i - 1`'s step. Uneven frames at a steady speed are that speed.
+    #[test]
+    fn uneven_frames_read_as_the_true_speed() {
+        let steps = [0.006, 0.035, 0.006, 0.012, 0.050, 0.004, 0.016, 0.008];
+        let mut eye = Vec3::ZERO;
+        let mut motion = EyeMotion::at_rest(eye, steps[0]);
+        for pair in steps.windows(2) {
+            eye.x += 20.0 * pair[0];
+            motion = motion.next(eye, pair[1]);
+            assert!((motion.speed - 20.0).abs() < 0.1, "{} at a step of {} after {}", motion.speed, pair[1], pair[0]);
+        }
+    }
+
+    #[test]
+    fn speed_rises_at_once_and_eases_off() {
+        let dt = 0.01;
+        let moving = EyeMotion::at_rest(Vec3::ZERO, dt).next(Vec3::X, dt);
+        assert!((moving.speed - 100.0).abs() < 0.1);
+        let mut stopped = moving.next(Vec3::X, dt);
+        assert!(stopped.speed < moving.speed && stopped.speed > 90.0);
+        for _ in 0..400 {
+            stopped = stopped.next(Vec3::X, dt);
+        }
+        assert!(stopped.speed < 0.1, "{}", stopped.speed);
+    }
 }

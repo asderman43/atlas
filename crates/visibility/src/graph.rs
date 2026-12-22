@@ -22,7 +22,8 @@
 //!   one's cells by bit operations (pairs of bits ORed, then gathered).
 //! - **Updates** ([`SpaceGraph::update`]): a leaf that is new or rebuilt
 //!   gets a new block of records, and it and the leaves round it (and those
-//!   round a leaf gone) new blocks of links, appended. The rest stays. Once
+//!   round a leaf gone) new blocks of links, appended. The rest stays, and
+//!   so does a leaf rebuilt with the same spaces (most rebuilds). Once
 //!   dead blocks outweigh live ones, the arrays are written again densely,
 //!   leaves along a Z-order curve.
 //!
@@ -409,6 +410,8 @@ pub struct UpdateStats {
     /// Leaves new or rebuilt, gone, and relinked (those and the leaves
     /// round them).
     pub packed: usize,
+    /// Leaves rebuilt with the spaces they had: nothing to do.
+    pub same: usize,
     pub removed: usize,
     pub relinked: usize,
     pub compacted: bool,
@@ -575,6 +578,15 @@ impl SpaceGraph {
         let mut changed = Vec::new();
         for k in keys {
             let (cold, source, sky) = spaces_of(data, &k);
+            // Rebuilt, but its spaces are as they were: its links hold.
+            if let Some(slot) = self.index.get(&k).and_then(|&i| self.slots[i as usize].as_mut()) {
+                if slot.sky == sky && *slot.cold == *cold {
+                    slot.source = source;
+                    slot.cold = cold;
+                    stats.same += 1;
+                    continue;
+                }
+            }
             let i = match self.index.get(&k) {
                 Some(&i) => {
                     let slot = self.slots[i as usize].as_mut().expect("live");

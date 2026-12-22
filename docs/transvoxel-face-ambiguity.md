@@ -3,8 +3,9 @@
 > **Status (2026-12-12):** the ambiguity rule below is current: flying edges
 > (`crates/mesh/src/flying_edges.rs`) emits `TRIANGLE_TABLE`'s triangles, so
 > solid still joins diagonally, and anything that walks face contours must use
-> the same rule. Transvoxel was never built: seams between LOD levels are
-> closed by skirts (`crates/mesh/src/skirt.rs`). The Transvoxel sections are
+> the same rule. Transvoxel isn't in the game yet (its table is checked in
+> `crates/mesh/src/transvoxel/`): seams between LOD levels are closed by flat
+> patches (`crates/mesh/src/transition.rs`). The Transvoxel sections are
 > kept as the analysis it was.
 
 **Question:** to add Transvoxel LOD transitions, do we have to replace our

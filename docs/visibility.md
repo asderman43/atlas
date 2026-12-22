@@ -2,6 +2,14 @@
 
 Design, 2026-12-14. Agreed with the user in conversation; built on the `visibility` branch.
 
+**Changed 2026-12-22, at the user's word: a chunk is a chunk.** Every node
+built has its whole mesh, once, caves included, drawn or hidden whole. The
+pieces below (leaving unseen caves out, and rebuilding a node when they are
+seen) are gone from the game: the rebuilds cost more than the triangles, and
+in coarse nodes, whose pieces are 160 units and more, they left out next to
+nothing. What stays is not building buried level-0 nodes nobody has seen
+into (`docs/cave-lod.md`).
+
 ## Why the caves are drawn (measured 2026-12-14)
 
 This is the ticket's view (`ATLAS_VIEW=-12981,24,-16031,-12980,18,-16023`,
@@ -177,9 +185,9 @@ missing for one pass plus one node build.
 ## What is drawn
 
 **Whole chunks.** Each chunk's mesh is drawn or not as a whole. Its seam
-parts (skirts and patches, one per face, shown only where a neighbour's
-level differs) and its tree part stay as they are. Seams are the LOD
-mechanism, not culling, and Transvoxel is to replace them.
+parts (transition patches, one per face, shown only where the neighbour is
+coarser) and its tree part stay as they are. Seams are the LOD mechanism,
+not culling, and Transvoxel is to replace them.
 
 **The existing tests, which never hide a visible chunk, decide per chunk:**
 

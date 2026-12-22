@@ -110,7 +110,7 @@ cave), so the check does see what is in sight.
   to ± 2): 428,560 triangles of parts or pieces only the sight walk hides,
   each blocked from all nine eyes; 187,010 face crossings of lines in sight,
   each inside a portal between the two leaves.
-- Brute force across levels (gaps 1 and 2, skirts closing the cracks):
+- Brute force across levels (gaps 1 and 2, the seams closed: by skirts then, by transition patches since 2026-12-22):
   119,247 triangles.
 - The ridge, shaft and corridor scenes: the walk shows the valley, the
   surface and the room; the sight walk hides them.

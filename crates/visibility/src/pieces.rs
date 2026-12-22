@@ -1,4 +1,10 @@
-//! Pieces: what a node build decides to mesh (`docs/visibility.md`).
+//! Pieces: parts of a node, for leaving some out of its mesh
+//! (`docs/visibility.md`).
+//!
+//! The game no longer does: since 2026-12-22 every node built has its whole
+//! mesh, once, whatever has been seen of it. It uses only
+//! [`stand_in_faces`], which says which buried nodes to build at all. The
+//! rest is kept for the bench and the tests.
 //!
 //! A piece is a 20-cell cube of a node, three a side, 27 a node: a bit of
 //! a [`PieceSet`]. Twenty rather than sixteen, so pieces line up across

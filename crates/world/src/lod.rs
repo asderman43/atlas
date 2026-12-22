@@ -18,7 +18,7 @@ use super::{
 };
 use atlas_mesh::{
     flying_edges,
-    skirt::{add_skirts, ALL_FACES},
+    transition::ALL_FACES,
     transition::{plane_axes, Sheet},
     Surface,
 };
@@ -212,10 +212,10 @@ impl Window {
         (origin != self.origin).then_some(Window { origin, ..self })
     }
 
-    /// The faces of a node that need skirts: all of them outside the window,
-    /// only those on the window's border for its own chunks, so a tunnel dug
-    /// across a chunk face never shows one.
-    pub fn skirt_faces(self, key: NodeKey) -> u8 {
+    /// The faces of a node that a node of another level may stand across:
+    /// all of them outside the window, only those on the window's border for
+    /// its own chunks (inside, neighbours are of one level and meet exactly).
+    pub fn seam_faces(self, key: NodeKey) -> u8 {
         if !self.owns(key) {
             return ALL_FACES;
         }
@@ -477,10 +477,9 @@ pub fn coarse_face(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay) -
     Sheet { n, samples }
 }
 
-/// Meshes a node's buffer and hangs its skirts; `None` if nothing shows.
-pub fn node_surface(buffer: &VoxelBuffer, faces: u8) -> Option<Surface> {
-    let mut surface = flying_edges::mesh_chunk(buffer);
-    add_skirts(&mut surface, buffer, faces);
+/// Meshes a node's buffer; `None` if nothing shows.
+pub fn node_surface(buffer: &VoxelBuffer) -> Option<Surface> {
+    let surface = flying_edges::mesh_chunk(buffer);
     (!surface.is_empty()).then_some(surface)
 }
 
@@ -749,7 +748,7 @@ mod tests {
             }
         }
         assert_eq!(window.local(NodeKey { level: 0, index: IVec3::new(-29, 1, 15) }), UVec3::new(1, 1, 3));
-        assert_eq!(window.skirt_faces(NodeKey { level: 0, index: window.origin }), 0b01_0101);
+        assert_eq!(window.seam_faces(NodeKey { level: 0, index: window.origin }), 0b01_0101);
     }
 
     #[test]
@@ -764,14 +763,14 @@ mod tests {
         assert!(node_buffer(sky, &gen, &Overlay::default(), &cache).is_none());
     }
 
-    /// Where nodes of different levels meet, their skirts leave no crack:
-    /// rays from the camera at terrain points by the nodes' shared faces
-    /// all hit some triangle. On a mountainside below a high window, where
-    /// a level-1 node meets level-0 ones along a slope crossing a
-    /// horizontal face, curtains down the normal alone left cracks, and so
-    /// did curtains hung from a flat-shaded corner's per-face normals.
+    /// Where nodes of different levels meet, the finer ones' transition
+    /// patches leave no crack: rays from the camera at terrain points by the
+    /// nodes' shared faces all hit some triangle. On a mountainside below a
+    /// high window, where a level-1 node meets level-0 ones along a slope
+    /// crossing a horizontal face.
     #[test]
-    fn skirts_close_the_seams_between_levels() {
+    fn patches_close_the_seams_between_levels() {
+        use atlas_mesh::transition::add_patch;
         let gen = WorldGen::default();
         let window = Window { chunks: WINDOW_CHUNKS, origin: IVec3::new(-11, 4, -16) };
         let camera = Vec3::new(-505.0, 300.0, -815.0);
@@ -782,19 +781,28 @@ mod tests {
         let edits = EditStore::default();
         let mut tris = Vec::new();
         let mut levels: HashSet<u8> = HashSet::default();
+        let mut patches = 0;
         for k in &s.leaves {
             if k.distance((lo + hi) * 0.5) > 40.0 {
                 continue;
             }
             let o = k.sample_origin();
-            let Some(buffer) = node_buffer(*k, &gen, &edits.overlay(o, o + CHUNK as i32 * k.step()), &cache) else { continue };
-            let Some(surface) = node_surface(&buffer, window.skirt_faces(*k)) else { continue };
+            let overlay = edits.overlay(o, o + CHUNK as i32 * k.step());
+            let Some(buffer) = node_buffer(*k, &gen, &overlay, &cache) else { continue };
+            let mut surface = node_surface(&buffer).unwrap_or_default();
+            for (i, n) in face_neighbours(*k).enumerate() {
+                // `face_neighbours` goes +x, -x, ...; faces -x, +x, ...
+                let face = i ^ 1;
+                if s.leaves.contains(&ancestor(n, k.level + 1)) {
+                    patches += add_patch(&mut surface, &buffer, face, &coarse_face(*k, face, &gen, &overlay));
+                }
+            }
             levels.insert(k.level);
             for tri in surface.indices.as_chunks::<3>().0 {
                 tris.push(tri.map(|i| k.to_world(surface.positions[i as usize])));
             }
         }
-        assert!(levels.len() > 1, "the seam joins levels {levels:?}");
+        assert!(levels.len() > 1 && patches > 0, "the seam joins levels {levels:?}, {patches} patch triangles");
         // Möller–Trumbore, either side.
         let hits = |d: Vec3| {
             tris.iter().any(|[a, b, c]| {

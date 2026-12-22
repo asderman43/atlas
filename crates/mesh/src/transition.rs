@@ -39,6 +39,9 @@ use atlas_voxel::{crossing_t, Sample, VoxelBuffer, Weights, APRON, CHANNELS};
 
 use crate::Surface;
 
+/// The six faces of a chunk, as bits of a mask: `-x, +x, -y, +y, -z, +z`.
+pub const ALL_FACES: u8 = 0b11_1111;
+
 /// Polygons smaller than this (in fine cells²) are dropped: slivers where
 /// the two contours nearly meet.
 const MIN_AREA: f32 = 1e-6;

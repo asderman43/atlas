@@ -42,7 +42,7 @@ atlas/
   crates/
     voxel/      (no Bevy)    Sample, Material, VoxelBuffer, ISO/S_MAX/CROSSING/RAMP, density ramps,
                              APRON, chunk_stride, crossing_t, sample_gradient
-    mesh/       (no Bevy)    flying edges, tables, skirts, Surface, test maps
+    mesh/       (no Bevy)    flying edges, tables, transition patches, Surface, test maps
                              [later: water sheet mesher, fall ribbons]
     world/      (no Bevy)    flat files: generator, noise, foliage placement, lod (NodeKey,
                              selection and swaps), light (sky light), terrain (the

@@ -385,9 +385,10 @@ pub(crate) mod tests {
         occlusion::{tests::flat, CullData, Tree},
         zones::{zone_walk, zones_of_cells},
     };
-    use atlas_mesh::{flying_edges, Masks};
+    use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet}, Masks, Surface};
     use atlas_voxel::{density_from_distance, Material, Sample, VoxelBuffer};
-    use atlas_world::terrain::CHUNK;
+    use atlas_world::{lod::{ancestor, LEVELS}, terrain::CHUNK};
+    use bevy_platform::collections::HashSet;
 
     #[test]
     fn a_wall_hides_what_is_behind_it() {
@@ -426,6 +427,16 @@ pub(crate) mod tests {
         assert!(map.hides(Vec3::new(64.0, 30.0, 13.0), Vec3::new(65.0, 34.0, 17.0)));
     }
 
+    /// The sample at `p` of a lattice `step` apart, from a signed distance.
+    fn sample(p: IVec3, step: i32, rock: &impl Fn(Vec3) -> f32) -> Sample {
+        Sample::new(density_from_distance(rock(p.as_vec3()) / step as f32), Material::Stone)
+    }
+
+    /// Node `key`'s buffer from a signed distance.
+    fn lattice(key: NodeKey, rock: &impl Fn(Vec3) -> f32) -> VoxelBuffer {
+        VoxelBuffer::from_fn(CHUNK, |i, j, k| sample(key.sample_origin() + IVec3::new(i as i32, j as i32, k as i32) * key.step(), key.step(), rock))
+    }
+
     /// A scene of level-0 nodes `lo..hi` (indices) from a signed distance
     /// (positive in rock): their buffers, meshes (world positions) and cull
     /// data.
@@ -434,8 +445,8 @@ pub(crate) mod tests {
         pub(crate) data: HashMap<NodeKey, CullData>,
         /// World triangles, and per unit cell (`cell → triangles`) for rays.
         pub(crate) triangles: Vec<[Vec3; 3]>,
-        /// Per triangle, its node (index into `nodes`), and whether it is a
-        /// skirt's.
+        /// Per triangle, its node (index into `nodes`), and whether it closes
+        /// a seam.
         pub(crate) owner: Vec<(u32, bool)>,
         cells: HashMap<IVec3, Vec<u32>>,
     }
@@ -453,36 +464,82 @@ pub(crate) mod tests {
             Scene::of_leaves(keys, rock, false)
         }
 
-        /// Leaves of any level, each from its own lattice; with `skirts`,
-        /// every node's (closing the cracks between levels).
-        pub(crate) fn of_leaves(keys: impl IntoIterator<Item = NodeKey>, rock: &impl Fn(Vec3) -> f32, skirts: bool) -> Scene {
+        /// Leaves of any level, each from its own lattice; with `patches`,
+        /// the seams between levels are closed ([`Scene::patches`]).
+        pub(crate) fn of_leaves(keys: impl IntoIterator<Item = NodeKey>, rock: &impl Fn(Vec3) -> f32, patches: bool) -> Scene {
             let mut scene = Scene { nodes: Vec::new(), data: HashMap::default(), triangles: Vec::new(), owner: Vec::new(), cells: HashMap::default() };
+            let keys: Vec<NodeKey> = keys.into_iter().collect();
+            let leaves: HashSet<NodeKey> = keys.iter().copied().collect();
+            let mut patched = HashSet::default();
             for key in keys {
-                let (o, step) = (key.sample_origin(), key.step());
-                let buffer = VoxelBuffer::from_fn(CHUNK, |i, j, k| Sample::new(density_from_distance(rock((o + IVec3::new(i as i32, j as i32, k as i32) * step).as_vec3()) / step as f32), Material::Stone));
-                let mut surface = flying_edges::mesh_chunk(&buffer);
-                let ground = surface.triangle_count();
-                if skirts {
-                    atlas_mesh::skirt::add_skirts(&mut surface, &buffer, 0b11_1111);
-                }
+                let buffer = lattice(key, rock);
+                let surface = flying_edges::mesh_chunk(&buffer);
                 scene.data.insert(key, CullData::of_node(key, &buffer, &surface));
-                for (n, t) in surface.triangles().enumerate() {
-                    let t = t.map(|p| key.to_world(p));
-                    let i = scene.triangles.len() as u32;
-                    let (a, b) = (t[0].min(t[1]).min(t[2]).floor().as_ivec3(), t[0].max(t[1]).max(t[2]).floor().as_ivec3());
-                    for cz in a.z..=b.z {
-                        for cy in a.y..=b.y {
-                            for cx in a.x..=b.x {
-                                scene.cells.entry(IVec3::new(cx, cy, cz)).or_default().push(i);
-                            }
-                        }
+                for t in surface.triangles() {
+                    scene.add(t.map(|p| key.to_world(p)), false);
+                }
+                if patches {
+                    for t in Scene::patches(key, &leaves, rock, &mut patched) {
+                        scene.add(t, true);
                     }
-                    scene.triangles.push(t);
-                    scene.owner.push((scene.nodes.len() as u32, n >= ground));
                 }
                 scene.nodes.push((key, buffer));
             }
             scene
+        }
+
+        /// Adds a triangle of the node pushed next.
+        fn add(&mut self, t: [Vec3; 3], seam: bool) {
+            let i = self.triangles.len() as u32;
+            let (a, b) = (t[0].min(t[1]).min(t[2]).floor().as_ivec3(), t[0].max(t[1]).max(t[2]).floor().as_ivec3());
+            for cz in a.z..=b.z {
+                for cy in a.y..=b.y {
+                    for cx in a.x..=b.x {
+                        self.cells.entry(IVec3::new(cx, cy, cz)).or_default().push(i);
+                    }
+                }
+            }
+            self.triangles.push(t);
+            self.owner.push((self.nodes.len() as u32, seam));
+        }
+
+        /// What closes `key`'s seams to coarser leaves: the transition patch
+        /// to the lattice one level coarser, and if the leaf there is coarser
+        /// still, that lattice's to the next, up to its own. The game only
+        /// ever needs the first (leaves sharing a face are at most a level
+        /// apart). `done`: the lattices' faces patched already.
+        fn patches(key: NodeKey, leaves: &HashSet<NodeKey>, rock: &impl Fn(Vec3) -> f32, done: &mut HashSet<(NodeKey, usize)>) -> Vec<[Vec3; 3]> {
+            let mut out = Vec::new();
+            for face in 0..6 {
+                let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
+                let mut k = key;
+                loop {
+                    let mut beyond = k;
+                    beyond.index[axis] += if face % 2 == 0 { -1 } else { 1 };
+                    if !(k.level + 1..LEVELS).any(|l| leaves.contains(&ancestor(beyond, l))) || !done.insert((k, face)) {
+                        break;
+                    }
+                    let (n, step) = (30 + 1, k.step() * 2);
+                    let mut samples = Vec::new();
+                    for j in 0..n {
+                        for i in 0..n {
+                            let mut p = k.min();
+                            p[axis] = if face % 2 == 0 { k.min()[axis] } else { k.max()[axis] };
+                            p[u] += i * step;
+                            p[v] += j * step;
+                            samples.push(sample(p, step, rock));
+                        }
+                    }
+                    let mut patch = Surface::default();
+                    add_patch(&mut patch, &lattice(k, rock), face, &Sheet { n: n as usize, samples });
+                    out.extend(patch.triangles().map(|t| t.map(|p| k.to_world(p))));
+                    if leaves.contains(&ancestor(beyond, k.level + 1)) {
+                        break;
+                    }
+                    k = ancestor(k, k.level + 1);
+                }
+            }
+            out
         }
 
         /// Per node, its zone faces and the zones with triangles, `b` a side.

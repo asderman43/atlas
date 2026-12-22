@@ -145,7 +145,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
   mesh/                         atlas-mesh: the mesher
     lib.rs                      Surface
     flying_edges.rs             marching cubes over u64 row bitmasks, welded edge vertices
-    skirt.rs                    skirts on open chunk edges, to close LOD cracks
+    transition.rs               patches closing the seams between LOD levels
     tables.rs                   corner/edge layout, MC triangle table
     test_maps.rs, tests.rs      fields and tests
   world/                        atlas-world: the world without the engine
@@ -362,35 +362,19 @@ window is filled by the same function, and
     wanted node overlapping it is built, and a built node stays hidden until
     no old node overlapping it remains.
   - Coarse nodes (level 3 and up) cast no shadows.
-- **Seams between levels: skirts** (`mesh/skirt.rs`).
-  - A mesh's open edges are found by position, since flat-shaded corners
-    are duplicated.
-  - Each gets two-sided curtains into the rock: one down the negative
-    vertex normal, 3 of the node's cells long (a neighbour one level
-    coarser strays up to 2 of them), and one in the plane of each node face
-    the edge is near, longer the more the surface grazes that plane (up to
-    4×). Neither alone closes every crack: where a slope crosses a
-    horizontal face at a slant, curtains down the normal stand apart and the
-    crack shows between them, seen from above; seen along the face, an
-    in-plane curtain is edge-on. Along a node's edge, where four nodes meet,
-    the crack runs in both faces' planes.
-  - Curtains hang from one normal per position. A flat-shaded (stone)
-    corner has a copy per triangle with its face's normal, and curtains
-    hung from those splay apart and open wedges between them.
-  - A curtain stops half a cell before the node's samples along it turn to
-    air, so it never pokes out of a thin wall's far side.
-  - **Flanges** on high faces. Meshes end exactly on their chunk faces, so
-    equal levels meet exactly; between levels the coarser surface can cross
-    the face at another height than the finer one, and curtains close that
-    only underneath. Each open edge by a high face therefore also gets a
-    flange: the surface carried on along its slope to `FLANGE_PAST`
-    (0.05 cell) past the face, dipping under it, a small lip over the seam
-    from above. (Dual contouring, which ended meshes half a cell short of
-    their high faces, needed it much more.)
-  - Across a level change that closes the crack; between equal levels it
-    hides in the rock.
-  - Window chunks get skirts only on the window's border faces, so a dug
-    tunnel never shows one.
+- **Seams between levels: transition patches** (`mesh/transition.rs`).
+  - Meshes end exactly on their node's faces, so nodes of one level meet
+    exactly. Across a change of level the two contours on the shared face
+    differ; the patch is the gap between them, filled in the face's plane.
+  - The finer node builds one per face, a mesh of its own, shown only while
+    the node across that face is a level coarser. Edits in the window remesh
+    with those of its border faces alone.
+  - Leaves sharing a face are at most one level apart once settled. While
+    nodes load, two further apart can be drawn side by side for a moment,
+    with an open seam between them.
+  - Skirts (curtains hung from every open edge) covered that until
+    2026-12-22: from cave ceilings they stood out of the ground. Lengyel's
+    transition cells (`mesh/transvoxel/`) are to replace the patches.
 - **Edits** are recorded in the `EditStore` (world coordinates), and remesh
   the level-0 nodes whose buffers hold the touched samples, window and
   beside it alike, on the compute pool from copies (`TerrainLod::remesh`):
@@ -426,8 +410,8 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   hull of their cones. A part is hidden when no space it lies in was entered
   with a direction toward its node's box: valleys over ridges, the surface
   from a cave with a shaft, caves round corners. Conservative for every eye
-  within the slack (0.25 units, more when moving); when the eye lands
-  further away the cave walk's answer is used.
+  within the slack (0.25 units, more when moving); once the eye is
+  further away than that the cave walk's answer is used.
 - **Applying it:** the pass runs on the async pool from copies (2–4 ms)
   whenever the camera has moved 0.25 units or nodes changed, and moves
   hidden nodes to render layer 1, which the sun's shadows see and the
@@ -437,14 +421,12 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   (in a valley; at the start 27%), from a sealed cave 95%, from high up
   nothing. Screenshots with it on and off are identical, still or moving
   (`examples/image_diff.rs`).
-- **Caves on demand** (`docs/visibility.md`, `docs/cave-lod.md`): a node is
-  split into 27 pieces (20-cell cubes), and its one mesh holds only the
-  pieces at the surface, those round the eye or an edit, and those seen.
-  Each culling pass, the left-out pieces of the spaces the walk reached are
-  seen for the rest of the session, and their node rebuilds with them. A level-0 node outside the window
-  and its ring, wholly under the surface (`Bounds::buried`), unedited and
-  never seen into isn't built at all: it gets a solid stand-in. Caves that
-  no entrance joins to the eye's space are never built.
+- **Whole chunks.** A node is built with its whole mesh, once, and drawn or
+  hidden whole; what is seen of it never rebuilds it.
+- **Buried nodes on demand** (`docs/cave-lod.md`): a level-0 node outside
+  the window and its ring, wholly under the surface (`Bounds::buried`),
+  unedited and never seen into isn't built at all: it gets a solid
+  stand-in. Caves that no entrance joins to the eye's space are never built.
   `ATLAS_ALL_CAVES=1` meshes everything, to compare; screenshots match.
 
 ### The moving window (`terrain/window.rs`, `world/edits.rs`)
@@ -459,7 +441,8 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
 - **What it is.** The window is a cache: the generator plus the edit store.
   The store keeps every edited sample in 16³ bricks of optional samples.
   Window chunks and the same chunks built outside it are identical sample
-  for sample, so a move redraws nothing; only skirts change.
+  for sample, so a move rebuilds nothing but chunks edited in the old
+  window (they lack the transition patches of their inner faces).
 - **How.** The new window is built on the async pool from a copy of the
   edits (generation on every core). Meanwhile the old window keeps taking
   edits. At the swap the new window takes the edits made meanwhile and
@@ -694,7 +677,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | 64³ pure noise (worst case) | 41 ms |
 | window, 32 chunks | 11 ms (all cores) |
 | window generation, 244×124×244 | 25 ms (all cores; was 15 before caves and 8 materials) |
-| LOD node, generate + mesh with skirts (level 0 hills, 70 k triangles / deep caves / level 2 / 4) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
+| LOD node, generate + mesh (level 0 hills, 70 k triangles / deep caves / level 2 / 4; the mesh times still with skirts, removed since) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) |
 | LOD selection, ~700 nodes | 11 µs |
 | culling pass, ~700 nodes (graph update, cave walk, sight walk, on the pool) | 1.3–2.8 ms |
@@ -787,13 +770,10 @@ cargo test
   past the threshold; a chunk beside the window sees its edits; a moved
   window is selected and owned; the bounds cache knows the sky is empty;
   swaps never leave a hole or a double.
-- **Skirts:** they hang only from open edges, below the surface, on the
-  faces asked for; a closed surface gets none; on a mountainside where a
+- **Seams between levels:** a transition patch closes the gap to a coarser
+  neighbour exactly, whatever its samples; on a mountainside where a
   level-1 node meets level-0 ones (below a high window), rays from the
-  camera at the terrain by the nodes' faces all hit a triangle; curtains
-  stay inside a wall thinner than they are long; flat ground at step 2
-  below the same ground at step 1 shows its surface straight down across the
-  seam, not a gap.
+  camera at the terrain by the nodes' faces all hit a triangle.
 - **Trees:** they stand on grass in their own node, on the generator's
   ground; placement repeats exactly, and coarse nodes
   keep the lattice subset; felled trees stay gone; forests thin toward the
@@ -827,7 +807,7 @@ Done:
   made.
 - A position-pure world generator (regions: lowlands, plains, mountain
   ranges and mesa country tens of km across; massifs, mesas, caves,
-  overhangs), LOD chunks streamed around the camera with skirts.
+  overhangs), LOD chunks streamed around the camera.
 - Continuous editing (dig, build) with remeshing.
 - Dark caves with a lantern, and torches you place (saved).
 - A noclip camera; the window follows it. (A playable character with

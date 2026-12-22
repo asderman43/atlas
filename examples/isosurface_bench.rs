@@ -221,11 +221,11 @@ fn main() {
         ("level 2, deep caves", NodeKey { level: 2, index: IVec3::new(6, -1, 5) }),
     ] {
         let (mean, _, buffer) = time(5, || node_buffer(key, &generator, &Overlay::default(), &BoundsCache::default()));
-        let tris = buffer.as_ref().and_then(|b| node_surface(b, 0b11_1111)).map_or(0, |s| s.triangle_count());
-        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b, 0b11_1111)));
+        let tris = buffer.as_ref().and_then(|b| node_surface(b)).map_or(0, |s| s.triangle_count());
+        let (mesh, _, _) = time(5, || buffer.as_ref().map(|b| node_surface(b)));
         metric(format!("node generate {name}"), mean);
-        metric(format!("node mesh + skirts {name}"), mesh);
-        println!("{name:<28} generate {mean:>8.2?}  mesh + skirts {mesh:>8.2?}  {tris:>7} tris");
+        metric(format!("node mesh {name}"), mesh);
+        println!("{name:<28} generate {mean:>8.2?}  mesh {mesh:>8.2?}  {tris:>7} tris");
     }
     let camera = Vec3::new(-400.0, 60.0, 500.0);
     let (mean, _, s) = time(20, || select(camera, window, &HashSet::default()));
@@ -242,7 +242,7 @@ fn main() {
                 .iter()
                 .map(|&k| {
                     let (generator, cache) = (&generator, &cache);
-                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b, 0b11_1111)).map_or(0, |s| s.triangle_count()))
+                    scope.spawn(move || node_buffer(k, generator, &Overlay::default(), cache).and_then(|b| node_surface(&b)).map_or(0, |s| s.triangle_count()))
                 })
                 .collect();
             jobs.into_iter().map(|h| h.join().unwrap()).sum::<usize>()
@@ -286,7 +286,7 @@ fn culling(generator: &WorldGen, window: Window) {
         let mut keys: Vec<NodeKey> = s.leaves.clone();
         keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
         // Per node, its cull data, its triangles per open space, its ground
-        // mesh's triangles and blocks (skirts left out), its full octant
+        // mesh's triangles and blocks, its full octant
         // faces and octants with triangles, and its links by rule.
         let built: Vec<Node> = std::thread::scope(|scope| {
             let jobs: Vec<_> = keys
@@ -297,7 +297,7 @@ fn culling(generator: &WorldGen, window: Window) {
                         let buried = buried(generator, k);
                         match node_buffer(k, generator, &Overlay::default(), cache) {
                             Some(b) => {
-                                let surface = node_surface(&b, 0b11_1111).unwrap_or_default();
+                                let surface = node_surface(&b).unwrap_or_default();
                                 VERTS.fetch_add(surface.vertex_count(), std::sync::atomic::Ordering::Relaxed);
                                 if !surface.is_empty() {
                                     let mesh = atlas::render::terrain::material::terrain_mesh(surface.clone(), |_| 1.0);
@@ -628,12 +628,11 @@ fn dug(generator: &WorldGen, spheres: &[(Vec3, f32)]) -> EditStore {
     edits
 }
 
-/// What the sight bench keeps of a node: as a build makes it (surface
-/// pieces and the padding meshed, skirts in its bounds).
+/// What the sight bench keeps of a node: as a build makes it (whole).
 struct SightNode {
     key: NodeKey,
     cull: CullData,
-    /// The spaces its mesh lies in, and its ground triangles (no skirts).
+    /// The spaces its mesh lies in, and its ground triangles.
     meshed: Box<[u16]>,
     ground: usize,
     /// Its buffer and ground triangles' middles (world), for the check.
@@ -684,7 +683,7 @@ fn densest_on_line(e: Vec3, t: Vec3, skip: f32, tree: &Tree, nodes: &bevy::platf
 /// links' portals lie. Views: the culling bench's five, and a sealed cave
 /// and a cave with a shaft to the sky dug under "on the ground".
 fn sight(generator: &WorldGen, window: Window) {
-    use atlas_visibility::{graph::SpaceGraph, occlusion::EYE_SLACK, pieces::{pieces_meeting, unseen}, sight::{unseen_in_sight, EyeBox}};
+    use atlas_visibility::{graph::SpaceGraph, occlusion::EYE_SLACK, pieces::unseen, sight::{unseen_in_sight, EyeBox}};
     println!("-- sight walk --");
     let h = generator.shape(150.0, 120.0).height;
     let cave = Vec3::new(150.0, (h - 40.0).floor() + 0.5, 120.0);
@@ -712,34 +711,21 @@ fn sight(generator: &WorldGen, window: Window) {
         let cache = BoundsCache::default();
         let mut keys: Vec<NodeKey> = s.leaves.clone();
         keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
-        // The padding (the eye's level-0 chunk and the 26 round it, and a
-        // chunk round each edit), as the stream meshes it.
-        let reach = IVec3::splat(atlas_world::terrain::STRIDE as i32);
-        let around = NodeKey::holding(eye.floor().as_ivec3(), 0);
-        let padding = |k: NodeKey| {
-            let mut set = pieces_meeting(k, (around.min() - reach).as_vec3(), (around.max() + reach).as_vec3());
-            for (a, b) in edits.edited_boxes(k.min() - reach, k.max() + reach) {
-                set |= pieces_meeting(k, (a - reach).as_vec3(), (b + reach).as_vec3());
-            }
-            set
-        };
         let built: Vec<SightNode> = std::thread::scope(|scope| {
             let jobs: Vec<_> = keys
                 .iter()
                 .map(|&k| {
-                    let (generator, cache, edits, padding) = (generator, &cache, &edits, &padding);
+                    let (generator, cache, edits) = (generator, &cache, &edits);
                     scope.spawn(move || {
                         let o = k.sample_origin();
                         let overlay = edits.overlay(o, o + CHUNK as i32 * k.step());
                         match node_buffer(k, generator, &overlay, cache) {
                             Some(b) => {
                                 let masks = atlas_mesh::Masks::of_buffer(&b);
-                                let wanted = surface_pieces(&masks) | padding(k);
-                                let mut surface = flying_edges::mesh_masked(&b, &masks, &mesh_options(b.size(), wanted));
+                                let surface = flying_edges::mesh_chunk_masked(&b, &masks);
                                 let ground = surface.triangle_count();
-                                atlas_mesh::skirt::add_skirts(&mut surface, &b, atlas_mesh::skirt::ALL_FACES);
-                                let (cull, meshed) = CullData::of_masks(k, &masks, &surface, wanted);
-                                let middles = surface.triangles().take(ground).map(|t| k.to_world((t[0] + t[1] + t[2]) / 3.0)).collect();
+                                let (cull, meshed) = CullData::of_masks(k, &masks, &surface, ALL_PIECES);
+                                let middles = surface.triangles().map(|t| k.to_world((t[0] + t[1] + t[2]) / 3.0)).collect();
                                 SightNode { key: k, cull, meshed, ground, buffer: Some(b), middles }
                             }
                             None => SightNode { key: k, cull: CullData::uniform(cache.known_uniform(k).unwrap_or(false)), meshed: Box::new([]), ground: 0, buffer: None, middles: Vec::new() },
@@ -845,7 +831,7 @@ struct Node {
     cull: CullData,
     /// Triangles per open space.
     per: Vec<(u16, usize)>,
-    /// Ground triangles (skirts left out).
+    /// Ground triangles.
     ground: usize,
     /// Full octant faces, and the octants with triangles.
     faces: (ZoneFaces, ZoneSet),

@@ -11,7 +11,6 @@ use atlas_voxel::Weights;
 
 pub mod flying_edges;
 pub mod masks;
-pub mod skirt;
 pub mod tables;
 pub mod test_maps;
 pub mod transition;

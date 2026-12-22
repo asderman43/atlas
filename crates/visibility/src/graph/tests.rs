@@ -202,3 +202,31 @@ fn updates_walk_as_today() {
     }
     assert!(compacted > 0 && kept > 100, "compacted {compacted} times, {kept} leaves kept: the test proves little");
 }
+
+/// A leaf rebuilt with the spaces it had (a new `Arc`) is left alone, once
+/// and for all; one with other spaces is linked again with those round it.
+#[test]
+fn leaves_rebuilt_the_same_keep_their_links() {
+    let (split, leaves) = mixed_tree();
+    let tree = Tree { split: &split, leaves: &leaves };
+    let rock = |p: Vec3| (p.distance(Vec3::new(200.0, 60.0, 100.0)) - 30.0).min(150.0 - p.y);
+    let (mut data, _) = mixed_scene(&rock, &leaves);
+    let mut graph = SpaceGraph::new(&tree, &data);
+    let before = (graph.recs.len(), graph.links.clone(), graph.portals.clone());
+    for d in data.values_mut() {
+        d.occlusion.spaces = Arc::new((*d.occlusion.spaces).clone());
+    }
+    let stats = graph.update(&tree, &data);
+    assert_eq!((stats.packed, stats.relinked, stats.same), (0, 0, data.len()));
+    assert_eq!((graph.recs.len(), graph.links.clone(), graph.portals.clone()), before);
+    // Known by its new `Arc` from then on.
+    assert_eq!(graph.update(&tree, &data).same, 0);
+    // One made solid.
+    let key = *data.iter().find(|(_, d)| !d.occlusion.spaces.is_empty()).expect("an open leaf").0;
+    data.get_mut(&key).unwrap().occlusion.spaces = Spaces::none();
+    let stats = graph.update(&tree, &data);
+    assert_eq!((stats.packed, stats.same), (1, 0));
+    assert!(stats.relinked > 1);
+    let dense = dense_spaces(&data);
+    assert_eq!(graph.to_reached(&graph.sky_walk()).spaces, sky_spaces(&tree, &data, &dense));
+}
