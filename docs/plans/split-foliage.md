@@ -187,7 +187,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 5
 
-### 7. Memory
+### 7. Memory (done)
 
 - **Files:** `docs/memory/foliage.md`, `docs/memory/structure.md`.
 - **Change:** in `foliage.md`, the front matter `code:` entry
