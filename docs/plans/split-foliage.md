@@ -119,7 +119,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 2
 
-### 4. `mushrooms.rs`
+### 4. `mushrooms.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/mushrooms.rs`.
 - **Change:** move `SHROOM` and `mushrooms`, with their doc comments. `mushrooms.rs`
