@@ -56,8 +56,15 @@ Skip all this for small things: just ask.
 | `feature/`, `fix/`, `docs/<slug>` | one plan or fix | commits |
 
 `.claude/hooks/guard-push.sh` refuses agents a push to `master` or `dev` and any force
-push. It catches slips only; a branch rule on GitHub is the real lock. Agents writing at
-the same time each get their own worktree.
+push. It covers Bash, PowerShell and the desktop app's terminal tool. It catches slips
+only; a branch rule on GitHub is the real lock. Agents writing at the same time each get
+their own worktree.
+
+**Agents missing in an app worktree?** The desktop app can start a worktree session with
+`--project-config-root` set to the main checkout. The agents, skills and hook then seem to
+come from the branch checked out *there*, not from the worktree's: two trials in worktrees
+loaded none, while a separate clone loaded them all. The guard is missing too in such a
+session. Until the main checkout's branch has `.claude/`, work in a separate clone.
 
 ## Setting up a machine
 
