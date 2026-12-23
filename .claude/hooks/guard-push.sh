@@ -7,7 +7,7 @@ input=$(cat)
 command=$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -n 1 | sed -E 's/^"command"[[:space:]]*:[[:space:]]*"//; s/"$//; s/\\n/ ; /g; s/\\"/"/g')
 
 # Each push on its own, up to the next separator.
-pushes=$(printf '%s' "$command" | grep -oE 'git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:]][^;&|]*)?')
+pushes=$(printf '%s' "$command" | grep -oE 'git(\.exe)?([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:]][^;&|()]*)?')
 [ -z "$pushes" ] && exit 0
 
 refuse() {
