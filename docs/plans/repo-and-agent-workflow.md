@@ -284,7 +284,7 @@ Each phase is a branch and a PR into `dev`, useful on its own.
 | 2 | The other docs: moves, front matter, index, link check | the check passes; no broken link |
 | 3a | Splits the culling rewrite doesn't touch: `regions`, `foliage`, `trees`, `impostors`, `record`, `transition` | the checks in B, one file per commit |
 | | *The culling rewrite lands, on a branch of its own* | the user is happy with it |
-| 2b | Sort the culling docs; `README.md` becomes a front page | the check passes with `UNSORTED` gone |
+| 2b | Sort the culling docs; `README.md` becomes a front page | the check passes with `UNSORTED` and `WAITING` gone |
 | 3b | rustfmt commit, format hook, CI | CI green on a PR |
 | 4 | The other splits: `lod`, `generator`, `stream`, `flying_edges` | as 3a |
 | 5 | `dev` into `master`, tagged; old branches deleted | you have played it |

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-22
+updated: 2026-12-23
 code: [crates/perf, scripts/perf.py, scripts/tracy_report.py, scripts/record_report.py, src/dev/record.rs, src/dev/replay.rs]
 ---
 

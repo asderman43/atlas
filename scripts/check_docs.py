@@ -27,6 +27,16 @@ TEXT = {".rs", ".wgsl", ".py", ".sh", ".toml", ".md", ".yml", ".json"}
 UNSORTED = {"docs/culling.md", "docs/visibility.md", "docs/cave-mouths.md"}
 UNSORTED_DIRS = ("docs/occluder/",)
 
+# Lines the rewrite changes too: they keep the old path of a moved doc, so that it
+# merges cleanly. A warning, not an error. Fix the paths, then take this out as well.
+WAITING = {
+    "README.md": {"docs/perf-tooling.md"},
+    "crates/visibility/src/shadows.rs": {"docs/octant-walk.md"},
+    "crates/visibility/src/zones.rs": {"docs/octant-walk.md"},
+    "crates/world/src/generator.rs": {"docs/cave-lod.md"},
+    "docs/culling.md": {"docs/caves-and-mountains.md", "docs/cave-lod.md"},
+}
+
 DOC_PATH = re.compile(r"(?<![\w/.-])docs/[\w./<>*{},-]*[\w/>*}]")
 LINK = re.compile(r"\]\((?!https?:|#|mailto:)([^)\s#]+)(?:#[^)]*)?\)")
 SOURCE_PATH = re.compile(r"`((?:src|crates|assets|scripts|examples|\.claude)/[\w./-]+)`")
@@ -58,13 +68,18 @@ def main():
     texts = {n: (ROOT / n).read_text(encoding="utf-8") for n in files}
 
     for name, text in texts.items():
-        if re.search(r"-notes/", name):
-            continue  # raw research notes: quotes and other people's paths
+        # Raw research notes quote other people's paths; this script lists old ones.
+        if re.search(r"-notes/", name) or name == "scripts/check_docs.py":
+            continue
         for m in DOC_PATH.finditer(text):
             # `docs/plans/<slug>.md` and the like are patterns, not paths.
             if re.search(r"[<*{]", m[0]):
                 continue
-            if not (ROOT / m[0]).exists():
+            if (ROOT / m[0]).exists():
+                continue
+            if m[0] in WAITING.get(name, ()):
+                warnings.append(f"{name}:{line_of(text, m.start())}: old path until the culling rewrite lands: {m[0]}")
+            else:
                 errors.append(f"{name}:{line_of(text, m.start())}: no such doc: {m[0]}")
         if name.endswith(".md"):
             for m in LINK.finditer(text):

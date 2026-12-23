@@ -1,4 +1,4 @@
-//! Zones and the zone walk (`docs/occluder/octant-walk.md`).
+//! Zones and the zone walk (`docs/octant-walk.md`).
 //!
 //! A node is split into `b³` **zones**, `b` a side ([`zone_side`] cells:
 //! `b` = 2 gives octants of 30, 4 zones of 15). Per zone face the node

@@ -163,7 +163,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     regions.rs                  open spaces per node, by samples (6-connected empty samples)
     occlusion.rs                cull data per node, the reference cave walk, roofs
     graph.rs                    which spaces meet, worked out when nodes change: the walk the game runs
-  perf/                         atlas-perf: measuring without the engine (docs/guides/perf-tooling.md)
+  perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
     gpu.rs                      nvidia-smi sidecar: GPU use, clocks, temperature, throttle reasons

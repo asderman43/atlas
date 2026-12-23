@@ -331,7 +331,7 @@ impl Bounds {
     /// Whether samples up to `top` are all under the surface (its rock noise
     /// included): only a cave or a ravine can open there, and one reaches it
     /// from a node holding the surface, through open space the cave walk
-    /// follows (`docs/design/cave-lod.md`).
+    /// follows (`docs/cave-lod.md`).
     pub fn buried(self, top: f32) -> bool {
         top < self.min - ROCK_AMPLITUDE - 2.0 * self.step as f32 - 4.0
     }

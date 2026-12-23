@@ -16,7 +16,7 @@ what is behind ground (below). Two bugs came first; they are fixed (below).
   index 0, which owns cells from y = 2 up, so a pit dug, or a cave floor
   generated, under y = 2 showed only inside the window. Fix: a second
   root row at y index −1. Nothing is generated below `GROUND_FLOOR` (4 then;
-  −124 since the deeper world, `docs/design/caves-and-mountains.md`),
+  −124 since the deeper world, `docs/caves-and-mountains.md`),
   which a test checks over 80 km, so a node owning nothing above it is
   solid rock with no surface: `lod::below_ground` skips it unbuilt. The
   startup build stays at 0.37 s (it was 0.68 s before that rule).
@@ -152,7 +152,7 @@ anyway.
   (`sky_spaces`) cast no shadow either. Bevy's GPU culling (option A) still
   changes nothing here.
 
-See also `docs/design/cave-lod.md`: the cave walk also decides which cave nodes are built at all (`built_walk`, `cave_frontier`).
+See also `docs/cave-lod.md`: the cave walk also decides which cave nodes are built at all (`built_walk`, `cave_frontier`).
 
 Since 2026-12-17 the spaces are by samples, not cells, and the game walks
 them as a graph worked out when nodes change (`docs/visibility.md`, "As
