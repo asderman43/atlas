@@ -155,7 +155,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     noise.rs                    gradient noise 2D/3D, fbm, ridged multifractal
     lod.rs                      LOD nodes, selection, swap rule, node buffers, bounds cache
     light.rs                    sky light per node buffer (Minecraft-like spread), baked per vertex
-    foliage.rs                  where trees, grass and mushrooms grow: pure functions of position
+    foliage/                    where trees, grass and mushrooms grow: pure functions of position
     regions/                    chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
@@ -482,7 +482,7 @@ the edits are replaced at once, the window is rebuilt at the save's
 origin in the background as a move is, and every terrain node rebuilds
 over the loaded edits.
 
-### Trees (`world/foliage.rs`, `render/foliage/trees.rs`, `trees.wgsl`)
+### Trees (`world/foliage/`, `render/foliage/trees.rs`, `trees.wgsl`)
 
 Where trees grow is a pure function of position, like the generator, so
 every LOD node, rebuild and reload agrees, and nothing is stored but the

@@ -174,7 +174,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 4
 
-### 6. Prose docs that name the old file
+### 6. Prose docs that name the old file (done)
 
 - **Files:** `README.md`, `docs/design/biomes.md`, `docs/design/foliage.md`.
 - **Change:** path text only. In the README's source tree, the `foliage.rs` line under
