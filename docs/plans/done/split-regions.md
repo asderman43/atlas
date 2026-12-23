@@ -1,5 +1,5 @@
 ---
-status: agreed
+status: done
 updated: 2026-12-23
 ---
 
@@ -8,7 +8,7 @@ updated: 2026-12-23
 ## Goal
 
 Split `crates/world/src/regions.rs` (about 800 lines) into the folder `regions/`, as
-section B ("Smaller files") of [repo-and-agent-workflow.md](repo-and-agent-workflow.md)
+section B ("Smaller files") of [repo-and-agent-workflow.md](../repo-and-agent-workflow.md)
 describes. It is part of phase 3a there.
 
 ## Rules for every task
@@ -171,3 +171,10 @@ describes. It is part of phase 3a there.
   prints nothing, and `python scripts/check_docs.py` (python3 on Linux) reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 6, 7, 8
+
+## Where the work differed
+
+- Task 1: `use bevy_math::prelude::*;` in `tests.rs` was unused (`use super::*` brings it
+  in), so task 6 removed it.
+- Task 7: the comment in `edits.rs` is on the field `changed`, not `saved`.
+- Task 8: `check_docs.py` could only reach 0 errors after task 9 fixed `saves.md`.
