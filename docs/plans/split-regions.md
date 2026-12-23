@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: agreed
 updated: 2026-12-23
 ---
 
@@ -152,7 +152,7 @@ describes. It is part of phase 3a there.
   (`world/regions.rs`, `world/save.rs`)" and the mention in `docs/design/world-and-lod.md` say
   `world/regions/`.
 - **Check:** `git grep -n "world/regions\.rs" -- README.md docs/design/world-and-lod.md` prints
-  nothing.
+  nothing, and `python scripts/check_docs.py` reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 6
 
@@ -168,6 +168,6 @@ describes. It is part of phase 3a there.
   `crates/world/src/regions/`, `crates/world/src/save.rs`. Leave `regions.rs` in
   `docs/memory/culling.md`: it is the visibility crate's.
 - **Check:** `git grep -nE "world/regions\.rs|\{regions,save\}" -- CLAUDE.md docs/memory`
-  prints nothing.
+  prints nothing, and `python scripts/check_docs.py` (python3 on Linux) reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 6, 7, 8
