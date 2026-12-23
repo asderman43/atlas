@@ -1,5 +1,5 @@
 ---
-status: agreed
+status: proposed
 updated: 2026-12-23
 ---
 

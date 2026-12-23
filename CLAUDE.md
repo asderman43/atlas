@@ -50,7 +50,8 @@ ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, th
   `dev`. PRs go into `dev`; `master` takes only `dev`. Never push to either.
 - **Find code by symbol.** Use the `LSP` tool for definitions, references, callers
   and implementations. Use Grep for text: WGSL, docs, comments, `ATLAS_*` names,
-  code behind a feature. No `LSP` tool in the session: Grep, and say so.
+  code behind a feature. Early in a session an empty `LSP` result may only mean it is
+  still indexing: try again, or check with Grep. No `LSP` tool: Grep, and say so.
 - **Small files.** One idea per file; aim for under 300 lines, look for a split at
   400. Data tables are exempt. Splits are moves only: no other change in the commit.
 - **Prove it.** Run the check named in the memory file before calling work done, and
