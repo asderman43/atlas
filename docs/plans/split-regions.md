@@ -116,7 +116,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 4
 
-### 6. `files.rs`
+### 6. `files.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/files.rs`, `regions/tests.rs`.
 - **Change:** move `region_of`, the whole `impl Regions`, `read_region` and
