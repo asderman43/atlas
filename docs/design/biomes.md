@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-12
+now: docs/memory/generator.md
+---
+
 # Biomes
 
 Built 2026-12-06, under the user's goal "more fun, biomes, more Minecraft".

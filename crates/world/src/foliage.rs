@@ -1,4 +1,4 @@
-//! Where trees grow (`docs/foliage.md`): a pure function of world position,
+//! Where trees grow (`docs/design/foliage.md`): a pure function of world position,
 //! like the generator, so every LOD node, every rebuild and every reload
 //! agrees without storing anything but the trees felled.
 //!
@@ -48,7 +48,7 @@ pub enum Kind {
     Snag,
     /// A canopy blob on the ground: forest edges.
     Bush,
-    /// A green column with arms: deserts (`docs/biomes.md`).
+    /// A green column with arms: deserts (`docs/design/biomes.md`).
     Cactus,
     /// A flat umbrella crown on a forked trunk: savanna.
     Acacia,
@@ -249,7 +249,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             let (density, conifer) = forest(seed, p, root_y, slope, shape.rock);
             let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
             let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
-            // Biomes (`docs/biomes.md`): plains and savanna open up, wet
+            // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
             // country closes into forest, the tundra keeps a thin taiga,
             // the desert only cacti.
             let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);

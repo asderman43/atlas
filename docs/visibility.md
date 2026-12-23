@@ -8,7 +8,7 @@ pieces below (leaving unseen caves out, and rebuilding a node when they are
 seen) are gone from the game: the rebuilds cost more than the triangles, and
 in coarse nodes, whose pieces are 160 units and more, they left out next to
 nothing. What stays is not building buried level-0 nodes nobody has seen
-into (`docs/cave-lod.md`).
+into (`docs/design/cave-lod.md`).
 
 ## Why the caves are drawn (measured 2026-12-14)
 
@@ -33,7 +33,7 @@ are carved at every step.
   `CAVE_MAX_STEP` and `DEEP_MAX_STEP`. The comment it deleted warned of
   exactly this: "walls hidden underground, millions of triangles of them".
 - **Nothing keeps coarse caves out of memory.** The cave LOD's cold stand-ins
-  are level-0 only (`docs/cave-lod.md`).
+  are level-0 only (`docs/design/cave-lod.md`).
 - **Nothing hides coarse caves except the cave walk, and it can't.**
   - `Rock` is built for level-0 nodes only (`CullData::labelled`), so the
     rock test never sees coarse caves.

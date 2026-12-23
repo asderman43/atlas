@@ -2,7 +2,7 @@
 //!
 //! Nothing here depends on the world's size or on neighbouring samples in an
 //! array, so a chunk generated on demand anywhere, at any LOD step, matches
-//! the dense window bit for bit where the two meet (`docs/world-and-lod.md`).
+//! the dense window bit for bit where the two meet (`docs/design/world-and-lod.md`).
 //!
 //! - **Height** (`shape`): a continent (lowlands far from the window,
 //!   upland around it), warped rolling hills, ridged-multifractal mountains
@@ -13,7 +13,7 @@
 //!   lift anything off a slope but enough to hollow and overhang a cliff.
 //!   Caves are tunnels where two 3D noises are both near zero; away from
 //!   the start, caverns, tunnels and crawlways reach down to [`DEEP_FLOOR`],
-//!   with entrances and ravines (`docs/caves-and-mountains.md`).
+//!   with entrances and ravines (`docs/design/caves-and-mountains.md`).
 //! - **Density** is `density_from_distance(distance / step)`: at every LOD
 //!   step the ramp spans about two samples, so coarse chunks stay smooth.
 
@@ -61,7 +61,7 @@ const CAVE_FLOOR: f32 = 6.0;
 const CAVE_SCALE: f32 = 45.0;
 const CAVE_DISTANCE: f32 = CAVE_SCALE / 1.6;
 
-/// Deep caves (`docs/caves-and-mountains.md`): caverns are big blobs of a
+/// Deep caves (`docs/design/caves-and-mountains.md`): caverns are big blobs of a
 /// squashed noise above a threshold, with pillars where a tall thin noise
 /// is high; tunnels and crawlways are the two-noise kind, long and wide or
 /// short and narrow. Wavelengths (x/z, y), and distance per noise unit.
@@ -74,7 +74,7 @@ const CRAWL_SCALE: f32 = 24.0;
 /// No cavern this near the surface.
 const CAVERN_COVER: f32 = 12.0;
 /// Stone turns to deep stone below this height, over a dithered band
-/// `DEEP_STONE_BLEND` deep (`docs/caves-and-mountains.md` §4).
+/// `DEEP_STONE_BLEND` deep (`docs/design/caves-and-mountains.md` §4).
 const DEEP_STONE_Y: f32 = -10.0;
 const DEEP_STONE_BLEND: f32 = 8.0;
 /// Snow lies above this height, give or take `SNOW_WAVER`, where the
@@ -130,11 +130,11 @@ pub struct Shape {
     /// A ravine: distance from its centre line, half width at the top, and
     /// depth (half width 0: none).
     pub ravine: Vec3,
-    /// Mountain kinds (`docs/caves-and-mountains.md` §5), 0 to 1: frozen
+    /// Mountain kinds (`docs/design/caves-and-mountains.md` §5), 0 to 1: frozen
     /// peaks (snow lower and on steeper ground) and stony peaks (no snow).
     pub frozen: f32,
     pub stony: f32,
-    /// The biome weights here (`docs/biomes.md`), from the climate.
+    /// The biome weights here (`docs/design/biomes.md`), from the climate.
     pub biome: Biome,
 }
 
@@ -146,7 +146,7 @@ pub struct Climate {
     pub moist: f32,
 }
 
-/// How much a column is of each biome (`docs/biomes.md`), 0 to 1; all 0 is
+/// How much a column is of each biome (`docs/design/biomes.md`), 0 to 1; all 0 is
 /// the temperate mix the world had before biomes (meadows, forests).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Biome {
@@ -428,7 +428,7 @@ impl WorldGen {
         let near = smoothstep(1500.0, 600.0, from_window);
         let around = smoothstep(260.0, 110.0, from_window);
 
-        // Regions (`docs/regions.md`): slow fields that weight the terms
+        // Regions (`docs/design/regions.md`): slow fields that weight the terms
         // below, so a journey crosses plains, uplands, ranges and mesa
         // country instead of one mix everywhere. Near the window they give
         // way to the old weights, so the start stays as it was.
@@ -495,7 +495,7 @@ impl WorldGen {
             base
         };
 
-        // Biomes (`docs/biomes.md`): deserts grow dunes, long ridges
+        // Biomes (`docs/design/biomes.md`): deserts grow dunes, long ridges
         // across a prevailing wind, wobbled so they curve and break.
         let biome = self.climate(p).biome();
         let base = if biome.desert > 0.0 {
@@ -545,7 +545,7 @@ impl WorldGen {
         Shape { height, rock, cave, patch: fbm2(q.x / 25.0, q.y / 25.0, 2, s + 67), deep, entrance, ravine, frozen, stony, biome }
     }
 
-    /// The climate at `p` (`docs/biomes.md`): heat and moisture from slow
+    /// The climate at `p` (`docs/design/biomes.md`): heat and moisture from slow
     /// noises a few km across (on the same warped coordinates as the
     /// shape, so regions and biomes share their wobble), both 0.5 within
     /// 600 of the start and easing to their own values by 1500.
@@ -869,7 +869,7 @@ impl WorldGen {
     }
 
     /// How much deep caves and ravines may carve at height `y` of a column,
-    /// 0 to 1 (`docs/caves-and-mountains.md`).
+    /// 0 to 1 (`docs/design/caves-and-mountains.md`).
     fn deep_allowed(column: &Column, y: f32) -> f32 {
         column.deep * smoothstep(DEEP_FLOOR, DEEP_FLOOR + 10.0, y)
     }
@@ -988,7 +988,7 @@ impl WorldGen {
     /// [`generate`](Self::generate) on `threads` threads of its own. While
     /// playing, a window move uses a few: on every core it crowded out the
     /// frame's threads, a frame over 16 ms at every move
-    /// (`docs/frame-pacing.md`).
+    /// (`docs/research/frame-pacing.md`).
     pub fn generate_on(&self, terrain: &mut Terrain, threads: usize) {
         let [nx, ny, nz] = terrain.dims();
         let o = terrain.origin();
@@ -1267,7 +1267,7 @@ mod tests {
 mod material_tests {
     use super::*;
 
-    /// `docs/cave-lod.md`: a block [`Bounds::buried`] says lies under the
+    /// `docs/design/cave-lod.md`: a block [`Bounds::buried`] says lies under the
     /// surface is rock before caves at every sample (its rock noise
     /// included), so only a cave or a ravine opens there, and the cave walk
     /// can find it. Over hills, a ravine country and mountains.

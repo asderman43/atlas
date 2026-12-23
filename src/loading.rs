@@ -265,7 +265,7 @@ pub(crate) fn finish_loading(
         // casts none (`stream.rs`), and fog takes over.
         // Two cascades to 450 (the second holds every level-0 node in
         // reach): three cost ~1.5 ms more GPU a frame on the laptop
-        // (`docs/frame-pacing.md`); fog has taken over by then anyway.
+        // (`docs/research/frame-pacing.md`); fog has taken over by then anyway.
         // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
         CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
         Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
@@ -277,7 +277,7 @@ pub(crate) fn finish_loading(
     commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate.clone()));
     lod.material = terrain_materials.add(terrain_material(images.add(textures), climate));
     lod.tree_material = tree_materials.add(crate::render::foliage::trees::tree_material());
-    // Far trees as cards (`docs/far-trees.md`); ATLAS_NO_CARDS keeps
+    // Far trees as cards (`docs/design/far-trees.md`); ATLAS_NO_CARDS keeps
     // one shape per tree, to compare.
     if !crate::dev::config::config().no_cards {
         use crate::render::foliage::{impostors, trees::tree_fade};
@@ -309,7 +309,7 @@ pub(crate) fn finish_loading(
     if crate::dev::config::config().gpu_cull {
         camera.insert(OcclusionCulling);
     }
-    // Cheap shadows (`docs/frame-pacing.md`): the 2×2 hardware filter and
+    // Cheap shadows (`docs/research/frame-pacing.md`): the 2×2 hardware filter and
     // 1024² maps, ~1.3 ms less GPU a frame than Gaussian on 2048².
     if !full_shadows {
         camera.insert(bevy::pbr::ShadowFilteringMethod::Hardware2x2);

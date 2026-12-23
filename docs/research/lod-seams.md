@@ -1,3 +1,8 @@
+---
+status: current
+updated: 2026-12-14
+---
+
 # Balance the octree, then let transition cells close seams
 
 The right fix for atlas's seams is the one every careful isosurface method converges on. On a face where a coarse node meets a finer one, the coarse side adopts the fine side's face contour. For a primal marching-cubes mesher like atlas's flying-edges walk, the proven form of that rule is **Lengyel's Transvoxel transition cells**. The coarse node builds them on its faces that border a node exactly one level finer, and the octree must be **2:1 balanced** across faces. Skirts cannot be made correct in 3D, because no direction is always "into the rock". They can only be made less wrong: clipped to solid, and drawn only on faces whose neighbour differs. The uncommitted work in `src/terrain/stream.rs` already hides them toward same-level neighbours. Two findings from the atlas code change the plan. First, `lod::select` does **not** guarantee one level between neighbours today. A temporary probe of the real `select` found 2-level face jumps in 24 of 45 ordinary camera positions, and 3-level jumps when the camera runs ahead of the window. The cause is the forced window split at `crates/world/src/lod.rs:285`. Second, the generator is **not nested across levels**: caves are gated by step (`CAVE_MAX_STEP` = 2, `DEEP_MAX_STEP` = 1). Deep caves therefore exist only on the fine side of every level-0/level-1 boundary. Any correct method, Transvoxel included, will cap such a cave with a wall at the face. The slabs at cave mouths are partly a seam artefact and partly an LOD-selection artefact, and the fix has to address both.

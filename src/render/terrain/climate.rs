@@ -1,4 +1,4 @@
-//! The climate map (`docs/biomes.md`): the generator's heat and moisture
+//! The climate map (`docs/design/biomes.md`): the generator's heat and moisture
 //! baked into a texture round the camera, so the terrain shader tints grass
 //! by biome (straw on the savanna, deep green in wet forest) exactly where
 //! the generator put the biomes.

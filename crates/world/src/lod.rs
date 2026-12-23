@@ -4,7 +4,7 @@
 //! `2^L` samples, so it covers `60 · 2^L` per axis. Its owned cells start
 //! exactly at its nominal origin, so a node's 8 children tile it exactly; at
 //! `L = 0` the layout is the dense window's chunk layout. See
-//! `docs/world-and-lod.md`.
+//! `docs/design/world-and-lod.md`.
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -30,7 +30,7 @@ pub const LEVELS: u8 = 7;
 /// A node splits when the camera is within `SPLIT` times its size of it:
 /// about 18–27 px per triangle at 1280–1920 px across. 1.5 drew 9 M
 /// triangles in view over forest, more than the laptop GPU draws at
-/// 120 fps (`docs/frame-pacing.md`).
+/// 120 fps (`docs/research/frame-pacing.md`).
 pub const SPLIT: f32 = 1.0;
 
 /// A split node merges again only beyond `SPLIT × MERGE` its size, so a

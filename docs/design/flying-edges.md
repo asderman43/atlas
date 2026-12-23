@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-12
+now: docs/memory/mesher.md
+---
+
 # Flying-edges terrain and textures
 
 *The terrain mesher since 2026-12-07 (`crates/mesh/src/flying_edges.rs`).

@@ -21,7 +21,7 @@ on from the culling notes elsewhere in `docs/`, which stay where they are
 - `docs/visibility.md`: the visibility crate, masks once, unseen caves never
   built.
 - `docs/cave-mouths.md`: caves seen through their mouths (proposal).
-- `docs/cave-lod.md`: cold stand-ins.
+- `docs/design/cave-lod.md`: cold stand-ins.
 - `docs/research/cave-occlusion.md`: the earlier research on cave occlusion.
-- `docs/transvoxel-face-ambiguity.md`: the triangle table's ambiguity rule,
+- `docs/design/transvoxel-face-ambiguity.md`: the triangle table's ambiguity rule,
   which spaces by samples rest on.

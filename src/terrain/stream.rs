@@ -193,7 +193,7 @@ pub struct TerrainLod {
     remeshes: VecDeque<EditBatch>,
     /// Per built node, its mesh's parts.
     parts: HashMap<NodeKey, Vec<Part>>,
-    /// Buried nodes built only once seen into (`docs/cave-lod.md`); off
+    /// Buried nodes built only once seen into (`docs/design/cave-lod.md`); off
     /// (`ATLAS_ALL_CAVES`), every node is built.
     pub caves_on_demand: bool,
     /// Resident nodes that are solid stand-ins for buried nodes nothing
@@ -869,7 +869,7 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_
 /// `faces`), culling data, foliage.
 #[allow(clippy::too_many_arguments)]
 fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
-    // Each phase is a span (Tracy, the profile layer): `docs/perf-tooling.md`.
+    // Each phase is a span (Tracy, the profile layer): `docs/guides/perf-tooling.md`.
     span!("build node", level = key.level);
     // No buffer: all one side of the surface, which the bounds now know.
     let Some(buffer) = ({

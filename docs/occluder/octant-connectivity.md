@@ -112,7 +112,7 @@ pieces then reads `SampleSpaces`. Then measure the cube against
 
 **The rule.** The table keeps empty corners apart on every ambiguous face:
 set bit = empty, set corners separated in all 192 (case, face) pairs
-(`docs/transvoxel-face-ambiguity.md`). So solid joins diagonally, and two empty
+(`docs/design/transvoxel-face-ambiguity.md`). So solid joins diagonally, and two empty
 samples lie in the same open **component** only if a chain of empty samples
 joins them, each step ±1 along one axis (6-connectivity).
 

@@ -1,4 +1,4 @@
-//! Tree meshes (`docs/foliage.md`): every tree a node holds, merged into one
+//! Tree meshes (`docs/design/foliage.md`): every tree a node holds, merged into one
 //! flat-shaded, vertex-coloured mesh, in the node's local units (its
 //! entity scales them back). Low-poly toon shapes after the art direction:
 //! chunky trunks, blob and cone canopies, flat colour per face.
@@ -499,7 +499,7 @@ impl MaterialExtension for TreeExtension {
     }
 }
 
-/// Seconds a level change's tree crossfade takes (`docs/far-trees.md`):
+/// Seconds a level change's tree crossfade takes (`docs/design/far-trees.md`):
 /// 0.4, or `ATLAS_TREE_FADE` (to watch one).
 pub fn tree_fade() -> f32 {
     crate::dev::config::config().tree_fade

@@ -16,7 +16,7 @@ pub enum Material {
     Dirt = 2,
     Sand = 3,
     Stone = 4,
-    /// Dark, dense rock deep down (`docs/caves-and-mountains.md` §4).
+    /// Dark, dense rock deep down (`docs/design/caves-and-mountains.md` §4).
     DeepStone = 5,
     Snow = 6,
     /// Cave floors, ravine bottoms.

@@ -92,7 +92,7 @@ Yes. Transition cells handle exactly a 2:1 resolution step across a face, so nei
 ### Inferences
 - **Atlas does not appear to enforce 2:1 balance.**
   - `lod::select` splits by distance (`SPLIT` = 1.0, `MERGE` = 1.25). On top of that, it always splits nodes touching the window to level 0.
-  - Grepping `crates/world/src/lod.rs` and `docs/world-and-lod.md` for balance or one-level constraints found nothing. The skirt design note itself assumes "a neighbour one level coarser strays up to 2 of this chunk's cells".
+  - Grepping `crates/world/src/lod.rs` and `docs/design/world-and-lod.md` for balance or one-level constraints found nothing. The skirt design note itself assumes "a neighbour one level coarser strays up to 2 of this chunk's cells".
   - Forcing level 0 at the window could put a level-0 node next to a level-2-or-coarser node at the window edge.
   - Transition cells would need a balancing pass in `select`: split any wanted node whose face neighbour is more than one level finer, repeated to a fixed point. `swap`'s overlap rules would have to respect that during transitions too.
 

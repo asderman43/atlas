@@ -1,3 +1,8 @@
+---
+status: done
+updated: 2026-12-12
+---
+
 # Plan: frame rate and fixes (2026-12-06)
 
 Work list for a goal run. Each step: measure first (F1 page with
@@ -61,7 +66,7 @@ Done:
   main opaque pass 6.9 → 4.3 ms over rock (interleaved runs).
 - Shadows: 3 cascades to 450 instead of 4 to 700: 3.15 → 2.1 ms, no
   visible change (fog has taken over by 450). Later 2 cascades by default,
-  3 with `ATLAS_EXP=fullshadows` (`loading.rs`, `docs/frame-pacing.md`).
+  3 with `ATLAS_EXP=fullshadows` (`loading.rs`, `docs/research/frame-pacing.md`).
 - Timed GPU passes over that view: 9.07 → 7.67 ms (best of 3 each).
 - The window opened on workspace 1 (removed 2026-12-09).
 

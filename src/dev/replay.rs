@@ -1,5 +1,5 @@
 //! `ATLAS_REPLAY=dir`: a recording played back (`atlas_perf::replay`,
-//! `docs/perf-tooling.md`). The camera follows the recorded path (the
+//! `docs/guides/perf-tooling.md`). The camera follows the recorded path (the
 //! noclip camera is off), E and R are held as they were and the other
 //! action keys pressed when they were (through [`super::ScriptedKeys`]), on
 //! a fresh world whose start-up window is built where the path starts. At

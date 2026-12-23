@@ -17,5 +17,9 @@ can't confirm, and list it in your reply. When trimming, move the reasons for a 
 a decision page rather than lose them. Update the front matter's `updated` date, and the
 table in `CLAUDE.md` if a file is added or renamed.
 
-Write only in `docs/` and that table. Plain words, short sentences. Use Bash only to
-read: `git log`, `git diff`.
+A new or moved doc goes in `docs/README.md`. Run
+`scripts/check_docs.py` before you finish. Asked to correct a file, correct it: don't expand
+or restructure it unasked.
+
+Write only in `docs/` and that table. Plain words, short sentences. Use Bash only for
+that script and to read: `git log`, `git diff`.

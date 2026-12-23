@@ -1,4 +1,4 @@
-//! Far trees as cards (`docs/far-trees.md`, step 2): each kind's simplified
+//! Far trees as cards (`docs/design/far-trees.md`, step 2): each kind's simplified
 //! shape, the one levels 2–3 draw, is baked at start-up into an atlas, seen
 //! from [`VIEWS`] directions round it. Past level 3 a tree is one card
 //! turned toward the camera about its upright axis (`cards.wgsl`), showing

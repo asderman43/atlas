@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-22
+now: docs/memory/foliage.md
+---
+
 # Foliage and trees, with LOD
 
 Agreed 2026-12-04 (step 1 built 2026-12-05): felled trees are gone for good, and forests grow as
@@ -116,7 +122,7 @@ level, every chunk and every reload agrees without storing anything.
   beyond). Packed vertices take about 17 B a triangle: 1.4 M triangles in a
   wide view take about 23 MB.
 - **Impostors and the crossfade (step 2):** built 2026-12-05, see
-  `docs/far-trees.md` "As built": cards from level 4, a 0.4 s dithered
+  `docs/design/far-trees.md` "As built": cards from level 4, a 0.4 s dithered
   crossfade at every level change.
 - **Felling:** E on a tree, nearer than the ground; saved (v11).
 - **Collision:** trunk prisms in the level-0 colliders (removed with the
@@ -134,7 +140,7 @@ level, every chunk and every reload agrees without storing anything.
   
   Grass is per node on the CPU, not a GPU field: about 0.2 ms a node, and
   it comes with edits for free.
-- **Step 2** (impostors and the crossfade) followed: `docs/far-trees.md`.
+- **Step 2** (impostors and the crossfade) followed: `docs/design/far-trees.md`.
 
 ## Glowing cave mushrooms (2026-12-06)
 

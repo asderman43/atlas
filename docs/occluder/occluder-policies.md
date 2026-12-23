@@ -11,7 +11,7 @@ design that follows from it is `octant-connectivity.md`.
 - **6-connectivity is right for atlas, not 26.** The table below warns
   against 6-connected air labels, assuming marching cubes can join diagonal
   empty corners. Ours can't: the table keeps empty corners apart on every
-  ambiguous face (`docs/transvoxel-face-ambiguity.md`), so solid joins diagonally
+  ambiguous face (`docs/design/transvoxel-face-ambiguity.md`), so solid joins diagonally
   and empty samples join only through faces. 6-connected labels are sound
   here and tighter than open cells. The same goes for "6-connected pocket
   sealing" in the summary. See `octant-connectivity.md`, Fact 1.

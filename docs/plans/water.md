@@ -1,3 +1,8 @@
+---
+status: proposed
+updated: 2026-12-07
+---
+
 # Water: a new plan
 
 > **Status (2026-12-07): proposal, not agreed.** Every earlier water is

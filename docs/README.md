@@ -1,0 +1,83 @@
+# The atlas knowledge base
+
+Every doc, by what it is for. To work on the code, start with `docs/memory/`.
+
+| Folder | Holds | Trust it for |
+|---|---|---|
+| `memory/` | how the code works now, a file per topic | the present |
+| `guides/` | how to do something | the present |
+| `plans/` | work proposed, agreed or open; finished plans in `plans/done/` | what is intended |
+| `decisions/` | one page per choice: what, why, what it replaced | why |
+| `design/` | the notes things were built from, with "As built" sections | the reasoning then |
+| `research/` | what others do, and measurements | sources and numbers of their date |
+
+Each doc starts with front matter: `status`, `updated`, and where useful `code` (paths it
+describes), `now` (the memory file with the present state) or `superseded_by`.
+Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
+`superseded`. `scripts/check_docs.py` checks links, front matter and this index.
+
+## Memory
+
+- [structure](memory/structure.md): crates, layers, wiring, loading, where the tests are
+- [voxel](memory/voxel.md): samples, signs, corner numbers
+- [mesher](memory/mesher.md): flying edges
+- [generator](memory/generator.md): land, caves, biomes, mountains
+- [lod-streaming](memory/lod-streaming.md): nodes, selection, seams, mesh memory
+- [window-edits](memory/window-edits.md): the moving window, edits
+- [saves](memory/saves.md): chunk files, formats
+- [culling](memory/culling.md): what is out of sight (in rework)
+- [foliage](memory/foliage.md): trees, grass, far trees
+- [rendering](memory/rendering.md): vertices, textures, light
+- [play-dev](memory/play-dev.md): camera, cursor, developer tools
+
+## Guides
+
+- [commands](guides/commands.md): every command, `ATLAS_*` variable and script
+- [agent-workflow](guides/agent-workflow.md): agents, branches, setting up a machine
+- [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
+
+## Plans
+
+- [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
+- [split-regions](plans/split-regions.md): `regions.rs` into a folder (proposed)
+- [split-foliage](plans/split-foliage.md): `foliage.rs` into a folder (proposed)
+- [water](plans/water.md): water again, a new way (proposed)
+- [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
+- [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
+
+## Decisions
+
+- [2026-12-07 no water](decisions/2026-12-07-no-water.md)
+- [2026-12-07 no character or sound](decisions/2026-12-07-no-character-or-sound.md)
+- [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
+- [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
+
+## Design
+
+- [art-direction](design/art-direction.md): the look aimed for
+- [structure](design/structure.md): why a workspace of crates
+- [world-and-lod](design/world-and-lod.md): a generated world, LOD, the moving window
+- [flying-edges](design/flying-edges.md): the mesher and the terrain textures
+- [transvoxel-face-ambiguity](design/transvoxel-face-ambiguity.md): our triangle table against Transvoxel's
+- [regions](design/regions.md): large-scale variety
+- [biomes](design/biomes.md): climate and where it shows
+- [caves-and-mountains](design/caves-and-mountains.md): the deep world, darkness, materials, peaks
+- [cave-lod](design/cave-lod.md): caves not built until seen
+- [foliage](design/foliage.md): trees and grass
+- [far-trees](design/far-trees.md): impostor cards and crossfades
+
+## Research
+
+- [lod-seams](research/lod-seams.md): closing cracks between levels; raw notes in `research/lod-seams-notes/`
+- [frame-pacing](research/frame-pacing.md): hitches and GPU time, measured
+- [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
+
+## Culling, not sorted yet
+
+These stay where they are until the culling rewrite lands, then go to `design/` or an
+archive:
+
+- [culling](culling.md), [visibility](visibility.md), [cave-mouths](cave-mouths.md)
+- [occluder/](occluder/README.md): [policies](occluder/occluder-policies.md),
+  [octant-walk](occluder/octant-walk.md), [octant-connectivity](occluder/octant-connectivity.md),
+  [packed-spaces](occluder/packed-spaces.md), [sight-walk](occluder/sight-walk.md)

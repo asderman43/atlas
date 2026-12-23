@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-22
+now: docs/memory/lod-streaming.md
+---
+
 # World generation and LOD
 
 The demo was one dense 4×1×4-chunk grid (244×64×244 samples) with fog at 520
@@ -38,7 +44,7 @@ terraces with one step height.
 - **Height, all in world units:**
   - *Continent* (a 2400-unit warped fbm) sets high land against low
     ground. It is raised within ~600 units of the window.
-    - *As built:* 9000 units since the regions (`docs/regions.md`).
+    - *As built:* 9000 units since the regions (`docs/design/regions.md`).
   - *Hills*: a warped fbm at 180 and 40 units.
   - *Mountains*: a mask (950-unit fbm) times ridged multifractal at 330
     units, from about 40 high near the window to about 370 far off. Mountain

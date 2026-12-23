@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-12
+now: docs/memory/generator.md
+---
+
 # Regions: large-scale variety in the generator
 
 Status: **built** (`world/generator.rs` `shape`, save v8).

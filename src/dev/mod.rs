@@ -14,7 +14,7 @@ pub mod replay;
 
 /// Times the rest of the enclosing block as a span named `$name` (with
 /// optional `tracing` fields), for Tracy and the profile layer
-/// (`docs/perf-tooling.md`). Compiles to nothing without `profile` or
+/// (`docs/guides/perf-tooling.md`). Compiles to nothing without `profile` or
 /// `tracy`, so fields must not be the only use of a value.
 macro_rules! span {
     ($name:literal $(, $($field:tt)*)?) => {

@@ -22,7 +22,7 @@
 //! **How.** Per sheet cell, the solid part is one convex polygon: walking
 //! round the cell, the solid corners and the contour crossings between
 //! them (marching squares). Two solid corners on a diagonal join, which is
-//! the mesher's rule too (`docs/transvoxel-face-ambiguity.md`: empty
+//! the mesher's rule too (`docs/design/transvoxel-face-ambiguity.md`: empty
 //! corners are kept apart). Per coarse cell, the fine cells' polygons
 //! minus the coarse one, and the coarse one minus the fine ones, are the
 //! patch; the difference of convex polygons is cut out edge by edge

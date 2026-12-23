@@ -1,8 +1,14 @@
+---
+status: built
+updated: 2026-12-22
+now: docs/memory/foliage.md
+---
+
 # Far trees: impostor cards and the crossfade
 
 Status: **built (both steps, agreed 2026-12-05).** See "As built" at the end:
 the atlas is baked on the CPU, not by an offscreen camera. This is step 2
-of `docs/foliage.md`.
+of `docs/design/foliage.md`.
 
 ## Where things stand
 

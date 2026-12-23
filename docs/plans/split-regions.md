@@ -145,13 +145,13 @@ describes. It is part of phase 3a there.
 
 ### 8. Prose docs that name the old file
 
-- **Files:** `README.md`, `docs/world-and-lod.md`.
+- **Files:** `README.md`, `docs/design/world-and-lod.md`.
 - **Change:** in the README's source tree, the `regions.rs` line under `crates/world`
   (described "chunk saves") becomes `regions/`; the `regions.rs` line under
   `crates/visibility` is a different file and stays. The heading "Saves
-  (`world/regions.rs`, `world/save.rs`)" and the mention in `docs/world-and-lod.md` say
+  (`world/regions.rs`, `world/save.rs`)" and the mention in `docs/design/world-and-lod.md` say
   `world/regions/`.
-- **Check:** `git grep -n "world/regions\.rs" -- README.md docs/world-and-lod.md` prints
+- **Check:** `git grep -n "world/regions\.rs" -- README.md docs/design/world-and-lod.md` prints
   nothing.
 - **Agent:** `mechanic`
 - **After:** 6

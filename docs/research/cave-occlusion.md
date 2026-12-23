@@ -1,3 +1,9 @@
+---
+status: superseded
+updated: 2026-12-22
+superseded_by: docs/cave-mouths.md
+---
+
 # Cave occlusion: what the research offers, and one measured change
 
 Superseded by `docs/cave-mouths.md` (2026-12-16).
@@ -279,7 +285,7 @@ What we have measured stands:
 A conservative culler always submits more than is visible, so wire mode
 will always show caves under the ground. To see only what is truly visible,
 draw the wire against the depth buffer (hidden-line removal), as ticket
-option 1 says (`docs/tickets/caves-drawn.md`). That is separate from making
+option 1 says (`docs/plans/caves-drawn.md`). That is separate from making
 the culling tighter.
 
 ## Recommendation

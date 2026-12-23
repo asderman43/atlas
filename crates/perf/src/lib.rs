@@ -1,4 +1,4 @@
-//! Measuring the game, without the engine (`docs/perf-tooling.md`): what the
+//! Measuring the game, without the engine (`docs/guides/perf-tooling.md`): what the
 //! recorder (`src/dev/record.rs`) reads besides the game's own state.
 //!
 //! - [`alloc`]: a counting wrapper for the global allocator (the game's

@@ -14,7 +14,7 @@ Written for Linux, the main development machine. On Windows, cargo commands work
 cargo run                                        # demo world (noclip camera: WASD fly, Space up, Ctrl down, Shift fast, wheel speed, click to look (Esc frees; E/R/Q then aim at the crosshair); E dig/fell, R build (1-8 pick its material), Q torch, C culling, F3/F4 the culling frozen to fly round and its lines, F7 draw mode, F8 record, F1 debug view, ` console: `help` lists its commands)
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over ATLAS_PROFILE_MS (25); render_system includes the GPU wait
-cargo run --release --features tracy             # Tracy (docs/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
+cargo run --release --features tracy             # Tracy (docs/guides/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
 cargo test chunks_mesh_seamlessly                # one test, by name substring
@@ -58,9 +58,9 @@ scripts/reset_world.sh [--all]               # delete the saved world (slot 1, o
 
 ```bash
 ATLAS_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
-ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/cave-lod.md), to compare
+ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/design/cave-lod.md), to compare
 ATLAS_ALL_FAR=1 ...                         # build and keep every far node, behind the horizon or not (docs/culling.md, "Far terrain"), to compare
-ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/far-trees.md)
+ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/design/far-trees.md)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
 ```
@@ -76,7 +76,7 @@ ATLAS_RECORD=dir ...                        # record the whole run (F8 records i
 ATLAS_REPLAY=dir ...                        # play a recording back (`dev/replay.rs`): its camera path, E/R holds and action keys, on a fresh world, window built where it starts; exits at its end; with ATLAS_RECORD the replay is recorded too (F8 recordings miss what came before them)
 scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, CPU, GPU and thread-pool sections, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)
 ATLAS_DEFAULT_POOLS=1 ...                   # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
-ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/frame-pacing.md); 0 runs flat out
+ATLAS_FPS_CAP=0 ...                         # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/research/frame-pacing.md); 0 runs flat out
 ATLAS_ASYNC_THREADS=8 ...                   # async compute pool size (default 60% of threads; IO 2, compute the rest)
 ATLAS_FRAME_LATENCY=1 ...                   # frames the GPU may queue (wgpu desired_maximum_frame_latency, 1-3; Bevy's default 2)
 scripts/perf.py run [--setup a --setup b:VAR=1+features=x+bin=path] [--replay DIR] [--tracy]   # runs under fixed conditions (X11, novsync, no cap, fresh, cage, GPU cooled), alternating, recorded to bench/<label>/; medians + bootstrap intervals vs the first setup (summary.txt/.json); `compare bench/x [--json]` again
