@@ -103,7 +103,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 3
 
-### 5. `saves.rs`
+### 5. `saves.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/saves.rs`.
 - **Change:** move `ChunkSaves` (with its `cfg_attr(feature = "ecs", ...)` and derive),
