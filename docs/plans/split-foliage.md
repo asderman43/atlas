@@ -54,7 +54,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 
 ## Tasks
 
-### 1. Make the folder and move the tests out
+### 1. Make the folder and move the tests out (done)
 
 - **Files:** `crates/world/src/foliage.rs` -> `crates/world/src/foliage/mod.rs` (`git mv`),
   new `crates/world/src/foliage/tests.rs`.
@@ -73,6 +73,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 
 - **Check:** the move check: 6 tests pass; the only `<` lines are `mod tests {` and one `}`.
 - **Agent:** `mechanic`
+- **Baseline:** 180 passed, 3 ignored (`cargo test --workspace`, all test binaries); clippy 50 warnings (sum of the per-crate "generated N warnings" lines).
 
 ### 2. `tree.rs`
 
