@@ -76,7 +76,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 1
 
-### 3. `store.rs`
+### 3. `store.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/store.rs`.
 - **Change:** move `Decoded`, `DECODED`, `ChunkStore`, its `Debug` impl and its
