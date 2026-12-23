@@ -307,7 +307,7 @@ fn wanted_cells_leave_out_the_rest_exactly() {
 }
 
 /// The table splits a cell's empty space as 6-connectivity of its empty
-/// corners does (`docs/octant-connectivity.md`, Fact 1): two empty corners
+/// corners does (`docs/occluder/octant-connectivity.md`, Fact 1): two empty corners
 /// lie in one piece of the cell cut by its triangles if and only if a path
 /// of empty cube edges joins them. The faces were checked in
 /// `docs/transvoxel-face-ambiguity.md`; this also covers the body
