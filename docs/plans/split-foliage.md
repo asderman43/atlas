@@ -142,7 +142,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 3
 
-### 5. `forest.rs`
+### 5. `forest.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/forest.rs`.
 - **Change:** move `TREE_LINE`, `thinning`, `lerp`, `forest` and `place`, with their doc

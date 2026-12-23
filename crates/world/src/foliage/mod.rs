@@ -16,37 +16,22 @@
 //! candidates, at most `(60·4/CELL)²` per node: the same trees as near,
 //! fewer, drawn wider.
 
+mod forest;
 mod grass;
 mod mushrooms;
 mod tree;
+pub use forest::{forest, place, thinning, TREE_LINE};
 pub use grass::{grass, Tuft, TUFT};
 pub use mushrooms::{mushrooms, SHROOM};
 pub use tree::{Felled, Kind, Tree};
 
 use bevy_math::prelude::*;
 
-use super::{
-    generator::WorldGen,
-    lod::NodeKey,
-    noise::{fbm2, hash, perlin2},
-};
+use super::noise::hash;
 use atlas_voxel::{crossing_t, Material, VoxelBuffer};
 
 /// Candidate cell size, in world units.
 pub const CELL: i32 = 6;
-
-/// Heights where forests thin out, to none at the top.
-pub const TREE_LINE: (f32, f32) = (95.0, 160.0);
-
-/// How much of the candidate lattice a node at `level` keeps: every
-/// `thin`th cell each way.
-pub fn thinning(level: u8) -> i32 {
-    1 << level.saturating_sub(2)
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -59,24 +44,6 @@ fn unit(h: u32) -> f32 {
 
 fn cell_hash(cell: IVec2, seed: u32, salt: u32) -> u32 {
     hash((cell.x as u32).wrapping_mul(0x8da6_b343) ^ (cell.y as u32).wrapping_mul(0xd816_3841) ^ hash(seed ^ salt))
-}
-
-/// The forest field at `p`, 0 (no forest) to 1 (closed forest), and the
-/// share of conifers there. `height` is the ground's, `slope` its
-/// gradient (rise per unit).
-pub fn forest(seed: u32, p: Vec2, height: f32, slope: f32, rock: f32) -> (f32, f32) {
-    // Moisture: slow.
-    let wet = 0.5 + 0.55 * fbm2(p.x / 900.0, p.y / 900.0, 3, seed + 401);
-    // Altitude: up to the tree line.
-    let high = smoothstep(TREE_LINE.0, TREE_LINE.1, height);
-    let moisture = wet - 0.6 * high;
-    // Clearings, a few hundred units across.
-    let clear = smoothstep(-0.5, -0.32, perlin2(p.x / 150.0, p.y / 150.0, seed + 409));
-    let ground = smoothstep(0.75, 0.4, slope) * (1.0 - smoothstep(0.1, 0.4, rock));
-    let f = smoothstep(0.5, 0.56, moisture) * clear * ground * (1.0 - high);
-    // Conifers take over up high, and on the slopes.
-    let conifer = smoothstep(45.0, 110.0, height).max(0.7 * smoothstep(0.3, 0.6, slope)).max(0.25 * smoothstep(0.55, 0.9, wet));
-    (f, conifer)
 }
 
 /// The ground of a buffer column (sample `x, z`): its top surface in
@@ -96,128 +63,6 @@ fn column_top(buffer: &VoxelBuffer, x: usize, z: usize) -> Option<(f32, Material
         }
     }
     None
-}
-
-/// The trees standing in node `key`, whose buffer (generator + edits) is
-/// `buffer`: those whose root lies in its owned cells.
-pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled) -> Vec<Tree> {
-    let (min, max) = (key.min(), key.max());
-    let (origin, step) = (key.sample_origin(), key.step());
-    let thin = thinning(key.level);
-    let lattice = CELL * thin;
-    let n = buffer.size();
-    let seed = gen.seed;
-    let mut trees = Vec::new();
-    // The cells on the lattice whose jittered points can fall in the node.
-    let (c0, c1) = (min.xz().div_euclid(IVec2::splat(lattice)) - 1, max.xz().div_euclid(IVec2::splat(lattice)) + 1);
-    for cz in c0.y..=c1.y {
-        for cx in c0.x..=c1.x {
-            let cell = IVec2::new(cx, cz) * thin;
-            let h = cell_hash(cell, seed, 0x51ed);
-            let jitter = Vec2::new(unit(h), unit(hash(h ^ 0x9e37))) * 0.7 + 0.15;
-            let p = cell.as_vec2() * CELL as f32 + jitter * CELL as f32;
-            if p.x < min.x as f32 || p.x >= max.x as f32 || p.y < min.z as f32 || p.y >= max.z as f32 {
-                continue;
-            }
-            if felled.contains(cell) {
-                continue;
-            }
-            // The ground: the four buffer columns round it.
-            let l = (p - origin.xz().as_vec2()) / step as f32;
-            let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
-            if i + 1 >= n || k + 1 >= n {
-                continue;
-            }
-            let Some(tops) = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|&(a, b)| column_top(buffer, i + a, k + b)).collect::<Option<Vec<_>>>() else {
-                continue;
-            };
-            // On grass; on sand only in the desert, snow in the tundra
-            // (checked once the generator is asked).
-            let ground = tops[0].1;
-            if tops.iter().any(|t| t.1 != ground) || !matches!(ground, Material::Grass | Material::Sand | Material::Snow) {
-                continue;
-            }
-            let f = l - Vec2::new(i as f32, k as f32);
-            let y = |j: usize| tops[j].0;
-            let local = (y(0) * (1.0 - f.x) + y(1) * f.x) * (1.0 - f.y) + (y(2) * (1.0 - f.x) + y(3) * f.x) * f.y;
-            let root_y = origin.y as f32 + local * step as f32;
-            if root_y < min.y as f32 || root_y >= max.y as f32 {
-                continue;
-            }
-            // Rise per unit (buffer units are steps both ways).
-            let gx = (y(1) - y(0) + y(3) - y(2)) / 2.0;
-            let gz = (y(2) - y(0) + y(3) - y(1)) / 2.0;
-            let slope = (gx * gx + gz * gz).sqrt();
-            let r = unit(hash(h ^ 0x2545));
-            // Most cells fail here, before the generator is asked.
-            if slope > 0.75 {
-                continue;
-            }
-            let shape = gen.shape(p.x, p.y);
-            // The generator's surface: not a cave floor, not what was built.
-            if (root_y - shape.height).abs() > 1.5 + step as f32 {
-                continue;
-            }
-            let b = shape.biome;
-            match ground {
-                Material::Sand if b.desert < 0.5 => continue,
-                Material::Snow if b.tundra < 0.5 => continue,
-                _ => {}
-            }
-            let (density, conifer) = forest(seed, p, root_y, slope, shape.rock);
-            let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
-            let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
-            // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
-            // country closes into forest, the tundra keeps a thin taiga,
-            // the desert only cacti.
-            let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
-            let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
-            let density = lerp(density, 0.22 * flat, b.tundra);
-            // Lone trees in the meadows, where the forest field is low;
-            // more on the savanna, cacti in the desert.
-            let lone = (0.012 + 0.03 * b.savanna) * flat * (1.0 - b.desert) + 0.035 * b.desert * flat;
-            let keep = density * 0.9 + lone;
-            if r >= keep {
-                continue;
-            }
-            let k = unit(hash(h ^ 0x7f4a));
-            let edge = density < 0.6 && density > 0.02;
-            let kind = if ground == Material::Sand {
-                Kind::Cactus
-            } else if k < 0.85 * b.savanna {
-                Kind::Acacia
-            } else if b.tundra > 0.5 {
-                if k < 0.06 { Kind::Snag } else { Kind::Conifer }
-            } else if edge && k < 0.3 {
-                Kind::Bush
-            } else if k < 0.03 + 0.12 * high {
-                Kind::Snag
-            } else if k < 0.15 {
-                Kind::Birch
-            } else if unit(hash(h ^ 0x1234)) < conifer {
-                Kind::Conifer
-            } else {
-                Kind::Broadleaf
-            };
-            let s = unit(hash(h ^ 0x3c6e));
-            // Smaller toward the tree line and the edges.
-            let scale = (0.75 + 0.6 * s) * (1.0 - 0.4 * high) * (0.85 + 0.15 * density.min(1.0) / 1.0);
-            let a = unit(hash(h ^ 0x4b1d)) * std::f32::consts::TAU;
-            let lean = Vec2::new(a.cos(), a.sin()) * 0.06 * unit(hash(h ^ 0x6a09));
-            trees.push(Tree {
-                cell,
-                root: Vec3::new(p.x, root_y, p.y),
-                kind,
-                scale,
-                yaw: unit(hash(h ^ 0x5be0)) * std::f32::consts::TAU,
-                lean,
-                tint: unit(hash(h ^ 0x0f0f)) * 2.0 - 1.0,
-                dry: (b.savanna + 0.5 * b.plains).min(1.0),
-                autumn: b.autumn,
-            });
-        }
-    }
-    trees
 }
 
 #[cfg(test)]
