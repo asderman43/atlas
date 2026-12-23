@@ -36,7 +36,7 @@ pub struct EditStore {
     /// The loaded save's chunks, under the bricks.
     saved: Arc<ChunkStore>,
     /// Chunks edited since [`Self::take_changed`] last asked (for the
-    /// chunk saves: `regions.rs`).
+    /// chunk saves: `regions/`).
     changed: bevy_platform::collections::HashSet<IVec3>,
     /// Counts [`Self::set`] calls: a chunk compressed when the count was
     /// `n` is still as compressed unless it was edited after (`last`).

@@ -209,7 +209,7 @@ pub(crate) fn finish_saves(time: Res<Time>, mut saving: ResMut<Saving>, mut chun
     info!("{}", status.message);
 }
 
-/// Every chunk the window holds is one the save keeps (`regions.rs`): not
+/// Every chunk the window holds is one the save keeps (`regions/saves.rs`): not
 /// while a load comes in, when it is still the old world's.
 pub(crate) fn track_visited(lod: Res<TerrainLod>, moving: Res<WindowMove>, mut saves: ResMut<ChunkSaves>) {
     if moving.0.as_ref().is_some_and(|m| m.load) {

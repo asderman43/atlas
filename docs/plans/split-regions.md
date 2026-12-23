@@ -132,7 +132,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 5
 
-### 7. Comments that name the old file
+### 7. Comments that name the old file (done)
 
 - **Files:** `crates/world/src/save.rs`, `crates/world/src/edits.rs`, `src/persist.rs`.
 - **Change:** comments only. In the module doc of `save.rs` and at `EditStore::saved` in
