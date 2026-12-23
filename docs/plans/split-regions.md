@@ -90,7 +90,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 2
 
-### 4. `jobs.rs`
+### 4. `jobs.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/jobs.rs`.
 - **Change:** move `chunk_samples`, `owned_of`, `owned`, `ChunkSource`, `ChunkJob`,
