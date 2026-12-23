@@ -64,7 +64,7 @@ describes. It is part of phase 3a there.
 - **Check:** `cargo test --workspace` shows the same totals as before the move.
 - **Agent:** `mechanic`
 
-### 2. `codec.rs`
+### 2. `codec.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/codec.rs`.
 - **Change:** move `Blob` (with its derive), `encode`, `encode_edited`, `decode` and
