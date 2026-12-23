@@ -50,6 +50,8 @@ ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, th
   iteration. Plans go in `docs/plans/`.
 - **Branches.** Work on `feature/<slug>`, `fix/<slug>` or `docs/<slug>`, cut from
   `dev`. PRs go into `dev`; `master` takes only `dev`. Never push to either.
+- **One folder, one writer.** Make no clones or worktrees unless the user asks. One agent
+  changes files at a time; the next waits. Agents that only read may run beside it.
 - **Find code by symbol.** Use the `LSP` tool for definitions, references, callers
   and implementations. Use Grep for text: WGSL, docs, comments, `ATLAS_*` names,
   code behind a feature. Early in a session an empty `LSP` result may only mean it is

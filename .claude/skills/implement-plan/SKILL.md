@@ -17,6 +17,8 @@ Build `docs/plans/<slug>.md`. You coordinate; the agents edit.
    - Good: commit that task alone, and tick it in the plan.
    - A `mechanic` that stopped or failed: give it to `implementer`, once. If that fails
      too, stop and tell the user.
-4. Run tasks in parallel only if the plan says so and they share no file.
+4. One agent changes files at a time, in this folder: make no worktrees or clones. Two
+   tasks may overlap only if the plan says so and they share no file. If another session
+   is changing this folder, wait or tell the user.
 5. If the design turns out wrong, stop. Go back to the user; don't improvise a new one.
 6. When all are done, do `/finish-feature`.

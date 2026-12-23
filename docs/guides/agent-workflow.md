@@ -57,14 +57,26 @@ Skip all this for small things: just ask.
 
 `.claude/hooks/guard-push.sh` refuses agents a push to `master` or `dev` and any force
 push. It covers Bash, PowerShell and the desktop app's terminal tool. It catches slips
-only; a branch rule on GitHub is the real lock. Agents writing at the same time each get
-their own worktree.
+only; a branch rule on GitHub is the real lock.
 
-**Agents missing in an app worktree?** The desktop app can start a worktree session with
-`--project-config-root` set to the main checkout. The agents, skills and hook then seem to
-come from the branch checked out *there*, not from the worktree's: two trials in worktrees
-loaded none, while a separate clone loaded them all. The guard is missing too in such a
-session. Until the main checkout's branch has `.claude/`, work in a separate clone.
+## One folder, one queue
+
+Everything happens in the one checkout. No clones or worktrees unless you ask for one:
+they fill the disk with compiled files and scatter the work.
+
+- **One writer at a time.** A coordinating session takes one agreed plan, and one agent
+  changes files; the next waits for its check and commit. Two tasks may overlap only if
+  the plan says so and they share no file.
+- **Readers may overlap:** researchers, a reviewer, planners writing their own new file.
+- **One build at a time.** Two cargo runs in a folder wait for each other anyway.
+- **The queue is `docs/plans/`:** plans that say `agreed`, in the order of
+  `docs/plans/repo-and-agent-workflow.md` or as you say. One branch and one PR per plan;
+  the next starts from an updated `dev`.
+- **Your own work in progress** goes on its own branch before agents start. Switch to it
+  only while none are running.
+
+The desktop app loads agents, skills and the push guard from this checkout, so it must be
+on a branch that has `.claude/agents/`.
 
 ## Setting up a machine
 

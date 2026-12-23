@@ -10,8 +10,9 @@ a branch of its own.**
 
 Settled with the user:
 
-- **The culling rewrite is not ready.** It stays uncommitted in the user's checkout of
-  `visibility`; nothing here includes or waits on it, except where "Order" says so.
+- **The culling rewrite is not ready.** It is kept on the local branch `feature/culling`;
+  nothing here includes or waits on it, except where "Order" says so.
+- **No duplicate folders** (added later that day): agents queue in one checkout.
 - **Formatting at width 120.**
 - **Linux is the main machine**, so CI runs on Linux and hooks are bash.
 
@@ -78,8 +79,8 @@ Measured in the checkout holding the culling rewrite, unless it says `dev`.
 | `feature/<slug>`, `fix/<slug>`, `docs/<slug>` | One plan or one fix, days not weeks | Commits |
 
 Feature branches start from `dev`, squash-merge into it, and are deleted.
-`dev` merges into `master` with a merge commit and a tag. An agent that writes
-in parallel with another gets its own git worktree.
+`dev` merges into `master` with a merge commit and a tag. All work
+happens in one checkout, one writer at a time (`docs/guides/agent-workflow.md`).
 
 To get there:
 
