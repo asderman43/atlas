@@ -1,5 +1,5 @@
 ---
-status: agreed
+status: done
 updated: 2026-12-23
 ---
 
@@ -8,7 +8,7 @@ updated: 2026-12-23
 ## Goal
 
 Split `crates/world/src/foliage.rs` (about 600 lines) into the folder `foliage/`, as
-section B ("Smaller files") of [repo-and-agent-workflow.md](repo-and-agent-workflow.md)
+section B ("Smaller files") of [repo-and-agent-workflow.md](../repo-and-agent-workflow.md)
 describes. It is part of phase 3a there. The rustfmt pass is not part of this work.
 
 ## Rules for every task
@@ -201,3 +201,13 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
   `python scripts/check_docs.py` reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 5, 6
+
+## Result
+
+Built as planned, 180 tests passed and 3 ignored before and after. Two checks were written
+slightly wrong, with no effect on the code:
+
+- Tasks 3 and 5: `generator::{Biome, WorldGen},` never shows as a `<` line, because
+  `grass.rs` has the same line. In task 5 only `use super::{` shows of the old block.
+- Task 6: `check_docs.py` reports one error until task 7 changes the `code:` entry in
+  `docs/memory/foliage.md`.
