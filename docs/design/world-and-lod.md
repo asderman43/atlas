@@ -226,7 +226,7 @@ window doesn't need to follow the cursor.
 ### Saves
 
 A save holds the edited terrain (now as whole chunks in region files,
-`world/regions.rs`), the window origin and the camera; later versions add
+`world/regions/`), the window origin and the camera; later versions add
 felled trees, torches and the time of day (still written, as the constant
 `persist::SAVED_TIME`, and ignored on load since day-night was removed).
 Loading builds the window where

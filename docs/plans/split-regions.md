@@ -143,7 +143,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 6
 
-### 8. Prose docs that name the old file
+### 8. Prose docs that name the old file (done)
 
 - **Files:** `README.md`, `docs/design/world-and-lod.md`.
 - **Change:** in the README's source tree, the `regions.rs` line under `crates/world`
