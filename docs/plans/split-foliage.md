@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: agreed
 updated: 2026-12-23
 ---
 
@@ -44,12 +44,12 @@ Code outside the file that uses these items, none of which needs an edit:
 ## The move check
 
 Tasks 1 to 5 use this one command (Git Bash or Linux, from the repository root). It runs
-the foliage tests, then lists the lines of the original file (commit `1c265df`) that are
+the foliage tests, then lists the lines of the original file (commit `1dc7ef9`) that are
 no longer anywhere in the folder, ignoring indentation and order. A `<` line that a task
 does not list as expected means code was changed or lost.
 
 ```bash
-cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/foliage.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) <(cat crates/world/src/foliage/*.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) | grep '^<'; true; }
+cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/foliage.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) <(cat crates/world/src/foliage/*.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) | grep '^<'; true; }
 ```
 
 ## Tasks
@@ -58,7 +58,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 
 - **Files:** `crates/world/src/foliage.rs` -> `crates/world/src/foliage/mod.rs` (`git mv`),
   new `crates/world/src/foliage/tests.rs`.
-- **Change:** before editing, check that `git diff 1c265df -- crates/world/src/foliage.rs`
+- **Change:** before editing, check that `git diff 1dc7ef9 -- crates/world/src/foliage.rs`
   is empty (if not, stop: the plan is out of date). Run `cargo test --workspace` and
   `cargo clippy --workspace --all-targets`, and write the passed and ignored totals and the
   warning count under this task: task 5 compares with them. Then `git mv` the file. Move
@@ -182,7 +182,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
   `foliage.rs` becomes `foliage/`. In `docs/design/foliage.md`, under "Placement",
   `world/foliage.rs` becomes `world/foliage/`.
 - **Check:** `git grep -n "foliage\.rs" -- README.md docs/design/biomes.md docs/design/foliage.md` prints
-  nothing.
+  nothing, and `python scripts/check_docs.py` (python3 on Linux) reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 5
 
@@ -196,6 +196,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
   after that sentence: "The types are in `tree.rs`, grass in `grass.rs`, mushrooms in
   `mushrooms.rs`, shared helpers in `mod.rs`." In `structure.md`, under "Where the tests
   are", `world/foliage.rs` becomes `world/foliage/tests.rs`, and `updated:` changes.
-- **Check:** `git grep -n "foliage\.rs" -- docs/memory` prints nothing.
+- **Check:** `git grep -n "foliage\.rs" -- docs/memory` prints nothing, and
+  `python scripts/check_docs.py` reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 5, 6
