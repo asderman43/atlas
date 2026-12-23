@@ -20,7 +20,7 @@ Nothing loads these for you. Read the one or two your task touches, not all.
 | `crates/world/src/generator.rs`, `noise.rs`, biomes, caves, mountains | `docs/memory/generator.md` |
 | `crates/world/src/lod.rs`, `src/terrain/stream.rs`, seams, mesh memory | `docs/memory/lod-streaming.md` |
 | `src/terrain/window.rs`, `crates/world/src/{terrain,edits}.rs` | `docs/memory/window-edits.md` |
-| `crates/world/src/{regions,save}.rs`, `src/persist.rs` | `docs/memory/saves.md` |
+| `crates/world/src/regions/`, `crates/world/src/save.rs`, `src/persist.rs` | `docs/memory/saves.md` |
 | `crates/visibility`, `src/visibility` (being reworked) | `docs/memory/culling.md` |
 | trees, grass, mushrooms, impostor cards | `docs/memory/foliage.md` |
 | `src/render`, `assets/shaders`, light, textures | `docs/memory/rendering.md` |

@@ -156,7 +156,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 6
 
-### 9. Memory and the area index
+### 9. Memory and the area index (done)
 
 - **Files:** `docs/memory/saves.md`, `docs/memory/structure.md`, `CLAUDE.md`.
 - **Change:** in `saves.md`, the front matter `code:` entry becomes
