@@ -35,7 +35,7 @@ describes. It is part of phase 3a there.
 
 ## Tasks
 
-### 1. Make the folder and move the tests out
+### 1. Make the folder and move the tests out (done)
 
 - **Files:** `crates/world/src/regions.rs` -> `crates/world/src/regions/mod.rs` (`git mv`),
   new `crates/world/src/regions/tests.rs`.
