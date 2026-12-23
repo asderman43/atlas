@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: done
 updated: 2026-12-23
 ---
 
@@ -8,7 +8,7 @@ updated: 2026-12-23
 ## Goal
 
 Split `crates/world/src/regions.rs` (about 800 lines) into the folder `regions/`, as
-section B ("Smaller files") of [repo-and-agent-workflow.md](repo-and-agent-workflow.md)
+section B ("Smaller files") of [repo-and-agent-workflow.md](../repo-and-agent-workflow.md)
 describes. It is part of phase 3a there.
 
 ## Rules for every task
@@ -35,7 +35,7 @@ describes. It is part of phase 3a there.
 
 ## Tasks
 
-### 1. Make the folder and move the tests out
+### 1. Make the folder and move the tests out (done)
 
 - **Files:** `crates/world/src/regions.rs` -> `crates/world/src/regions/mod.rs` (`git mv`),
   new `crates/world/src/regions/tests.rs`.
@@ -64,7 +64,7 @@ describes. It is part of phase 3a there.
 - **Check:** `cargo test --workspace` shows the same totals as before the move.
 - **Agent:** `mechanic`
 
-### 2. `codec.rs`
+### 2. `codec.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/codec.rs`.
 - **Change:** move `Blob` (with its derive), `encode`, `encode_edited`, `decode` and
@@ -76,7 +76,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 1
 
-### 3. `store.rs`
+### 3. `store.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/store.rs`.
 - **Change:** move `Decoded`, `DECODED`, `ChunkStore`, its `Debug` impl and its
@@ -90,7 +90,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 2
 
-### 4. `jobs.rs`
+### 4. `jobs.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/jobs.rs`.
 - **Change:** move `chunk_samples`, `owned_of`, `owned`, `ChunkSource`, `ChunkJob`,
@@ -103,7 +103,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 3
 
-### 5. `saves.rs`
+### 5. `saves.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/saves.rs`.
 - **Change:** move `ChunkSaves` (with its `cfg_attr(feature = "ecs", ...)` and derive),
@@ -116,7 +116,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 4
 
-### 6. `files.rs`
+### 6. `files.rs` (done)
 
 - **Files:** `regions/mod.rs`, new `regions/files.rs`, `regions/tests.rs`.
 - **Change:** move `region_of`, the whole `impl Regions`, `read_region` and
@@ -132,7 +132,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 5
 
-### 7. Comments that name the old file
+### 7. Comments that name the old file (done)
 
 - **Files:** `crates/world/src/save.rs`, `crates/world/src/edits.rs`, `src/persist.rs`.
 - **Change:** comments only. In the module doc of `save.rs` and at `EditStore::saved` in
@@ -143,7 +143,7 @@ describes. It is part of phase 3a there.
 - **Agent:** `mechanic`
 - **After:** 6
 
-### 8. Prose docs that name the old file
+### 8. Prose docs that name the old file (done)
 
 - **Files:** `README.md`, `docs/design/world-and-lod.md`.
 - **Change:** in the README's source tree, the `regions.rs` line under `crates/world`
@@ -152,11 +152,11 @@ describes. It is part of phase 3a there.
   (`world/regions.rs`, `world/save.rs`)" and the mention in `docs/design/world-and-lod.md` say
   `world/regions/`.
 - **Check:** `git grep -n "world/regions\.rs" -- README.md docs/design/world-and-lod.md` prints
-  nothing.
+  nothing, and `python scripts/check_docs.py` reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 6
 
-### 9. Memory and the area index
+### 9. Memory and the area index (done)
 
 - **Files:** `docs/memory/saves.md`, `docs/memory/structure.md`, `CLAUDE.md`.
 - **Change:** in `saves.md`, the front matter `code:` entry becomes
@@ -168,6 +168,13 @@ describes. It is part of phase 3a there.
   `crates/world/src/regions/`, `crates/world/src/save.rs`. Leave `regions.rs` in
   `docs/memory/culling.md`: it is the visibility crate's.
 - **Check:** `git grep -nE "world/regions\.rs|\{regions,save\}" -- CLAUDE.md docs/memory`
-  prints nothing.
+  prints nothing, and `python scripts/check_docs.py` (python3 on Linux) reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 6, 7, 8
+
+## Where the work differed
+
+- Task 1: `use bevy_math::prelude::*;` in `tests.rs` was unused (`use super::*` brings it
+  in), so task 6 removed it.
+- Task 7: the comment in `edits.rs` is on the field `changed`, not `saved`.
+- Task 8: `check_docs.py` could only reach 0 errors after task 9 fixed `saves.md`.

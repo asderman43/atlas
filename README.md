@@ -156,7 +156,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     lod.rs                      LOD nodes, selection, swap rule, node buffers, bounds cache
     light.rs                    sky light per node buffer (Minecraft-like spread), baked per vertex
     foliage.rs                  where trees, grass and mushrooms grow: pure functions of position
-    regions.rs                  chunk saves: whole chunks, zlib, Minecraft-style region files
+    regions/                    chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
   visibility/                   atlas-visibility: what can be seen, from the chunks' own data (docs/visibility.md)
@@ -449,7 +449,7 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   edits. At the swap the new window takes the edits made meanwhile and
   replaces the old one.
 
-### Saves (`world/regions.rs`, `world/save.rs`)
+### Saves (`world/regions/`, `world/save.rs`)
 
 The terrain is saved as whole chunks, as Minecraft does: every chunk the
 window has held, and every chunk with an edit, all 60³ of its samples.

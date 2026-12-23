@@ -2,7 +2,7 @@
 //! what the chunks don't hold.
 //!
 //! The terrain is saved as whole chunks beside this file, every chunk the
-//! window has held, compressed, in region files (`regions.rs`, as
+//! window has held, compressed, in region files (`regions/`, as
 //! Minecraft does). This file holds the rest. The format is little-endian
 //! binary:
 //!
