@@ -821,7 +821,7 @@ fn sight(generator: &WorldGen, window: Window) {
     }
 }
 
-/// The link rules the census compares (`docs/octant-connectivity.md`), in
+/// The link rules the census compares (`docs/occluder/octant-connectivity.md`), in
 /// `Rule as usize` order.
 const RULES: [Rule; 3] = [Rule::Open, Rule::Touch, Rule::Tight];
 

@@ -1,5 +1,5 @@
 //! Octant links: which faces a straight line can join through an octant
-//! (`docs/octant-connectivity.md`).
+//! (`docs/occluder/octant-connectivity.md`).
 //!
 //! **Components.** The triangle table keeps empty corners apart on every
 //! ambiguous face, and no cell joins two empty corners that no path of
@@ -195,7 +195,7 @@ impl Components {
     }
 }
 
-/// How tightly a link is worked out (`docs/octant-connectivity.md`, the
+/// How tightly a link is worked out (`docs/occluder/octant-connectivity.md`, the
 /// census compares them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
