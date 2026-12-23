@@ -2,7 +2,7 @@
 name = "atlas-perf"
 version = "0.1.0"
 edition = "2021"
-description = "Measuring the game without the engine: a counting allocator, the OS's and the GPU's counters, the replay format (docs/perf-tooling.md)"
+description = "Measuring the game without the engine: a counting allocator, the OS's and the GPU's counters, the replay format (docs/guides/perf-tooling.md)"
 
 [target.'cfg(unix)'.dependencies]
 # getrusage: process CPU time, faults and context switches in one call.

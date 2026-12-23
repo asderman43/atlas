@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Performance runs under fixed conditions, compared with statistics (docs/perf-tooling.md).
+"""Performance runs under fixed conditions, compared with statistics (docs/guides/perf-tooling.md).
 
     scripts/perf.py run                                         # 5 flights of the current code
     scripts/perf.py run --label pools --setup base --setup new:ATLAS_DEFAULT_POOLS=1

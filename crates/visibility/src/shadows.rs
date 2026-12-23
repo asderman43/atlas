@@ -1,4 +1,4 @@
-//! Face shadows (`docs/octant-walk.md`, stage 2): the full zone faces as
+//! Face shadows (`docs/occluder/octant-walk.md`, stage 2): the full zone faces as
 //! walls, drawn into a small map round the eye; a box whose every line of
 //! sight passes a wall before it is hidden.
 //!
@@ -684,7 +684,7 @@ pub(crate) mod tests {
         assert!(checked > 500 && shadowed > 200, "only {checked} hidden triangles checked of {hidden_total} ({shadowed} by shadows): the test proves little");
     }
 
-    /// The corridor of `docs/octant-walk.md`, at node scale: the walk
+    /// The corridor of `docs/occluder/octant-walk.md`, at node scale: the walk
     /// reaches a node only through a narrow hole, the shadows hide what
     /// lies off to the side of it, and keep what is in line with the hole.
     #[test]

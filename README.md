@@ -8,7 +8,7 @@ Wild vastness far). Around an editable valley the
 generated world reaches the horizon: chunks **stream in at coarser LOD
 steps** with distance, to mountains a few hundred units high. Terrain
 textures are height-blended and anti-tiled. There is no water yet
-(`docs/water-plan.md`).
+(`docs/plans/water.md`).
 
 > **Status: playable tech demo.** A dense 4×2×4-chunk editable window
 > that follows the camera through a streamed, generated world with LOD.
@@ -33,7 +33,7 @@ Dependencies pinned in `Cargo.toml`:
 | `mimalloc` | `0.1` | Global allocator (app and benchmark) |
 | `flate2` | `1` | zlib for chunk saves (`atlas-world`) |
 | `libc` | `0.2` | `getrusage` for the recorder's OS counters (`atlas-perf`) |
-| `tracy-client` | `0.18` | optional, `--features tracy` (`docs/perf-tooling.md`) |
+| `tracy-client` | `0.18` | optional, `--features tracy` (`docs/guides/perf-tooling.md`) |
 
 ---
 
@@ -124,7 +124,7 @@ Environment variables, for scripted captures:
   frames back.
 - `ATLAS_RECORD=dir` records the whole run (as F8 does), `ATLAS_REPLAY=dir`
   plays a recording back on a fresh world; `scripts/perf.py` runs and
-  compares builds under fixed conditions (`docs/perf-tooling.md`).
+  compares builds under fixed conditions (`docs/guides/perf-tooling.md`).
 - `CLAUDE.md` lists every other `ATLAS_*` variable.
 
 `cargo run --release --example world_map -- map.ppm 1000 8` draws a
@@ -163,7 +163,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     regions.rs                  open spaces per node, by samples (6-connected empty samples)
     occlusion.rs                cull data per node, the reference cave walk, roofs
     graph.rs                    which spaces meet, worked out when nodes change: the walk the game runs
-  perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
+  perf/                         atlas-perf: measuring without the engine (docs/guides/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
     gpu.rs                      nvidia-smi sidecar: GPU use, clocks, temperature, throttle reasons
@@ -202,12 +202,12 @@ examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
 examples/pops.rs                one-frame pops in a frame sequence (chunks blinking out)
 scripts/                        record_report.py, perf.py, tracy_report.py, fps_bench.py, gpu_summary.py, setup_tracy.sh, reset_world.sh
-docs/flying-edges.md            design notes: mesher, textures
-docs/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
+docs/design/flying-edges.md            design notes: mesher, textures
+docs/design/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
 docs/culling.md                 design notes: culling from chunk data
-docs/cave-lod.md                design notes: building only the caves the eye can reach
-docs/foliage.md                 design notes: trees and forests
-docs/far-trees.md               crossfade between tree levels, impostor cards far out
+docs/design/cave-lod.md                design notes: building only the caves the eye can reach
+docs/design/foliage.md                 design notes: trees and forests
+docs/design/far-trees.md               crossfade between tree levels, impostor cards far out
 docs/                           also: caves-and-mountains, regions, biomes, frame-pacing, perf-tooling, structure, water-plan (a plan), art-direction
 ```
 
@@ -277,7 +277,7 @@ window is filled by the same function, and
   (each octave weighted by the one before: sharp crests, smooth valleys),
   domain warping.
 - **Height** (`shape`):
-  - **regions** (`docs/regions.md`): slow fields that set the weights of
+  - **regions** (`docs/design/regions.md`): slow fields that set the weights of
     everything below, so a journey crosses country with a character. The
     continent noise at 9 km (lowlands and land masses tens of km across);
     mountain **ranges** along ridged noise at 6 km, with the massif noise
@@ -424,7 +424,7 @@ Drawn nodes the camera can't see are hidden, from the chunks' own data
   (`examples/image_diff.rs`).
 - **Whole chunks.** A node is built with its whole mesh, once, and drawn or
   hidden whole; what is seen of it never rebuilds it.
-- **Buried nodes on demand** (`docs/cave-lod.md`): a level-0 node outside
+- **Buried nodes on demand** (`docs/design/cave-lod.md`): a level-0 node outside
   the window and its ring, wholly under the surface (`Bounds::buried`),
   unedited and never seen into isn't built at all: it gets a solid
   stand-in. Caves that no entrance joins to the eye's space are never built.
@@ -819,7 +819,7 @@ Done:
 
 Not done:
 - Water: none. It was removed on 2026-12-07 (the last version is at tag
-  `volume-water-removed`); `docs/water-plan.md` is the new plan.
+  `volume-water-removed`); `docs/plans/water.md` is the new plan.
 
 ---
 

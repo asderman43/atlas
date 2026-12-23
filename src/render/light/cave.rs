@@ -1,4 +1,4 @@
-//! Caves after dark (`docs/caves-and-mountains.md` §3): underground, the
+//! Caves after dark (`docs/design/caves-and-mountains.md` §3): underground, the
 //! distance fog closes in and turns near black, and a lantern lights up
 //! at the camera.
 //!

@@ -12,7 +12,7 @@
 //   through a tree), in the depth prepass too, or its depth would still
 //   hide what is behind. The sun's shadow pass (an orthographic view)
 //   keeps every leaf, so shadows don't flicker.
-// - Level changes crossfade (`docs/far-trees.md`): a node's `MeshTag` says
+// - Level changes crossfade (`docs/design/far-trees.md`): a node's `MeshTag` says
 //   when its trees began fading in or out; the two sides dither on
 //   complementary patterns, so each pixel shows one of them. In every pass,
 //   shadows included, or the shadow would pop instead.

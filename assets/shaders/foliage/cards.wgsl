@@ -1,4 +1,4 @@
-// Far trees as cards (`render/impostors.rs`, `docs/far-trees.md`): each
+// Far trees as cards (`render/impostors.rs`, `docs/design/far-trees.md`): each
 // card turns toward the camera about its upright axis, shows the two
 // atlas views nearest the camera's azimuth round the tree, blended, and is
 // lit from the baked normals with Bevy's PBR, as the tree meshes are.

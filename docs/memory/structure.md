@@ -8,17 +8,17 @@ code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 
 **Check a change with:** `cargo test --workspace`; the layering is enforced by the crates.
 
-Reasoning: `docs/structure.md`.
+Reasoning: `docs/design/structure.md`.
 
 ## Crates
 
-A Cargo workspace (`docs/structure.md`). Dependencies point down only:
+A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 
 - `crates/voxel` (`atlas-voxel`): `Sample`, `VoxelBuffer`, `Material`, `ISO`/`S_MAX`/`CROSSING`/`RAMP`, `density_from_distance`, `APRON`, `chunk_stride`, and `crossing_t` / `sample_gradient`. These are the rules for where the ground lies between samples: anything that must meet the drawn terrain exactly uses them.
 - `crates/mesh` (`atlas-mesh`): flying edges, `Masks`, tables, transition patches, `Surface`, test maps.
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 - `crates/visibility` (`atlas-visibility`, over world): what can be seen. `occlusion.rs` (open spaces, the reference cave walk, roofs), `graph.rs` (the walk the game runs) and `sight.rs` (the sight walk: cones of directions narrowed at each link's portal, `docs/occluder/sight-walk.md`). The game side is `src/visibility/` (`docs/visibility.md`).
-- `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), the replay format (`replay`: a recording's frames.csv as a camera path and keys) (`docs/perf-tooling.md`).
+- `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), the replay format (`replay`: a recording's frames.csv as a camera path and keys) (`docs/guides/perf-tooling.md`).
 
 The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_math`, all but voxel `bevy_platform` too; perf only `libc`). Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 

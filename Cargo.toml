@@ -39,7 +39,7 @@ tracy-client = { version = "0.18.0", optional = true }
 dev = ["bevy/dynamic_linking"]
 # Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.
 profile = ["bevy/trace"]
-# Tracy (`docs/perf-tooling.md`): every system, render pass (GPU too), the
+# Tracy (`docs/guides/perf-tooling.md`): every system, render pass (GPU too), the
 # game's task spans, frame marks, recorder events as messages and counters as
 # plots. Capture with tracy-capture (scripts/setup_tracy.sh builds it) or
 # the Tracy GUI.

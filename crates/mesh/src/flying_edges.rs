@@ -13,7 +13,7 @@
 //!
 //! Each cut cell emits [`TRIANGLE_TABLE`]'s triangles for its case (bit `i`
 //! set when corner `i` is empty). The table keeps empty corners apart, so
-//! solid joins diagonally (`docs/transvoxel-face-ambiguity.md`); the mesh
+//! solid joins diagonally (`docs/design/transvoxel-face-ambiguity.md`); the mesh
 //! is closed and wound toward the empty side.
 //!
 //! # Vertices

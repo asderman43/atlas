@@ -1,4 +1,4 @@
-//! Torches you place (`docs/caves-and-mountains.md` §3): Q at the cursor
+//! Torches you place (`docs/design/caves-and-mountains.md` §3): Q at the cursor
 //! leaves one, or takes back the one there. Each is a stick with a glowing
 //! flame and the lantern's warm light, left behind. They are saved with the
 //! world (save version 12) and go with the ground dug from under them.

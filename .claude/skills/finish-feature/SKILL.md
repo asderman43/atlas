@@ -3,7 +3,8 @@ name: finish-feature
 description: Finish a feature branch - full checks, independent review, docs brought up to date, PR text for dev. Use when a branch's work is done.
 ---
 
-1. `cargo test --workspace` and `cargo clippy --workspace --all-targets`. Then the checks
+1. `cargo test --workspace` and `cargo clippy --workspace --all-targets`, and
+   `scripts/check_docs.py`. Then the checks
    the plan names (screenshots, benchmarks, golden digest).
 2. Start `reviewer` with the plan's path and the range `dev...HEAD`. Don't describe how
    the work went. Fix real findings and run the checks again.

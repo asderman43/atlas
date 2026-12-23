@@ -1,3 +1,8 @@
+---
+status: open
+updated: 2026-12-22
+---
+
 # Ticket: caves out of sight are still drawn
 
 Opened 2026-12-12. Status: open. GitHub: asderman43/atlas#3.
@@ -13,7 +18,7 @@ drawn in full (the user's shot at
 Wire mode draws everything submitted (it has no depth prepass), so it
 shows what the GPU is sent, not what is visible. In normal mode the caves
 fail the depth test before shading: they cost vertex work and memory,
-not fragments (`docs/frame-pacing.md`: the GPU is fragment-bound).
+not fragments (`docs/research/frame-pacing.md`: the GPU is fragment-bound).
 
 ## Why they are drawn
 
@@ -25,7 +30,7 @@ not fragments (`docs/frame-pacing.md`: the GPU is fragment-bound).
   it from every eye the motion box allows, and only parts in the 68°
   cone are tested (`occluder.rs`). Here it hid 322 parts.
 - **The window is always built in full**, caves included (edits need it),
-  and the cave LOD (`docs/cave-lod.md`) keeps only buried, unreached
+  and the cave LOD (`docs/design/cave-lod.md`) keeps only buried, unreached
   level-0 nodes as stand-ins outside it.
 
 ## Options

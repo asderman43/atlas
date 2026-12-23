@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-17
+now: docs/memory/culling.md
+---
+
 # Cave LOD: don't build caves nobody can see (proposal)
 
 Status: **built (option A, agreed 2026-12-05).** See "As built" at the end: it

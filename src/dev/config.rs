@@ -78,7 +78,7 @@ pub struct Config {
     /// out (where the panel's refresh is beyond the GPU, so vsync never
     /// holds it back) the GPU stays at 100% and in heavy views frames back
     /// up into bursts of 35–55 ms; a cap with headroom ends them
-    /// (`docs/frame-pacing.md`).
+    /// (`docs/research/frame-pacing.md`).
     pub fps_cap: Option<f32>,
     /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): fullshadows,
     /// noshadows, notrees, noprepass, nopatches (no LOD transition patches: open seams); the

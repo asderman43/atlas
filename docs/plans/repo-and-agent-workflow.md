@@ -5,7 +5,8 @@ updated: 2026-12-23
 
 # Plan: smaller files, branches, docs as a knowledge base, agent workflow
 
-Status: **agreed 2026-12-23; phases 0 and 1 are built on `feature/agent-workflow`.**
+Status: **agreed 2026-12-23; phases 0 and 1 are in `dev`, phase 2 is built on
+a branch of its own.**
 
 Settled with the user:
 
@@ -153,16 +154,16 @@ docs/
   plans/           agreed or proposed work; done plans in plans/done/
   research/        what others do, with sources; raw notes beside each
   decisions/       one short page per decision: context, choice, why, what it replaced
-  archive/         true once. Never read as current
+  design/          the notes things were built from: the reasoning then
 ```
 
-| Goes to | Docs |
-|---|---|
-| `memory/` | the topics below, from `CLAUDE.md`, `README.md` and today's design docs |
-| `guides/` | perf-tooling; new: commands, agent-workflow |
-| `plans/` | water-plan, this plan; `tickets/caves-drawn` as a plan or closed; `plan-2026-12-fps-and-fixes` to `done/` |
-| `research/` | cave-occlusion, lod-seams, frame-pacing (measurements), occluder-policies |
-| `archive/` | visibility, cave-mouths, the rest of `occluder/`: all describe culling deleted on 2026-12-22 |
+`docs/README.md` lists what went where. As built, this differs from the first proposal:
+
+- **`design/` instead of `archive/`.** The design notes hold reasoning worth keeping, and
+  each points to its memory file for the present state (`now:`).
+- **The culling notes stay where they are** (`culling`, `visibility`, `cave-mouths`,
+  `occluder/`): the rewrite edits them. They are sorted when it lands.
+- **`README.md` is not shortened yet**, for the same reason. Only its doc paths changed.
 
 - Each doc opens with front matter: `status` (current, proposed, agreed, done,
   superseded), `updated`, `code` (paths it describes), `superseded_by`.
@@ -280,9 +281,10 @@ Each phase is a branch and a PR into `dev`, useful on its own.
 |---|---|---|
 | 0 | Create `dev`, install rust-analyzer | `dev` exists and passes its tests |
 | 1 | Agents and memory: `.claude/`, push guard, `docs/memory/`, short `CLAUDE.md` | each agent has done one small real task; LSP tried |
-| 2 | The other docs: moves, front matter, index, link check; `README.md` | the check passes; no broken link |
+| 2 | The other docs: moves, front matter, index, link check | the check passes; no broken link |
 | 3a | Splits the culling rewrite doesn't touch: `regions`, `foliage`, `trees`, `impostors`, `record`, `transition` | the checks in B, one file per commit |
 | | *The culling rewrite lands, on a branch of its own* | the user is happy with it |
+| 2b | Sort the culling docs; `README.md` becomes a front page | the check passes with `UNSORTED` gone |
 | 3b | rustfmt commit, format hook, CI | CI green on a PR |
 | 4 | The other splits: `lod`, `generator`, `stream`, `flying_edges` | as 3a |
 | 5 | `dev` into `master`, tagged; old branches deleted | you have played it |

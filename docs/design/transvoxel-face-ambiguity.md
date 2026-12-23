@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-22
+now: docs/memory/mesher.md
+---
+
 # Face ambiguity: our triangle table vs. Transvoxel
 
 > **Status (2026-12-12):** the ambiguity rule below is current: flying edges

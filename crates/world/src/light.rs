@@ -1,4 +1,4 @@
-//! Sky light (`docs/caves-and-mountains.md` §3), after Minecraft's: a
+//! Sky light (`docs/design/caves-and-mountains.md` §3), after Minecraft's: a
 //! node's open samples under open sky are fully lit; light spreads from
 //! them through open samples, one level less per sample, so a cave mouth
 //! glows and fades inward and an overhang is dim beneath. Rock is dark.

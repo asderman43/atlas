@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where a Tracy capture's time went, frame by frame (docs/perf-tooling.md).
+"""Where a Tracy capture's time went, frame by frame (docs/guides/perf-tooling.md).
 
     scripts/tracy_report.py bench/x/t-1.tracy
     scripts/tracy_report.py run.tracy --hitch-ms 25 --top 10

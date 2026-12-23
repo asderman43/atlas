@@ -1,3 +1,9 @@
+---
+status: agreed
+updated: 2026-12-22
+now: docs/memory/rendering.md
+---
+
 # Art direction
 
 The target look for atlas, in the user's words (2026-10-19):

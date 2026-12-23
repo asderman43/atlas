@@ -410,12 +410,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // drifts between lush and dry.
     colour *= 0.84 + 0.26 * macro_n + 0.1 * (broad - 0.5);
     // (Its noise only where there is grass: the shader's cost is mostly
-    // noise, `docs/frame-pacing.md`.)
+    // noise, `docs/research/frame-pacing.md`.)
     if (grassy > 0.0) {
         let dry = smoothstep(0.55, 0.9, fbm(flat_p * 0.024 + 31.0)) * grassy;
         colour = mix(colour, colour * vec3(1.22, 1.08, 0.55), dry * 0.6);
     }
-    // Biomes (`docs/biomes.md`, the same weights as `Climate::biome`):
+    // Biomes (`docs/design/biomes.md`, the same weights as `Climate::biome`):
     // savanna grass is straw, plains a paler green, wet forest deep green.
     var hm = vec2(0.5);
     let uv = (world.xz - params.yz) * params.w;
@@ -458,7 +458,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour = mix(colour, band * shade, bad * 0.9);
     }
 
-    // Ores (`docs/caves-and-mountains.md`, shader only): specks in rock,
+    // Ores (`docs/design/caves-and-mountains.md`, shader only): specks in rock,
     // clustered in 2-unit cells, each kind below its depth and rarer the
     // richer: coal, iron, gold, diamond.
     let rock = stony + deep_share;

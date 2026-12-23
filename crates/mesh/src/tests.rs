@@ -310,7 +310,7 @@ fn wanted_cells_leave_out_the_rest_exactly() {
 /// corners does (`docs/occluder/octant-connectivity.md`, Fact 1): two empty corners
 /// lie in one piece of the cell cut by its triangles if and only if a path
 /// of empty cube edges joins them. The faces were checked in
-/// `docs/transvoxel-face-ambiguity.md`; this also covers the body
+/// `docs/design/transvoxel-face-ambiguity.md`; this also covers the body
 /// diagonals. Pieces are found by flood fill over a 12³ grid of points
 /// inside the cell (none on a triangle's plane), a step
 /// blocked where it crosses a triangle (vertices at edge midpoints).

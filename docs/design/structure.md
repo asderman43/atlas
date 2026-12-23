@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-22
+now: docs/memory/structure.md
+---
+
 # Project structure
 
 > **Status (2026-12-09): built** as below, with the user's choices: a
@@ -87,7 +93,7 @@ The rule from Gregory: `voxel` ← `mesh` ← `world` ← `visibility` ← game.
 - `AppState::Loading` / `Playing` replaces `run_if(world_ready)` on every system. `WorldReady { at }` stays, as the time scripted runs count from.
 - Named system sets replace the long `.after(...)` chains in `VoxelWorldPlugin::build`: `Step` (`Load`, `Window`, `Act`, `Terrain`, `Show`), chained, in `app.rs`.
 - `utils/` deleted, since `XYZ` is unused.
-- Docs: `README.md` keeps the overview. `docs/` stayed flat, and `docs/architecture.md` was deleted (it described the crate as it was in October; it is in git history).
+- Docs: `README.md` keeps the overview. `docs/` stayed flat, and the old `architecture.md` was deleted (it described the crate as it was in October; it is in git history).
 
 ## How it would be done
 
@@ -116,6 +122,6 @@ That is the hard part, and it is four rules:
 1. **One definition of ground.** Floors come from `crossing_t` on the vertical edges of the same samples the mesher reads. A test checks that floors match the terrain mesh's vertices to 1/1024 of a unit.
 2. **One way for terrain to change.** Every change already goes through `Terrain::set` + `EditStore::record` (brush, loads, window moves). Those calls would also report the changed box (a `TerrainChanged` event in the game; not made yet). Water re-finds the layers of those columns at once, from the samples. Water in what became rock moves up into the layer above, or is lost if there is none. A new opening simply gets flow next tick.
 3. **Samples, not meshes.** Water reads the window's samples the moment they change. Terrain meshes are rebuilt a few frames later, on the pool. Water must never wait for, or read, a terrain mesh.
-4. **No shared voxel decision.** Water is not stored in the terrain's `Sample` and isn't meshed by the terrain's marching cubes. The shoreline is where the water's sheet goes under the ground, decided by the depth buffer. That is what removed the bumps and bulges of the four earlier attempts (`docs/water-plan.md` §1).
+4. **No shared voxel decision.** Water is not stored in the terrain's `Sample` and isn't meshed by the terrain's marching cubes. The shoreline is where the water's sheet goes under the ground, decided by the depth buffer. That is what removed the bumps and bulges of the four earlier attempts (`docs/plans/water.md` §1).
 
 Outside the window water is frozen, kept in world coordinates like the edits, and drawn as it was.

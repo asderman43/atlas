@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-12-22
+code: [crates/perf, scripts/perf.py, scripts/tracy_report.py, scripts/record_report.py, src/dev/record.rs, src/dev/replay.rs]
+---
+
 # Performance tooling
 
 Agreed with the user on 2026-12-12. The goal: performance can be measured and

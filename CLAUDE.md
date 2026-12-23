@@ -26,10 +26,11 @@ Nothing loads these for you. Read the one or two your task touches, not all.
 | `src/render`, `assets/shaders`, light, textures | `docs/memory/rendering.md` |
 | `src/play`, `src/dev`, `src/ui.rs` | `docs/memory/play-dev.md` |
 
-Also: `docs/guides/commands.md` (every command, `ATLAS_*` variable and script),
-`docs/guides/agent-workflow.md` (agents, branches), `docs/plans/` (work agreed or
-proposed), `docs/research/`. The other notes in `docs/` are design history: where
-one disagrees with `docs/memory/` or the code, it is the one out of date.
+`docs/README.md` lists every doc. Most used: `docs/guides/commands.md` (every command,
+`ATLAS_*` variable and script), `docs/guides/agent-workflow.md` (agents, branches),
+`docs/plans/`, `docs/decisions/` (why something is gone or chosen). `docs/design/` is
+the reasoning when something was built: where it disagrees with `docs/memory/` or the
+code, it is the one out of date.
 
 ## Commands
 
@@ -38,6 +39,7 @@ cargo run                              # the game
 cargo test --workspace                 # everything, about a minute
 cargo test -p atlas-world              # one crate; the pure crates build without Bevy
 cargo clippy --workspace --all-targets
+python scripts/check_docs.py           # doc links, front matter, index (python3 on Linux)
 cargo run --release --example isosurface_bench          # timings; release only
 ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, then exit
 ```

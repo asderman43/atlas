@@ -1,3 +1,9 @@
+---
+status: built
+updated: 2026-12-14
+now: docs/memory/generator.md
+---
+
 # Caves and mountains
 
 Agreed 2026-12-04. Phase 1 (deeper world, cave kinds, entrances,

@@ -1,3 +1,8 @@
+---
+status: current
+updated: 2026-12-12
+---
+
 # Frame pacing: the hitch bursts and the road to 120 fps
 
 Measured 2026-12-10 on the dev laptop: i5-13500H, RTX 3050 Laptop (6 GB,

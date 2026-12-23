@@ -7,7 +7,7 @@
 //! without remapping.
 //!
 //! [`TRIANGLE_TABLE`]'s ambiguity rule: empty corners are kept apart, solid
-//! joins diagonally (`docs/transvoxel-face-ambiguity.md`).
+//! joins diagonally (`docs/design/transvoxel-face-ambiguity.md`).
 
 use bevy_math::{vec3, Vec3};
 

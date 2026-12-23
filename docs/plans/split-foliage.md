@@ -175,13 +175,13 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 
 ### 6. Prose docs that name the old file
 
-- **Files:** `README.md`, `docs/biomes.md`, `docs/foliage.md`.
+- **Files:** `README.md`, `docs/design/biomes.md`, `docs/design/foliage.md`.
 - **Change:** path text only. In the README's source tree, the `foliage.rs` line under
   `crates/world` becomes `foliage/` (keep the description column aligned); the heading
-  "Trees (`world/foliage.rs`, ...)" says `world/foliage/`. In `docs/biomes.md`,
-  `foliage.rs` becomes `foliage/`. In `docs/foliage.md`, under "Placement",
+  "Trees (`world/foliage.rs`, ...)" says `world/foliage/`. In `docs/design/biomes.md`,
+  `foliage.rs` becomes `foliage/`. In `docs/design/foliage.md`, under "Placement",
   `world/foliage.rs` becomes `world/foliage/`.
-- **Check:** `git grep -n "foliage\.rs" -- README.md docs/biomes.md docs/foliage.md` prints
+- **Check:** `git grep -n "foliage\.rs" -- README.md docs/design/biomes.md docs/design/foliage.md` prints
   nothing.
 - **Agent:** `mechanic`
 - **After:** 5
