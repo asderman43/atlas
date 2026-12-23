@@ -226,7 +226,7 @@ impl Regions {
 }
 
 /// A node's open spaces by samples instead of cells
-/// (`docs/octant-connectivity.md`, "The same fact for today's spaces"): the
+/// (`docs/occluder/octant-connectivity.md`, "The same fact for today's spaces"): the
 /// 6-connected components of its empty owned samples that touch a face
 /// (those touching only one face merged per face). A diagonal seam of solid
 /// samples, which open cells straddle, splits them; and so does a cave's mouth
