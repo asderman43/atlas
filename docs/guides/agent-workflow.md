@@ -75,11 +75,5 @@ session. Until the main checkout's branch has `.claude/`, work in a separate clo
 3. `gh auth login`, for PRs.
 4. Restart the app, so it sees the new PATH and plugin.
 
-**In the desktop app, agents, skills and hooks come from the main checkout**, even for a
-session in a worktree (seen 2026-12-23). While the main checkout is on a branch without
-`.claude/agents/`, no session has them and the push guard is off. Switch it to a branch
-that has them, or open a separate clone as its own folder. `CLAUDE.md` does come from the
-worktree.
-
 LSP is for symbols: definitions, references, callers. Grep is for shaders, docs, comments
 and `ATLAS_*` names, which rust-analyzer doesn't read. Its first index of Bevy is slow.
