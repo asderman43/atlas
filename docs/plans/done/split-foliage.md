@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: done
 updated: 2026-12-23
 ---
 
@@ -8,7 +8,7 @@ updated: 2026-12-23
 ## Goal
 
 Split `crates/world/src/foliage.rs` (about 600 lines) into the folder `foliage/`, as
-section B ("Smaller files") of [repo-and-agent-workflow.md](repo-and-agent-workflow.md)
+section B ("Smaller files") of [repo-and-agent-workflow.md](../repo-and-agent-workflow.md)
 describes. It is part of phase 3a there. The rustfmt pass is not part of this work.
 
 ## Rules for every task
@@ -44,21 +44,21 @@ Code outside the file that uses these items, none of which needs an edit:
 ## The move check
 
 Tasks 1 to 5 use this one command (Git Bash or Linux, from the repository root). It runs
-the foliage tests, then lists the lines of the original file (commit `1c265df`) that are
+the foliage tests, then lists the lines of the original file (commit `1dc7ef9`) that are
 no longer anywhere in the folder, ignoring indentation and order. A `<` line that a task
 does not list as expected means code was changed or lost.
 
 ```bash
-cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/foliage.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) <(cat crates/world/src/foliage/*.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) | grep '^<'; true; }
+cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/foliage.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) <(cat crates/world/src/foliage/*.rs | tr -d '\r' | sed 's/^ *//; /^$/d' | sort) | grep '^<'; true; }
 ```
 
 ## Tasks
 
-### 1. Make the folder and move the tests out
+### 1. Make the folder and move the tests out (done)
 
 - **Files:** `crates/world/src/foliage.rs` -> `crates/world/src/foliage/mod.rs` (`git mv`),
   new `crates/world/src/foliage/tests.rs`.
-- **Change:** before editing, check that `git diff 1c265df -- crates/world/src/foliage.rs`
+- **Change:** before editing, check that `git diff 1dc7ef9 -- crates/world/src/foliage.rs`
   is empty (if not, stop: the plan is out of date). Run `cargo test --workspace` and
   `cargo clippy --workspace --all-targets`, and write the passed and ignored totals and the
   warning count under this task: task 5 compares with them. Then `git mv` the file. Move
@@ -73,8 +73,9 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 
 - **Check:** the move check: 6 tests pass; the only `<` lines are `mod tests {` and one `}`.
 - **Agent:** `mechanic`
+- **Baseline:** 180 passed, 3 ignored (`cargo test --workspace`, all test binaries); clippy 50 warnings (sum of the per-crate "generated N warnings" lines).
 
-### 2. `tree.rs`
+### 2. `tree.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/tree.rs`.
 - **Change:** move `Kind`, `Tree`, `impl Tree`, `Felled` and `impl Felled`, with their doc
@@ -93,7 +94,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 1
 
-### 3. `grass.rs`
+### 3. `grass.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/grass.rs`.
 - **Change:** move `TUFT`, `Tuft` and `grass`, with their doc comments. `grass.rs` imports:
@@ -118,7 +119,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 2
 
-### 4. `mushrooms.rs`
+### 4. `mushrooms.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/mushrooms.rs`.
 - **Change:** move `SHROOM` and `mushrooms`, with their doc comments. `mushrooms.rs`
@@ -141,7 +142,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 3
 
-### 5. `forest.rs`
+### 5. `forest.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/forest.rs`.
 - **Change:** move `TREE_LINE`, `thinning`, `lerp`, `forest` and `place`, with their doc
@@ -173,7 +174,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 4
 
-### 6. Prose docs that name the old file
+### 6. Prose docs that name the old file (done)
 
 - **Files:** `README.md`, `docs/design/biomes.md`, `docs/design/foliage.md`.
 - **Change:** path text only. In the README's source tree, the `foliage.rs` line under
@@ -182,11 +183,11 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
   `foliage.rs` becomes `foliage/`. In `docs/design/foliage.md`, under "Placement",
   `world/foliage.rs` becomes `world/foliage/`.
 - **Check:** `git grep -n "foliage\.rs" -- README.md docs/design/biomes.md docs/design/foliage.md` prints
-  nothing.
+  nothing, and `python scripts/check_docs.py` (python3 on Linux) reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 5
 
-### 7. Memory
+### 7. Memory (done)
 
 - **Files:** `docs/memory/foliage.md`, `docs/memory/structure.md`.
 - **Change:** in `foliage.md`, the front matter `code:` entry
@@ -196,6 +197,17 @@ cargo test -p atlas-world foliage && { diff <(git show 1c265df:crates/world/src/
   after that sentence: "The types are in `tree.rs`, grass in `grass.rs`, mushrooms in
   `mushrooms.rs`, shared helpers in `mod.rs`." In `structure.md`, under "Where the tests
   are", `world/foliage.rs` becomes `world/foliage/tests.rs`, and `updated:` changes.
-- **Check:** `git grep -n "foliage\.rs" -- docs/memory` prints nothing.
+- **Check:** `git grep -n "foliage\.rs" -- docs/memory` prints nothing, and
+  `python scripts/check_docs.py` reports 0 errors.
 - **Agent:** `mechanic`
 - **After:** 5, 6
+
+## Result
+
+Built as planned, 180 tests passed and 3 ignored before and after. Two checks were written
+slightly wrong, with no effect on the code:
+
+- Tasks 3 and 5: `generator::{Biome, WorldGen},` never shows as a `<` line, because
+  `grass.rs` has the same line. In task 5 only `use super::{` shows of the old block.
+- Task 6: `check_docs.py` reports one error until task 7 changes the `code:` entry in
+  `docs/memory/foliage.md`.

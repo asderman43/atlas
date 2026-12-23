@@ -99,7 +99,7 @@ level, every chunk and every reload agrees without storing anything.
 
 ## As built: step 1, trees (2026-12-05)
 
-- **Placement** (`world/foliage.rs`), as above. The forest field was
+- **Placement** (`world/foliage/`), as above. The forest field was
   tuned by eye against wide views:
   - moisture `0.5 + 0.55·fbm(p/900)`;
   - forest where it passes 0.5–0.56, a short ramp, so edges are edges;

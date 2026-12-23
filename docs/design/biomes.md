@@ -35,7 +35,7 @@ mixed forest.
 - **Generator** (`generator.rs`): `Shape.biome`, dunes in `shape`, the
   snow line in `columns`, and `Material::Sand` as the top in deserts. It is
   still a pure function of position.
-- **Foliage** (`foliage.rs`): density and kinds by biome (`Kind::Cactus`,
+- **Foliage** (`foliage/`): density and kinds by biome (`Kind::Cactus`,
   `Kind::Acacia`). `Tree.dry` and `Tuft.dry` fade canopies and tufts toward
   straw in `trees.rs`. Impostor atlases bake every kind (7).
 - **Grass colour** (`render/terrain/climate.rs`, `terrain.wgsl`): the terrain shader
