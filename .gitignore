@@ -1,6 +1,7 @@
 /target
-CLAUDE.md
 /saves
 /bench
 /recordings
 /tools
+/.claude/worktrees/
+/.claude/settings.local.json
