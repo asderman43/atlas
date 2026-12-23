@@ -94,7 +94,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **After:** 1
 
-### 3. `grass.rs`
+### 3. `grass.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/grass.rs`.
 - **Change:** move `TUFT`, `Tuft` and `grass`, with their doc comments. `grass.rs` imports:
