@@ -75,7 +75,7 @@ cargo test -p atlas-world foliage && { diff <(git show 1dc7ef9:crates/world/src/
 - **Agent:** `mechanic`
 - **Baseline:** 180 passed, 3 ignored (`cargo test --workspace`, all test binaries); clippy 50 warnings (sum of the per-crate "generated N warnings" lines).
 
-### 2. `tree.rs`
+### 2. `tree.rs` (done)
 
 - **Files:** `foliage/mod.rs`, new `foliage/tree.rs`.
 - **Change:** move `Kind`, `Tree`, `impl Tree`, `Felled` and `impl Felled`, with their doc
