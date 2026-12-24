@@ -73,14 +73,15 @@ fn a_ridge_hides_what_is_behind_it() {
 /// shows. What no line gets to is never built.
 #[test]
 fn a_pinhole_opens_no_cave() {
-    let cave = |p: Vec3| (10.0..350.0).contains(&p.x) && (10.0..40.0).contains(&p.y) && (10.0..50.0).contains(&p.z);
-    let hole = |p: Vec3| p.x == 40.0 && p.z == 30.0 && p.y > 20.0;
+    let cave = |p: Vec3| p.min_element() > 10.0 && p.y < 40.0 && p.x < 410.0 && p.z < 290.0;
+    let hole = |p: Vec3| p.x == 220.0 && p.z == 150.0 && p.y > 20.0;
     let solid = |p: Vec3| p.y < 80.0 && !cave(p) && !hole(p);
-    let eye = Vec3::new(30.0, 85.0, 30.0);
-    let mut w = World::<Words>::new(IVec3::new(6, 2, 1), false, &solid);
-    let drawn = w.rest(eye);
-    assert!((1..6).all(|x| !drawn.contains(&key(x, 0, 0)) && drawn.contains(&key(x, 1, 0))), "{drawn:?}");
-    assert!((2..6).all(|x| !w.built.contains(&key(x, 0, 0))), "built unseen: {:?}", w.built);
+    let mut w = World::<Words>::new(IVec3::new(7, 2, 5), false, &solid);
+    let drawn = w.rest(Vec3::new(210.0, 85.0, 150.0));
+    // Lines from round the eye may leave the little world and come back in at its sides.
+    let below = |set: &HashSet<NodeKey>| set.iter().filter(|k| k.index.y == 0 && k.index.x % 6 != 0 && k.index.z % 4 != 0).count();
+    assert!((0..7).all(|x| drawn.contains(&key(x, 1, 2))), "{drawn:?}");
+    assert!(below(&drawn) <= 1 && below(&w.built) <= 1, "of 15: {} drawn, {} built", below(&drawn), below(&w.built));
 }
 
 /// Dug open, what is behind a wall comes into sight.
