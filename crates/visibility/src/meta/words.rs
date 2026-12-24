@@ -253,6 +253,33 @@ impl Meta for Words {
         Some(any)
     }
 
+    fn rows(&self) -> Option<Box<[u64]>> {
+        let mut out = vec![0u64; 64 * 64];
+        let mut leaf_at = |at: [usize; 3], leaf: u64| {
+            for i in 0..16 {
+                out[at[1] + (i & 3) + 64 * (at[2] + (i >> 2))] |= (leaf >> (4 * i) & 15) << at[0];
+            }
+        };
+        let (mut next, root) = (1, &self.blocks[0]);
+        for i in 0..64 {
+            let mixed = root.mixed >> i & 1 != 0;
+            let block = if mixed { self.blocks[next] } else { Block { rock: if root.rock >> i & 1 != 0 { u64::MAX } else { 0 }, ..Block::default() } };
+            next += mixed as usize;
+            let mut leaf = block.first as usize;
+            for j in 0..64 {
+                let (a, b) = (place(i), place(j));
+                let at = [0, 1, 2].map(|k| a[k] * 16 + b[k] * 4);
+                if block.rock >> j & 1 != 0 {
+                    leaf_at(at, u64::MAX);
+                } else if block.mixed >> j & 1 != 0 {
+                    leaf_at(at, self.leaves[leaf]);
+                    leaf += 1;
+                }
+            }
+        }
+        Some(out.into())
+    }
+
     fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {
         let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
         (0..8).any(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2)))
@@ -349,8 +376,10 @@ mod tests {
         for seed in 1..6 {
             let masks = blobs(seed * 11, 3 * seed as usize);
             let words = Words::of(&masks);
+            let rows = words.rows().unwrap();
             for i in 0..64 * 64 * 64u32 {
                 let s = UVec3::new(i & 63, i >> 6 & 63, i >> 12);
+                assert_eq!(rows[(s.y + 64 * s.z) as usize] >> s.x & 1 != 0, words.solid(s), "{s}");
                 assert_eq!(words.solid(s), masks.row(s.y as usize, s.z as usize) >> s.x & 1 != 0, "{s}");
             }
         }

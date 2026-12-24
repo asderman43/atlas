@@ -214,3 +214,32 @@ lines followed inside 4-sample blocks. Rows of a box and lines in a block could 
 time (AVX2): a third of the time, so about 3.5 ms whole and under 1 ms a face. A day or two
 of work, to draw level with the fan. On a GPU the count of lines stops mattering, but
 there the fan gains the same.
+
+### The look-back walk, measured and stopped (2026-12-24)
+
+Built sample by sample first (`back.rs`), in three ways of rounding the step back, then a
+row of samples at a time (`swift.rs`). Stopped by the user while it was being timed: too slow.
+
+| scene | nearest: missed, over | any between: missed, over | by turns: missed, over |
+|---|---|---|---|
+| small join | 6 ppm, -6% | 0, **47%** | 6, -6% |
+| over a ridge | **2757**, 21% | 0, 47% | 0, 11% |
+| high up | **13652**, -18% | 0, 64% | - |
+| pinhole near | 0, 61% | 0, 67% | 0, 65% |
+
+- **Rounding was the trouble, and can be mended.** To the nearest sample the way drifts off
+  the line and shuts what is in sight; any sample between leaks. *By turns* (whether a
+  sample steps aside hangs on its place, as often as its line asks) keeps to the line.
+- **Time is what sinks it.** By turns, a row at a time: 24 to 28 ms a pass, against 0.7 to 1.3 for
+  `words` (checked again on six scenes). It works on every sample of air that is reached; a
+  line of the fan steps over a block of 16 at once, and there are only 512 of them.
+- It draws 8 to 17% too much where `words` draws 0 to 9% (hills, hillside, two ridges), and
+  misses 51 ppm in "high up". The fork's totals over all scenes, three runs, not checked: 26.4 ms,
+  67 to 70 ppm missed, 27 to 33% over.
+- **Working some of it out beforehand** (shared tables of the turns by slope; what a block
+  lets through by direction; keeping the last answer) was begun and stopped before it was
+  built or measured: branch `worktree-agent-a4444ff8db0c2154c`, `sweep.rs`. It would have had
+  to be 25 times faster (estimated) to stand beside `words`.
+
+Both walks are deleted: the cube fails on time (10.7 ms) and on misses in "high up", the
+look-back on time.

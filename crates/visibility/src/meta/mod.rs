@@ -60,6 +60,11 @@ pub trait Meta: Send + Sync {
         None
     }
 
+    /// The solid samples of the chunk's buffer, a row a word (`y + 64 z`), if it holds them.
+    fn rows(&self) -> Option<Box<[u64]>> {
+        None
+    }
+
     /// A place in the chunk (owned cells) where it has surface, by chance.
     fn pick(&self, _random: [f32; 4]) -> Option<Vec3> {
         None

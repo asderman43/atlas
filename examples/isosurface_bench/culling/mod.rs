@@ -14,7 +14,7 @@ mod score;
 mod truth;
 mod world;
 
-use atlas_visibility::meta::{bricks::Bricks, fine::MEETS, words::Words, Meta};
+use atlas_visibility::meta::{bricks::Bricks, fan::back::Back, fine::MEETS, words::Words, Meta};
 use fanned::Fanned;
 use method::Method;
 
@@ -33,12 +33,33 @@ fn methods() -> Vec<Make> {
     fn fan<M: Meta + 'static>(name: &'static str, tiers: Option<f32>, walks: Option<(usize, usize, bool)>) -> Make {
         Box::new(move || Box::new(Fanned::<M>::new(name, walks.map_or_else(|| arg("lines").map_or(512, |l| l.parse().expect("lines=count")), |w| w.1), tiers, walks.map(|w| (w.0, w.2)))))
     }
+    fn back(name: &'static str, form: Back) -> Make {
+        Box::new(move || {
+            let mut m = Fanned::<Words>::new(name, 0, None, None);
+            m.back = Some(form);
+            Box::new(m)
+        })
+    }
+    fn swift(name: &'static str, aimed: usize, form: Back) -> Make {
+        Box::new(move || {
+            let mut m = Fanned::<Words>::new(name, aimed, None, None);
+            m.swift = true;
+            m.back = Some(form);
+            Box::new(m)
+        })
+    }
     vec![
         Box::new(|| Box::<method::Lines>::default()),
         fan::<Words>("words", None, None),
         fan::<Words>("cube 64", None, Some((64, 0, false))),
         fan::<Words>("cube 32, face aim", None, Some((32, 64, true))),
         fan::<Words>("cube 64, face aim", None, Some((64, 64, true))),
+        back("back nearest", Back::Nearest),
+        back("back any", Back::Any),
+        back("back turns", Back::Turns),
+        swift("swift turns", 0, Back::Turns),
+        swift("swift aimed", 64, Back::Turns),
+        swift("swift nearest", 0, Back::Nearest),
         fan::<Bricks<10>>("tiers", Some(MEETS), None),
     ]
 }

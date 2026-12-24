@@ -17,7 +17,7 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    fn new(keys: &[NodeKey]) -> Tree {
+    pub(super) fn new(keys: &[NodeKey]) -> Tree {
         let ids = keys.iter().enumerate().map(|(i, k)| (*k, i)).collect();
         let mut inner: HashSet<NodeKey> = HashSet::default();
         for k in keys {
@@ -34,7 +34,7 @@ impl Tree {
 
 /// The chunks so that none comes before one that can hide it: the nearer half first along
 /// each way.
-fn near_to_far(tree: &Tree, eye: Vec3) -> Vec<usize> {
+pub(super) fn near_to_far(tree: &Tree, eye: Vec3) -> Vec<usize> {
     let Tree { ids, inner, roots } = tree;
     let home = NodeKey::holding(eye.floor().as_ivec3(), LEVELS - 1).index;
     let mut stack = roots.clone();
@@ -67,15 +67,20 @@ impl<M: Meta> Fan<M> {
             self.walk_from(eyes.now, now, For::Sight, side, face);
             return;
         }
-        let way = if eyes.velocity != Vec3::ZERO && self.turn % 2 == 0 {
+        let way = self.place(eyes);
+        if self.line(eyes.now, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
+            self.walk_from(eyes.now + way, now, For::Near, side, face);
+        }
+    }
+
+    /// The way to a place near the eye, or that it is going to.
+    pub(super) fn place(&mut self, eyes: Eyes) -> Vec3 {
+        if eyes.velocity != Vec3::ZERO && self.turn % 2 == 0 {
             (eyes.velocity * Eyes::AHEAD.0 * self.random()).clamp_length_max(Eyes::AHEAD.1)
         } else if self.turn % 4 == 1 {
             Vec3::Y * Eyes::UP * self.random()
         } else {
             (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
-        };
-        if self.line(eyes.now, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
-            self.walk_from(eyes.now + way, now, For::Near, side, face);
         }
     }
 
