@@ -7,6 +7,9 @@ use atlas_world::lod::NodeKey;
 
 use super::{method::{Look, Method}, scenes::Scene, truth::{self, InSight}};
 
+/// Frames a scene stands still before it moves: loading isn't what is measured.
+const LOAD: usize = 300;
+
 /// Frames a second, and builds at once (the game's async threads here).
 const RATE: f32 = 60.0;
 const WORKERS: usize = 4;
@@ -80,7 +83,7 @@ pub fn truths(scene: &Scene, leaves: &[NodeKey], side: usize) -> Vec<InSight> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
     (include_str!("scenes.rs"), include_str!("truth.rs"), include_str!("world.rs"), include_str!("score.rs").split("fn place").nth(1).map(|s| s.split("pub fn run").next())).hash(&mut h);
-    (side, leaves.len(), EVERY).hash(&mut h);
+    (side, leaves.len(), EVERY, LOAD).hash(&mut h);
     for k in leaves {
         (k.level, k.index.to_array(), scene.world.nodes[k].as_ref().map_or(0, |n| n.triangles)).hash(&mut h);
     }
@@ -100,20 +103,20 @@ pub fn truths(scene: &Scene, leaves: &[NodeKey], side: usize) -> Vec<InSight> {
 fn work_out(scene: &Scene, leaves: &[NodeKey], side: usize) -> Vec<InSight> {
     match scene.to {
         None => vec![truth::in_sight(&scene.world, leaves, scene.eye, side)],
-        Some(_) => (0..frames(scene)).step_by(EVERY).map(|f| truth::in_sight(&scene.world, leaves, place(scene, f), side / 4)).collect(),
+        Some(_) => (LOAD - EVERY..frames(scene)).step_by(EVERY).map(|f| truth::in_sight(&scene.world, leaves, place(scene, f), side / 4)).collect(),
     }
 }
 
 const EVERY: usize = 6;
 
 fn frames(scene: &Scene) -> usize {
-    scene.to.map_or(600, |(to, speed)| 60 + (scene.eye.distance(to) / speed * RATE) as usize)
+    scene.to.map_or(600, |(to, speed)| LOAD + (scene.eye.distance(to) / speed * RATE) as usize)
 }
 
-/// The eye at a frame: a second at rest, then on its way.
+/// The eye at a frame: at rest while loading, then on its way.
 fn place(scene: &Scene, frame: usize) -> Vec3 {
     let Some((to, speed)) = scene.to else { return scene.eye };
-    let gone = frame.saturating_sub(60) as f32 / RATE * speed;
+    let gone = frame.saturating_sub(LOAD) as f32 / RATE * speed;
     scene.eye + (to - scene.eye).clamp_length_max(gone)
 }
 
@@ -137,8 +140,7 @@ pub fn run(scene: &Scene, leaves: &[NodeKey], truths: &[InSight], side: usize, m
         let started = Instant::now();
         let away = method.frame(&l);
         let took = started.elapsed();
-        // The first second is loading.
-        if frame >= 60 {
+        if frame >= if scene.to.is_some() { LOAD } else { 60 } {
             on.push((took - away).as_secs_f32() * 1e3);
             off.push(away.as_secs_f32() * 1e3);
         }
@@ -149,8 +151,8 @@ pub fn run(scene: &Scene, leaves: &[NodeKey], truths: &[InSight], side: usize, m
             }
             wait
         });
-        if scene.to.is_some() && frame % EVERY == 0 && frame >= 60 {
-            let (now, before) = (&truths[frame / EVERY], &truths[frame / EVERY - 1]);
+        if scene.to.is_some() && frame % EVERY == 0 && frame >= LOAD {
+            let (now, before) = (&truths[(frame - LOAD) / EVERY + 1], &truths[(frame - LOAD) / EVERY]);
             for k in now.keys().filter(|k| !before.contains_key(*k)) {
                 waiting.entry(*k).or_insert(frame);
             }

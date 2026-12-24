@@ -6,5 +6,6 @@
 //! - [`far`]: the horizon walk: which far chunks are there at all.
 
 pub mod far;
+pub mod meta;
 pub mod seen;
 pub mod solids;

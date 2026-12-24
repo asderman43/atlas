@@ -1,0 +1,402 @@
+//! Lines sent out from the eye all round: which chunks are in sight.
+//!
+//! A frame sends a few hundred, in directions not tried before, half of them beside
+//! the last that found something new. A line goes from chunk to chunk, asks each
+//! one's metadata, and ends at rock or at a chunk not known yet, which is asked for. A
+//! chunk met is in sight; it keeps the point it was met at, and is looked at again there
+//! before its time is up. So what is out of sight costs nothing, and nothing has to
+//! be worked out when chunks come, go or are dug.
+
+use std::sync::Arc;
+
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashMap;
+
+use atlas_mesh::Masks;
+use atlas_world::lod::NodeKey;
+
+use super::{grid::Grid, Meta, CELLS};
+
+/// What is known of a chunk.
+pub enum Known<M> {
+    Air,
+    Rock,
+    Surface(Arc<M>),
+}
+
+/// When, and where, a chunk was last met.
+#[derive(Clone, Copy, Debug)]
+pub struct Met {
+    /// From where the eye is, or is about to be.
+    pub at: f32,
+    /// From anywhere near it, or where it is going: worth having.
+    pub near: f32,
+    pub point: Vec3,
+    /// When its point was last looked at in vain, how often.
+    tries: u8,
+}
+
+/// How long a chunk is in sight after a line met it, and how long before it is
+/// looked at again (seconds).
+pub const HOLD: f32 = 1.0;
+const AGAIN: f32 = 0.25;
+
+/// The eyes of a frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Eyes {
+    pub now: Vec3,
+    /// Units a second.
+    pub velocity: Vec3,
+}
+
+impl Eyes {
+    /// What is in sight from here in this many seconds is drawn already.
+    const SOON: f32 = 0.15;
+    /// What is in sight from the way ahead, this many seconds on and at most so many
+    /// units, and from this far round the eye, is kept or built.
+    const AHEAD: (f32, f32) = (2.0, 200.0);
+    pub const ROUND: f32 = 16.0;
+}
+
+/// What a line is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// What is in sight.
+    Sight,
+    /// What may be soon.
+    Near,
+    /// Whether the way is free.
+    Way,
+}
+
+/// Directions that found something new, kept to look beside.
+const LEADS: usize = 64;
+
+/// What a line finds at a chunk of the grid.
+enum Here<M> {
+    Unknown,
+    Air,
+    Rock,
+    Surface(Arc<M>, Option<Arc<Masks>>, f32),
+}
+
+pub struct Fan<M> {
+    pub known: HashMap<NodeKey, Known<M>>,
+    pub met: HashMap<NodeKey, Met>,
+    /// Chunks a line got to that aren't known, and when.
+    pub asked: HashMap<NodeKey, f32>,
+    /// Samples of the chunks lines pass close to the surface of, and when one last did:
+    /// the second tier. Without [`Fan::tiers`] none are kept.
+    pub fine: HashMap<NodeKey, (Arc<Masks>, f32)>,
+    pub tiers: bool,
+    pub meets: f32,
+    keys: Vec<NodeKey>,
+    /// Per chunk of `keys`: what lines find there; brought up to date when changed.
+    here: Vec<Here<M>>,
+    stale: bool,
+    grid: Grid,
+    leads: Vec<Vec3>,
+    lead: usize,
+    /// Where the eye is, and since when: what was seen from here is in sight as long as
+    /// it stays and nothing changes.
+    eye: Vec3,
+    still: f32,
+    count: u32,
+    turn: u32,
+    random: u32,
+    pub lines: usize,
+}
+
+impl<M> Default for Fan<M> {
+    fn default() -> Self {
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
+    }
+}
+
+impl<M: Meta> Fan<M> {
+    /// The eye moved if by more than this.
+    const STILL: f32 = 0.05;
+
+    /// The ground changed: nothing seen before counts for longer than it holds.
+    pub fn changed(&mut self, now: f32) {
+        self.still = now;
+    }
+
+    /// A chunk's samples are known, or known anew (dug): all solid or all air without
+    /// masks.
+    pub fn learn(&mut self, key: NodeKey, masks: Result<&Masks, bool>) {
+        self.asked.remove(&key);
+        self.known.insert(key, match masks {
+            Ok(m) => Known::Surface(Arc::new(M::of(m))),
+            Err(true) => Known::Rock,
+            Err(false) => Known::Air,
+        });
+        self.stale = true;
+    }
+
+    /// A chunk's samples, for as long as lines pass close to its surface.
+    pub fn lend(&mut self, key: NodeKey, masks: Arc<Masks>, now: f32) {
+        if self.tiers {
+            self.fine.insert(key, (masks, now));
+            self.stale = true;
+        }
+    }
+
+    /// Drops samples no line needed for `secs`.
+    pub fn drop_fine(&mut self, now: f32, secs: f32) {
+        let before = self.fine.len();
+        self.fine.retain(|_, f| now - f.1 <= secs);
+        self.stale |= self.fine.len() != before;
+    }
+
+    fn refresh(&mut self) {
+        self.stale = false;
+        self.here = self.keys.iter().map(|k| match self.known.get(k) {
+            None => Here::Unknown,
+            Some(Known::Air) => Here::Air,
+            Some(Known::Rock) => Here::Rock,
+            Some(Known::Surface(m)) => Here::Surface(m.clone(), self.fine.get(k).map(|f| f.0.clone()), f32::NEG_INFINITY),
+        }).collect();
+    }
+
+    pub fn forget(&mut self, key: NodeKey) {
+        self.known.remove(&key);
+        self.met.remove(&key);
+        self.fine.remove(&key);
+        self.stale = true;
+    }
+
+    /// The chunks lines go through changed.
+    pub fn set_chunks(&mut self, keys: impl IntoIterator<Item = NodeKey>, eye: Vec3) {
+        self.keys.clear();
+        self.keys.extend(keys);
+        self.grid = Grid::new(&self.keys, eye);
+        self.stale = true;
+    }
+
+    /// Whether a line from round the eye met a chunk within `secs`.
+    pub fn near_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
+        self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= self.still)
+    }
+
+    /// Whether a line from the eye met a chunk within `secs`.
+    pub fn met_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
+        self.met.get(&key).is_some_and(|m| now - m.at <= secs || m.at >= self.still)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.known.values().map(|k| if let Known::Surface(m) = k { m.bytes() } else { 0 }).sum::<usize>() + self.fine.len() * 64 * 64 * 8
+    }
+
+    fn random(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// The next direction of an even spread over the sphere that never ends.
+    fn next(&mut self) -> Vec3 {
+        self.count = self.count.wrapping_add(1);
+        let part = |step: u32| self.count.wrapping_mul(step) as f32 / u32::MAX as f32;
+        // 1/g and 1/g², g the plastic number, in 32 bits.
+        let (y, turn) = (1.0 - 2.0 * part(3_242_174_889), part(2_447_445_414) * std::f32::consts::TAU);
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        Vec3::new(r * turn.cos(), y, r * turn.sin())
+    }
+
+    /// Sends a frame's lines.
+    pub fn look(&mut self, eyes: Eyes, now: f32, lines: usize) {
+        let eye = eyes.now;
+        if !self.grid.covers(eye) {
+            self.grid = Grid::new(&self.keys, eye);
+        }
+        if self.stale {
+            self.refresh();
+        }
+        if self.eye.distance(eye) > Self::STILL {
+            (self.eye, self.still) = (eye, now);
+        }
+        let still = self.still;
+        self.lines = 0;
+        self.turn = self.turn.wrapping_add(1);
+        // Those in sight whose time is running out, and those near that may be in
+        // sight by now: at the point they were met.
+        let turn = self.turn;
+        let due = |k: &NodeKey, m: &Met| {
+            let mine = (turn.wrapping_add(k.index.dot(IVec3::new(1, 3, 5)) as u32)) % 4 == 0;
+            let seen = now - m.at <= HOLD || m.at >= still;
+            (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && mine)
+        };
+        let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
+        for (key, met) in due {
+            let mut to = met.point;
+            let random = [self.random(), self.random(), self.random(), self.random()];
+            let picked = if met.tries % 2 == 1 { self.known.get(&key).and_then(|k| if let Known::Surface(m) = k { m.pick(random) } else { None }) } else { None };
+            if let Some(p) = picked {
+                to = key.min().as_vec3() + p * key.step() as f32;
+            } else if met.tries > 0 {
+                let off = key.size() as f32 * 0.02 * met.tries as f32;
+                to += self.scatter() * off;
+            }
+            if let Some(m) = self.met.get_mut(&key) {
+                m.tries = if m.tries < 15 { m.tries + 1 } else { 8 };
+            }
+            self.line(eye, (to - eye).normalize_or(Vec3::Y), f32::INFINITY, now, For::Sight);
+        }
+        let moving = eyes.velocity != Vec3::ZERO;
+        // A few places near the eye with nothing between: on the way ahead, and round
+        // about.
+        let mut places = [None; 4];
+        for (i, place) in places.iter_mut().enumerate() {
+            let way = if moving && i < 2 {
+                (eyes.velocity * Eyes::AHEAD.0 * self.random()).clamp_length_max(Eyes::AHEAD.1)
+            } else {
+                (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
+            };
+            if self.line(eye, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
+                *place = Some(eye + way);
+            }
+        }
+        let soon = eyes.velocity * Eyes::SOON;
+        let soon = moving && self.line(eye, soon.normalize_or(Vec3::Y), soon.length() + 1.0, now, For::Way);
+        for i in 0..lines {
+            // Half from the eye.
+            let (from, what) = match i % 8 {
+                0..=2 => (eye, For::Sight),
+                3 if soon => (eye + eyes.velocity * Eyes::SOON, For::Sight),
+                n @ 4.. => match places[n - 4] {
+                    Some(p) => (p, For::Near),
+                    None => (eye, For::Sight),
+                },
+                _ => (eye, For::Sight),
+            };
+            let d = if i / 8 % 2 == 1 && !self.leads.is_empty() {
+                self.lead = (self.lead + 1) % self.leads.len();
+                let near = self.leads[self.lead];
+                let wide = 0.4 * self.random().powi(3);
+                (near + self.scatter() * wide).normalize()
+            } else {
+                self.next()
+            };
+            self.line(from, d, f32::INFINITY, now, what);
+        }
+        // Which samples were needed.
+        if self.tiers {
+            for (k, h) in self.keys.iter().zip(&self.here) {
+                if let Here::Surface(_, fine, at) = h {
+                    if *at == now {
+                        match self.fine.get_mut(k) {
+                            Some(f) if fine.is_some() => f.1 = now,
+                            // Met by its bricks alone: its samples are asked for.
+                            _ => { self.asked.insert(*k, now); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A vector of a box a unit wide, by chance.
+    fn scatter(&mut self) -> Vec3 {
+        Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5)
+    }
+
+    fn meet(&mut self, id: usize, point: Vec3, d: Vec3, now: f32, what: For) {
+        let key = self.keys[id];
+        let old = self.met.get(&key).copied();
+        let met = match what {
+            For::Way => return,
+            For::Sight => Met { at: now, near: now, point, tries: 0 },
+            // Where it was seen from the eye is the better point.
+            For::Near => match old {
+                Some(m) if now - m.at <= HOLD || m.at >= self.still => Met { near: now, ..m },
+                _ => Met { at: f32::NEG_INFINITY, near: now, point, tries: 0 },
+            },
+        };
+        self.met.insert(key, met);
+        if old.is_none_or(|m| now - m.near.max(m.at) > HOLD || (what == For::Sight && now - m.at > HOLD)) {
+            if self.leads.len() < LEADS {
+                self.leads.push(d);
+            } else {
+                let i = (self.random() * LEADS as f32) as usize % LEADS;
+                self.leads[i] = d;
+            }
+        }
+    }
+
+    /// Follows a line to where it ends, or for `limit`: whether it got that far.
+    fn line(&mut self, eye: Vec3, d: Vec3, limit: f32, now: f32, what: For) -> bool {
+        self.lines += 1;
+        let o = eye - self.grid.origin.as_vec3();
+        let mut t = 0.0f32;
+        let mut level = 0;
+        let mut before: Option<(usize, u8, f32)> = None;
+        let inverse = d.recip();
+        for _ in 0..256 {
+            let Some(c) = self.grid.find(o + d * (t + 2e-3), level) else { return true };
+            level = c.level;
+            let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
+            let out = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) * inverse).min_element().max(t + 1e-3).min(limit);
+            match &mut self.here[c.id] {
+                Here::Unknown => {
+                    self.asked.insert(self.keys[c.id], now);
+                    return false;
+                }
+                Here::Air => {}
+                Here::Rock => {
+                    if let Some((id, _, t)) = before {
+                        self.meet(id, eye + d * t, d, now, what);
+                    }
+                    return false;
+                }
+                Here::Surface(m, fine, needed) => {
+                    let scale = CELLS as f32 / c.size;
+                    let (a, length) = ((o + d * t - c.lo) * scale, (out - t) * scale);
+                    let mut pass = match fine {
+                        Some(f) => {
+                            let (p, close) = m.pass_fine(f, a, d, length, t == 0.0, self.meets);
+                            if close {
+                                *needed = now;
+                            }
+                            p
+                        }
+                        None => m.pass(a, d, length, t == 0.0),
+                    };
+                    // One that starts in rock says nothing.
+                    if t == 0.0 && pass.stops && pass.at_once {
+                        return false;
+                    }
+                    if self.tiers && fine.is_none() && pass.meets {
+                        // Its bricks can't tell: the line waits for its samples.
+                        *needed = now;
+                        pass.meets = false;
+                        pass.stops = true;
+                    }
+                    if pass.at_once {
+                        // The surface is where the line was before; of another level, the
+                        // two don't meet exactly.
+                        if let Some((id, l, t)) = before {
+                            self.meet(id, eye + d * t, d, now, what);
+                            if l == c.level {
+                                return false;
+                            }
+                        }
+                    }
+                    if pass.meets || pass.at_once {
+                        self.meet(c.id, eye + d * (t + out) * 0.5, d, now, what);
+                    }
+                    if pass.stops {
+                        return false;
+                    }
+                    before = Some((c.id, c.level, (t + out) * 0.5));
+                }
+            }
+            t = out;
+            if t >= limit {
+                return true;
+            }
+        }
+        false
+    }
+}
