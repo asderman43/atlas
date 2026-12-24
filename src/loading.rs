@@ -203,7 +203,7 @@ pub(crate) fn finish_loading(
     time: Res<Time>,
     mut screen: Query<(Entity, Option<&mut Text>), With<LoadingScreen>>,
     starting: Option<Res<Starting>>,
-    lod: Option<Res<TerrainLod>>,
+    (lod, culling): (Option<Res<TerrainLod>>, Option<Res<crate::visibility::Culling>>),
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut tree_materials: ResMut<Assets<crate::render::foliage::trees::TreeMaterial>>,
@@ -222,11 +222,12 @@ pub(crate) fn finish_loading(
     if starting.is_some() {
         let Some(lod) = lod else { return };
         let (done, total) = lod.start_progress();
-        if done < total {
+        if done < total || lod.building() > 0 || culling.is_some_and(|c| !c.settled()) {
             show(format!("Generating the world: building the terrain round the camera ({done} of {total} pieces){dots}"));
             return;
         }
-        info!("terrain: {done} pieces, in {:.1}s", time.elapsed_secs());
+        let [ground, trees] = lod.mesh_bytes();
+        info!("terrain: {done} pieces, in {:.1}s; ground {} k triangles {:.0} MB, trees {:.0} MB, {} stand-ins", time.elapsed_secs(), ground.1 / 1000, ground.2 as f32 / 1e6, trees.2 as f32 / 1e6, lod.beyond_count() + lod.stand_in_count());
         commands.remove_resource::<Starting>();
         for (e, _) in &screen {
             commands.entity(e).despawn();

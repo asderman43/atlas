@@ -45,6 +45,23 @@ fn place(i: usize) -> [usize; 3] {
     [i & 3, i >> 2 & 3, i >> 4]
 }
 
+impl Words {
+    /// Whether a sample of the chunk's buffer is solid.
+    pub fn solid(&self, s: UVec3) -> bool {
+        let part = |shift: u32| (s.x >> shift & 3 | (s.y >> shift & 3) << 2 | (s.z >> shift & 3) << 4) as u64;
+        let nth = |b: &Block, i: u64| (b.first + (b.mixed & ((1 << i) - 1)).count_ones()) as usize;
+        let (root, i) = (&self.blocks[0], part(4));
+        if root.mixed >> i & 1 == 0 {
+            return root.rock >> i & 1 != 0;
+        }
+        let (block, j) = (&self.blocks[nth(root, i)], part(2));
+        if block.mixed >> j & 1 == 0 {
+            return block.rock >> j & 1 != 0;
+        }
+        self.leaves[nth(block, j)] >> part(0) & 1 != 0
+    }
+}
+
 impl Meta for Words {
     fn of(masks: &Masks) -> Self {
         let mut blocks = vec![Block::default()];
@@ -120,7 +137,7 @@ impl Meta for Words {
             }
             if rock {
                 let at_once = t == 0.0;
-                return Pass { meets: !(at_once && inside), stops: true, at_once };
+                return Pass { meets: !(at_once && inside), stops: true, at_once, at: t };
             }
             let mask = u32::MAX << bits;
             let edge = Vec3A::new(f32::from_bits(x & mask), f32::from_bits(y & mask), f32::from_bits(z & mask)) + up * (1u32 << (bits - 17)) as f32;
@@ -128,6 +145,11 @@ impl Meta for Words {
             t = out.max(t + 1e-3);
         }
         Pass::default()
+    }
+
+    fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {
+        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
+        (0..8).any(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2)))
     }
 
     fn pick(&self, random: [f32; 4]) -> Option<Vec3> {
@@ -208,6 +230,18 @@ mod tests {
             }
         }
         assert!(stopped > 1000 && passed > 1000, "{stopped} {passed}");
+    }
+
+    #[test]
+    fn it_holds_every_sample() {
+        for seed in 1..6 {
+            let masks = blobs(seed * 11, 3 * seed as usize);
+            let words = Words::of(&masks);
+            for i in 0..64 * 64 * 64u32 {
+                let s = UVec3::new(i & 63, i >> 6 & 63, i >> 12);
+                assert_eq!(words.solid(s), masks.row(s.y as usize, s.z as usize) >> s.x & 1 != 0, "{s}");
+            }
+        }
     }
 
     #[test]

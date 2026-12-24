@@ -91,13 +91,13 @@ impl<const T: usize> Meta for Shafts<T> {
     fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass {
         // It can't be said where the eye's own chunk stops a line.
         if inside {
-            return Pass { meets: true, stops: false, at_once: false };
+            return Pass { meets: true, stops: false, at_once: false, at: 0.0 };
         }
         let ((fa, ta), (fb, tb)) = (tile(a, T), tile(a + d * length, T));
         let (a, b) = (fa * T * T + ta, fb * T * T + tb);
         let i = if a == b { return Pass::default() } else { Self::index(a, b) };
         let stops = self.open[i >> 6] >> (i & 63) & 1 == 0;
-        Pass { meets: stops, stops, at_once: false }
+        Pass { meets: stops, stops, at_once: false, at: 0.0 }
     }
 }
 
@@ -130,7 +130,7 @@ impl<const T: usize> Meta for Cards<T> {
 
     fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass {
         if inside {
-            return Pass { meets: true, stops: false, at_once: false };
+            return Pass { meets: true, stops: false, at_once: false, at: 0.0 };
         }
         let e = d.abs();
         let axis = if e.x >= e.y && e.x >= e.z { 0 } else if e.y >= e.z { 1 } else { 2 };
@@ -140,6 +140,6 @@ impl<const T: usize> Meta for Cards<T> {
         let p = a + d * length * 0.5;
         let i = at(p[u]) + T * at(p[v]) + T * T * axis;
         let stops = self.shut[i >> 6] >> (i & 63) & 1 != 0 && length > CELLS as f32 * 0.5;
-        Pass { meets: stops, stops, at_once: false }
+        Pass { meets: stops, stops, at_once: false, at: 0.0 }
     }
 }

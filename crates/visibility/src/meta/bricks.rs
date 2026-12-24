@@ -97,7 +97,7 @@ impl<const N: usize, const RULE: u8> Meta for Bricks<N, RULE> {
         let mut first = true;
         loop {
             if bit(&self.solid, i as usize) {
-                return Pass { meets: meets || !first, stops: true, at_once: first || (inside && !meets) };
+                return Pass { meets: meets || !first, stops: true, at_once: first || (inside && !meets), at: 0.0 };
             }
             meets |= bit(&self.surface, i as usize);
             first = false;
@@ -112,6 +112,6 @@ impl<const N: usize, const RULE: u8> Meta for Bricks<N, RULE> {
             i += step[axis] * stride[axis];
             next[axis] += each[axis];
         }
-        Pass { meets, stops: false, at_once: false }
+        Pass { meets, stops: false, at_once: false, at: 0.0 }
     }
 }

@@ -32,7 +32,7 @@ fn cells(masks: &Masks, a: Vec3, d: Vec3, inverse: Vec3, mut t: f32, end: f32, l
         let any = rows[0] | rows[1] | rows[2] | rows[3];
         if any != 0 {
             if rows[0] & rows[1] & rows[2] & rows[3] == 3 {
-                return Pass { meets: true, stops: true, at_once: t == start };
+                return Pass { meets: true, stops: true, at_once: t == start, at: t };
             }
             let f = a + d * ((t + out) * 0.5) - c.as_vec3();
             let along = |r: u32| (r & 1) as f32 * (1.0 - f.x) + (r >> 1) as f32 * f.x;
@@ -41,6 +41,7 @@ fn cells(masks: &Masks, a: Vec3, d: Vec3, inverse: Vec3, mut t: f32, end: f32, l
             if solid >= 0.5 {
                 pass.stops = true;
                 pass.at_once = t == start;
+                pass.at = t;
                 return pass;
             }
         }
@@ -72,7 +73,7 @@ pub fn pass<const N: usize, const R: u8>(bricks: &Bricks<N, R>, masks: &Masks, a
     let (mut t, mut first) = (0.0, !inside);
     loop {
         if bricks.solid(i as usize) {
-            return (Pass { meets: out.meets || !first, stops: true, at_once: first || t == 0.0 }, needed);
+            return (Pass { meets: out.meets || !first, stops: true, at_once: first || t == 0.0, at: t }, needed);
         }
         let axis = if next.x <= next.y && next.x <= next.z { 0 } else if next.y <= next.z { 1 } else { 2 };
         let end = next[axis].min(length);
@@ -82,6 +83,7 @@ pub fn pass<const N: usize, const R: u8>(bricks: &Bricks<N, R>, masks: &Masks, a
             out.meets |= p.meets;
             if p.stops {
                 out.stops = true;
+                out.at = p.at;
                 // In its first cell, at the eye.
                 out.at_once = p.at_once && inside && t == 0.0;
                 return (out, needed);

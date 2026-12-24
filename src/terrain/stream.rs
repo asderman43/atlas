@@ -26,7 +26,7 @@ use atlas_visibility::{
     far::FAR_LEVEL,
     solids::{Chunk as Solid, Fill},
 };
-use crate::visibility::Culling;
+use crate::visibility::{sight::{self, Learned}, Culling};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
@@ -38,7 +38,7 @@ const IN_FLIGHT: usize = 16;
 
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
-const SHADOW_LEVELS: u8 = 3;
+pub(crate) const SHADOW_LEVELS: u8 = 3;
 
 /// Trees at this level and coarser cast no shadow (many small shapes are
 /// what the cascades pay for).
@@ -76,6 +76,8 @@ pub struct Chunk(pub NodeKey);
 pub(crate) struct Part {
     pub(crate) entity: Entity,
     pub(crate) triangles: usize,
+    /// What its mesh takes: 24 a vertex, and its indices.
+    pub(crate) bytes: usize,
     /// Its trees and grass (`render/foliage/trees.rs`), not ground.
     pub(crate) tree: bool,
     /// The face whose seam it closes, if it is a transition patch
@@ -95,6 +97,13 @@ struct BuiltPart {
     mesh: Mesh,
     aabb: Aabb,
     triangles: usize,
+    bytes: usize,
+}
+
+/// What a mesh takes on the GPU.
+fn bytes_of(mesh: &Mesh) -> usize {
+    let each = mesh.attributes().map(|(a, _)| a.format.size() as usize).sum::<usize>();
+    mesh.count_vertices() * each + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 })
 }
 
 /// A built node: its mesh parts, culling data and trees.
@@ -103,6 +112,9 @@ pub struct Built {
     parts: Vec<BuiltPart>,
     /// What the culling keeps of it.
     solid: Solid,
+    /// What the fan of lines keeps of it ([`crate::visibility::sight`]), if that runs;
+    /// `None` too for a stand-in, which says nothing of its chunk.
+    learned: Option<Learned>,
     /// All of it under the ground: it casts no shadow (the ground above it
     /// already keeps the sun off anything it could shade).
     buried: bool,
@@ -120,7 +132,12 @@ pub struct Built {
 impl Built {
     /// No surface: all rock, or all air.
     fn uniform(solid: bool) -> Built {
-        Built { parts: Vec::new(), solid: Solid::uniform(solid), buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
+        Built { learned: sight::way().map(|_| Learned::of(Err(solid))), ..Built::stand_in(solid) }
+    }
+
+    /// Nothing built: taken as all rock, or all air.
+    fn stand_in(solid: bool) -> Built {
+        Built { learned: None, parts: Vec::new(), solid: Solid::uniform(solid), buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
     }
 }
 
@@ -188,6 +205,9 @@ pub struct TerrainLod {
     /// Resident far nodes behind the horizon ([`Culling::wants`]): nothing
     /// built, nothing kept.
     beyond: HashSet<NodeKey>,
+    /// Nodes whose samples changed while a stand-in was there: what the fan knew of them
+    /// is wrong.
+    unlearned: Vec<NodeKey>,
     /// Per far node wanted, when the horizon walk last touched it.
     touched: HashMap<NodeKey, f32>,
     /// Nodes whose seam parts may have to show or hide: a node across a
@@ -264,7 +284,8 @@ impl TerrainLod {
             urgent: HashSet::default(),
             remeshes: VecDeque::new(),
             parts: HashMap::default(),
-            caves_on_demand: !crate::dev::config::config().all_caves,
+            caves_on_demand: !crate::dev::config::config().all_caves && sight::way().is_none(),
+            unlearned: Vec::new(),
             stand_ins: HashSet::default(),
             beyond: HashSet::default(),
             touched: HashMap::default(),
@@ -366,6 +387,7 @@ impl TerrainLod {
         };
         self.stale.extend(self.resident.keys().filter(reads).copied());
         self.outdated.extend(self.pending.keys().filter(reads).copied());
+        self.unlearned.extend(self.beyond.iter().filter(reads).copied());
     }
 
     /// The node's patches, and those of the finer nodes across its faces,
@@ -435,6 +457,7 @@ impl TerrainLod {
         self.pending.clear();
         self.remeshes.clear();
         self.stale.extend(self.resident.keys().copied());
+        self.unlearned.extend(self.beyond.iter().copied());
     }
 
     /// The nearest standing tree the ray from `origin` along `dir` (unit)
@@ -546,7 +569,7 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
-        let Built { parts, solid, buried, trees_mesh, cards, faces, trees } = built;
+        let Built { parts, solid, learned, buried, trees_mesh, cards, faces, trees } = built;
         self.stats.installed += 1;
         self.stats.installed_triangles += parts.iter().map(|p| p.triangles as u32).sum::<u32>();
         self.stand_ins.remove(&key);
@@ -569,7 +592,7 @@ impl TerrainLod {
         // by then); the new ones are spawned fresh (so each gets its mesh's
         // bounds) and drawn until the next culling pass says otherwise.
         let old_parts = self.parts.remove(&key).unwrap_or_default();
-        culling.node_built(key, solid);
+        culling.node_built(key, solid, learned);
         for part in old_parts {
             if shown {
                 let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
@@ -603,18 +626,19 @@ impl TerrainLod {
                 let patched = self.patched(key);
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|BuiltPart { seam, mesh, aabb, triangles }| {
+                    .map(|BuiltPart { seam, mesh, aabb, triangles, bytes }| {
                         let seam_shown = seam.is_some_and(|face| patched & 1 << face != 0);
                         let visibility = if seam.is_none() || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
                         let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), triangles, tree: false, seam, seam_shown }
+                        Part { entity: child.id(), triangles, bytes, tree: false, seam, seam_shown }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
                 if let Some((mesh, aabb, triangles)) = trees_mesh.filter(|_| !crate::dev::exp("notrees")) {
+                    let bytes = bytes_of(&mesh);
                     let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, if self.foliage { Visibility::Inherited } else { Visibility::Hidden }, ChildOf(e)));
                     if cards {
                         child.insert(MeshMaterial3d(self.card_material.clone()));
@@ -624,7 +648,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), triangles, tree: true, seam: None, seam_shown: false });
+                    parts.push(Part { entity: child.id(), triangles, bytes, tree: true, seam: None, seam_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -645,7 +669,8 @@ impl TerrainLod {
         // known uniform without generating it again.
         let mut keys: Vec<NodeKey> = selection.leaves.iter().filter(|k| culling.wants(**k)).copied().collect();
         keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
-        for key in keys {
+        // The fan of lines asks for what it gets to; nothing is built unasked.
+        for key in keys.into_iter().filter(|_| sight::way().is_none()) {
             self.start_build(key, terrain, edits);
         }
         self.split = selection.split;
@@ -683,7 +708,7 @@ impl TerrainLod {
 
     /// Puts a solid stand-in in place of a cold node.
     fn install_stand_in(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey) {
-        self.install(commands, meshes, handles, culling, key, Built::uniform(true));
+        self.install(commands, meshes, handles, culling, key, Built::stand_in(true));
         self.stand_ins.insert(key);
     }
 
@@ -774,7 +799,10 @@ impl TerrainLod {
     /// The far nodes wanted that are behind the horizon: at once if they
     /// aren't built, after [`KEEP_SECS`] if they are, so a hill walked over and
     /// back doesn't build its valley again.
-    fn beyond_horizon(&mut self, culling: &Culling, now: f32) -> HashSet<NodeKey> {
+    fn beyond_horizon(&mut self, culling: &Culling, edits: &EditStore, eye: Vec3, now: f32) -> HashSet<NodeKey> {
+        if let Some(sight) = culling.sight() {
+            return self.out_of_sight(culling, sight, edits, eye, now);
+        }
         let TerrainLod { wanted, touched, resident, beyond, .. } = self;
         touched.retain(|k, _| wanted.contains(k));
         let far = wanted.iter().filter(|k| k.level >= FAR_LEVEL);
@@ -788,6 +816,45 @@ impl TerrainLod {
         })
         .copied()
         .collect()
+    }
+
+    /// The nodes wanted that no line of the fan meets nor asks for, of every level: at once
+    /// if they aren't built. Those built stay a moment, and so do builds under way.
+    /// A new node in the place of one that is drawn is built whatever the lines say:
+    /// they haven't looked at it yet, and the old one waits for it.
+    fn out_of_sight(&mut self, culling: &Culling, sight: &sight::Sight, edits: &EditStore, eye: Vec3, now: f32) -> HashSet<NodeKey> {
+        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, .. } = self;
+        touched.retain(|k, _| wanted.contains(k));
+        let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
+        let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.entity.is_some() && r.shown && !culling.hides(**k)).map(|(k, _)| *k).collect();
+        let mut unseen = |k: &&NodeKey| {
+            let built = resident.contains_key(*k) && !beyond.contains(*k);
+            if k.contains(home) || sight.wants(**k) || (built && sight.in_rock()) {
+                touched.insert(**k, now);
+                return false;
+            }
+            if built {
+                return now - *touched.entry(**k).or_insert(now) > BUILT_SECS;
+            }
+            // Known sky or bedrock costs nothing to know.
+            let known = !resident.contains_key(*k) && bounds.known_empty(**k) && edits_for(**k, edits).is_empty();
+            !known && !pending.contains_key(*k) && !old.iter().any(|o| o.overlaps(**k))
+        };
+        wanted.iter().filter(|k| unseen(k)).copied().collect()
+    }
+
+    /// The chunks lines go through: those wanted, and while one isn't known, the old one
+    /// in its place that is.
+    pub(crate) fn looked_through(&self, sight: &sight::Sight) -> Vec<NodeKey> {
+        let old: Vec<NodeKey> = self.resident.keys().filter(|k| !self.wanted.contains(*k) && sight.knows(**k)).copied().collect();
+        let mut out: Vec<NodeKey> = self.wanted.iter().filter(|w| sight.knows(**w) || !old.iter().any(|o| o.overlaps(**w))).copied().collect();
+        out.extend(old.iter().filter(|o| self.wanted.iter().any(|w| w.overlaps(**o) && !sight.knows(*w))));
+        out
+    }
+
+    /// Meshes there now: parts, triangles and bytes, of the ground and of the trees.
+    pub fn mesh_bytes(&self) -> [(usize, usize, usize); 2] {
+        [false, true].map(|tree| self.parts.values().flatten().filter(|p| p.tree == tree).fold((0, 0, 0), |s, p| (s.0 + 1, s.1 + p.triangles, s.2 + p.bytes)))
     }
 
     /// Far nodes behind the horizon: not in memory.
@@ -918,12 +985,20 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             let triangles = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            Some(BuiltPart { seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles })
+            let mesh = terrain_mesh(s, |p| light_at(&light, &buffer, p));
+            Some(BuiltPart { seam, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles })
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    let solid = Solid { fill: Fill::Samples(Arc::new(masks)), bounds };
-    Built { parts, solid, buried, trees_mesh, cards: cards.is_some(), faces, trees }
+    let masks = Arc::new(masks);
+    let learned = sight::way().map(|_| {
+        span!("node: sight");
+        Learned::of(Ok(&masks))
+    });
+    // The samples' bits, unless the fan keeps its own.
+    let fill = if learned.is_some() { Fill::Air } else { Fill::Samples(masks) };
+    let solid = Solid { fill, bounds };
+    Built { parts, solid, learned, buried, trees_mesh, cards: cards.is_some(), faces, trees }
 }
 
 /// The samples of the node one level coarser across `face` on that face,
@@ -1006,13 +1081,16 @@ pub fn stream_terrain(
     lod.fading = fading;
     lod.stats.despawned += despawned;
 
+    for key in std::mem::take(&mut lod.unlearned) {
+        culling.unlearn(key);
+    }
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
     // Buried nodes the eye can't look into: stand-ins, nothing built.
     let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits, &culling)).copied().collect();
     // Far ones behind the horizon: open air, nothing built.
-    let beyond = lod.beyond_horizon(&culling, secs);
+    let beyond = lod.beyond_horizon(&culling, &edits, eye, secs);
     let unbuilt: HashSet<NodeKey> = cold.union(&beyond).copied().collect();
     let wanted = &lod.wanted;
     lod.pending.retain(|k, _| wanted.contains(k) && !unbuilt.contains(k));
@@ -1024,7 +1102,7 @@ pub fn stream_terrain(
     }
     let gone: Vec<NodeKey> = beyond.iter().filter(|k| !lod.beyond.contains(*k)).copied().collect();
     for key in gone {
-        lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, Built::uniform(false));
+        lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, Built::stand_in(false));
         lod.beyond.insert(key);
     }
     let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !cold.contains(*k)).copied().collect();
@@ -1090,6 +1168,9 @@ pub fn stream_terrain(
 
 /// Seconds a built far node is kept behind the horizon.
 const KEEP_SECS: f32 = 3.0;
+
+/// How long a node just built stays though no line met it.
+const BUILT_SECS: f32 = 1.5;
 
 /// Main-thread time a frame for putting finished builds in place.
 const INSTALL_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
@@ -1256,7 +1337,7 @@ mod tests {
         assert!(lod.bounds.buried(key) && lod.is_cold(key, &edits, &culling), "the node is wrong for this");
         let part = Entity::from_raw(7);
         lod.resident.insert(key, Resident { entity: Some(Entity::from_raw(6)), shown: true, faces: ALL_FACES });
-        lod.parts.insert(key, vec![Part { entity: part, triangles: 1, tree: false, seam: None, seam_shown: false }]);
+        lod.parts.insert(key, vec![Part { entity: part, triangles: 1, bytes: 1, tree: false, seam: None, seam_shown: false }]);
         assert!(!lod.is_cold(key, &edits, &culling), "in sight");
         culling.hide(key);
         assert!(lod.is_cold(key, &edits, &culling), "out of sight");

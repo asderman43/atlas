@@ -76,6 +76,6 @@ impl<const N: usize> Meta for Slices<N> {
             let c = ((a + d * (i as f32 * b * 0.5).min(end)) / b).as_ivec3().clamp(IVec3::ZERO, IVec3::splat(N as i32 - 1));
             bit(&self.surface, (c.x + N as i32 * (c.y + N as i32 * c.z)) as usize)
         });
-        Pass { meets, stops: stop.is_finite(), at_once: false }
+        Pass { meets, stops: stop.is_finite(), at_once: false, at: if stop.is_finite() { stop } else { 0.0 } }
     }
 }

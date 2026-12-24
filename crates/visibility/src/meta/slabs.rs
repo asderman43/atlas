@@ -58,11 +58,11 @@ impl<const T: usize> Meta for Slabs<T> {
             let (low, high) = (y0.min(y1), y0.max(y1));
             if from < to && low < to && high > from {
                 let at_once = t == 0.0 && !inside && (from..=to).contains(&y0);
-                return Pass { meets: meets || !at_once, stops: true, at_once };
+                return Pass { meets: meets || !at_once, stops: true, at_once, at: t };
             }
             meets |= low <= hi && high >= lo;
             t = out;
         }
-        Pass { meets, stops: false, at_once: false }
+        Pass { meets, stops: false, at_once: false, at: t }
     }
 }

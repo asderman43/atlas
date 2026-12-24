@@ -129,7 +129,8 @@ impl Plugin for AtlasPlugin {
                 remesh_dirty_chunks.run_if(playing.clone()),
                 // Streams from the start-up build on (`TerrainLod::start_all`).
                 stream_terrain.run_if(resource_exists::<TerrainLod>),
-                cull_terrain.run_if(playing.clone()),
+                // The fan of lines says what to build from the start.
+                cull_terrain.run_if(playing.clone().or(|lod: Option<Res<TerrainLod>>| lod.is_some() && crate::visibility::sight::way().is_some())),
                 track_visited.run_if(playing.clone()),
             )
                 .chain()

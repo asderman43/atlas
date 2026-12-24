@@ -8,6 +8,7 @@
 //! ([`Culling::is_warm`]).
 
 pub(crate) mod probe;
+pub(crate) mod sight;
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -39,6 +40,10 @@ pub struct CullStats {
     /// Lines of sight drawn, and the time it all took.
     pub lines: usize,
     pub micros: u128,
+    /// While the fan runs: bytes of its metadata, and the time of its last pass, in the
+    /// background.
+    pub meta: usize,
+    pub pass: u128,
 }
 
 #[derive(Resource)]
@@ -62,6 +67,12 @@ pub struct Culling {
     warm: HashSet<NodeKey>,
     /// Which far chunks to have.
     far: Far,
+    /// The fan of lines, if it runs instead of all this ([`sight::way`]).
+    sight: Option<sight::Sight>,
+    /// When chunks were built, while the fan runs: one just built is drawn until it
+    /// has been looked at.
+    fresh: HashMap<NodeKey, f32>,
+    now: f32,
 }
 
 impl Default for Culling {
@@ -78,6 +89,9 @@ impl Default for Culling {
             changes: 0,
             warm: HashSet::default(),
             far: Far { sight: FarSight::default(), heights: Heights::default(), eye: None, task: None, all: crate::dev::config::config().all_far },
+            sight: sight::way().map(|_| sight::Sight::default()),
+            fresh: HashMap::default(),
+            now: 0.0,
         }
     }
 }
@@ -99,7 +113,11 @@ impl Culling {
     }
 
     /// A chunk was built, or built again: its parts are new, and drawn.
-    pub(crate) fn node_built(&mut self, key: NodeKey, chunk: Chunk) {
+    pub(crate) fn node_built(&mut self, key: NodeKey, chunk: Chunk, learned: Option<sight::Learned>) {
+        if let (Some(sight), Some(learned)) = (&mut self.sight, learned) {
+            sight.learned(key, learned);
+            self.fresh.insert(key, self.now);
+        }
         if self.chunks.insert(key, chunk).is_some() {
             self.seen.doubt(key);
         }
@@ -113,12 +131,30 @@ impl Culling {
         self.hidden.remove(&key);
         self.seen.forget(key);
         self.solids = None;
+        self.unlearn(key);
+        self.fresh.remove(&key);
+    }
+
+    /// A chunk's samples changed, and nothing was built of it.
+    pub(crate) fn unlearn(&mut self, key: NodeKey) {
+        if let Some(sight) = &mut self.sight {
+            sight.forget(key);
+        }
+    }
+
+    pub(crate) fn sight(&self) -> Option<&sight::Sight> {
+        self.sight.as_ref()
+    }
+
+    /// Whether all in sight at the start has been asked for.
+    pub(crate) fn settled(&self) -> bool {
+        self.sight.as_ref().is_none_or(|s| s.settled())
     }
 
     /// Works out at once which far chunks to have round `eye` (at start-up,
     /// before anything is built).
     pub(crate) fn look_far(&mut self, gen: &WorldGen, eye: Vec3) {
-        if !self.far.all {
+        if !self.far.all && self.sight.is_none() {
             self.far.sight = FarSight::new(gen, &self.far.heights, &[eye], OVER);
             self.far.eye = Some([eye; 2]);
         }
@@ -126,7 +162,7 @@ impl Culling {
 
     /// Whether to have a chunk, by the horizon walk: near ones always.
     pub(crate) fn wants(&self, key: NodeKey) -> bool {
-        self.far.all || self.far.sight.touches(key)
+        self.sight.is_some() || self.far.all || self.far.sight.touches(key)
     }
 
     /// Whether a chunk is hidden now.
@@ -233,6 +269,20 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let dt = time.delta_secs().max(1e-4);
     let motion = culling.motion.map_or(EyeMotion::at_rest(eye, dt), |m| m.next(eye, dt));
     culling.motion = Some(motion);
+    culling.now = time.elapsed_secs();
+    if let Some(mut sight) = culling.sight.take() {
+        let chunks = lod.looked_through(&sight);
+        sight.turn(eye, motion.velocity, culling.now, chunks.into_iter());
+        let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
+        let hide = |c: &Culling, key: NodeKey| c.on && !sight.in_rock() && !sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && c.fresh.get(&key).is_none_or(|t| c.now - t > FRESH);
+        let (bytes, lines, pass) = sight.stats();
+        let stats = CullStats { lines, ..default() };
+        culling.show(&mut commands, &lod, hide, stats, started);
+        culling.stats.meta = bytes;
+        culling.stats.pass = pass;
+        culling.sight = Some(sight);
+        return;
+    }
     culling.far.follow(&lod.gen, motion);
 
     let solids = match culling.solids.take().filter(|s| s.covers(eye)) {
@@ -265,38 +315,47 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     }
     culling.solids = Some(solids);
 
-    // Hide and show what changed.
-    let mut stats = CullStats { lines: culling.seen.lines, ..default() };
+    let stats = CullStats { lines: culling.seen.lines, ..default() };
     let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
-    for (key, parts) in lod.shown_parts() {
-        let triangles: usize = parts.iter().map(|p| p.triangles).sum();
-        stats.triangles += triangles;
-        // Not one being replaced, nor the one the eye is in.
-        let hide = culling.on && !in_rock && !culling.seen.sees(key) && lod.wanted().contains(&key) && !key.contains(home);
-        if hide {
-            stats.hidden += 1;
-            stats.hidden_triangles += triangles;
-        }
-        if hide == culling.hidden.contains(&key) {
-            continue;
-        }
-        culling.changes += 1;
-        // Its trees stay: they may stand over what hides the ground.
-        for part in parts.iter().filter(|p| !p.tree) {
+    // Not one being replaced, nor the one the eye is in.
+    culling.show(&mut commands, &lod, |c, key| c.on && !in_rock && !c.seen.sees(key) && lod.wanted().contains(&key) && !key.contains(home), stats, started);
+}
+
+/// How long a chunk just built is drawn though no line has met it yet, while the fan runs.
+const FRESH: f32 = 1.0;
+
+impl Culling {
+    /// Hides and shows what changed.
+    fn show(&mut self, commands: &mut Commands, lod: &TerrainLod, hides: impl Fn(&Culling, NodeKey) -> bool, mut stats: CullStats, started: std::time::Instant) {
+        for (key, parts) in lod.shown_parts() {
+            let triangles: usize = parts.iter().map(|p| p.triangles).sum();
+            stats.triangles += triangles;
+            let hide = hides(self, key);
             if hide {
-                commands.entity(part.entity).try_insert(RenderLayers::layer(CULLED_LAYER));
+                stats.hidden += 1;
+                stats.hidden_triangles += triangles;
+            }
+            if hide == self.hidden.contains(&key) {
+                continue;
+            }
+            self.changes += 1;
+            // Its trees stay: they may stand over what hides the ground.
+            for part in parts.iter().filter(|p| !p.tree) {
+                if hide {
+                    commands.entity(part.entity).try_insert(RenderLayers::layer(CULLED_LAYER));
+                } else {
+                    commands.entity(part.entity).try_remove::<RenderLayers>();
+                }
+            }
+            if hide {
+                self.hidden.insert(key);
             } else {
-                commands.entity(part.entity).try_remove::<RenderLayers>();
+                self.hidden.remove(&key);
             }
         }
-        if hide {
-            culling.hidden.insert(key);
-        } else {
-            culling.hidden.remove(&key);
-        }
+        stats.micros = started.elapsed().as_micros();
+        self.stats = stats;
     }
-    stats.micros = started.elapsed().as_micros();
-    culling.stats = stats;
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use bevy_math::Vec3;
 pub const CELLS: usize = atlas_world::terrain::STRIDE;
 
 /// What a line does in a chunk.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pass {
     /// It meets some of the chunk's surface.
     pub meets: bool,
@@ -29,6 +29,8 @@ pub struct Pass {
     pub stops: bool,
     /// It stopped where it came in: what stopped it is the chunk before's surface.
     pub at_once: bool,
+    /// How far along it stopped, in cells, where the metadata can say.
+    pub at: f32,
 }
 
 /// What a chunk with a surface keeps.
@@ -38,6 +40,12 @@ pub trait Meta: Send + Sync {
     /// A line from `a` along `d` (a unit long), `length` to where it leaves the
     /// chunk, all in owned cells (`0..CELLS`). `inside`: it starts here, at the eye.
     fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass;
+
+    /// Whether the chunk is, or may be, solid at `p` (owned cells) or a cell beside it.
+    fn solid_by(&self, p: Vec3, masks: Option<&Masks>) -> bool {
+        let c = (p + atlas_voxel::APRON as f32).floor().as_ivec3().clamp(bevy_math::IVec3::ZERO, bevy_math::IVec3::splat(62)).as_uvec3();
+        masks.is_some_and(|m| m.quad(c.y as usize, c.z as usize).iter().any(|r| r >> c.x & 3 != 0))
+    }
 
     /// A place in the chunk (owned cells) where it has surface, by chance.
     fn pick(&self, _random: [f32; 4]) -> Option<Vec3> {
