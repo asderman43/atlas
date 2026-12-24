@@ -1,0 +1,185 @@
+//! A pass: which lines are sent, and where.
+
+use bevy_math::prelude::*;
+
+use atlas_world::lod::NodeKey;
+
+use super::{super::{grid::Grid, Meta}, Eyes, Fan, For, Here, Known, Met, AGAIN, AIMED, HOLD};
+
+impl<M: Meta> Fan<M> {
+    pub(super) fn random(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// The next direction of an even spread over the sphere that never ends.
+    fn next(&mut self) -> Vec3 {
+        self.count = self.count.wrapping_add(1);
+        let part = |step: u32| self.count.wrapping_mul(step) as f32 / u32::MAX as f32;
+        // 1/g and 1/g², g the plastic number, in 32 bits.
+        let (y, turn) = (1.0 - 2.0 * part(3_242_174_889), part(2_447_445_414) * std::f32::consts::TAU);
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        Vec3::new(r * turn.cos(), y, r * turn.sin())
+    }
+
+    /// Sends a frame's lines.
+    pub fn look(&mut self, eyes: Eyes, now: f32, lines: usize) {
+        let eye = eyes.now;
+        if !self.grid.covers(eye) {
+            self.grid = Grid::new(&self.keys, eye);
+        }
+        if self.stale {
+            self.refresh();
+        }
+        if self.eye.distance(eye) > Self::STILL {
+            (self.eye, self.still) = (eye, now);
+        }
+        let still = self.still;
+        self.lines = 0;
+        self.turn = self.turn.wrapping_add(1);
+        // Those in sight whose time is running out, and those near that may be in
+        // sight by now: at the point they were met.
+        let turn = self.turn;
+        let due = |k: &NodeKey, m: &Met| {
+            let mine = (turn.wrapping_add(k.index.dot(IVec3::new(1, 3, 5)) as u32)) % 4 == 0;
+            let seen = now - m.at <= HOLD || m.at >= still;
+            (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && mine)
+        };
+        if self.in_rock(eye) {
+            for _ in 0..lines {
+                let d = self.next();
+                self.from_rock(eye, d, now);
+            }
+            self.ask_for_samples(now);
+            return;
+        }
+        let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
+        for (key, met) in due {
+            let mut to = met.point;
+            let random = [self.random(), self.random(), self.random(), self.random()];
+            let picked = if met.tries % 2 == 1 { self.known.get(&key).and_then(|k| if let Known::Surface(m, _) = k { m.pick(random) } else { None }) } else { None };
+            if let Some(p) = picked {
+                to = key.min().as_vec3() + p * key.step() as f32;
+            } else if met.tries > 0 {
+                let off = key.size() as f32 * 0.02 * met.tries as f32;
+                to += self.scatter() * off;
+            }
+            if let Some(m) = self.met.get_mut(&key) {
+                m.tries = if m.tries < 15 { m.tries + 1 } else { 8 };
+            }
+            self.line(eye, (to - eye).normalize_or(Vec3::Y), f32::INFINITY, now, For::Sight);
+        }
+        let moving = eyes.velocity != Vec3::ZERO;
+        // A few places near the eye with nothing between: on the way ahead, and round
+        // about.
+        let resting = now - self.still > HOLD;
+        let mut places = [None; 4];
+        for (i, place) in places.iter_mut().enumerate() {
+            let way = if moving && i < 2 {
+                (eyes.velocity * Eyes::AHEAD.0 * self.random()).clamp_length_max(Eyes::AHEAD.1)
+            } else if resting && i == 0 {
+                // Mostly up: from there most is seen.
+                let far = self.scatter() * 2.0 * Eyes::WIDER;
+                Vec3::new(far.x, far.y.abs(), far.z).clamp_length_max(Eyes::WIDER)
+            } else {
+                (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
+            };
+            if self.line(eye, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
+                *place = Some(eye + way);
+            }
+        }
+        let soon = eyes.velocity * Eyes::SOON;
+        let soon = moving && self.line(eye, soon.normalize_or(Vec3::Y), soon.length() + 1.0, now, For::Way);
+        for i in 0..if self.here.is_empty() { 0 } else { lines / AIMED } {
+            for _ in 0..self.here.len() {
+                self.aim = (self.aim + 1) % self.here.len();
+                let key = self.keys[self.aim];
+                let Here::Surface(m, _, _, crests) = &self.here[self.aim] else { continue };
+                if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
+                    continue;
+                }
+                // Three times in four only what is in view.
+                if let (Some((ahead, _)), true) = (eyes.facing, self.turn % 4 != 0) {
+                    let middle = (key.min() + key.max()).as_vec3() * 0.5 - eye;
+                    if middle.dot(ahead) < middle.length() * 0.6 - key.size() as f32 {
+                        continue;
+                    }
+                }
+                let (m, crests) = (m.clone(), *crests);
+                let random = [self.random(), self.random(), self.random(), self.random()];
+                // From the eye and from the places round it by turns.
+                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).map_or((eye, For::Sight), |p| (p, For::Near));
+                // Its crests and the rest of it by turns.
+                let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
+                if let Some(p) = match i % 8 {
+                    0 | 1 | 4 | 5 => crests.highest((from - key.min().as_vec3()) / key.step() as f32),
+                    2 | 6 => crests.pick(random[0]),
+                    _ => None,
+                } {
+                    // The mesh stands up to a cell over its highest sample: a crest is in
+                    // sight if the air just over that sample is.
+                    let to = world(p + Vec3::Y * 0.8);
+                    let way = to - from;
+                    let d = way.normalize_or(Vec3::Y);
+                    if self.line(from, d, way.length(), now, For::Way) {
+                        self.meet(self.aim, to, d, now, what);
+                    }
+                } else if let Some(p) = m.pick(random) {
+                    self.line(from, (world(p) - from).normalize_or(Vec3::Y), f32::INFINITY, now, what);
+                }
+                break;
+            }
+        }
+        for i in 0..lines - lines / AIMED {
+            // Half from the eye.
+            let (from, what) = match i % 8 {
+                0..=2 => (eye, For::Sight),
+                3 if soon => (eye + eyes.velocity * Eyes::SOON, For::Sight),
+                n @ 4.. => match places[n - 4] {
+                    Some(p) if resting && n == 4 => (p, For::Know),
+                    Some(p) => (p, For::Near),
+                    None => (eye, For::Sight),
+                },
+                _ => (eye, For::Sight),
+            };
+            let d = if i / 8 % 2 == 1 && !self.leads.is_empty() {
+                self.lead = (self.lead + 1) % self.leads.len();
+                let near = self.leads[self.lead];
+                let wide = 0.4 * self.random().powi(3);
+                (near + self.scatter() * wide).normalize()
+            } else if let (Some((ahead, wide)), true) = (eyes.facing, i / 8 % 4 != 0) {
+                let (x, y) = (self.random() * 2.0 - 1.0, self.random() * 2.0 - 1.0);
+                let side = ahead.any_orthonormal_vector();
+                (ahead + (side * x + ahead.cross(side) * y) * wide).normalize()
+            } else {
+                self.next()
+            };
+            self.line(from, d, f32::INFINITY, now, what);
+        }
+        self.ask_for_samples(now);
+    }
+
+    /// Marks the samples lines needed, and asks for those not at hand.
+    fn ask_for_samples(&mut self, now: f32) {
+        if self.tiers {
+            for (k, h) in self.keys.iter().zip(&self.here) {
+                if let Here::Surface(_, fine, at, _) = h {
+                    if *at == now {
+                        match self.fine.get_mut(k) {
+                            Some(f) if fine.is_some() => f.1 = now,
+                            // Met by its bricks alone: its samples are asked for.
+                            _ => { self.asked.insert(*k, now); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A vector of a box a unit wide, by chance.
+    pub(super) fn scatter(&mut self) -> Vec3 {
+        Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5)
+    }
+}
