@@ -79,3 +79,80 @@ holds each to "small join", "pinhole near" and "pinhole far".
 
 Horizon round the chunk is ruled out unmeasured: it cannot answer for an eye in a cave,
 so it would need second data for caves, which the goal rules out.
+
+## Screened (2026-12-24)
+
+All 20 scenes of `isosurface_bench -- culling`, 512 lines a frame. Misses are pixels in a
+million of the sphere round the eye, added up over the scenes (moving ones at their
+worst moment). Memory is the mean of the scenes. Two runs side by side, so the times here
+only rank the methods; those of the finalists alone are further down.
+
+| method | bytes a chunk | all metadata | meshes held | over-draw | chunks missed | misses | pass | build |
+|---|---|---|---|---|---|---|---|---|
+| **baseline** | 32 KiB | 7.8 MB | 521 MB | 13% | 29 | 1572 | 0.15 ms | - |
+| bricks 4 | 16 | 17 KB | 846 MB | 651% | 3 | 1142 | 1.29 | 35 us |
+| bricks 10 | 250 | 70 KB | 631 MB | 343% | 0 | 0 | 0.61 | 109 |
+| bricks 15 | 844 | 186 KB | 393 MB | 183% | 0 | 0 | 0.64 | 202 |
+| bricks 30 | 6750 | 1.1 MB | 186 MB | 76% | 0 | 0 | 0.95 | 732 |
+| bricks 10, met only where it stops | 250 | 70 KB | 620 MB | 332% | 10 | 892 | 0.59 | 126 |
+| bricks 20, met only where it stops | 2000 | 379 KB | 313 MB | 122% | 7 | 676 | 0.74 | 380 |
+| slices 10 | 500 | 110 KB | 378 MB | 182% | 0 | 0 | 0.99 | 159 |
+| slices 15 | 1690 | 299 KB | 237 MB | 107% | 1 | 137 | 1.21 | 325 |
+| slabs 10 | 400 | 87 KB | 230 MB | 121% | 0 | 0 | 0.87 | 225 |
+| slabs 20 | 1600 | 285 KB | 176 MB | 72% | 0 | 0 | 1.41 | 600 |
+| shafts 1 | 8 | 9 KB | 167 MB | 61% | 193 | 163841 | 0.38 | 24 |
+| shafts 2 | 40 | 16 KB | 227 MB | 109% | 45 | 21947 | 0.38 | 167 |
+| shafts 3 | 160 | 41 KB | 223 MB | 73% | 140 | 22095 | 0.34 | 799 |
+| cards 10 | 40 | 24 KB | 640 MB | 239% | 60 | 22592 | 0.29 | 81 |
+| **words** | ~2.7 KB | 666 KB | 122 MB | 15% | 9 | 100 | 0.89 | 79 |
+| two tiers, bricks 4 | 16 | 4.2 MB | 125 MB | 14% | 11 | 311 | 1.27 | 42 |
+| **two tiers, bricks 10** | 250 | 4.2 MB | 124 MB | 14% | 6 | 34 | 1.01 | 125 |
+| two tiers, bricks 15 | 844 | 4.2 MB | 125 MB | 15% | 8 | 295 | 1.02 | 211 |
+| two tiers 10, anything near counts | 250 | 4.1 MB | 125 MB | 17% | 2 | 18 | 1.01 | 121 |
+| two tiers 10, only what is hit | 250 | 4.1 MB | 124 MB | 14% | 15 | 645 | 0.99 | 122 |
+
+The metadata and the samples kept of the two tiers count in "all metadata", with 48 bytes
+of crests a chunk. The baseline's 7.8 MB are the bits of every chunk it built.
+
+### What it says
+
+- **A mesh is a hundred times its metadata.** What matters is which chunks have one.
+- **"All solid" is the bit that works.** Bricks, slices and slabs miss nothing: a line they
+  stop is stopped. What they lose is thin rock, and each halving of the brick halves the
+  over-draw. A small join opens only its own bricks ("small join": 0% over from bricks
+  10 up).
+- **Faces alone don't say enough.** Shafts and cards know where a line comes in and goes
+  out, not what is between: a chunk whose own hill is in sight, or that a line at a slant
+  passes, is wrongly shut. Same cause as the flood fill's trouble, the other way round.
+- **Exactness is only needed at the surface.** `words` keeps the samples there and nothing
+  elsewhere, so it is as exact as the baseline's 32 KiB in a twelfth of it.
+
+## Dropped, and why
+
+Each fails the baseline on a measure it has. All can be had back from the commit before
+the one that deletes them.
+
+| method | fails on | tried to mend it | how good it could get (estimated) |
+|---|---|---|---|
+| bricks 4 to 30, slices, slabs | triangles: 72 to 651% too many, against 13% | finer; planes instead of blocks; the thickest slab a column; "met only where it stops" (draws no less, and misses) | over-draw follows the brick's side, so 13% needs about 1-cell bricks: that is `words`, packed |
+| shafts 1 to 3 | misses: 14 to 104 times the baseline's | finer tiles (more misses at 3 than at 2: 12 lines a pair of tiles no longer find narrow ways) | a bit for each pair right by an exact test: about 15 T^4 beams, milliseconds a chunk, over the budget |
+| cards | misses: 14 times | - | a picture for each of 13 directions, 200 bytes; still blind to where in the chunk |
+| two tiers, bricks 4 and 15; the other margins | nothing: no better than bricks 10 with the margin 0.35 | - | as bricks 10 |
+
+**Not built.** *Horizon round the chunk*: says nothing in a cave, so it needs second data.
+*Portals*: a hill's air is one opening, the flood fill's own trouble, and `small join` and
+`pinhole` need the opening's box anyway, which `words` has exactly.
+
+## Found on the way
+
+Each cost a miss or a hole, and has its scene or test:
+
+- A chunk just come into sight was built and not drawn: lines from the eye hadn't got to it
+  yet. While moving, what lines from close by met is drawn ("up over a ridge").
+- A crest just standing into a chunk is a sliver few lines hit: each chunk keeps 16 crests,
+  and lines are aimed at the one highest against the sky ("over a ridge").
+- Surface a fraction of a cell past a chunk's face ("high up": 16 chunks missed).
+- Trees over a ridge whose ground is hidden: 128 bytes of heights for what stands on it.
+- An eye in rock sees through it from behind: its lines first leave the rock. (The
+  baseline is wrong there too: 3136 pixels at 150, 24, 120 against 159.)
+- The pass shared three threads with sixteen builds and came a quarter of a second late.

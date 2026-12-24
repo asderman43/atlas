@@ -214,9 +214,9 @@ impl Score {
     pub fn print(&self) {
         let mb = |b: usize| b as f32 / 1e6;
         println!(
-            "{:<18} {:>8.1} {:>7.0} {:>7.1} {:>4} {:>5.1} MB {:>4} {:>5.1} MB {:>8} {:>8} {:>5.0}% {:>5} {:>7.1} {:>6.3} {:>6.3} {:>6.3} {:>6.3} {:>6} {:>7.0} {:>4.0} {:>4.0} of {:>2}",
+            "{:<18} {:>8.1} {:>7.0} {:>7.1} {:>4} {:>5.1} MB {:>4} {:>5.1} MB {:>8} {:>8} {:>5.0}% {:>5} {:>7.1} {:>6.3} {:>6.3} {:>6.3} {:>6.3} {:>6} {:>7.0} {:>4.0} {:>4.0} of {:>2}  build {:.0} µs",
             self.method, self.meta as f32 / 1024.0, self.shared as f32 / 1024.0, mb(self.held.1), self.under.0, mb(self.under.1), self.behind.0, mb(self.behind.1), self.drawn / 1000, self.truth / 1000,
-            (self.drawn as f32 / self.truth.max(1) as f32 - 1.0) * 100.0, self.missed.0, self.missed.1, self.frame.0, self.frame.1, self.off.0, self.off.1, self.lines, self.made.0, self.late.0, self.late.1, self.late.2
+            (self.drawn as f32 / self.truth.max(1) as f32 - 1.0) * 100.0, self.missed.0, self.missed.1, self.frame.0, self.frame.1, self.off.0, self.off.1, self.lines, self.made.0, self.late.0, self.late.1, self.late.2, self.made.1
         );
     }
 }
