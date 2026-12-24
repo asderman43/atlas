@@ -71,6 +71,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [lod-seams](research/lod-seams.md): closing cracks between levels; raw notes in `research/lod-seams-notes/`
 - [frame-pacing](research/frame-pacing.md): hitches and GPU time, measured
 - [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
+- [culling-metadata](research/culling-metadata.md): one small metadata per chunk for terrain out of sight: candidates and their numbers
 
 ## Culling, not sorted yet
 
