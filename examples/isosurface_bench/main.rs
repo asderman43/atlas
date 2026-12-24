@@ -6,7 +6,10 @@
 //! ```
 //!
 //! Release only: the dev profile builds this crate at `opt-level = 1`.
-//! `scripts/perf.py bench` runs builds of it against each other.
+//! `scripts/perf.py bench` runs builds of it against each other. `-- culling`: the
+//! culling's test on its scenes (`culling/`, `docs/research/culling-metadata.md`).
+
+mod culling;
 
 use std::time::{Duration, Instant};
 
@@ -16,12 +19,11 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use bevy::{
     math::{IVec3, UVec3, Vec3},
-    platform::collections::{HashMap, HashSet},
+    platform::collections::HashSet,
 };
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, Masks, MeshOptions};
 use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{far::FAR_LEVEL, seen::Seen, solids::{Chunk, Fill, Solids}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -119,7 +121,7 @@ fn node_build(generator: &WorldGen) {
 fn main() {
     // `-- culling`: that section alone.
     if std::env::args().any(|a| a == "culling") {
-        culling(&WorldGen::default());
+        culling::run();
         write_json();
         return;
     }
@@ -215,7 +217,7 @@ fn main() {
     metric("whole view, all threads", mean);
     println!("whole view, CPU threads: {mean:.2?}, {tris} tris");
 
-    culling(&generator);
+    culling::run();
     node_build(&generator);
 
     // Moving the window: what `follow_camera_with_window` builds on the
@@ -231,64 +233,6 @@ fn main() {
     write_json();
 }
 
-/// Culling (`docs/culling.md`) from eyes in hills, valleys, caves and high up:
-/// what a frame's look costs, and what is hidden, against the truth (4000 points
-/// a chunk).
-fn culling(generator: &WorldGen) {
-    println!("-- culling --");
-    let over = |x: f32, z: f32, up: f32| Vec3::new(x, generator.shape(x, z).height + up, z);
-    for (name, eye) in [
-        ("hillside", Vec3::new(-1659.6, 46.2, 435.2)),
-        ("valley", over(-400.0, 500.0, 2.0)),
-        ("on the ground", over(150.0, 120.0, 2.0)),
-        ("high up", over(150.0, 120.0, 300.0)),
-        ("hills", over(-1900.0, 700.0, 3.0)),
-        ("mountain", over(-795.0, -194.0, 4.0)),
-        ("far range", over(-5200.0, 3100.0, 4.0)),
-    ] {
-        let start = Window::at_origin(WORLD_CHUNKS);
-        let window = start.follow(eye, Some(generator.shape(eye.x, eye.z).height)).unwrap_or(start);
-        let cache = BoundsCache::default();
-        let mut keys: Vec<NodeKey> = select(eye, window, &HashSet::default()).leaves.into_iter().filter(|k| k.level < FAR_LEVEL).collect();
-        keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let work = || {
-            let mut out = Vec::new();
-            while let Some(&k) = keys.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                out.push(match node_buffer(k, generator, &Overlay::default(), &cache) {
-                    Some(b) => {
-                        let masks = Masks::of_buffer(&b);
-                        let triangles = flying_edges::mesh_chunk_masked(&b, &masks).triangle_count();
-                        (k, Chunk { fill: Fill::Samples(masks.into()), bounds: None }, triangles)
-                    }
-                    None => (k, Chunk::uniform(cache.known_uniform(k).unwrap_or(false)), 0),
-                });
-            }
-            out
-        };
-        let built: Vec<(NodeKey, Chunk, usize)> = std::thread::scope(|s| (0..6).map(|_| s.spawn(work)).collect::<Vec<_>>().into_iter().flat_map(|h| h.join().unwrap()).collect());
-        let triangles: Vec<(NodeKey, usize)> = built.iter().filter(|b| b.2 > 0).map(|b| (b.0, b.2)).collect();
-        let chunks: HashMap<NodeKey, Chunk> = built.into_iter().map(|(k, c, _)| (k, c)).collect();
-        let (grid, _, solids) = time(20, || Solids::new(&chunks, eye));
-        let mut points = Seen::default();
-        let truth: HashSet<NodeKey> = triangles.iter().filter(|(k, _)| points.points(*k, &chunks[k], 4000).iter().any(|p| solids.clear(eye, *p, 1.5 * k.step() as f32))).map(|t| t.0).collect();
-        let sum = |of: &dyn Fn(NodeKey) -> bool| {
-            let v: Vec<usize> = triangles.iter().filter(|t| of(t.0)).map(|t| t.1).collect();
-            format!("{} chunks {} k", v.len(), v.iter().sum::<usize>() / 1000)
-        };
-        println!("{name:<14} {eye:.0}: all {}, in sight {}; grid {grid:.0?}", sum(&|_| true), sum(&|k| truth.contains(&k)));
-        let mut seen = Seen::default();
-        for frame in 1..=600 {
-            let t = Instant::now();
-            seen.look(&solids, &[eye], chunks.iter().map(|(k, c)| (*k, c)));
-            let took = t.elapsed();
-            if [1, 30, 60, 600].contains(&frame) {
-                metric(format!("cull {name}: frame {frame}"), took);
-                println!("  frame {frame:>3}: {took:>5.0?}, {:>4} lines; drawn {}; in sight but hidden {}", seen.lines, sum(&|k| seen.sees(k)), sum(&|k| truth.contains(&k) && !seen.sees(k)));
-            }
-        }
-    }
-}
 /// Tree and grass placement and meshing per node, by level.
 fn foliage(gen: &WorldGen) {
     use atlas_world::foliage::{grass, place, Felled};

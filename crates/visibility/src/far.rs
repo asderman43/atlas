@@ -59,6 +59,17 @@ const EYE_OVER: f32 = 4.0;
 
 type Tile = Arc<[f32]>;
 
+/// Ground known by its height (the generator's, or a test's).
+pub trait Ground {
+    fn height(&self, x: f32, z: f32) -> f32;
+}
+
+impl Ground for WorldGen {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        self.shape(x, z).height
+    }
+}
+
 /// The generator's ground heights on the grid, by tile, worked out when first
 /// asked for (about 60 ms for a whole view, then a few tiles as the eye moves).
 #[derive(Clone, Default)]
@@ -66,7 +77,7 @@ pub struct Heights(Arc<Mutex<HashMap<IVec2, Tile>>>);
 
 impl Heights {
     /// The grid's heights over the box `lo..hi` of tiles, a row per z.
-    fn grid(&self, gen: &WorldGen, lo: IVec2, hi: IVec2) -> Grid {
+    fn grid(&self, gen: &impl Ground, lo: IVec2, hi: IVec2) -> Grid {
         let mut tiles = self.0.lock().unwrap();
         if tiles.len() >= TILES {
             tiles.clear();
@@ -80,7 +91,7 @@ impl Heights {
                     (0..TILE * TILE)
                         .map(|i| {
                             let p = (t * TILE + IVec2::new(i % TILE, i / TILE)).as_vec2() * GRID;
-                            gen.shape(p.x, p.y).height
+                            gen.height(p.x, p.y)
                         })
                         .collect()
                 });
@@ -125,7 +136,7 @@ pub struct FarSight {
 impl FarSight {
     /// The nodes touched from any of `eyes`, the ground `over` higher than it
     /// is where it is looked for ([`OVER`]).
-    pub fn new(gen: &WorldGen, heights: &Heights, eyes: &[Vec3], over: f32) -> FarSight {
+    pub fn new(gen: &impl Ground, heights: &Heights, eyes: &[Vec3], over: f32) -> FarSight {
         let (lo, hi) = eyes.iter().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), e| (lo.min(e.xz()), hi.max(e.xz())));
         let (lo, hi) = (lo - REACH - 2.0 * GRID, hi + REACH + 2.0 * GRID);
         let tile = TILE as f32 * GRID;
