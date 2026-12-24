@@ -24,5 +24,5 @@ Reasoning: `docs/design/world-and-lod.md`, `docs/research/lod-seams.md`. What is
 
 ## Replacing what is drawn
 
-- **Replacing drawn entities:** a newly spawned or newly shown entity is drawn by Bevy only from the next frame. Replaced terrain stays drawn `OVERLAP_FRAMES` (3) beside its replacement (`TerrainLod::doomed`), or chunks blink out for a frame when moving fast. The culling's sight walk answers for an eye box swept along the camera's way (`EyeMotion::ahead`: thin, so the ground under level flight doesn't switch it off; shortened to what is open space ahead, `REACHES`) and falls back to the cave walk's answer once the eye leaves it (to nothing hidden if rock had shortened it, or the eye left its leaf).
+- **Replacing drawn entities:** a newly spawned or newly shown entity is drawn by Bevy only from the next frame. Replaced terrain stays drawn `OVERLAP_FRAMES` (3) beside its replacement (`TerrainLod::doomed`), or chunks blink out for a frame when moving fast.
 - **Replacing a mesh:** insert the new mesh's `Aabb` with it (the stream spawns a rebuilt node's parts afresh, each with its box). Bevy only computes an `Aabb` for entities without one, so a swapped `Mesh3d` keeps the old box and gets frustum-culled wrongly.

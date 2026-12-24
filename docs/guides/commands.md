@@ -26,9 +26,9 @@ WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window 
 ## Benches and picture checks
 
 ```bash
-cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` / `-- sight` (the sight walk against the cave walk, with a brute-force check on the terrain) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
+cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` (every method on 20 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a ATLAS_FRAMES run (chunks blinking out): worst frames by share of pixels changed and changed back
-cargo run --release --example image_diff -- a.png b.png 8 50-1280   # pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
+cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
 cargo run --release --example texture_sheet -- sheet.ppm  # every texture layer tiled 3×3: repeating motifs show at a glance
 ```
@@ -42,7 +42,7 @@ ATLAS_FLY=60,25[,vy] ...                    # camera and focus glide (units/s; v
 ATLAS_FRAMES=30 ATLAS_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F3 F4 F5 F6 F7 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
 ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where, probe), run once the world is ready
-ATLAS_CMD="freeze at x y z;freeze spaces;draw off" ...   # the culling frozen at an eye (`src/visibility/probe.rs`, F4), its lines (chunks, spaces, openings, all, none), and no meshes
+ATLAS_CMD="freeze at x y z;freeze chunks;draw off" ...   # the culling frozen at an eye (`src/visibility/probe.rs`, F4), its lines (chunks, sight, all, none), and no meshes
 ATLAS_DRAW=faces|wire ...                   # start in a debug draw mode (F7 cycles normal → faces → wire): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ```
@@ -62,6 +62,8 @@ ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD
 ATLAS_ALL_FAR=1 ...                         # build and keep every far node, behind the horizon or not (docs/culling.md, "Far terrain"), to compare
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/design/far-trees.md)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
+ATLAS_EXP=words ... / ATLAS_EXP=tiers ...  # what is in sight by a fan of lines through a small metadata a chunk; the rest isn't in memory (docs/memory/culling.md); add `sightlog` to log each pass
+ATLAS_EXP=lit ...                           # the old lighting (it is off: docs/memory/rendering.md)
 ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
 ```
 
