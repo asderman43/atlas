@@ -243,3 +243,47 @@ row of samples at a time (`swift.rs`). Stopped by the user while it was being ti
 
 Both walks are deleted: the cube fails on time (10.7 ms) and on misses in "high up", the
 look-back on time.
+
+## Final numbers (2026-12-24)
+
+21 scenes, three runs, nothing else running. Sums and means over the scenes.
+
+| | baseline | words | tiers |
+|---|---|---|---|
+| kept of a chunk out of sight | 32 KiB, and its mesh | ~2.7 KB | 250 bytes (and 48 to 176: crests, foliage) |
+| all metadata | 7.8 MB | 0.68 MB | 4.4 MB |
+| ground mesh held | 508 MB | 130 MB | 129 MB |
+| of it out of sight: underground, behind land | 371, 54 MB | 4, 42 MB | 4, 42 MB |
+| over-draw | 16% | 15% | 14% |
+| missed, ppm summed | 2727 | 220, 401, 1046 | 129, 1078, 402 |
+| a pass: median; worst, middle scene | 0.14; 0.23 ms | 0.91; 1.21 ms | 0.99; 1.40 ms |
+| worst wait for a chunk to appear | 143 frames | 38 | 42 |
+| made, a chunk (built in about 40 ms) | - | 80 to 110 us | 114 us |
+
+**In the game** (four flights each, 40 units a second over hills): frames 4.5 to 4.8 ms for the
+baseline, 4.2 to 4.9 words, 4.2 to 4.5 tiers (medians); 99th percentile 7.8 to 9.5, 7.0 to 8.7,
+6.5 to 8.4; the worst frame 35 to 61, 36 to 67, 36 to 56: no difference beyond the spread. Culling on the
+frame: 0.54 to 0.83 ms, and 0.10 to 0.12 for both. The pass is off the frame. Ground 285 MB at the start of the
+flight, 124 and 125. Loading 4.6, 3.5, 3.7 s. Still views: the same pixels as with everything
+built in all but one ("above", 7 and 8 pixels). Holes over 24 frames, three moves: 1257, 7867, 503
+the baseline; 119, 567, 0 words; 119, 84, 0 tiers.
+
+**Where they are worse than the baseline.**
+- "up over a ridge": 0 to 725 ppm for a few frames in some runs; the baseline misses nothing, as it
+  holds every near mesh already. Fixes tried: near chunks kept, highest crests first, a look each pass,
+  the way ahead, all near drawn on setting off.
+- "down a shaft", tiers: 30 ppm in two runs of three.
+- A pass costs six times the processor time, in the background.
+- In single scenes they draw more (up to 14% of what is in sight). Mostly the baseline draws less
+  there because it hides what is in sight.
+
+## Potential (estimated, but where it says measured)
+
+| | now | could be | from | work |
+|---|---|---|---|---|
+| words, bytes | ~2.7 KB | ~1 KB | most leaves are cave walls no line gets to: 8 bytes each, some 250 a chunk; drop those not passed in a while, ask again when one is | days; a dropped leaf must stop lines |
+| words, time | 0.91 ms, 512 lines | 0.25 ms | 128 lines: 0.23 ms *measured* on an earlier fan, with ten times the misses of 512. Or 8 lines at once (AVX2), about 3 times faster: a step is some 30 operations with no branch but its end | a day for lines by need; a week for AVX2 |
+| tiers, bytes | 250 | 16 | 4 a side in place of 10: *measured* before, no worse in kind, 25% slower | an hour |
+| tiers, all metadata | 4.4 MB | ~0.8 MB | its second tier as `words` in place of 32 KiB | a day; it is then words with a cheaper rest |
+| either | on the processor | a tenth of a millisecond of GPU | 512 independent lines, 0.7 MB to read | weeks: answers come back frames late |
+
