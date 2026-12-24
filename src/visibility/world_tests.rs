@@ -15,7 +15,7 @@ use crate::terrain::{
 };
 
 /// A world with its eye `above` the ground at (x, z), at rest.
-fn world(x: f32, z: f32, above: f32) -> App {
+pub(super) fn world(x: f32, z: f32, above: f32) -> App {
     let gen = WorldGen::default();
     let eye = Vec3::new(x, gen.shape(x, z).height + above, z);
     let window = Window::at_origin(WORLD_CHUNKS);
@@ -39,7 +39,7 @@ fn world(x: f32, z: f32, above: f32) -> App {
 
 /// Runs frames until nothing is left to build or remesh, and enough more for
 /// every chunk to be looked at.
-fn rest(app: &mut App, what: &str) {
+pub(super) fn rest(app: &mut App, what: &str) {
     let started = Instant::now();
     let mut still = 0;
     while still < 400 {
@@ -48,7 +48,7 @@ fn rest(app: &mut App, what: &str) {
         let w = app.world();
         let (lod, culling) = (w.resource::<TerrainLod>(), w.resource::<Culling>());
         let (built, wanted) = lod.start_progress();
-        let busy = culling.far.task.is_some() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty();
+        let busy = culling.far.task.is_some() || !culling.settled() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty();
         still = if busy { 0 } else { still + 1 };
         if busy {
             std::thread::sleep(Duration::from_millis(1));
@@ -64,7 +64,7 @@ fn rest(app: &mut App, what: &str) {
 }
 
 /// Digs a sphere, as the dig tool does.
-fn dig(app: &mut App, at: Vec3, radius: f32) {
+pub(super) fn dig(app: &mut App, at: Vec3, radius: f32) {
     let w = app.world_mut();
     let mut terrain = w.remove_resource::<Terrain>().unwrap();
     let origin = terrain.origin();

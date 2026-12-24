@@ -185,7 +185,8 @@ impl<M: Meta> Fan<M> {
         let (met, still) = (&self.met, self.still);
         // One whose mesh is kept keeps them too: it isn't built again to have them.
         let kept = |k: &NodeKey| met.get(k).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= still);
-        self.fine.retain(|k, f| now - f.1 <= secs || kept(k));
+        // Nor does an eye at rest ask again and again for what a rare line passes.
+        self.fine.retain(|k, f| now - f.1 <= secs || f.1 >= still || kept(k));
         self.stale |= self.fine.len() != before;
     }
 

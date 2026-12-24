@@ -55,11 +55,14 @@ impl<M: Meta> Fan<M> {
                 Here::Unknown => {
                     self.asked.insert(self.keys[b.id], now);
                 }
-                Here::Surface(m, fine, needed, _) => match m.cut_by((q - b.lo) * (CELLS as f32 / b.size), fine.as_deref()) {
-                    Some(true) => self.meet(b.id, q + origin, d, now, what),
-                    Some(false) => {}
-                    None => *needed = now,
-                },
+                Here::Surface(m, fine, needed, _) => {
+                    if self.tiers {
+                        *needed = now;
+                    }
+                    if m.cut_by((q - b.lo) * (CELLS as f32 / b.size), fine.as_deref()) == Some(true) {
+                        self.meet(b.id, q + origin, d, now, what);
+                    }
+                }
                 _ => {}
             }
         }
