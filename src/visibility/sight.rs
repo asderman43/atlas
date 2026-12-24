@@ -14,11 +14,11 @@ use std::sync::Arc;
 use bevy::{
     platform::collections::HashSet,
     prelude::*,
-    tasks::{block_on, AsyncComputeTaskPool, Task},
+    tasks::{block_on, ComputeTaskPool, Task},
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::meta::{bricks::{Bricks, TOUCH}, canopy::Canopy, fan::{Eyes, Fan, Known}, words::Words, Meta, Pass};
+use atlas_visibility::meta::{bricks::{Bricks, TOUCH}, canopy::Canopy, fan::{Eyes, Fan, Known, HOLD}, words::Words, Meta, Pass};
 use atlas_world::lod::NodeKey;
 
 use crate::dev::{exp, span};
@@ -126,6 +126,8 @@ enum Event {
 #[derive(Default)]
 struct Answer {
     draws: HashSet<NodeKey>,
+    /// Met from the eye itself.
+    seen: HashSet<NodeKey>,
     /// Worth a mesh, and chunks not known that a line got to.
     keeps: HashSet<NodeKey>,
     asked: HashSet<NodeKey>,
@@ -187,6 +189,17 @@ impl Sight {
         self.answer.keeps.contains(&key) || self.answer.asked.contains(&key)
     }
 
+    /// Which to build first: what is in sight, then what lines wait for, then the rest.
+    pub(crate) fn rank(&self, key: NodeKey) -> u8 {
+        if self.answer.seen.contains(&key) {
+            0
+        } else if self.answer.asked.contains(&key) {
+            1
+        } else {
+            2
+        }
+    }
+
     pub(crate) fn draws(&self, key: NodeKey) -> bool {
         self.answer.draws.contains(&key)
     }
@@ -224,7 +237,9 @@ impl Sight {
             self.events.push(Event::Chunks(chunks));
         }
         let events = std::mem::take(&mut self.events);
-        self.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        // Not on the async pool: there it waits behind every build under way, and what it
+        // says is a quarter of a second old.
+        self.task = Some(ComputeTaskPool::get().spawn(async move {
             span!("sight pass");
             let started = std::time::Instant::now();
             for event in events {
@@ -251,6 +266,7 @@ impl Sight {
             fan.look(Eyes { now: eye, velocity, facing: facing.map(|f| (f, WIDE)) }, now, LINES);
             fan.drop_fine(now, KEEP);
             let answer = Answer {
+                seen: fan.met.keys().filter(|k| fan.met_within(**k, now, HOLD)).copied().collect(),
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.keeps(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),

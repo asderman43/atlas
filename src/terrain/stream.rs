@@ -36,6 +36,14 @@ use crate::render::{
 /// Nodes being built at once.
 const IN_FLIGHT: usize = 16;
 
+/// The same while the fan of lines says what to build: few, so that what comes into sight
+/// doesn't wait behind what may.
+const FEW_IN_FLIGHT: usize = 6;
+
+fn in_flight() -> usize {
+    if sight::way().is_some() { FEW_IN_FLIGHT } else { IN_FLIGHT }
+}
+
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
 pub(crate) const SHADOW_LEVELS: u8 = 3;
@@ -723,7 +731,7 @@ impl TerrainLod {
     /// Fills the build queue ([`IN_FLIGHT`]), nearest first.
     #[allow(clippy::too_many_arguments)]
     fn queue_builds(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, terrain: &Terrain, edits: &EditStore, eye: Vec3, unbuilt: &HashSet<NodeKey>) {
-        if self.pending.len() >= IN_FLIGHT {
+        if self.pending.len() >= in_flight() {
             return;
         }
         let todo = self.to_build(unbuilt);
@@ -739,10 +747,11 @@ impl TerrainLod {
         // footprints' bounds are cached (it is mostly known solid).
         todo.sort_by(|a, b| {
             let urgent = |k: &NodeKey| !self.urgent.contains(k);
-            urgent(a).cmp(&urgent(b))
+            let rank = |k: &NodeKey| culling.sight().map_or(0, |s| s.rank(*k));
+            rank(a).cmp(&rank(b)).then(urgent(a).cmp(&urgent(b)))
                 .then((a.index.y < 0).cmp(&(b.index.y < 0))).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
         });
-        for key in todo.into_iter().take(IN_FLIGHT - self.pending.len()) {
+        for key in todo.into_iter().take(in_flight() - self.pending.len()) {
             self.start_build(key, terrain, edits);
         }
     }
@@ -1153,6 +1162,13 @@ pub fn stream_terrain(
     lod.queue_builds(&mut commands, &mut meshes, &handles, &mut culling, &terrain, &edits, eye, &unbuilt);
     lod.stats.queue_ms += ms(t_queue);
     let t_swap = std::time::Instant::now();
+    if let Some(sight) = culling.sight().filter(|_| crate::dev::exp("sightlog")) {
+        let mut out: Vec<String> = lod.wanted.iter().filter(|k| sight.wants(**k) && (lod.beyond.contains(*k) || !lod.resident.contains_key(*k)))
+            .map(|k| format!("L{} {}{}{}{}", k.level, k.index, if lod.pending.contains_key(k) { " pending" } else { "" }, if lod.stale.contains(k) { " stale" } else { "" }, if sight.draws(*k) { " DRAWS" } else { "" })).collect();
+        out.sort();
+        info!("frame: {} building, {} queued; lacking {}: {}", lod.pending.len(), lod.stats.queue, out.len(), out.join("; "));
+        lod.stats.queue = 0;
+    }
     let (retire, shown) = swap(&lod.wanted, &lod.resident);
     lod.stats.retired += retire.len() as u32;
     for key in retire {

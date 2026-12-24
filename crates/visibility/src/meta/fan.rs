@@ -80,6 +80,9 @@ impl Eyes {
     /// units, and from this far round the eye, is kept or built.
     const AHEAD: (f32, f32) = (2.0, 200.0);
     pub const ROUND: f32 = 16.0;
+    /// While the eye rests, chunks not known are asked for from this far round it: what is
+    /// known is built when it comes into view, not one after another as each is seen past.
+    const WIDER: f32 = 90.0;
 }
 
 /// What a line is for.
@@ -91,6 +94,8 @@ enum For {
     Near,
     /// What stands between the ground in sight and the sun.
     Shade,
+    /// What lies about: chunks not known are asked for, nothing is met.
+    Know,
     /// Whether the way is free.
     Way,
 }
@@ -332,10 +337,15 @@ impl<M: Meta> Fan<M> {
         let moving = eyes.velocity != Vec3::ZERO;
         // A few places near the eye with nothing between: on the way ahead, and round
         // about.
+        let resting = now - self.still > HOLD;
         let mut places = [None; 4];
         for (i, place) in places.iter_mut().enumerate() {
             let way = if moving && i < 2 {
                 (eyes.velocity * Eyes::AHEAD.0 * self.random()).clamp_length_max(Eyes::AHEAD.1)
+            } else if resting && i == 0 {
+                // Mostly up: from there most is seen.
+                let far = self.scatter() * 2.0 * Eyes::WIDER;
+                Vec3::new(far.x, far.y.abs(), far.z).clamp_length_max(Eyes::WIDER)
             } else {
                 (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
             };
@@ -353,13 +363,24 @@ impl<M: Meta> Fan<M> {
                 if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
                     continue;
                 }
+                // Three times in four only what is in view.
+                if let (Some((ahead, _)), true) = (eyes.facing, self.turn % 4 != 0) {
+                    let middle = (key.min() + key.max()).as_vec3() * 0.5 - eye;
+                    if middle.dot(ahead) < middle.length() * 0.6 - key.size() as f32 {
+                        continue;
+                    }
+                }
                 let (m, crests) = (m.clone(), *crests);
                 let random = [self.random(), self.random(), self.random(), self.random()];
                 // From the eye and from the places round it by turns.
-                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0).map_or((eye, For::Sight), |p| (p, For::Near));
+                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).map_or((eye, For::Sight), |p| (p, For::Near));
                 // Its crests and the rest of it by turns.
                 let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
-                if let Some(p) = crests.pick(random[0]).filter(|_| i % 2 == 0) {
+                if let Some(p) = match i % 8 {
+                    0 | 1 | 4 | 5 => crests.highest((from - key.min().as_vec3()) / key.step() as f32),
+                    2 | 6 => crests.pick(random[0]),
+                    _ => None,
+                } {
                     // The mesh stands up to a cell over its highest sample: a crest is in
                     // sight if the air just over that sample is.
                     let to = world(p + Vec3::Y * 0.8);
@@ -380,6 +401,7 @@ impl<M: Meta> Fan<M> {
                 0..=2 => (eye, For::Sight),
                 3 if soon => (eye + eyes.velocity * Eyes::SOON, For::Sight),
                 n @ 4.. => match places[n - 4] {
+                    Some(p) if resting && n == 4 => (p, For::Know),
                     Some(p) => (p, For::Near),
                     None => (eye, For::Sight),
                 },
@@ -435,7 +457,7 @@ impl<M: Meta> Fan<M> {
         let key = self.keys[id];
         let old = self.met.get(&key).copied();
         let met = match what {
-            For::Way => return,
+            For::Way | For::Know => return,
             For::Shade => {
                 let none = Met { at: f32::NEG_INFINITY, near: f32::NEG_INFINITY, shade: now, point, tries: 0 };
                 self.met.entry(key).or_insert(none).shade = now;

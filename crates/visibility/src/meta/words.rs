@@ -110,6 +110,7 @@ impl Meta for Words {
         let (blocks, leaves) = (&self.blocks[..], &self.leaves[..]);
         let root = blocks[0];
         let mut t = 0.0f32;
+        let mut skims = false;
         // The leaf and the block last stepped through: the next step is mostly there too.
         let (mut in_block, mut block) = (64, Block::default());
         let (mut in_leaf, mut leaf) = (64, 0u64);
@@ -138,14 +139,23 @@ impl Meta for Words {
             }
             if rock {
                 let at_once = t == 0.0;
-                return Pass { meets: !(at_once && inside), stops: true, at_once, at: t };
+                return Pass { meets: skims || !(at_once && inside), stops: true, at_once, at: t };
             }
             let mask = u32::MAX << bits;
             let edge = Vec3A::new(f32::from_bits(x & mask), f32::from_bits(y & mask), f32::from_bits(z & mask)) + up * (1u32 << (bits - 17)) as f32;
             let out = Vec3A::select(still, Vec3A::INFINITY, (edge - a) * inverse).min_element();
+            // The mesh stands up to a cell over its highest sample, the cube half: a line
+            // through the half between meets it, though it may go on.
+            if bits == 17 && !skims && p.y.min(a.y + d.y * out) - f32::from_bits(y & mask) < 0.5 {
+                skims = if y >> 17 & 3 > 0 {
+                    leaf >> (x >> 17 & 3 | ((y >> 17 & 3) - 1) << 2 | (z >> 17 & 3) << 4) & 1 != 0
+                } else {
+                    y >> 17 & 63 > 0 && self.solid(UVec3::new(x >> 17 & 63, (y >> 17 & 63) - 1, z >> 17 & 63))
+                };
+            }
             t = out.max(t + 1e-3);
         }
-        Pass::default()
+        Pass { meets: skims, ..Pass::default() }
     }
 
     fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {

@@ -30,6 +30,13 @@ impl Crests {
         Crests(out)
     }
 
+    /// The one that stands highest seen from `eye` (owned cells): the first to come over
+    /// what is before it.
+    pub fn highest(&self, eye: Vec3) -> Option<Vec3> {
+        let slope = |p: &Vec3| (p.y - eye.y) / (p.xz() - eye.xz()).length().max(1.0);
+        self.0.iter().filter(|c| c[1] != NONE).map(|c| Vec3::from(c.map(|v| v as f32))).max_by(|a, b| slope(a).total_cmp(&slope(b)))
+    }
+
     /// One of them, by chance (`0..1`), in owned cells.
     pub fn pick(&self, random: f32) -> Option<Vec3> {
         let c = self.0[(random * (N * N) as f32) as usize % (N * N)];
@@ -50,5 +57,6 @@ mod tests {
         // Column (2, 0): samples 38, 7 in from the apron.
         assert_eq!(c.pick(2.5 / 16.0), Some(Vec3::new(38.0, 47.0, 7.0)));
         assert_eq!(c.pick(0.0).unwrap().y, 17.0);
+        assert_eq!(c.highest(Vec3::new(-100.0, 20.0, 7.0)), Some(Vec3::new(38.0, 47.0, 7.0)));
     }
 }
