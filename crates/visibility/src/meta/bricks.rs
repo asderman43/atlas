@@ -8,14 +8,8 @@ use atlas_mesh::Masks;
 
 use super::{all_solid, any_cut, Meta, Pass, CELLS};
 
-/// When a line has met a chunk's surface.
-pub const TOUCH: u8 = 0;
-/// Only where it stops, or passes a brick with surface that has no solid one beside it
-/// (what is thin would never stop a line).
-pub const STOP: u8 = 1;
-
 #[derive(PartialEq, Eq)]
-pub struct Bricks<const N: usize, const RULE: u8> {
+pub struct Bricks<const N: usize> {
     solid: Box<[u64]>,
     surface: Box<[u64]>,
 }
@@ -24,7 +18,7 @@ fn bit(of: &[u64], i: usize) -> bool {
     of[i >> 6] >> (i & 63) & 1 != 0
 }
 
-impl<const N: usize, const RULE: u8> Bricks<N, RULE> {
+impl<const N: usize> Bricks<N> {
     pub(super) fn solid(&self, i: usize) -> bool {
         bit(&self.solid, i)
     }
@@ -34,7 +28,7 @@ impl<const N: usize, const RULE: u8> Bricks<N, RULE> {
     }
 }
 
-impl<const N: usize, const RULE: u8> Meta for Bricks<N, RULE> {
+impl<const N: usize> Meta for Bricks<N> {
     fn of(masks: &Masks) -> Self {
         let words = (N * N * N).div_ceil(64);
         let (mut solid, mut surface) = (vec![0u64; words], vec![0u64; words]);
@@ -49,18 +43,6 @@ impl<const N: usize, const RULE: u8> Meta for Bricks<N, RULE> {
                 surface[i >> 6] |= 1 << (i & 63);
             }
         });
-        if RULE == STOP {
-            let all = surface.clone();
-            each(&mut |i, c| {
-                let beside = |j: usize| {
-                    let q = [c[0] + j % 3, c[1] + j / 3 % 3, c[2] + j / 9];
-                    q.iter().all(|v| (1..=N).contains(v)) && bit(&solid, q[0] - 1 + N * (q[1] - 1 + N * (q[2] - 1)))
-                };
-                if bit(&all, i) && (0..27).any(beside) {
-                    surface[i >> 6] &= !(1 << (i & 63));
-                }
-            });
-        }
         Bricks { solid: solid.into(), surface: surface.into() }
     }
 

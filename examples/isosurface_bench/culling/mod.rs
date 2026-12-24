@@ -14,7 +14,7 @@ mod score;
 mod truth;
 mod world;
 
-use atlas_visibility::meta::{bricks::{Bricks, STOP, TOUCH}, faces::{Cards, Shafts}, slabs::Slabs, slices::Slices, words::Words, Meta};
+use atlas_visibility::meta::{bricks::Bricks, fine::MEETS, words::Words, Meta};
 use fanned::Fanned;
 use method::Method;
 
@@ -35,26 +35,8 @@ fn methods() -> Vec<Make> {
     }
     vec![
         Box::new(|| Box::<method::Lines>::default()),
-        fan::<Bricks<4, TOUCH>>("bricks 4", None),
-        fan::<Bricks<10, TOUCH>>("bricks 10", None),
-        fan::<Bricks<15, TOUCH>>("bricks 15", None),
-        fan::<Bricks<30, TOUCH>>("bricks 30", None),
-        fan::<Bricks<10, STOP>>("stop 10", None),
-        fan::<Bricks<20, STOP>>("stop 20", None),
-        fan::<Slices<10>>("slices 10", None),
-        fan::<Slices<15>>("slices 15", None),
-        fan::<Slabs<10>>("slabs 10", None),
-        fan::<Slabs<20>>("slabs 20", None),
-        fan::<Shafts<1>>("shafts 1", None),
-        fan::<Shafts<2>>("shafts 2", None),
-        fan::<Shafts<3>>("shafts 3", None),
-        fan::<Cards<10>>("cards 10", None),
         fan::<Words>("words", None),
-        fan::<Bricks<4, TOUCH>>("tiers 4", Some(0.35)),
-        fan::<Bricks<10, TOUCH>>("tiers 10", Some(0.35)),
-        fan::<Bricks<15, TOUCH>>("tiers 15", Some(0.35)),
-        fan::<Bricks<10, TOUCH>>("tiers 10 any", Some(0.01)),
-        fan::<Bricks<10, TOUCH>>("tiers 10 half", Some(0.5)),
+        fan::<Bricks<10>>("tiers", Some(MEETS)),
     ]
 }
 

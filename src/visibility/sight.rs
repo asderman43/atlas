@@ -18,7 +18,7 @@ use bevy::{
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::meta::{bricks::{Bricks, TOUCH}, canopy::Canopy, fan::{Eyes, Fan, Known, HOLD}, words::Words, Meta, Pass};
+use atlas_visibility::meta::{bricks::Bricks, canopy::Canopy, fan::{Eyes, Fan, Known, HOLD}, words::Words, Meta, Pass};
 use atlas_world::lod::NodeKey;
 
 use crate::dev::{exp, span};
@@ -41,7 +41,7 @@ pub(crate) fn way() -> Option<Way> {
 #[derive(PartialEq, Eq)]
 pub(crate) enum Kept {
     Words(Words),
-    Bricks(Bricks<10, TOUCH>),
+    Bricks(Bricks<10>),
 }
 
 impl Meta for Kept {

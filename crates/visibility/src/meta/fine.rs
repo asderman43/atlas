@@ -60,7 +60,7 @@ fn cells(masks: &Masks, a: Vec3, d: Vec3, inverse: Vec3, mut t: f32, end: f32, l
 /// [`super::Meta::pass`] of `bricks` with the samples at hand. The second answer: whether
 /// it passed a brick with surface, so the samples were needed.
 #[allow(clippy::too_many_arguments)]
-pub fn pass<const N: usize, const R: u8>(bricks: &Bricks<N, R>, masks: &Masks, a: Vec3, d: Vec3, length: f32, inside: bool, meets: f32) -> (Pass, bool) {
+pub fn pass<const N: usize>(bricks: &Bricks<N>, masks: &Masks, a: Vec3, d: Vec3, length: f32, inside: bool, meets: f32) -> (Pass, bool) {
     let b = (CELLS / N) as f32;
     let (mut c, step) = ((a / b).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(N as i32 - 1)), d.signum().as_ivec3());
     let inverse = d.recip();

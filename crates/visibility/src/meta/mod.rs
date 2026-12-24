@@ -8,12 +8,9 @@
 pub mod bricks;
 pub mod canopy;
 pub mod crests;
-pub mod faces;
 pub mod fan;
 pub mod fine;
 pub mod grid;
-pub mod slabs;
-pub mod slices;
 pub mod words;
 
 use atlas_mesh::Masks;
