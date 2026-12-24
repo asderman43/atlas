@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use bevy::platform::collections::{HashMap, HashSet};
-use atlas_visibility::meta::{fan::{back::Back, Eyes, Fan, Known as Fill, HOLD}, Meta};
+use atlas_visibility::meta::{fan::{Eyes, Fan, Known as Fill, HOLD}, Meta};
 use atlas_world::lod::NodeKey;
 
 use super::{method::{Look, Method}, world::Known};
@@ -16,12 +16,6 @@ pub struct Fanned<M> {
     name: String,
     fan: Fan<M>,
     lines: usize,
-    /// By one walk in place of the lines, but for those aimed ([`Fan::walk`]): its cube's bits a side, and whether a face at a time.
-    walks: Option<(usize, bool)>,
-    /// By a walk that looks back ([`Fan::walk_back`]).
-    pub back: Option<Back>,
-    /// The same a row at a time ([`Fan::walk_swift`]), by turns or to the nearest sample.
-    pub swift: bool,
     /// Meshes held, and since when.
     meshes: HashMap<NodeKey, f32>,
     now: f32,
@@ -32,11 +26,11 @@ pub struct Fanned<M> {
 }
 
 impl<M: Meta> Fanned<M> {
-    pub fn new(name: &str, lines: usize, tiers: Option<f32>, walks: Option<(usize, bool)>) -> Self {
+    pub fn new(name: &str, lines: usize, tiers: Option<f32>) -> Self {
         let mut fan = Fan::default();
         fan.tiers = tiers.is_some();
         fan.meets = tiers.unwrap_or(fan.meets);
-        Fanned { name: name.into(), fan, lines, walks, back: None, swift: false, meshes: HashMap::default(), now: 0.0, said: HashSet::default(), says: HashSet::default(), home: None }
+        Fanned { name: name.into(), fan, lines, meshes: HashMap::default(), now: 0.0, said: HashSet::default(), says: HashSet::default(), home: None }
     }
 }
 
@@ -53,16 +47,7 @@ impl<M: Meta> Method for Fanned<M> {
         self.now = look.now;
         self.home = look.leaves.iter().copied().find(|k| k.contains(NodeKey::holding(look.eye.floor().as_ivec3(), 0)));
         self.said = std::mem::take(&mut self.says);
-        let eyes = Eyes { now: look.eye, velocity: look.velocity, facing: None };
-        if self.swift {
-            self.fan.walk_swift(eyes, look.now, self.lines, self.back == Some(Back::Nearest));
-        } else if let Some(form) = self.back {
-            self.fan.walk_back(eyes, look.now, form);
-        } else if let Some((side, by_face)) = self.walks {
-            self.fan.walk(eyes, look.now, self.lines, side, by_face);
-        } else {
-            self.fan.look(eyes, look.now, self.lines);
-        }
+        self.fan.look(Eyes { now: look.eye, velocity: look.velocity, facing: None }, look.now, self.lines);
         self.says = self.fan.met.keys().filter(|k| self.fan.draws(**k, look.now)).copied().collect();
         self.fan.drop_fine(look.now, KEEP);
         let (fan, now, home) = (&self.fan, look.now, self.home);
@@ -122,6 +107,6 @@ impl<M: Meta> Method for Fanned<M> {
     }
 
     fn lines(&self) -> usize {
-        if self.walks.is_some() { self.fan.tests } else { self.fan.lines }
+        self.fan.lines
     }
 }

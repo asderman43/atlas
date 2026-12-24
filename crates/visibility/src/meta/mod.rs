@@ -8,7 +8,6 @@
 pub mod bricks;
 pub mod canopy;
 pub mod crests;
-pub mod cube;
 pub mod fan;
 pub mod fine;
 pub mod grid;
@@ -52,17 +51,6 @@ pub trait Meta: Send + Sync {
     fn cut_by(&self, p: Vec3, masks: Option<&Masks>) -> Option<bool> {
         let c = (p + atlas_voxel::APRON as f32).floor().as_ivec3().clamp(bevy_math::IVec3::ZERO, bevy_math::IVec3::splat(62)).as_uvec3();
         masks.map(|m| m.cut(c.y as usize, c.z as usize) >> c.x & 1 != 0)
-    }
-
-    /// Puts out the lines of `cube` that meet the chunk, `lo` its first owned sample from the
-    /// eye and `cell` its cells' size: whether any did. `None`: this metadata can't.
-    fn shade(&self, _cube: &mut cube::Cube, _lo: Vec3, _cell: f32) -> Option<bool> {
-        None
-    }
-
-    /// The solid samples of the chunk's buffer, a row a word (`y + 64 z`), if it holds them.
-    fn rows(&self) -> Option<Box<[u64]>> {
-        None
     }
 
     /// A place in the chunk (owned cells) where it has surface, by chance.
