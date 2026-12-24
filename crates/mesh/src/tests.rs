@@ -149,7 +149,7 @@ fn chunks_mesh_seamlessly() {
         out.sort();
         out
     };
-    let reference = flying_edges::mesh(&whole, &MeshOptions { owned: Some([2..n - 2, 2..n - 2, 2..n - 2]), wanted: None });
+    let reference = flying_edges::mesh(&whole, &MeshOptions { owned: Some([2..n - 2, 2..n - 2, 2..n - 2]) });
     let want = quantised(&reference, Vec3::ZERO);
     let mut got = Vec::new();
     for cz in 0..2 {
@@ -263,7 +263,7 @@ fn bands_mesh_exactly_as_one() {
         let n = buffer.size();
         let mut all = vec![MeshOptions::default()];
         if n >= 12 {
-            all.extend([MeshOptions::chunk(n), MeshOptions { owned: Some([3..n - 5, 1..n - 2, 4..n - 3]), wanted: None }]);
+            all.extend([MeshOptions::chunk(n), MeshOptions { owned: Some([3..n - 5, 1..n - 2, 4..n - 3]) }]);
         }
         for options in all {
             let want = flying_edges::mesh(buffer, &options);
@@ -273,37 +273,6 @@ fn bands_mesh_exactly_as_one() {
             }
         }
     }
-}
-
-#[test]
-fn wanted_cells_leave_out_the_rest_exactly() {
-    // Hills with stone and grass: the triangles meshed with only some cells
-    // wanted are the full mesh's triangles of those cells, the same corners.
-    let hills = test_maps::hills(40, Material::Grass);
-    let buffer = VoxelBuffer::from_fn(40, |x, y, z| {
-        let s = hills.get(x, y, z);
-        Sample::new(s.density(), if (x / 3 + z / 5) % 2 == 0 { Material::Stone } else { Material::Grass })
-    });
-    let n = buffer.size();
-    let options = MeshOptions::chunk(n);
-    let full = flying_edges::mesh(&buffer, &options);
-    // Cells wanted: a checkerboard of 7-cell blocks.
-    let wanted_cell = |x: usize, y: usize, z: usize| (x / 7 + y / 7 + z / 7) % 2 == 0;
-    let rows: Vec<u64> = (0..n * n).map(|r| (0..n).filter(|&x| wanted_cell(x, r % n, r / n)).fold(0u64, |b, x| b | 1 << x)).collect();
-    let part = flying_edges::mesh(&buffer, &MeshOptions { wanted: Some(rows), ..options.clone() });
-    let key = |t: [Vec3; 3]| {
-        let mut k = t.map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]);
-        k.sort();
-        k
-    };
-    // A triangle's cell: the floor of its middle (it lies in its cell).
-    let cell_of = |t: [Vec3; 3]| ((t[0] + t[1] + t[2]) / 3.0).floor().as_uvec3();
-    let mut want: Vec<_> = full.triangles().filter(|t| { let c = cell_of(*t); wanted_cell(c.x as usize, c.y as usize, c.z as usize) }).map(key).collect();
-    let mut got: Vec<_> = part.triangles().map(key).collect();
-    want.sort();
-    got.sort();
-    assert!(!got.is_empty() && got.len() < full.triangle_count());
-    assert_eq!(got, want);
 }
 
 /// The table splits a cell's empty space as 6-connectivity of its empty

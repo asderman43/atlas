@@ -24,8 +24,7 @@ use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet, ALL_FA
 use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use atlas_visibility::{
     far::FAR_LEVEL,
-    occlusion::{CullData, NO_SPACE},
-    pieces::ALL_PIECES,
+    solids::{Chunk as Solid, Fill},
 };
 use crate::visibility::Culling;
 use crate::render::{
@@ -76,10 +75,6 @@ pub struct Chunk(pub NodeKey);
 /// A drawn part of a node's mesh (a child of its entity).
 pub(crate) struct Part {
     pub(crate) entity: Entity,
-    /// The open spaces its triangles lie in, sorted (`NO_SPACE`: in none,
-    /// a sealed pocket). Seams and trees are `[NO_SPACE]`: seen whenever
-    /// their node is.
-    pub(crate) spaces: Arc<[u16]>,
     pub(crate) triangles: usize,
     /// Its trees and grass (`render/foliage/trees.rs`), not ground.
     pub(crate) tree: bool,
@@ -92,17 +87,8 @@ pub(crate) struct Part {
     seam_shown: bool,
 }
 
-impl Part {
-    /// Whether it is its node's ground (not a seam, not trees).
-    pub(crate) fn is_ground(&self) -> bool {
-        !self.tree && self.seam.is_none()
-    }
-}
-
 /// A built part of a node's mesh: the ground, or one face's seam.
 struct BuiltPart {
-    /// The open spaces its triangles lie in ([`Part::spaces`]).
-    spaces: Arc<[u16]>,
     /// The face whose seam it closes; `None`: the ground.
     seam: Option<usize>,
     /// GPU only.
@@ -115,8 +101,8 @@ struct BuiltPart {
 pub struct Built {
     /// The ground first, then the seams.
     parts: Vec<BuiltPart>,
-    /// What the culling needs: open spaces, occluders, the mesh's box.
-    cull: CullData,
+    /// What the culling keeps of it.
+    solid: Solid,
     /// All of it under the ground: it casts no shadow (the ground above it
     /// already keeps the sun off anything it could shade).
     buried: bool,
@@ -134,7 +120,7 @@ pub struct Built {
 impl Built {
     /// No surface: all rock, or all air.
     fn uniform(solid: bool) -> Built {
-        Built { parts: Vec::new(), cull: CullData::uniform(solid), buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
+        Built { parts: Vec::new(), solid: Solid::uniform(solid), buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
     }
 }
 
@@ -292,11 +278,7 @@ impl TerrainLod {
         }
     }
 
-    /// The selection's inner (split) nodes, and its leaves: the nodes wanted.
-    pub(crate) fn split(&self) -> &HashSet<NodeKey> {
-        &self.split
-    }
-
+    /// The selection's leaves: the nodes wanted.
     pub(crate) fn wanted(&self) -> &HashSet<NodeKey> {
         &self.wanted
     }
@@ -312,6 +294,7 @@ impl TerrainLod {
     }
 
     /// Every built node's parts.
+    #[cfg(test)]
     pub(crate) fn parts(&self) -> &HashMap<NodeKey, Vec<Part>> {
         &self.parts
     }
@@ -563,7 +546,7 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
-        let Built { parts, cull, buried, trees_mesh, cards, faces, trees } = built;
+        let Built { parts, solid, buried, trees_mesh, cards, faces, trees } = built;
         self.stats.installed += 1;
         self.stats.installed_triangles += parts.iter().map(|p| p.triangles as u32).sum::<u32>();
         self.stand_ins.remove(&key);
@@ -586,7 +569,7 @@ impl TerrainLod {
         // by then); the new ones are spawned fresh (so each gets its mesh's
         // bounds) and drawn until the next culling pass says otherwise.
         let old_parts = self.parts.remove(&key).unwrap_or_default();
-        culling.node_built(key, cull, old_parts.iter().map(|p| p.entity));
+        culling.node_built(key, solid);
         for part in old_parts {
             if shown {
                 let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
@@ -620,14 +603,14 @@ impl TerrainLod {
                 let patched = self.patched(key);
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|BuiltPart { spaces, seam, mesh, aabb, triangles }| {
+                    .map(|BuiltPart { seam, mesh, aabb, triangles }| {
                         let seam_shown = seam.is_some_and(|face| patched & 1 << face != 0);
                         let visibility = if seam.is_none() || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
                         let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), spaces, triangles, tree: false, seam, seam_shown }
+                        Part { entity: child.id(), triangles, tree: false, seam, seam_shown }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -641,7 +624,7 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), spaces: Arc::new([NO_SPACE]), triangles, tree: true, seam: None, seam_shown: false });
+                    parts.push(Part { entity: child.id(), triangles, tree: true, seam: None, seam_shown: false });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
@@ -680,13 +663,12 @@ impl TerrainLod {
 
     /// Whether a node is built, shown, and not known to be out of sight.
     fn in_sight(&self, key: NodeKey, culling: &Culling) -> bool {
-        self.is_shown(key) && self.parts.get(&key).is_some_and(|parts| parts.iter().any(|p| p.is_ground() && !culling.hides(p.entity)))
+        self.is_shown(key) && self.parts.contains_key(&key) && !culling.hides(key)
     }
 
     /// Whether a wanted node can go unbuilt, a solid stand-in: level 0,
     /// outside the window and the ring round it, under all but deep caves,
-    /// unedited, and not warmed: no space the walk reached meets it where
-    /// the eye could look in (`docs/visibility.md`). One built already (the
+    /// unedited, and not warmed: never looked into. One built already (the
     /// ring moved on) stays while it is in sight.
     fn is_cold(&self, key: NodeKey, edits: &EditStore, culling: &Culling) -> bool {
         let lo = key.sample_origin();
@@ -748,7 +730,7 @@ impl TerrainLod {
         let was_shown = self.is_shown(key);
         let mut doomed_meshes = Vec::new();
         let parts = self.parts.remove(&key).unwrap_or_default();
-        culling.node_gone(key, parts.iter().map(|p| p.entity));
+        culling.node_gone(key);
         for part in parts {
             if part.tree && was_shown {
                 // Its trees stay a moment on their own, fading out while the
@@ -806,10 +788,6 @@ impl TerrainLod {
         })
         .copied()
         .collect()
-    }
-
-    pub(crate) fn beyond(&self) -> impl Iterator<Item = NodeKey> + '_ {
-        self.beyond.iter().copied()
     }
 
     /// Far nodes behind the horizon: not in memory.
@@ -896,16 +874,6 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: patches");
         if crate::dev::exp("nopatches") { Vec::new() } else { patches(key, gen, &source.edits, cache, &buffer, faces) }
     };
-    let (mut cull, ground_spaces) = {
-        span!("node: occlusion");
-        if key.level >= FAR_LEVEL {
-            // Not in the graph of spaces: open air, its ground in it.
-            (CullData::far(key, &surface), Arc::new([0u16]) as Arc<[u16]>)
-        } else {
-        let (cull, spaces) = CullData::of_masks(key, &masks, &surface, ALL_PIECES);
-        (cull, Arc::<[u16]>::from(spaces))
-        }
-    };
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
@@ -927,11 +895,12 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             None => foliage_mesh(key, &trees, &tufts),
         }
     };
-    // The culling tests the node by its box: the trees' too.
+    // Its box, the trees' too.
+    let mut bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))).map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)));
     if let Some((_, aabb, _)) = &trees_mesh {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
-        cull.bounds = Some(cull.bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
     // Sky light: a node wholly under its footprint's lowest ground has no
     // sky over its top face.
@@ -941,7 +910,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: sky light");
         sky_light(&buffer, open_top)
     };
-    let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
+    let buried = bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
     let parts = std::iter::once((None, surface))
         .chain(patches.into_iter().map(|(face, s)| (Some(face), s)))
@@ -949,12 +918,12 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             let triangles = s.triangle_count();
             let lo = s.positions.iter().copied().reduce(Vec3::min)?;
             let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            let spaces = if seam.is_none() { ground_spaces.clone() } else { Arc::new([NO_SPACE]) as Arc<[u16]> };
-            Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles })
+            Some(BuiltPart { seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles })
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    Built { parts, cull, buried, trees_mesh, cards: cards.is_some(), faces, trees }
+    let solid = Solid { fill: Fill::Samples(Arc::new(masks)), bounds };
+    Built { parts, solid, buried, trees_mesh, cards: cards.is_some(), faces, trees }
 }
 
 /// The samples of the node one level coarser across `face` on that face,
@@ -1217,22 +1186,21 @@ fn ray_cylinder(o: Vec3, d: Vec3, axis: Vec2, r: f32, y0: f32, y1: f32) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_visibility::occlusion::CullData;
 
+    /// However many caves it has, a node's ground is one part, all of it.
     #[test]
-    fn the_ground_is_one_part_as_meshed() {
-        // A node with caves under a slope: many open spaces, one mesh.
+    fn the_ground_is_one_part() {
         let gen = WorldGen::default();
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
-        let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
-        let masks = Masks::of_buffer(&buffer);
-        let surface = flying_edges::mesh_chunk_masked(&buffer, &masks);
-        assert_eq!(surface, flying_edges::mesh_chunk(&buffer));
-        // It lists its spaces: several here.
-        let (_, spaces) = CullData::of_masks(key, &masks, &surface, ALL_PIECES);
-        assert!(spaces.len() > 3, "{} spaces", spaces.len());
+        let cache = BoundsCache::default();
+        let buffer = node_buffer(key, &gen, &Overlay::default(), &cache).expect("a node with a surface");
+        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default() }, &cache, ALL_FACES, &Felled::default(), None, 1);
+        let ground: Vec<&BuiltPart> = built.parts.iter().filter(|p| p.seam.is_none()).collect();
+        assert_eq!(ground.len(), 1);
+        assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());
+        let (lo, hi) = built.solid.bounds.unwrap();
+        assert!(lo.cmpge(key.min().as_vec3() - 1.0).all() && hi.cmpge(lo).all());
     }
-
     fn lod() -> TerrainLod {
         TerrainLod::new(WorldGen::default(), Window::at_origin(atlas_world::generator::WINDOW_CHUNKS), Handle::default())
     }
@@ -1288,9 +1256,9 @@ mod tests {
         assert!(lod.bounds.buried(key) && lod.is_cold(key, &edits, &culling), "the node is wrong for this");
         let part = Entity::from_raw(7);
         lod.resident.insert(key, Resident { entity: Some(Entity::from_raw(6)), shown: true, faces: ALL_FACES });
-        lod.parts.insert(key, vec![Part { entity: part, spaces: Arc::new([0]), triangles: 1, tree: false, seam: None, seam_shown: false }]);
+        lod.parts.insert(key, vec![Part { entity: part, triangles: 1, tree: false, seam: None, seam_shown: false }]);
         assert!(!lod.is_cold(key, &edits, &culling), "in sight");
-        culling.hide(part);
+        culling.hide(key);
         assert!(lod.is_cold(key, &edits, &culling), "out of sight");
     }
 

@@ -1,5 +1,8 @@
 # Occluders and the cave walk
 
+> Of the culling before 2026-12-22, whose code is gone (git `26a2dfc`). How it is
+> now: `docs/culling.md`.
+
 Design notes on deciding what can't be seen, from 2026-12-16 on. They follow
 on from the culling notes elsewhere in `docs/`, which stay where they are
 (`CLAUDE.md` and the code point at them).

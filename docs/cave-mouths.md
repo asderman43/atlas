@@ -1,5 +1,8 @@
 # Caves are seen through their mouths
 
+> Of the culling before 2026-12-22, whose code is gone (git `26a2dfc`). How it is
+> now: `docs/culling.md`.
+
 Proposal, 2026-12-16. Not agreed yet. The prototype is `examples/mouths.rs`;
 its runs are in `docs/research/cave-occlusion-notes/mouths-*.txt`.
 

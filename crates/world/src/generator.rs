@@ -330,8 +330,8 @@ impl Bounds {
 impl Bounds {
     /// Whether samples up to `top` are all under the surface (its rock noise
     /// included): only a cave or a ravine can open there, and one reaches it
-    /// from a node holding the surface, through open space the cave walk
-    /// follows (`docs/cave-lod.md`).
+    /// from a node holding the surface, through open space
+    /// (`docs/cave-lod.md`).
     pub fn buried(self, top: f32) -> bool {
         top < self.min - ROCK_AMPLITUDE - 2.0 * self.step as f32 - 4.0
     }
@@ -1269,8 +1269,8 @@ mod material_tests {
 
     /// `docs/design/cave-lod.md`: a block [`Bounds::buried`] says lies under the
     /// surface is rock before caves at every sample (its rock noise
-    /// included), so only a cave or a ravine opens there, and the cave walk
-    /// can find it. Over hills, a ravine country and mountains.
+    /// included), so only a cave or a ravine opens there, which a line of sight
+    /// can find. Over hills, a ravine country and mountains.
     #[test]
     fn a_buried_block_is_rock_but_for_caves() {
         let gen = WorldGen::default();

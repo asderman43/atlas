@@ -60,11 +60,6 @@ pub struct MeshOptions {
     /// Buffer-local base-sample range, per axis, of the cells that are
     /// meshed. `None`: every cell.
     pub owned: Option<[Range<usize>; 3]>,
-    /// Of those, the cells wanted: per sample row (`y + size · z`), a bit
-    /// per x base (`docs/visibility.md`: a node meshes only the pieces it
-    /// wants). `None`: all of them. A cell left out emits nothing; the rest
-    /// are meshed as they would be anyway, vertex for vertex.
-    pub wanted: Option<Vec<u64>>,
 }
 
 impl MeshOptions {
@@ -72,7 +67,7 @@ impl MeshOptions {
     /// [`chunk_stride`](atlas_voxel::chunk_stride): cells based at `APRON..size-APRON` along every axis.
     pub fn chunk(size: usize) -> Self {
         let r = APRON..size - APRON;
-        MeshOptions { owned: Some([r.clone(), r.clone(), r]), wanted: None }
+        MeshOptions { owned: Some([r.clone(), r.clone(), r]) }
     }
 }
 
@@ -222,7 +217,7 @@ pub fn mesh_parallel(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions,
 pub(crate) fn mesh_bands(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions, bands: usize, min_cells: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
     let Some(plan) = Plan::new(masks, options) else { return Surface::default() };
     // Cut cells per slab, and the slab where each band starts.
-    let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(y, z, plan.masks.quad(y, z)).count_ones() as usize).sum()).collect();
+    let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(plan.masks.quad(y, z)).count_ones() as usize).sum()).collect();
     let total: usize = per_slab.iter().sum();
     let k = bands.min(total / min_cells.max(1)).clamp(1, plan.rz.len());
     if k == 1 {
@@ -258,7 +253,6 @@ pub struct Band {
 /// What every band reads: the cell ranges and the solid bits ([`Masks`]).
 struct Plan<'a> {
     masks: &'a Masks,
-    wanted: Option<&'a [u64]>,
     ry: Range<usize>,
     rz: Range<usize>,
     /// The bits of the x cell bases walked.
@@ -280,18 +274,14 @@ impl<'a> Plan<'a> {
             return None;
         }
         let x_cells = (u64::MAX >> (64 - rx.len())) << rx.start;
-        if let Some(wanted) = &options.wanted {
-            assert_eq!(wanted.len(), n * n, "a wanted row per sample row");
-        }
-        Some(Plan { masks, wanted: options.wanted.as_deref(), ry, rz, x_cells })
+        Some(Plan { masks, ry, rz, x_cells })
     }
 
-    /// The cut cells of row (y, z) walked, as bits by x, from its four
+    /// The cut cells of a row walked, as bits by x, from its four
     /// sample rows `r` ([`Masks::quad`]): a cell is uncut when all eight
     /// corners are solid, or all empty.
-    fn cut(&self, y: usize, z: usize, r: [u64; 4]) -> u64 {
-        let wanted = self.wanted.map_or(u64::MAX, |w| w[y + self.masks.size() * z]);
-        self.masks.cut_of(r) & self.x_cells & wanted
+    fn cut(&self, r: [u64; 4]) -> u64 {
+        self.masks.cut_of(r) & self.x_cells
     }
 }
 
@@ -310,7 +300,7 @@ fn mesh_band(buffer: &VoxelBuffer, plan: &Plan, rz: Range<usize>) -> Band {
         }
         for y in plan.ry.clone() {
             let r = plan.masks.quad(y, z);
-            let mut cut = plan.cut(y, z, r);
+            let mut cut = plan.cut(r);
             while cut != 0 {
                 let x = cut.trailing_zeros() as usize;
                 cut &= cut - 1;

@@ -77,19 +77,26 @@ pub(crate) fn screenshot_and_exit(
                 for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
                     info!("  {path}: {v:.3} ms");
                 }
-                for (level, c) in culling.census(&lod).iter().enumerate().filter(|(_, c)| c[0] > 0) {
-                    info!("census L{level}: {} nodes, {} parts, {} k ground triangles ({} k sky-joined, {} k no space, {} k dark, {} k hidden), {} k tree triangles", c[0], c[1], c[2] / 1000, c[3] / 1000, c[4] / 1000, c[5] / 1000, c[6] / 1000, c[7] / 1000);
+                for level in 0..atlas_world::lod::LEVELS {
+                    let (mut nodes, mut hidden, mut triangles) = (0, 0, [0; 2]);
+                    for (key, parts) in lod.shown_parts().filter(|(k, _)| k.level == level) {
+                        nodes += 1;
+                        hidden += culling.hides(key) as usize;
+                        parts.iter().for_each(|p| triangles[p.tree as usize] += p.triangles);
+                    }
+                    if nodes > 0 {
+                        info!("census L{level}: {nodes} chunks, {hidden} hidden, {} k ground triangles, {} k tree triangles", triangles[0] / 1000, triangles[1] / 1000);
+                    }
                 }
                 let (trees, triangles) = lod.tree_counts();
                 info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
                 let c = culling.stats;
                 info!(
-                    "culling: {} k of {} k triangles hidden; {} parts ({} by caves, {} out of sight); pass {} us",
+                    "culling: {} k of {} k triangles hidden; {} chunks; {} lines, {} us",
                     c.hidden_triangles / 1000,
                     c.triangles / 1000,
                     c.hidden,
-                    c.by_caves,
-                    c.by_sight,
+                    c.lines,
                     c.micros
                 );
                 info!(
@@ -315,8 +322,8 @@ pub(crate) fn dig_override() -> Vec<(Vec3, f32)> {
 pub(crate) fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut culling: ResMut<crate::visibility::Culling>) {
     if keys.just_pressed(KeyCode::KeyC) {
         let on = !culling.on;
-        culling.set_on(on);
+        culling.on = on;
         let c = culling.stats;
-        info!("culling {}: last pass hid {} nodes ({} k of {} k triangles) in {} µs", if culling.on { "on" } else { "off" }, c.hidden, c.hidden_triangles / 1000, c.triangles / 1000, c.micros);
+        info!("culling {}: last frame hid {} chunks ({} k of {} k triangles) in {} µs", if culling.on { "on" } else { "off" }, c.hidden, c.hidden_triangles / 1000, c.triangles / 1000, c.micros);
     }
 }

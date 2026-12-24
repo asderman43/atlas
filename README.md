@@ -92,6 +92,7 @@ streamed around the camera.
 | **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F10–F12 open pages not bound yet |
 | **F7** | draw mode, cycling normal → faces (every triangle of terrain, trees and cards in its own flat colour) → wire (only the edges of every drawn triangle, near and far; faces not drawn) → normal (`ATLAS_DRAW=faces` or `wire` starts in one; `src/render/draw.rs`) |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
+| **F4**, **F3** | freeze the culling and fly round it; change its lines |
 | **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`ATLAS_RECORD=dir` records a whole run) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
@@ -159,10 +160,10 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     regions/                    chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
-  visibility/                   atlas-visibility: what can be seen, from the chunks' own data (docs/visibility.md)
-    regions.rs                  open spaces per node, by samples (6-connected empty samples)
-    occlusion.rs                cull data per node, the reference cave walk, roofs
-    graph.rs                    which spaces meet, worked out when nodes change: the walk the game runs
+  visibility/                   atlas-visibility: what can be seen (docs/culling.md)
+    seen.rs                     which chunks a line of sight gets to
+    solids.rs                   lines through the chunks' solid samples
+    far.rs                      the horizon walk: which far chunks are there at all
   perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
@@ -182,7 +183,7 @@ src/                            atlas: the game (Bevy)
   terrain/
     stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
-  visibility/mod.rs             Culling: each node's cull data, the cull pass, what is hidden
+  visibility/mod.rs             Culling: each frame's look at the chunks, what is hidden
   play/
     camera.rs                   the noclip camera
     cursor.rs                   where the cursor points: window raycast, far height-field march + patch
@@ -385,43 +386,23 @@ window is filled by the same function, and
 
 ### Culling (`crates/visibility`, `src/visibility/`)
 
-Drawn nodes the camera can't see are hidden, from the chunks' own data
+**A chunk is drawn if a line from the eye gets to its surface**
 (`docs/culling.md`):
 
-- **Per node, at build time** (in its pool task), all from the masks the
-  mesher reads (a `u64` of solid bits per row, made once): its open
-  **spaces**, the empty samples labelled by runs and union-find into
-  separate parts (the air above the ground, each cave system; empty samples
-  join only through faces, as the triangle table splits them), each with
-  where it touches each face, kept sparsely; and per sixteenth of its
-  footprint how high its columns are solid from its floor (occluder
-  boxes). Uniform nodes are all-open or all-solid. A node's ground is one
-  mesh that lists the spaces it lies in, and is hidden whole.
-- **Cave walk:** from the space the eye is in, across faces where two
-  spaces' masks meet (levels may differ), never back against a direction
-  already taken; spaces it doesn't reach are hidden: caves from the
-  surface, the surface from a cave. Which spaces meet is worked out when a
-  node is built or the tree changes (`SpaceGraph`), so the walk itself
-  follows links (10–20 µs).
-- **Sight walk** (`docs/occluder/sight-walk.md`): the same walk carrying,
-  per space, the directions from the eye that pass every opening on the way
-  (three arcs, one per coordinate plane). Crossing a face it narrows to the
-  rectangle where the two spaces' masks meet; routes into one space keep the
-  hull of their cones. A part is hidden when no space it lies in was entered
-  with a direction toward its node's box: valleys over ridges, the surface
-  from a cave with a shaft, caves round corners. Conservative for every eye
-  the pass allows for: 0.25 units round the eye, and when moving the way
-  ahead of it (as much of it as is open space); once the eye leaves that
-  the cave walk's answer is used.
-- **Applying it:** the pass runs on the async pool from copies (2–4 ms)
-  whenever the camera has moved 0.25 units or nodes changed, and moves
-  hidden nodes to render layer 1, which the sun's shadows see and the
-  camera doesn't, so a ridge out of sight still shadows the valley in
-  sight.
-- **What it hides:** near the ground 16–31% of the view's 2.9 M triangles
-  (in a valley; at the start 27%), from a sealed cave 95%, from high up
-  nothing. Screenshots with it on and off are identical, still or moving
+- **One point each.** A chunk remembers a point of its surface that was in
+  sight. While a line still gets there it is drawn, for one line. When none
+  does, random points are tried, 8 at a time; after 256 in vain it is hidden,
+  and tried now and then. Lines step through the solid samples the mesher
+  reads (a `u64` of bits per row).
+- **Each frame**, about 0.4 ms, from where the eye is and where it will be in
+  0.4 s. Hidden chunks go to render layer 1, which the sun's shadows see and the
+  camera doesn't, so a ridge out of sight still shadows the valley in sight.
+- **What it hides:** on a hillside 77% of the triangles round the eye (levels 0 to
+  2), on a mountain 87%: within a few percent of all that is out of sight.
+  Screenshots with it on and off are identical standing still
   (`examples/image_diff.rs`).
+- **Far chunks** (level 3 up) behind the horizon aren't built at all, nor kept.
+- **F4** freezes it, to fly round and see why each chunk is drawn or not.
 - **Whole chunks.** A node is built with its whole mesh, once, and drawn or
   hidden whole; what is seen of it never rebuilds it.
 - **Buried nodes on demand** (`docs/design/cave-lod.md`): a level-0 node outside
@@ -681,7 +662,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | LOD node, generate + mesh (level 0 hills, 70 k triangles / deep caves / level 2 / 4; the mesh times still with skirts, removed since) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) |
 | LOD selection, ~700 nodes | 11 µs |
-| culling pass, ~700 nodes (graph update, cave walk, sight walk, on the pool) | 1.3–2.8 ms |
+| culling, a frame (main thread) | 0.4 ms |
 | whole view from the valley floor (~700 nodes, 7.9 M triangles) | 0.72 s (all cores) |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst |
 

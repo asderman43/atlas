@@ -407,8 +407,8 @@ impl BoundsCache {
     }
 
     /// Whether a level-0 node is known, from its footprint's bounds, to lie
-    /// under all but the deep caves ([`Bounds::buried`]): only a cave walk
-    /// can reach into it.
+    /// under all but the deep caves ([`Bounds::buried`]): only through
+    /// a cave can it be looked into.
     pub fn buried(&self, key: NodeKey) -> bool {
         key.level == 0 && self.get(key).is_some_and(|b| b.buried((key.sample_origin().y + CHUNK as i32 - 1) as f32))
     }

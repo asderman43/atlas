@@ -1,17 +1,15 @@
 //! The horizon walk: which far nodes are there at all (`docs/culling.md`, "Far
 //! terrain").
 //!
-//! Near nodes are culled by the graph of their spaces ([`crate::graph`],
-//! [`crate::sight`]). From [`FAR_LEVEL`] on they aren't in it (to the walks
-//! they are open air): [`RAYS`] lines go out from the eye over the ground
-//! instead, each keeping the steepest slope met so far, and touch the nodes of
+//! Chunks built are hidden by lines of sight ([`crate::seen`]). From
+//! [`FAR_LEVEL`] on they aren't even built unless they may be in sight:
+//! [`RAYS`] lines go out from the eye over the ground, each keeping the steepest slope met so far, and touch the nodes of
 //! the 3D grid the ground above that slope lies in. A far node no line touches
 //! isn't built, nor kept.
 //!
 //! This one cheats: it reads the generator's height field on a coarse grid, not
 //! what is built, since what isn't in sight isn't to be. Caves, overhangs and
-//! edits aren't in it. Only where nodes *are* is asked here; what a far node drawn
-//! hides of itself from a cave is still the sight walk's to say.
+//! edits aren't in it.
 
 use std::sync::{Arc, Mutex};
 

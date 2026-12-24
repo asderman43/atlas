@@ -1,13 +1,13 @@
 //! The streaming and the culling run together, without a window or a GPU: a
-//! world is built round an eye, changed, and must come to rest with exactly
-//! what a pass from scratch hides hidden.
+//! world is built round an eye, changed, and must come to rest with what is out
+//! of sight hidden, and nothing else.
 
 use super::*;
 
 use std::time::{Duration, Instant};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window, terrain::brush};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window, terrain::{brush, Terrain}};
 
 use crate::terrain::{
     stream::stream_terrain,
@@ -31,26 +31,28 @@ fn world(x: f32, z: f32, above: f32) -> App {
     let mut culling = Culling::default();
     culling.look_far(&lod.gen, eye);
     lod.start_all(&terrain, &edits, &culling, eye);
-    app.insert_resource(culling);
-    app.insert_resource(lod).insert_resource(terrain).insert_resource(edits);
+    app.insert_resource(culling).insert_resource(lod).insert_resource(terrain).insert_resource(edits);
     app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
     rest(&mut app, "starting");
     app
 }
 
-/// Runs frames until nothing is left to build, remesh or cull again.
+/// Runs frames until nothing is left to build or remesh, and enough more for
+/// every chunk to be looked at.
 fn rest(app: &mut App, what: &str) {
     let started = Instant::now();
     let mut still = 0;
-    while still < 5 {
+    while still < 400 {
         app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(16));
         app.update();
-        std::thread::sleep(Duration::from_millis(1));
         let w = app.world();
         let (lod, culling) = (w.resource::<TerrainLod>(), w.resource::<Culling>());
         let (built, wanted) = lod.start_progress();
-        let busy = culling.far.task.is_some() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty() || culling.task.is_some() || culling.dirty;
+        let busy = culling.far.task.is_some() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty();
         still = if busy { 0 } else { still + 1 };
+        if busy {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(
             started.elapsed() < Duration::from_secs(180),
             "{what}: never at rest: {built} of {wanted} nodes, {} building, {} stale, {} stand-ins",
@@ -74,31 +76,29 @@ fn dig(app: &mut App, at: Vec3, radius: f32) {
     w.resource_mut::<TerrainLod>().edited(lo, hi);
 }
 
-/// Hidden are the parts a pass from scratch hides, and what lies behind
-/// openings no line gets to; they, and nothing else, are on the culled layer. Returns how many are hidden and drawn.
+/// Of a hidden chunk hardly a point is in sight; of a drawn one some was; and
+/// the hidden ones' ground, and nothing else, is on the culled layer. Returns
+/// how many are hidden and drawn.
 fn check(app: &mut App, what: &str) -> (usize, usize) {
     let eye = app.world_mut().query_filtered::<&GlobalTransform, MainCamera>().single(app.world()).unwrap().translation();
     let w = app.world();
-    let (lod, culling, terrain) = (w.resource::<TerrainLod>(), w.resource::<Culling>(), w.resource::<Terrain>());
-    let tree = Tree { split: lod.split(), leaves: lod.wanted() };
-    let graph = SpaceGraph::new(&tree, &culling.data);
-    let home = tree.leaf_at(eye.floor().as_ivec3()).unwrap();
-    let cells = SampleSpaces::of_masks(&Masks::of_buffer(&terrain.chunk_buffer(lod.window.local(home))));
-    let eyes = EyeBox::new(eye, EYE_SLACK);
-    let space = cells.space_at((eye.floor().as_ivec3() - home.min()).as_uvec3());
-    let sight = graph.sight_walk(eye, eyes, space).unwrap();
-    let walk = graph.cave_walk(eye, space).unwrap();
+    let (lod, culling) = (w.resource::<TerrainLod>(), w.resource::<Culling>());
+    let solids = Solids::new(&culling.chunks, eye);
+    let mut points = Seen::default();
     let (mut hidden, mut drawn) = (0, 0);
     for (key, parts) in lod.shown_parts() {
+        let hides = culling.hides(key);
+        *if hides { &mut hidden } else { &mut drawn } += 1;
+        if hides {
+            let tried = points.points(key, &culling.chunks[&key], 1500);
+            let seen = tried.iter().filter(|p| solids.clear(eye, **p, 1.5 * key.step() as f32)).count();
+            assert!(seen * 50 <= tried.len(), "{what}: {key:?} is hidden, and {seen} of {} points of it are in sight", tried.len());
+        } else {
+            let home = key.contains(NodeKey::holding(eye.floor().as_ivec3(), 0));
+            assert!(home || culling.seen.point(key).is_some(), "{what}: {key:?} is drawn, and no point of it in sight");
+        }
         for p in parts {
-            let want = !p.tree && (!graph.sees_any(&walk, key, &p.spaces) || !sight.sees(&graph, key, &p.spaces, culling.data[&key].bounds));
-            let hides = culling.hides(p.entity);
-            assert!(hides || !want, "{what}: {key:?} drawn, ground {}", p.is_ground());
-            assert!(!(p.tree && hides), "{what}: trees of {key:?} hidden");
-            assert_eq!(w.get::<RenderLayers>(p.entity).is_some_and(|l| *l == RenderLayers::layer(CULLED_LAYER)), hides, "{what}: the layer of {key:?}");
-            if p.is_ground() {
-                *if hides { &mut hidden } else { &mut drawn } += 1;
-            }
+            assert_eq!(w.get::<RenderLayers>(p.entity).is_some_and(|l| *l == RenderLayers::layer(CULLED_LAYER)), hides && !p.tree, "{what}: the layer of {key:?}");
         }
     }
     (hidden, drawn)
@@ -127,15 +127,14 @@ fn check_far(app: &mut App, what: &str) {
     assert!(nodes.iter().filter(|n| n.2).all(|(k, ..)| !lod.parts().contains_key(k)), "{what}: parts kept of a node not there");
 }
 
-/// Built, dug into and loaded over, the world comes to rest each time, and
-/// what is hidden is what a pass from scratch hides.
+/// Built, dug into, loaded over, and seen from elsewhere, the world comes to
+/// rest each time with what is out of sight hidden.
 #[test]
-fn a_world_changed_comes_to_rest_and_hides_the_same_as_from_scratch() {
+fn a_world_changed_comes_to_rest_with_what_is_out_of_sight_hidden() {
     let mut app = world(150.0, 120.0, 3.0);
     let (hidden, drawn) = check(&mut app, "built");
-    assert!(hidden > 30 && drawn > 30, "{hidden} hidden, {drawn} drawn: the view proves little");
+    assert!(hidden > 50 && drawn > 30, "{hidden} hidden, {drawn} drawn: the view proves little");
     assert!(app.world().resource::<TerrainLod>().stand_in_count() > 0, "no stand-ins: the load below proves little");
-
     check_far(&mut app, "built");
 
     // A hole beside the eye, deep into whatever caves there are.
@@ -148,9 +147,9 @@ fn a_world_changed_comes_to_rest_and_hides_the_same_as_from_scratch() {
     rest(&mut app, "dug");
     check(&mut app, "dug");
 
-    // Every node marked stale at once, stand-ins too, as a load does.
+    // Every node marked stale at once, stand-ins too, as a load does. The
+    // foliage off meanwhile: what is built has it hidden from the start.
     app.world_mut().resource_mut::<TerrainLod>().rebuild_all();
-    // The foliage off meanwhile: what is built has it hidden from the start.
     app.world_mut().resource_mut::<TerrainLod>().foliage = false;
     rest(&mut app, "loaded");
     check(&mut app, "loaded");
@@ -161,18 +160,18 @@ fn a_world_changed_comes_to_rest_and_hides_the_same_as_from_scratch() {
     // From over the land much of what was hidden shows again.
     let eye = Vec3::new(120.0, gen.shape(120.0, 100.0).height + 60.0, 100.0);
     *app.world_mut().query_filtered::<&mut GlobalTransform, MainCamera>().single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(eye);
-    let before = app.world().resource::<Culling>().culled.clone();
+    let before = app.world().resource::<Culling>().hidden.clone();
     rest(&mut app, "moved");
     check(&mut app, "moved");
     check_far(&mut app, "moved");
-    let culling = app.world().resource::<Culling>();
-    let again = before.iter().filter(|e| !culling.hides(**e) && app.world().get_entity(**e).is_ok()).count();
-    assert!(again > 0, "nothing hidden came back: the move proves little");
+    let (lod, culling) = (app.world().resource::<TerrainLod>(), app.world().resource::<Culling>());
+    assert!(before.iter().any(|k| lod.is_shown(*k) && !culling.hides(*k)), "nothing hidden came back: the move proves little");
 
     // Culling off: nothing is hidden, nor left on the culled layer.
-    app.world_mut().resource_mut::<Culling>().set_on(false);
-    rest(&mut app, "culling off");
+    app.world_mut().resource_mut::<Culling>().on = false;
+    app.update();
+    app.update();
     let w = app.world();
-    assert!(w.resource::<Culling>().culled.is_empty());
+    assert!(w.resource::<Culling>().hidden.is_empty());
     assert!(w.resource::<TerrainLod>().parts().values().flatten().all(|p| w.get::<RenderLayers>(p.entity).is_none()));
 }
