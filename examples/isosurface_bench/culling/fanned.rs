@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use atlas_visibility::meta::{fan::{Eyes, Fan, Known as Fill, HOLD}, Meta};
 use atlas_world::lod::NodeKey;
 
@@ -19,6 +19,9 @@ pub struct Fanned<M> {
     /// Meshes held, and since when.
     meshes: HashMap<NodeKey, f32>,
     now: f32,
+    /// What the last pass said to draw: in the game an answer comes a frame later.
+    said: HashSet<NodeKey>,
+    says: HashSet<NodeKey>,
     home: Option<NodeKey>,
 }
 
@@ -27,7 +30,7 @@ impl<M: Meta> Fanned<M> {
         let mut fan = Fan::default();
         fan.tiers = tiers.is_some();
         fan.meets = tiers.unwrap_or(fan.meets);
-        Fanned { name: name.into(), fan, lines, meshes: HashMap::default(), now: 0.0, home: None }
+        Fanned { name: name.into(), fan, lines, meshes: HashMap::default(), now: 0.0, said: HashSet::default(), says: HashSet::default(), home: None }
     }
 }
 
@@ -43,7 +46,9 @@ impl<M: Meta> Method for Fanned<M> {
     fn frame(&mut self, look: &Look) -> Duration {
         self.now = look.now;
         self.home = look.leaves.iter().copied().find(|k| k.contains(NodeKey::holding(look.eye.floor().as_ivec3(), 0)));
+        self.said = std::mem::take(&mut self.says);
         self.fan.look(Eyes { now: look.eye, velocity: look.velocity, facing: None }, look.now, self.lines);
+        self.says = self.fan.met.keys().filter(|k| self.fan.draws(**k, look.now)).copied().collect();
         self.fan.drop_fine(look.now, KEEP);
         let (fan, now, home) = (&self.fan, look.now, self.home);
         self.meshes.retain(|k, since| now - *since < KEEP || fan.near_within(*k, now, KEEP) || home == Some(*k));
@@ -53,7 +58,9 @@ impl<M: Meta> Method for Fanned<M> {
     fn wants(&mut self, look: &Look) -> Vec<NodeKey> {
         let met = self.fan.met.iter().map(|m| *m.0).filter(|k| self.fan.near_within(*k, look.now, HOLD));
         let mut out: Vec<NodeKey> = met.chain(self.home).filter(|k| !self.meshes.contains_key(k) && matches!(self.fan.known.get(k), Some(Fill::Surface(..)))).collect();
-        out.extend(self.fan.asked.iter().filter(|a| look.now - a.1 <= HOLD).map(|a| *a.0));
+        // As the game: one that has its mesh only when its samples are gone.
+        let lacks = |k: &NodeKey| !self.meshes.contains_key(k) || (self.fan.tiers && !self.fan.fine.contains_key(k));
+        out.extend(self.fan.asked.iter().filter(|a| look.now - a.1 <= HOLD && lacks(a.0)).map(|a| *a.0));
         out.sort_by(|a, b| a.distance(look.eye).total_cmp(&b.distance(look.eye)));
         out
     }
@@ -81,12 +88,16 @@ impl<M: Meta> Method for Fanned<M> {
     }
 
     fn draws(&self, key: NodeKey) -> bool {
-        self.holds(key) && (self.fan.draws(key, self.now) || self.home == Some(key))
+        self.holds(key) && (self.said.contains(&key) || self.home == Some(key))
     }
 
     fn bytes(&self) -> (usize, usize) {
         // The grid; what is met, a key and 24 bytes; a byte and a key a chunk.
         (self.fan.bytes(), 16 * 16 * 16 * 7 * 2 + self.fan.met.len() * 40 + self.fan.known.len() * 24)
+    }
+
+    fn at_once(&self) -> usize {
+        6
     }
 
     fn why(&self, key: NodeKey) -> String {

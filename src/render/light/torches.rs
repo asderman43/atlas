@@ -67,7 +67,7 @@ fn make_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
     commands.insert_resource(TorchAssets {
         stick: meshes.add(Cuboid::new(0.12, 0.8, 0.12)),
         flame: meshes.add(Cuboid::new(0.2, 0.2, 0.2)),
-        wood: materials.add(StandardMaterial { base_color: Color::srgb(0.36, 0.22, 0.11), perceptual_roughness: 0.9, ..default() }),
+        wood: materials.add(StandardMaterial { base_color: Color::srgb(0.36, 0.22, 0.11), perceptual_roughness: 0.9, unlit: !super::lit(), ..default() }),
         fire: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.75, 0.3),
             emissive: LinearRgba::rgb(14.0, 6.0, 1.2),
@@ -112,6 +112,10 @@ fn light_nearest(
     torches: Query<(&Torch, &Children)>,
     mut lights: Query<(&mut Visibility, &mut PointLight), With<TorchLight>>,
 ) {
+    // Torches shine only in the old lighting.
+    if !super::lit() {
+        return;
+    }
     let Ok(eye) = camera.single().map(|t| t.translation()) else { return };
     let mut near: Vec<(f32, &Children, Vec3)> = torches.iter().map(|(t, c)| (t.0.distance(eye), c, t.0)).filter(|(d, _, _)| *d < LIT_REACH).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));

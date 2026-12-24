@@ -9,7 +9,7 @@ use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
 
 use atlas_mesh::Masks;
 use atlas_visibility::solids::Fill;
-use atlas_world::{edits::EditStore, lod::{node_buffer, BoundsCache}, terrain::CHUNK};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache}, terrain::CHUNK};
 
 /// Every near chunk not drawn has hardly a point in sight, by lines through samples made
 /// afresh; and one that isn't there has no mesh. How many are drawn, and not there.
@@ -61,7 +61,18 @@ fn child() {
     }
     rest(&mut app, "dug");
     check(&mut app, "dug");
+    // Another world loaded over it: the hole gone, a wall before the eye, a cavern far off
+    // under the ground. What was known of the old one mustn't stay.
+    let mut other = EditStore::default();
+    for i in 0..60 * 40 * 6 {
+        let p = IVec3::new(180 + i % 6, top as i32 - 10 + i / 6 % 40, 90 + i / 240);
+        other.set(p, atlas_voxel::Sample::new(255, atlas_voxel::Material::Stone));
+    }
+    app.insert_resource(other);
     app.world_mut().resource_mut::<TerrainLod>().rebuild_all();
+    let (gen2, origin) = (gen.clone(), app.world().resource::<TerrainLod>().window.origin);
+    let terrain = crate::terrain::window::build_window(&gen2, app.world().resource::<EditStore>(), origin, None);
+    app.insert_resource(terrain);
     rest(&mut app, "loaded");
     check(&mut app, "loaded");
     let eye = Vec3::new(120.0, gen.shape(120.0, 100.0).height + 60.0, 100.0);
@@ -69,6 +80,23 @@ fn child() {
     rest(&mut app, "moved");
     let (more, _) = check(&mut app, "moved");
     assert!(more > drawn, "{more} drawn from high up, {drawn} from the ground");
+}
+
+/// Far trees are cards, whose mesh says nothing of their height: they are met all the same.
+#[test]
+fn far_trees_stand_up_too() {
+    use atlas_world::{edits::Overlay, foliage::{place, Felled}};
+    let gen = WorldGen::default();
+    let (key, trees) = (-3..3).flat_map(|z| (-3..3).map(move |x| NodeKey { level: 4, index: IVec3::new(x, 0, z) })).find_map(|k| {
+        let b = node_buffer(k, &gen, &Overlay::default(), &BoundsCache::default())?;
+        let trees = place(&gen, k, &b, &Felled::default());
+        (!trees.is_empty()).then_some((k, trees))
+    }).expect("trees");
+    let extents = [Vec2::splat(4.0); crate::render::foliage::impostors::KINDS.len()];
+    let (mesh, ..) = crate::render::foliage::impostors::cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), 1.0, &extents).unwrap();
+    let boxes = sight::foliage_boxes(key, &mesh, Some(&trees));
+    assert!(boxes.len() == trees.len() && boxes.iter().all(|(lo, hi)| hi.y > lo.y));
+    assert!(atlas_visibility::meta::canopy::Canopy::of(boxes.into_iter(), key.step() as f32).is_some());
 }
 
 fn run(way: &str) {

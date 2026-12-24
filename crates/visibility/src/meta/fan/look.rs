@@ -38,6 +38,8 @@ impl<M: Meta> Fan<M> {
         }
         let still = self.still;
         self.lines = 0;
+        // One asked for and gone from view before it was built isn't asked for any more.
+        self.asked.retain(|_, at| now - *at <= HOLD);
         self.turn = self.turn.wrapping_add(1);
         // Those in sight whose time is running out, and those near that may be in
         // sight by now: at the point they were met.
@@ -83,6 +85,8 @@ impl<M: Meta> Fan<M> {
                 // Mostly up: from there most is seen.
                 let far = self.scatter() * 2.0 * Eyes::WIDER;
                 Vec3::new(far.x, far.y.abs(), far.z).clamp_length_max(Eyes::WIDER)
+            } else if i == 3 {
+                Vec3::Y * Eyes::UP * self.random()
             } else {
                 (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
             };

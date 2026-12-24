@@ -191,7 +191,10 @@ pub(crate) fn aim_probe(mut probe: ResMut<Probe>, culling: Res<Culling>, lod: Re
     };
     cuboid(lo, hi).for_each(|(a, b)| gizmos.line(a, b, Color::WHITE));
     let triangles = parts.iter().map(|p| p.triangles).sum::<usize>() / 1000;
-    let says = if culling.hides(key) {
+    let says = if culling.sight().is_some() {
+        // The fan keeps its points to itself, in its task.
+        if culling.hides(key) { "hidden: no line of the fan meets it" } else { "drawn: a line of the fan met it, or it is new" }
+    } else if culling.hides(key) {
         // The same lines every frame.
         let points = Seen::default().points(key, &culling.chunks[&key], 40);
         let solids = Solids::new(&culling.chunks, eye);

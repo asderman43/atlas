@@ -54,11 +54,11 @@ impl Builders {
             self.going.remove(&k);
             made.push(method.built(k, &look.world.nodes[&k]));
         }
-        if self.going.len() >= 16 {
+        if self.going.len() >= method.at_once() {
             return;
         }
         for k in method.wants(look) {
-            if self.going.len() >= 16 {
+            if self.going.len() >= method.at_once() {
                 break;
             }
             if self.going.contains_key(&k) {

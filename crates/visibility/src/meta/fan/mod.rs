@@ -58,7 +58,7 @@ pub const HOLD: f32 = 1.0;
 const AGAIN: f32 = 0.25;
 
 /// How long one met from close by is drawn, while the eye moves.
-const SOON: f32 = 0.3;
+const SOON: f32 = 0.8;
 
 /// Of the lines a frame, one in so many goes to a chunk known and not met: to a place where
 /// it has surface, by chance. A crest that only just stands into a chunk is a sliver
@@ -83,6 +83,8 @@ impl Eyes {
     /// units, and from this far round the eye, is kept or built.
     const AHEAD: (f32, f32) = (2.0, 200.0);
     pub const ROUND: f32 = 16.0;
+    /// And this far up: from higher most comes into sight at once.
+    const UP: f32 = 40.0;
     /// While the eye rests, chunks not known are asked for from this far round it: what is
     /// known is built when it comes into view, not one after another as each is seen past.
     const WIDER: f32 = 90.0;
@@ -184,7 +186,7 @@ impl<M: Meta> Fan<M> {
         let before = self.fine.len();
         let (met, still) = (&self.met, self.still);
         // One whose mesh is kept keeps them too: it isn't built again to have them.
-        let kept = |k: &NodeKey| met.get(k).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= still);
+        let kept = |k: &NodeKey| met.get(k).is_some_and(|m| now - m.near.max(m.at) <= secs || m.near.max(m.at) >= still);
         // Nor does an eye at rest ask again and again for what a rare line passes.
         self.fine.retain(|k, f| now - f.1 <= secs || f.1 >= still || kept(k));
         self.stale |= self.fine.len() != before;
@@ -228,7 +230,7 @@ impl<M: Meta> Fan<M> {
 
     /// Whether a line from round the eye met a chunk within `secs`.
     pub fn near_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
-        self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= self.still)
+        self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.near.max(m.at) >= self.still)
     }
 
     /// Whether `p` is in rock or right beside it, as far as is known: an eye there may see

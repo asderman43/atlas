@@ -142,6 +142,12 @@ impl Culling {
         }
     }
 
+    /// Whether lines have waited a while for the samples of a chunk that is built: it isn't
+    /// only that the last build isn't in the last answer yet.
+    pub(crate) fn lacks_samples(&self, key: NodeKey) -> bool {
+        self.sight.as_ref().is_some_and(|s| s.lacks_samples(key)) && self.fresh.get(&key).is_none_or(|t| self.now - t > 0.5)
+    }
+
     pub(crate) fn sight(&self) -> Option<&sight::Sight> {
         self.sight.as_ref()
     }
@@ -271,10 +277,12 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     culling.motion = Some(motion);
     culling.now = time.elapsed_secs();
     if let Some(mut sight) = culling.sight.take() {
-        let chunks = lod.looked_through(&sight);
+        // One built and waiting for others before it shows is fresh when it does.
+        let now = culling.now;
+        culling.fresh.iter_mut().filter(|f| lod.waits(*f.0)).for_each(|f| *f.1 = now);
         // Frozen, it looks all round.
         let facing = culling.frozen.is_none().then(|| *camera.forward());
-        sight.turn(eye, motion.velocity, facing, culling.now, chunks.into_iter());
+        sight.turn(eye, motion.velocity, facing, culling.now, |sight| lod.looked_through(sight));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
         let hide = |c: &Culling, key: NodeKey| c.on && !sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && c.fresh.get(&key).is_none_or(|t| c.now - t > FRESH);
         let (bytes, lines, pass) = sight.stats();

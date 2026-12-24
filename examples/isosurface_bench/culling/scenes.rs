@@ -18,13 +18,13 @@ pub struct Scene {
     pub to: Option<(Vec3, f32)>,
 }
 
-pub const NAMES: [&str; 20] = [
+pub const NAMES: [&str; 21] = [
     // Underground.
     "sealed caves", "pinhole near", "pinhole far", "hole far", "dug shaft", "cave mouth", "in a cave", "small join",
     // Horizon.
     "hills", "hillside", "mountain", "range behind", "over a ridge", "peak over ridge", "gap and tunnel", "tower and notch", "high up",
     // Moving.
-    "moving in hills", "up over a ridge", "down a shaft",
+    "moving in hills", "up over a ridge", "down a shaft", "rising fast",
 ];
 
 /// Digs or builds in balls of radius `r` along `a..=b`.
@@ -190,6 +190,12 @@ pub fn scene(name: &'static str) -> Scene {
         "moving in hills" => {
             let mut s = as_is(over(&gen, -1900.0, 700.0, 8.0));
             s.to = Some((Vec3::new(-1840.0, gen.height(-1840.0, 740.0).max(gen.height(-1870.0, 720.0)).max(s.eye.y - 6.0) + 8.0, 740.0), 20.0));
+            s
+        }
+        // Added 2026-12-24, after a hole found in the game: off from rest at 90 a second.
+        "rising fast" => {
+            let mut s = as_is(Vec3::new(150.0, 46.0, 120.0));
+            s.to = Some((Vec3::new(150.0, 100.0, 120.0), 90.0));
             s
         }
         "up over a ridge" => {

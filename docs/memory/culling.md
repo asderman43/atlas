@@ -6,7 +6,7 @@ code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 
 # Culling: what is out of sight
 
-**Check a change with:** `cargo test -p atlas-visibility`; `cargo test --release --lib sight_tests -- --ignored` (the game's loop, a minute and a half); `cargo run --release --example isosurface_bench -- culling` (the scenes); a picture against one with everything built (below).
+**Check a change with:** `cargo test -p atlas-visibility`; `cargo test --release --lib sight_tests -- --ignored` (the game's loop, half a minute); `cargo run --release --example isosurface_bench -- culling` (the scenes); a picture against one with everything built (below).
 
 > Three ways are in the tree while the user chooses: the **baseline** (no flag), and the
 > fan of lines with **words** or **tiers** (`ATLAS_EXP=words`, `ATLAS_EXP=tiers`). When one is
@@ -37,12 +37,12 @@ A chunk is drawn or hidden whole (the user's rule). Trees of a chunk that is the
 - The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
 - `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
 - `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`, of every level. A new chunk in the place of one that is drawn is always built: the old one waits for it.
-- **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`.
+- **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
 - A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
 
 ## Comparing pictures
 
-Everything there: `ATLAS_ALL_FAR=1 ATLAS_ALL_CAVES=1 ATLAS_CMD="culling off"`. Then `image_diff a.png b.png 8 50-670 158,196,240`: rows without the HUD, and with the sky's colour it also counts holes, which is the number to trust while moving. `ATLAS_EXP=words,sightlog` logs every pass and what is lacking.
+Everything there, *without* `words` or `tiers` (with them, what isn't there stays away, culling off or not): `ATLAS_ALL_FAR=1 ATLAS_ALL_CAVES=1 ATLAS_CMD="culling off"`. Then `image_diff a.png b.png 8 50-670 158,196,240`: rows without the HUD, and with the sky's colour it also counts holes, which is the number to trust while moving. `ATLAS_EXP=words,sightlog` logs every pass and what is lacking.
 
 ## The harness (`examples/isosurface_bench/culling/`)
 

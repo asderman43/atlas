@@ -33,6 +33,10 @@ pub trait Method {
     /// Bytes of all chunks' metadata; of tables and working memory.
     fn bytes(&self) -> (usize, usize);
     fn lines(&self) -> usize;
+    /// Builds at once, as the game has it.
+    fn at_once(&self) -> usize {
+        16
+    }
     /// What it knows of a chunk, for `why=1`.
     fn why(&self, _key: NodeKey) -> String {
         String::new()

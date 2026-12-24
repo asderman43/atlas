@@ -836,9 +836,12 @@ impl TerrainLod {
         touched.retain(|k, _| wanted.contains(k));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.entity.is_some() && r.shown && !culling.hides(**k)).map(|(k, _)| *k).collect();
+        // Built, and lines wait for samples that are gone: only a build brings them back.
+        let lacking = |k: &&NodeKey| resident.contains_key(*k) && !beyond.contains(*k) && !pending.contains_key(*k) && culling.lacks_samples(**k);
+        self.stale.extend(wanted.iter().filter(lacking).copied());
         let mut unseen = |k: &&NodeKey| {
             let built = resident.contains_key(*k) && !beyond.contains(*k);
-            if k.contains(home) || sight.wants(**k) {
+            if k.contains(home) || sight.wants(**k) || resident.get(*k).is_some_and(|r| !r.shown) && !beyond.contains(*k) {
                 touched.insert(**k, now);
                 return false;
             }
@@ -850,6 +853,11 @@ impl TerrainLod {
             !known && !pending.contains_key(*k) && !old.iter().any(|o| o.overlaps(**k))
         };
         wanted.iter().filter(|k| unseen(k)).copied().collect()
+    }
+
+    /// Whether a node is built and not shown yet: an old one is still in its place.
+    pub(crate) fn waits(&self, key: NodeKey) -> bool {
+        self.resident.get(&key).is_some_and(|r| !r.shown)
     }
 
     /// The chunks lines go through: those wanted, and while one isn't known, the old one
@@ -971,6 +979,10 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             None => foliage_mesh(key, &trees, &tufts),
         }
     };
+    let boxes = match (&trees_mesh, sight::way()) {
+        (Some((mesh, ..)), Some(_)) => sight::foliage_boxes(key, mesh, cards.is_some().then_some(&trees)),
+        _ => Vec::new(),
+    };
     // Its box, the trees' too.
     let mut bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))).map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)));
     if let Some((_, aabb, _)) = &trees_mesh {
@@ -1002,19 +1014,6 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     let masks = Arc::new(masks);
     let learned = sight::way().map(|_| {
         span!("node: sight");
-        // Each tree by its card, each triangle of trees and grass near by.
-        let boxes: Vec<(Vec3, Vec3)> = match (&trees_mesh, &cards) {
-            (None, _) => Vec::new(),
-            (Some(_), Some(_)) => trees.iter().map(|t| {
-                let (root, wide) = ((t.root - key.sample_origin().as_vec3()) / key.step() as f32, 0.4 * t.height() * widening(key.level) / key.step() as f32);
-                (root - Vec3::new(wide, 0.0, wide), root + Vec3::new(wide, 1.1 * t.height() / key.step() as f32, wide))
-            }).collect(),
-            (Some((mesh, ..)), None) => {
-                let at = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap_or(&[]);
-                let corners: Vec<usize> = mesh.indices().map_or(Vec::new(), |i| i.iter().collect());
-                corners.chunks_exact(3).map(|t| t.iter().map(|&i| Vec3::from(at[i])).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))).collect()
-            }
-        };
         Learned::of(Ok(&masks)).under(&boxes, key)
     });
     // The samples' bits, unless the fan keeps its own.
@@ -1114,6 +1113,10 @@ pub fn stream_terrain(
     // Far ones behind the horizon: open air, nothing built.
     let beyond = lod.beyond_horizon(&culling, &edits, eye, secs);
     let unbuilt: HashSet<NodeKey> = cold.union(&beyond).copied().collect();
+    // One going away before it was built again: what is known of it is of its old samples.
+    for key in beyond.iter().filter(|k| !lod.beyond.contains(*k) && (lod.stale.contains(*k) || lod.pending.contains_key(*k))) {
+        culling.unlearn(*key);
+    }
     let wanted = &lod.wanted;
     lod.pending.retain(|k, _| wanted.contains(k) && !unbuilt.contains(k));
     // Cold nodes (new, or built and gone cold) become stand-ins; stand-ins
