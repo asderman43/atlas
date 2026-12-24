@@ -293,3 +293,113 @@ The user kept `words`. Tiers and the baseline are deleted, so the game and the h
 alone; the baseline's numbers to hold a new method to are in "Final numbers". The code of all
 three is in git at `67872be`. Next: a flood fill again, with stricter rules and tables worked
 out beforehand, at the user's word.
+
+## A flood fill with stricter rules (2026-12-24)
+
+Written down before coding. All three fill air outward from the eye, near blocks before far
+ones, over the 4³ blocks of `Words`, which line up across chunks of a level (60 is 15 fours).
+None sends lines. What the old fill carried was "wet"; these carry *which directions from the
+eye* are still open. A direction doesn't change on its way, so passing it on costs no rounding.
+
+| | windows | tiles | front |
+|---|---|---|---|
+| carried, a block | one rectangle of directions, as slopes on a face of a cube round the eye: 16 bytes | 8 x 8 tiles of directions, a bit each, laid on a grid the same for all blocks: 8 bytes and its place | none; one picture of what is lit for the whole way that far, 6 x 128² bits |
+| a step | the window and the opening's own rectangle, whichever is narrower | the tiles, shifted to the block's place, and those the opening covers | the picture and that of the next plane's air |
+| two ways meet | the rectangle round both | either's tiles: nothing is added | cannot: a direction is in the picture once |
+| bytes a chunk, kept | none past `Words` | none past `Words` | none past `Words` |
+| looked up | the rectangle of air in a 4 x 4 face (65,536 bytes) | the same; and rectangles as tiles (64 words twice), tiles made coarser or finer (256 each) | how a row of 60 samples falls on the picture, by depth |
+| a hill's air | behind it only directions over its crest are left | the same | the same |
+| a pinhole in the eye's chunk | leaves the hole's own directions, and they go straight on | the same | the same |
+| never hides what is in sight | meant to: every rounding is outward | the same | the same, if a tile with any air counts |
+| expected to break it | slanting crests: the rectangle round a half lit block is all of it, and the next goes on from there ("over a ridge", "mountain") | time: air is filled block by block; and a tile half shut stays open | tiles are samples wide far off: "high up"; time, 600 planes a face |
+
+### What was built, and what broke each
+
+Screened on ten scenes, plain code, every chunk known from the start. Over-draw, and what was missed.
+
+| | hills | hillside | mountain | over a ridge | pinhole near | high up | time a fill |
+|---|---|---|---|---|---|---|---|
+| windows | 40% | 54% | 119% | 33% | 68% | - | 35 to 41 ms, made quick |
+| tiles | 36% | 55% | 92% | 116% | - | - | hundreds of ms |
+| tiles, open only if their middle is | -4% | -19% | 34% | - | - | - | the same; about 3500 ppm missed |
+| both, sifted | 13 to 16% | 3% | 34% | 13% | 49% | 44% | 290 to 460 ms |
+
+(Screened one after another, while what counts as met was still changing: compare within a few points only. `-`: not run in this form.)
+
+- **Windows** were broken by slanted crests, as expected: the rectangle round a half lit block is all of it.
+- **Tiles** by thin openings and half shut tiles, which stay open and leak on. Made strict (the middle counts), they lose what is seen from along an edge.
+- **The front was not built.** It has the tiles' fault with coarser tiles far off, and 600 planes a face to fill.
+- **Both together** is what was kept: a direction is open if window *and* tiles say so. The window's edges are exact, the tiles know what within it is shut. Inside a block of rock and air the light is *sifted* by its four layers.
+- **What counts as met** mattered as much as the rule. A chunk is met where light *ends* on its samples, not where light passes them: the mountain went from 76% to some 34%.
+
+**Hills and pinholes no longer open everything**: hills 15% over, both pinholes 60% where words has 61 to 66% (much the same as the sealed caves without a hole: what is over there is the land, not the caves). Of the caves one chunk
+is held, by the pinhole near the eye, and none by the other.
+
+### The tables, with and without
+
+| table | size | without | with |
+|---|---|---|---|
+| which 20-sample parts of a chunk hold air, rock, both; open air is then filled by parts, not by 4s | 16 bytes a chunk, once when built | 122 ms (mountain) | 43 ms |
+| - the same rule, the table worked out each fill | | 34, 50 ms (mountain, high up) | 24, 44 ms |
+| what lies past each side of a chunk where the level changes | 96 bytes a chunk, once for a set of chunks | 43, 8.7 ms (mountain, small join) | 24, 3.5 ms |
+| rectangle of air in a 4 x 4 side | 65,536 bytes, shared | 24.6, 45.5 ms (mountain, high up) | 23.9, 44.0 ms |
+| rectangles as tiles | 576 bytes, shared | 24.8, 46.0 ms | 23.9, 44.0 ms |
+| one over each depth in a chunk | 516 bytes, one at a time | 24.5, 46.9 ms | 23.9, 44.0 ms |
+
+One run each. The two that know something about the *world* bring five times. The three that stand for a few
+operations bring 2 to 6% each: a rectangle is worked out about as fast as it is fetched. A flag for blocks lit
+all over brought 3% and was dropped. Beyond that nothing could be looked up: what a block hands
+on depends on the eye.
+
+### Never hides what is in sight?
+
+Meant to: every rounding is outward, so a direction open through the samples stays open. With the tiles
+rounded nearer (a quarter of a tile), over-draw fell a little (high up 42% for 55%), but for two
+frames in "up over a ridge" 39 chunks went dark (74,880 ppm), seen along an edge. It is **not proven**: it
+holds for samples as boxes, and the mesh cuts corners off those.
+
+An eye in rock sees nothing, and trees aren't met: `words` does both.
+
+It misses 1.4 ppm (two far chunks, 9 pixels) in one still scene of 17, "peak over ridge", with every
+chunk known. Why was not looked into.
+
+### Final numbers of the fill
+
+All 21 scenes, three runs, nothing else running, a fill or pass every frame. Runs apart by `/`.
+
+| | flood | words |
+|---|---|---|
+| **a fill or pass, median scene** | **37.1 / 35.7 / 35.7 ms** | 0.92 / 0.91 / 0.89 ms |
+| its worst frame, middle scene | 41 / 41 / 39 ms | 1.25 / 1.16 / 1.27 ms |
+| over-draw, all triangles | 27 / 28 / 28% | 15 / 14 / 14% |
+| missed, ppm summed | 370 / 360 / 360 | 242 / 1378 / 880 |
+| still scenes with a miss, of 17 | 1 / 1 / 1 | 3 / 2 / 6 |
+| worst scene for misses, "up over a ridge" | 300 / 300 / 300 | 137 / 1058 / 725 |
+| worst wait for a chunk to appear | 3 frames | 22 / 34 / 19 |
+| ground mesh held; underground, behind land | 128 MB; 8, 37 | 130 MB; 4, 43 |
+| kept, a scene | 0.73 MB | 0.68 MB |
+
+- Its misses are nearly all in moving scenes, in the few frames after setting off, where chunks are still
+  being built. They are asked for by fills from where the eye is going.
+- Worst over-draw: the scenes with caves (60%, where words has about the same), "high up" (55%; words
+  6%), "mountain" (37%; 13%), "cave mouth" (31%; 4 to 9%).
+- At rest it gives the same answer every time: there is no luck of where lines fall.
+- **It is 40 times slower**: about 130,000 boxes at some 280 ns. The best case, a closed cave, is 2.2 ms.
+
+### Potential of the fill (estimated, but where it says measured)
+
+| | now | could be | from | work |
+|---|---|---|---|---|
+| wait for an answer | 36 ms | 8 to 10 ms | the six faces share nothing but what they met: a core each, of six | a day; the same processor time |
+| processor time | 36 ms | 15 to 20 ms | most of a mixed block is laying up to 8 rectangles for each of 4 layers on the tiles, 15 or so operations each: 8 at once (AVX2) | a week |
+| over-draw, "high up" | 55% | 42% *measured* | tiles rounded nearer; but it brings back the dark frames | not worth it |
+
+Both together leave 4 to 5 ms to wait, and still 15 to 20 times the processor time of `words`. **What
+blocks it is the count of boxes**: a fill visits all the air in sight, a line only what is on it. Fewer
+boxes means larger ones where rock and air mix, and the small ones are what keeps a crest sharp.
+
+It was not run in the game.
+
+**Deleted**, at the user's word: 40 times slower than `words`, and it draws more. The code was not kept:
+its branch is deleted too, so this record is what there is. What it did better is open for `words`:
+chunks missed for a few frames while moving.
