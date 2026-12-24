@@ -18,7 +18,7 @@ use bevy::{
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::meta::{bricks::{Bricks, TOUCH}, fan::{Eyes, Fan, Known}, words::Words, Meta, Pass};
+use atlas_visibility::meta::{bricks::{Bricks, TOUCH}, canopy::Canopy, fan::{Eyes, Fan, Known}, words::Words, Meta, Pass};
 use atlas_world::lod::NodeKey;
 
 use crate::dev::{exp, span};
@@ -38,6 +38,7 @@ pub(crate) fn way() -> Option<Way> {
     *WAY
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) enum Kept {
     Words(Words),
     Bricks(Bricks<10, TOUCH>),
@@ -72,6 +73,13 @@ impl Meta for Kept {
         }
     }
 
+    fn cut_by(&self, p: Vec3, masks: Option<&Masks>) -> Option<bool> {
+        match self {
+            Kept::Words(m) => m.cut_by(p, masks),
+            Kept::Bricks(m) => m.cut_by(p, masks),
+        }
+    }
+
     fn pick(&self, random: [f32; 4]) -> Option<Vec3> {
         match self {
             Kept::Words(m) => m.pick(random),
@@ -91,12 +99,20 @@ impl Meta for Kept {
 pub(crate) struct Learned {
     known: Known<Kept>,
     masks: Option<Arc<Masks>>,
+    canopy: Option<Canopy>,
 }
 
 impl Learned {
     /// (In the build's task.)
     pub(crate) fn of(masks: Result<&Arc<Masks>, bool>) -> Learned {
-        Learned { known: Known::of(masks.map(|m| &**m)), masks: masks.ok().filter(|_| way() == Some(Way::Tiers)).cloned() }
+        Learned { known: Known::of(masks.map(|m| &**m)), masks: masks.ok().filter(|_| way() == Some(Way::Tiers)).cloned(), canopy: None }
+    }
+
+    /// With what stands on its ground: boxes in buffer cells.
+    pub(crate) fn under(mut self, boxes: &[(Vec3, Vec3)], key: NodeKey) -> Learned {
+        let a = atlas_voxel::APRON as f32;
+        self.canopy = Canopy::of(boxes.iter().map(|b| (b.0 - a, b.1 - a)), key.step() as f32);
+        self
     }
 }
 
@@ -113,7 +129,6 @@ struct Answer {
     /// Worth a mesh, and chunks not known that a line got to.
     keeps: HashSet<NodeKey>,
     asked: HashSet<NodeKey>,
-    in_rock: bool,
     bytes: usize,
     lines: usize,
     micros: u128,
@@ -121,9 +136,12 @@ struct Answer {
 
 /// How long a mesh is kept after a line last met its chunk, in seconds.
 const KEEP: f32 = 3.0;
+/// How far to each side of where the camera looks half the lines go (a tangent): the
+/// corners of a wide screen.
+const WIDE: f32 = 0.9;
 /// Lines a pass.
 const LINES: usize = 512;
-/// Passes in a row that ask for nothing new before the world counts as loaded.
+/// Passes in a row that ask for nothing before the world counts as loaded.
 const SETTLED: u32 = 60;
 
 pub(crate) struct Sight {
@@ -141,7 +159,8 @@ impl Default for Sight {
         let mut fan = Fan::default();
         fan.tiers = way() == Some(Way::Tiers);
         // The sun's way, and how far its shadows go (`loading.rs`).
-        fan.sun = Some((crate::app::SUN.normalize(), 450.0, crate::terrain::stream::SHADOW_LEVELS));
+        // (`ATLAS_EXP=nosun`: hidden ground shades nothing, to compare.)
+        fan.sun = (!exp("nosun")).then_some((crate::app::SUN.normalize(), 450.0, crate::terrain::stream::SHADOW_LEVELS));
         Sight { fan: Some(Box::new(fan)), task: None, events: Vec::new(), known: HashSet::default(), chunks: Vec::new(), answer: Answer::default(), quiet: 0 }
     }
 }
@@ -150,7 +169,6 @@ impl Sight {
     pub(crate) fn learned(&mut self, key: NodeKey, learned: Learned) {
         self.known.insert(key);
         self.events.push(Event::Learned(key, Box::new(learned)));
-        self.quiet = 0;
     }
 
     /// A chunk is gone, or its samples changed while nothing was built of it.
@@ -173,10 +191,6 @@ impl Sight {
         self.answer.draws.contains(&key)
     }
 
-    pub(crate) fn in_rock(&self) -> bool {
-        self.answer.in_rock
-    }
-
     /// Whether the last passes asked for nothing.
     pub(crate) fn settled(&self) -> bool {
         self.quiet >= SETTLED
@@ -190,13 +204,15 @@ impl Sight {
 
     /// Takes a finished pass and sends the next, over `chunks` (all that are drawn or
     /// to be, old ones being replaced too). Whether an answer came.
-    pub(crate) fn turn(&mut self, eye: Vec3, velocity: Vec3, now: f32, chunks: impl Iterator<Item = NodeKey>) -> bool {
+    pub(crate) fn turn(&mut self, eye: Vec3, velocity: Vec3, facing: Option<Vec3>, now: f32, chunks: impl Iterator<Item = NodeKey>) -> bool {
         let mut came = false;
         if let Some(task) = self.task.take_if(|t| t.is_finished()) {
             let (fan, answer) = block_on(task);
             self.fan = Some(fan);
-            let news = answer.asked.iter().chain(&answer.keeps).any(|k| !self.answer.asked.contains(k) && !self.answer.keeps.contains(k));
-            self.quiet = if news || !answer.asked.is_empty() { 0 } else { self.quiet + 1 };
+            self.quiet = if answer.asked.is_empty() { self.quiet + 1 } else { 0 };
+            if exp("sightlog") {
+                info!("sight: {} known, asked {:?}, keeps {}, draws {}, quiet {}, {} us", self.known.len(), answer.asked.iter().take(3).collect::<Vec<_>>(), answer.keeps.len(), answer.draws.len(), self.quiet, answer.micros);
+            }
             self.answer = answer;
             came = true;
         }
@@ -214,10 +230,16 @@ impl Sight {
             for event in events {
                 match event {
                     Event::Learned(key, learned) => {
-                        if fan.known.contains_key(&key) {
-                            fan.changed(now);
+                        // Built again as it was: nothing is new but its samples.
+                        let known = fan.known.get(&key);
+                        if known != Some(&learned.known) {
+                            if known.is_some() {
+                                fan.changed(now);
+                            }
+                            fan.learned(key, learned.known);
                         }
-                        fan.learned(key, learned.known);
+                        fan.asked.remove(&key);
+                        fan.grown(key, learned.canopy);
                         if let Some(m) = learned.masks {
                             fan.lend(key, m, now);
                         }
@@ -226,16 +248,12 @@ impl Sight {
                     Event::Chunks(keys) => fan.set_chunks(keys, eye),
                 }
             }
-            let in_rock = fan.in_rock(eye);
-            if !in_rock {
-                fan.look(Eyes { now: eye, velocity }, now, LINES);
-            }
+            fan.look(Eyes { now: eye, velocity, facing: facing.map(|f| (f, WIDE)) }, now, LINES);
             fan.drop_fine(now, KEEP);
             let answer = Answer {
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.keeps(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),
-                in_rock,
                 bytes: fan.bytes(),
                 lines: fan.lines,
                 micros: started.elapsed().as_micros(),

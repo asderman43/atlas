@@ -17,7 +17,7 @@ use atlas_voxel::APRON;
 
 use super::{Meta, Pass};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Block {
     rock: u64,
     mixed: u64,
@@ -25,6 +25,7 @@ struct Block {
     first: u32,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Words {
     /// The first is the whole chunk.
     blocks: Box<[Block]>,
@@ -150,6 +151,12 @@ impl Meta for Words {
     fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {
         let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
         (0..8).any(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2)))
+    }
+
+    fn cut_by(&self, p: Vec3, _masks: Option<&Masks>) -> Option<bool> {
+        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
+        let solid = (0..8).filter(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2))).count();
+        Some((1..8).contains(&solid))
     }
 
     fn pick(&self, random: [f32; 4]) -> Option<Vec3> {

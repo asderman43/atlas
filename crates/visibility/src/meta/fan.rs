@@ -15,19 +15,20 @@ use bevy_platform::collections::HashMap;
 use atlas_mesh::Masks;
 use atlas_world::lod::NodeKey;
 
-use super::{grid::Grid, Meta, CELLS};
+use super::{canopy::{Canopy, OVER}, crests::Crests, grid::Grid, Meta, CELLS};
 
 /// What is known of a chunk.
+#[derive(PartialEq, Eq)]
 pub enum Known<M> {
     Air,
     Rock,
-    Surface(Arc<M>),
+    Surface(Arc<M>, Crests),
 }
 
 impl<M: Meta> Known<M> {
     pub fn of(masks: Result<&Masks, bool>) -> Self {
         match masks {
-            Ok(m) => Known::Surface(Arc::new(M::of(m))),
+            Ok(m) => Known::Surface(Arc::new(M::of(m)), Crests::of(m)),
             Err(true) => Known::Rock,
             Err(false) => Known::Air,
         }
@@ -67,6 +68,9 @@ pub struct Eyes {
     pub now: Vec3,
     /// Units a second.
     pub velocity: Vec3,
+    /// Where it looks, and how far to each side (the tangent of the angle): half the
+    /// lines go there. All round otherwise.
+    pub facing: Option<(Vec3, f32)>,
 }
 
 impl Eyes {
@@ -99,7 +103,7 @@ enum Here<M> {
     Unknown,
     Air,
     Rock,
-    Surface(Arc<M>, Option<Arc<Masks>>, f32),
+    Surface(Arc<M>, Option<Arc<Masks>>, f32, Crests),
 }
 
 pub struct Fan<M> {
@@ -110,11 +114,14 @@ pub struct Fan<M> {
     /// Samples of the chunks lines pass close to the surface of, and when one last did:
     /// the second tier. Without [`Fan::tiers`] none are kept.
     pub fine: HashMap<NodeKey, (Arc<Masks>, f32)>,
+    /// What stands on the ground of chunks that have trees or grass.
+    pub canopies: HashMap<NodeKey, Arc<Canopy>>,
     pub tiers: bool,
     pub meets: f32,
     keys: Vec<NodeKey>,
     /// Per chunk of `keys`: what lines find there; brought up to date when changed.
     here: Vec<Here<M>>,
+    tall: Vec<Option<Arc<Canopy>>>,
     stale: bool,
     grid: Grid,
     /// The way to the sun, and how far from the eye its shadows are drawn, for chunks of
@@ -137,7 +144,7 @@ pub struct Fan<M> {
 
 impl<M> Default for Fan<M> {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), sun: None, leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, end: None, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), sun: None, leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, end: None, lines: 0 }
     }
 }
 
@@ -183,11 +190,12 @@ impl<M: Meta> Fan<M> {
 
     fn refresh(&mut self) {
         self.stale = false;
+        self.tall = self.keys.iter().map(|k| self.canopies.get(k).cloned()).collect();
         self.here = self.keys.iter().map(|k| match self.known.get(k) {
             None => Here::Unknown,
             Some(Known::Air) => Here::Air,
             Some(Known::Rock) => Here::Rock,
-            Some(Known::Surface(m)) => Here::Surface(m.clone(), self.fine.get(k).map(|f| f.0.clone()), f32::NEG_INFINITY),
+            Some(Known::Surface(m, crests)) => Here::Surface(m.clone(), self.fine.get(k).map(|f| f.0.clone()), f32::NEG_INFINITY, *crests),
         }).collect();
     }
 
@@ -195,6 +203,16 @@ impl<M: Meta> Fan<M> {
         self.known.remove(&key);
         self.met.remove(&key);
         self.fine.remove(&key);
+        self.canopies.remove(&key);
+        self.stale = true;
+    }
+
+    /// What stands on a chunk's ground now.
+    pub fn grown(&mut self, key: NodeKey, canopy: Option<Canopy>) {
+        match canopy {
+            Some(c) => self.canopies.insert(key, Arc::new(c)),
+            None => self.canopies.remove(&key),
+        };
         self.stale = true;
     }
 
@@ -227,7 +245,7 @@ impl<M: Meta> Fan<M> {
         let at = (p - self.grid.origin.as_vec3() - c.lo) * (CELLS as f32 / c.size);
         match &self.here[c.id] {
             Here::Rock => true,
-            Here::Surface(m, fine, _) => m.solid_by(at, fine.as_deref()),
+            Here::Surface(m, fine, ..) => m.solid_by(at, fine.as_deref()),
             _ => false,
         }
     }
@@ -244,7 +262,7 @@ impl<M: Meta> Fan<M> {
     }
 
     pub fn bytes(&self) -> usize {
-        self.known.values().map(|k| if let Known::Surface(m) = k { m.bytes() } else { 0 }).sum::<usize>() + self.fine.len() * 64 * 64 * 8
+        self.known.values().map(|k| if let Known::Surface(m, _) = k { m.bytes() + size_of::<Crests>() } else { 0 }).sum::<usize>() + self.fine.len() * 64 * 64 * 8 + self.canopies.len() * size_of::<Canopy>()
     }
 
     fn random(&mut self) -> f32 {
@@ -287,11 +305,19 @@ impl<M: Meta> Fan<M> {
             let seen = now - m.at <= HOLD || m.at >= still;
             (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && mine)
         };
+        if self.in_rock(eye) {
+            for _ in 0..lines {
+                let d = self.next();
+                self.from_rock(eye, d, now);
+            }
+            self.ask_for_samples(now);
+            return;
+        }
         let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
         for (key, met) in due {
             let mut to = met.point;
             let random = [self.random(), self.random(), self.random(), self.random()];
-            let picked = if met.tries % 2 == 1 { self.known.get(&key).and_then(|k| if let Known::Surface(m) = k { m.pick(random) } else { None }) } else { None };
+            let picked = if met.tries % 2 == 1 { self.known.get(&key).and_then(|k| if let Known::Surface(m, _) = k { m.pick(random) } else { None }) } else { None };
             if let Some(p) = picked {
                 to = key.min().as_vec3() + p * key.step() as f32;
             } else if met.tries > 0 {
@@ -323,17 +349,27 @@ impl<M: Meta> Fan<M> {
             for _ in 0..self.here.len() {
                 self.aim = (self.aim + 1) % self.here.len();
                 let key = self.keys[self.aim];
-                let Here::Surface(m, ..) = &self.here[self.aim] else { continue };
+                let Here::Surface(m, _, _, crests) = &self.here[self.aim] else { continue };
                 if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
                     continue;
                 }
-                let m = m.clone();
+                let (m, crests) = (m.clone(), *crests);
                 let random = [self.random(), self.random(), self.random(), self.random()];
-                if let Some(p) = m.pick(random) {
-                    // From the eye and from the places round it by turns.
-                    let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0).map_or((eye, For::Sight), |p| (p, For::Near));
-                    let way = key.min().as_vec3() + p * key.step() as f32 - from;
-                    self.line(from, way.normalize_or(Vec3::Y), f32::INFINITY, now, what);
+                // From the eye and from the places round it by turns.
+                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0).map_or((eye, For::Sight), |p| (p, For::Near));
+                // Its crests and the rest of it by turns.
+                let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
+                if let Some(p) = crests.pick(random[0]).filter(|_| i % 2 == 0) {
+                    // The mesh stands up to a cell over its highest sample: a crest is in
+                    // sight if the air just over that sample is.
+                    let to = world(p + Vec3::Y * 0.8);
+                    let way = to - from;
+                    let d = way.normalize_or(Vec3::Y);
+                    if self.line(from, d, way.length(), now, For::Way) {
+                        self.meet(self.aim, to, d, now, what);
+                    }
+                } else if let Some(p) = m.pick(random) {
+                    self.line(from, (world(p) - from).normalize_or(Vec3::Y), f32::INFINITY, now, what);
                 }
                 break;
             }
@@ -354,6 +390,10 @@ impl<M: Meta> Fan<M> {
                 let near = self.leads[self.lead];
                 let wide = 0.4 * self.random().powi(3);
                 (near + self.scatter() * wide).normalize()
+            } else if let (Some((ahead, wide)), true) = (eyes.facing, i / 8 % 4 != 0) {
+                let (x, y) = (self.random() * 2.0 - 1.0, self.random() * 2.0 - 1.0);
+                let side = ahead.any_orthonormal_vector();
+                (ahead + (side * x + ahead.cross(side) * y) * wide).normalize()
             } else {
                 self.next()
             };
@@ -366,10 +406,14 @@ impl<M: Meta> Fan<M> {
                 }
             }
         }
-        // Which samples were needed.
+        self.ask_for_samples(now);
+    }
+
+    /// Marks the samples lines needed, and asks for those not at hand.
+    fn ask_for_samples(&mut self, now: f32) {
         if self.tiers {
             for (k, h) in self.keys.iter().zip(&self.here) {
-                if let Here::Surface(_, fine, at) = h {
+                if let Here::Surface(_, fine, at, _) = h {
                     if *at == now {
                         match self.fine.get_mut(k) {
                             Some(f) if fine.is_some() => f.1 = now,
@@ -415,6 +459,80 @@ impl<M: Meta> Fan<M> {
         }
     }
 
+    /// A line passes through the trees of `c` between `t` and `end`, if it does.
+    #[allow(clippy::too_many_arguments)]
+    fn brush(&mut self, c: super::grid::Found, eye: Vec3, d: Vec3, t: f32, end: f32, now: f32, what: For) {
+        let Some(canopy) = &self.tall[c.id] else { return };
+        let scale = CELLS as f32 / c.size;
+        let a = eye - self.grid.origin.as_vec3() + d * t - c.lo;
+        if canopy.meets(a * scale, d, (end - t) * scale) {
+            self.meet(c.id, eye + d * (t + end) * 0.5, d, now, what);
+        }
+    }
+
+    /// A line stopped at `p` in `c`: beside a face, the chunk across it is met too if its
+    /// surface comes that close. Samples are taken as cubes, and the mesh between them may
+    /// leave open a pit just past the face that the cubes shut.
+    fn beside(&mut self, c: super::grid::Found, p: Vec3, d: Vec3, now: f32, what: For) {
+        let origin = self.grid.origin.as_vec3();
+        let cell = c.size / CELLS as f32;
+        let l = (p - origin - c.lo) / cell;
+        for axis in 0..3 {
+            let by = if l[axis] < 1.0 { -1.0 } else if l[axis] > CELLS as f32 - 1.0 { 1.0 } else { continue };
+            let mut q = p - origin;
+            q[axis] = c.lo[axis] + if by < 0.0 { -0.5 * cell } else { c.size + 0.5 * cell };
+            let Some(b) = self.grid.find(q, c.level) else { continue };
+            match &mut self.here[b.id] {
+                Here::Unknown => {
+                    self.asked.insert(self.keys[b.id], now);
+                }
+                Here::Surface(m, fine, needed, _) => match m.cut_by((q - b.lo) * (CELLS as f32 / b.size), fine.as_deref()) {
+                    Some(true) => self.meet(b.id, q + origin, d, now, what),
+                    Some(false) => {}
+                    None => *needed = now,
+                },
+                _ => {}
+            }
+        }
+    }
+
+    /// A line from an eye in rock: rock isn't drawn from behind, so what is in sight is what
+    /// the line meets once it is out in the air.
+    fn from_rock(&mut self, eye: Vec3, d: Vec3, now: f32) {
+        let o = eye - self.grid.origin.as_vec3();
+        let mut t = 0.0f32;
+        for _ in 0..2000 {
+            let p = o + d * t;
+            let Some(c) = self.grid.find(p, 0) else { return };
+            let scale = CELLS as f32 / c.size;
+            match &mut self.here[c.id] {
+                Here::Air => break,
+                Here::Unknown => {
+                    self.asked.insert(self.keys[c.id], now);
+                    return;
+                }
+                Here::Rock => {
+                    // Straight to the other side.
+                    let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
+                    t = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) / d).min_element().max(t) + 1e-2;
+                }
+                Here::Surface(m, fine, needed, _) => {
+                    if self.tiers {
+                        *needed = now;
+                        if fine.is_none() {
+                            return;
+                        }
+                    }
+                    if !m.solid_by((p - c.lo) * scale, fine.as_deref()) {
+                        break;
+                    }
+                    t += 1.0 / scale;
+                }
+            }
+        }
+        self.line(eye + d * t, d, f32::INFINITY, now, For::Sight);
+    }
+
     /// Follows a line to where it ends, or for `limit`: whether it got that far.
     fn line(&mut self, eye: Vec3, d: Vec3, limit: f32, now: f32, what: For) -> bool {
         self.lines += 1;
@@ -428,6 +546,16 @@ impl<M: Meta> Fan<M> {
             level = c.level;
             let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
             let out = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) * inverse).min_element().max(t + 1e-3).min(limit);
+            if what != For::Way {
+                // Trees of the chunk below may stand into this one.
+                let low = (o.y + d.y * t).min(o.y + d.y * out);
+                if low < c.lo.y + OVER {
+                    let mid = o + d * (t + out) * 0.5;
+                    if let Some(b) = self.grid.find(Vec3::new(mid.x, c.lo.y - 1.0, mid.z), c.level) {
+                        self.brush(b, eye, d, t, out, now, what);
+                    }
+                }
+            }
             match &mut self.here[c.id] {
                 Here::Unknown => {
                     self.asked.insert(self.keys[c.id], now);
@@ -440,7 +568,7 @@ impl<M: Meta> Fan<M> {
                     }
                     return false;
                 }
-                Here::Surface(m, fine, needed) => {
+                Here::Surface(m, fine, needed, _) => {
                     let scale = CELLS as f32 / c.size;
                     let (a, length) = ((o + d * t - c.lo) * scale, (out - t) * scale);
                     let mut pass = match fine {
@@ -473,12 +601,19 @@ impl<M: Meta> Fan<M> {
                             }
                         }
                     }
+                    if what != For::Way && self.tall[c.id].is_some() {
+                        let end = if pass.stops { t + pass.at / scale } else { out };
+                        self.brush(c, eye, d, t, end, now, what);
+                    }
                     if what == For::Shade && self.sun.is_some_and(|s| c.level >= s.2) {
                         return false;
                     }
                     if pass.stops && matches!(what, For::Sight | For::Near) {
                         // A cell or two back along the line, where it is air.
                         self.end = Some(eye + d * (t + pass.at / scale - 1.5 / scale).max(0.0));
+                    }
+                    if pass.stops && pass.at > 0.0 && matches!(what, For::Sight | For::Near) {
+                        self.beside(c, eye + d * (t + pass.at / scale), d, now, what);
                     }
                     if pass.meets || pass.at_once {
                         self.meet(c.id, eye + d * (t + out) * 0.5, d, now, what);

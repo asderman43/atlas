@@ -829,7 +829,7 @@ impl TerrainLod {
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.entity.is_some() && r.shown && !culling.hides(**k)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
             let built = resident.contains_key(*k) && !beyond.contains(*k);
-            if k.contains(home) || sight.wants(**k) || (built && sight.in_rock()) {
+            if k.contains(home) || sight.wants(**k) {
                 touched.insert(**k, now);
                 return false;
             }
@@ -993,7 +993,20 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     let masks = Arc::new(masks);
     let learned = sight::way().map(|_| {
         span!("node: sight");
-        Learned::of(Ok(&masks))
+        // Each tree by its card, each triangle of trees and grass near by.
+        let boxes: Vec<(Vec3, Vec3)> = match (&trees_mesh, &cards) {
+            (None, _) => Vec::new(),
+            (Some(_), Some(_)) => trees.iter().map(|t| {
+                let (root, wide) = ((t.root - key.sample_origin().as_vec3()) / key.step() as f32, 0.4 * t.height() * widening(key.level) / key.step() as f32);
+                (root - Vec3::new(wide, 0.0, wide), root + Vec3::new(wide, 1.1 * t.height() / key.step() as f32, wide))
+            }).collect(),
+            (Some((mesh, ..)), None) => {
+                let at = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap_or(&[]);
+                let corners: Vec<usize> = mesh.indices().map_or(Vec::new(), |i| i.iter().collect());
+                corners.chunks_exact(3).map(|t| t.iter().map(|&i| Vec3::from(at[i])).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))).collect()
+            }
+        };
+        Learned::of(Ok(&masks)).under(&boxes, key)
     });
     // The samples' bits, unless the fan keeps its own.
     let fill = if learned.is_some() { Fill::Air } else { Fill::Samples(masks) };

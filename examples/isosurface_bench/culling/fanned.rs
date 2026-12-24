@@ -43,7 +43,7 @@ impl<M: Meta> Method for Fanned<M> {
     fn frame(&mut self, look: &Look) -> Duration {
         self.now = look.now;
         self.home = look.leaves.iter().copied().find(|k| k.contains(NodeKey::holding(look.eye.floor().as_ivec3(), 0)));
-        self.fan.look(Eyes { now: look.eye, velocity: look.velocity }, look.now, self.lines);
+        self.fan.look(Eyes { now: look.eye, velocity: look.velocity, facing: None }, look.now, self.lines);
         self.fan.drop_fine(look.now, KEEP);
         let (fan, now, home) = (&self.fan, look.now, self.home);
         self.meshes.retain(|k, since| now - *since < KEEP || fan.near_within(*k, now, KEEP) || home == Some(*k));
@@ -52,7 +52,7 @@ impl<M: Meta> Method for Fanned<M> {
 
     fn wants(&mut self, look: &Look) -> Vec<NodeKey> {
         let met = self.fan.met.iter().map(|m| *m.0).filter(|k| self.fan.near_within(*k, look.now, HOLD));
-        let mut out: Vec<NodeKey> = met.chain(self.home).filter(|k| !self.meshes.contains_key(k) && matches!(self.fan.known.get(k), Some(Fill::Surface(_)))).collect();
+        let mut out: Vec<NodeKey> = met.chain(self.home).filter(|k| !self.meshes.contains_key(k) && matches!(self.fan.known.get(k), Some(Fill::Surface(..)))).collect();
         out.extend(self.fan.asked.iter().filter(|a| look.now - a.1 <= HOLD).map(|a| *a.0));
         out.sort_by(|a, b| a.distance(look.eye).total_cmp(&b.distance(look.eye)));
         out

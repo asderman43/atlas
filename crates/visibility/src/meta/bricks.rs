@@ -14,6 +14,7 @@ pub const TOUCH: u8 = 0;
 /// (what is thin would never stop a line).
 pub const STOP: u8 = 1;
 
+#[derive(PartialEq, Eq)]
 pub struct Bricks<const N: usize, const RULE: u8> {
     solid: Box<[u64]>,
     surface: Box<[u64]>,

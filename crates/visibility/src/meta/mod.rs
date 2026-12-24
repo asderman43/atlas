@@ -6,6 +6,8 @@
 //! the chunk's own solid samples once, and outlives them and the mesh.
 
 pub mod bricks;
+pub mod canopy;
+pub mod crests;
 pub mod faces;
 pub mod fan;
 pub mod fine;
@@ -45,6 +47,13 @@ pub trait Meta: Send + Sync {
     fn solid_by(&self, p: Vec3, masks: Option<&Masks>) -> bool {
         let c = (p + atlas_voxel::APRON as f32).floor().as_ivec3().clamp(bevy_math::IVec3::ZERO, bevy_math::IVec3::splat(62)).as_uvec3();
         masks.is_some_and(|m| m.quad(c.y as usize, c.z as usize).iter().any(|r| r >> c.x & 3 != 0))
+    }
+
+    /// Whether the surface passes the cell holding `p` (owned cells); `None` if only the
+    /// samples can say.
+    fn cut_by(&self, p: Vec3, masks: Option<&Masks>) -> Option<bool> {
+        let c = (p + atlas_voxel::APRON as f32).floor().as_ivec3().clamp(bevy_math::IVec3::ZERO, bevy_math::IVec3::splat(62)).as_uvec3();
+        masks.map(|m| m.cut(c.y as usize, c.z as usize) >> c.x & 1 != 0)
     }
 
     /// A place in the chunk (owned cells) where it has surface, by chance.

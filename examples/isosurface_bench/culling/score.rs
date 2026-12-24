@@ -169,6 +169,12 @@ pub fn run(scene: &Scene, leaves: &[NodeKey], truths: &[InSight], side: usize, m
     let sight = truths.last().unwrap();
     if scene.to.is_none() {
         missed = misses(sight, method, side);
+        if super::arg("why").is_some() {
+            for (k, px) in sight.iter().filter(|s| !method.draws(*s.0)) {
+                let n = world.nodes[k].as_ref().unwrap();
+                println!("  L{} {} {px} px, {} triangles, {:.0}..{:.0}: {}", k.level, k.index, n.triangles, n.bounds.0, n.bounds.1, method.why(*k));
+            }
+        }
     }
     let nodes: Vec<_> = leaves.iter().filter_map(|k| world.nodes[k].as_ref().ok().map(|n| (*k, n.clone()))).collect();
     let held: Vec<_> = nodes.iter().filter(|n| method.holds(n.0)).collect();

@@ -272,9 +272,11 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     culling.now = time.elapsed_secs();
     if let Some(mut sight) = culling.sight.take() {
         let chunks = lod.looked_through(&sight);
-        sight.turn(eye, motion.velocity, culling.now, chunks.into_iter());
+        // Frozen, it looks all round.
+        let facing = culling.frozen.is_none().then(|| *camera.forward());
+        sight.turn(eye, motion.velocity, facing, culling.now, chunks.into_iter());
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
-        let hide = |c: &Culling, key: NodeKey| c.on && !sight.in_rock() && !sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && c.fresh.get(&key).is_none_or(|t| c.now - t > FRESH);
+        let hide = |c: &Culling, key: NodeKey| c.on && !sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && c.fresh.get(&key).is_none_or(|t| c.now - t > FRESH);
         let (bytes, lines, pass) = sight.stats();
         let stats = CullStats { lines, ..default() };
         culling.show(&mut commands, &lod, hide, stats, started);
