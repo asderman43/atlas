@@ -156,3 +156,22 @@ Each cost a miss or a hole, and has its scene or test:
 - An eye in rock sees through it from behind: its lines first leave the rock. (The
   baseline is wrong there too: 3136 pixels at 150, 24, 120 against 159.)
 - The pass shared three threads with sixteen builds and came a quarter of a second late.
+
+## Added: one walk in place of the fan (2026-12-24)
+
+From a side chat with the user: walk the chunks' `words` once, near to far, and carry what
+is still lit, in place of sending lines one by one. The metadata is the same; nothing is
+stored but while the walk runs. Written down before coding:
+
+| | look-back | cube |
+|---|---|---|
+| what a bit means | this sample is reached: the one a step back towards the eye was, and this one isn't rock | the line through the middle of this bit still runs |
+| kept while it walks | a bit a sample of the chunks reached | 6 x 64 x 64 bits, 3 KB |
+| rounding | the step back is rounded, and the next starts from there: it may build up | none: every bit is one straight line |
+| a small join | opens what lies on the rounded way behind it | opens the bits whose lines thread it |
+| a chunk not known | asked for if a lit bit gets to it; it stops there | the same |
+| proven | no | no: a line a bit, as many as 24,576 lines of the fan. The next pass moves them by a part of a bit |
+| expected to break it | far slivers over many steps; borders between levels | much mixed ground close by (time); slivers thinner than a bit, until a later pass |
+
+It isn't the flood fill again: that kept only which ways were taken, so any stair over a
+hill counted. Here only the straight way back to the eye does.

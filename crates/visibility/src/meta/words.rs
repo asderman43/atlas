@@ -15,7 +15,7 @@ use bevy_math::{prelude::*, Vec3A};
 use atlas_mesh::Masks;
 use atlas_voxel::APRON;
 
-use super::{Meta, Pass};
+use super::{cube::Cube, Meta, Pass};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Block {
@@ -40,6 +40,35 @@ fn leaf(masks: &Masks, lo: [usize; 3]) -> u64 {
         out |= (masks.row(lo[1] + (i & 3), lo[2] + (i >> 2)) >> lo[0] & 15) << (4 * i);
     }
     out
+}
+
+/// A line (`d`) from `from`, in a leaf's own samples, through the part of it between the
+/// corners `within` (from the eye): whether it stops at a solid one, and whether it meets the
+/// surface, as [`Meta::pass`] has it.
+fn in_leaf(leaf: u64, from: Vec3, d: Vec3, within: (Vec3, Vec3)) -> (bool, bool) {
+    let inverse = d.recip();
+    let (p, q) = (within.0 * inverse, within.1 * inverse);
+    let all = |v: Vec3, of: f32| Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::splat(of), v);
+    let mut t = all(p.min(q), 0.0).max_element().max(0.0);
+    let end = all(p.max(q), f32::INFINITY).min_element();
+    let up = Vec3::select(d.cmpgt(Vec3::ZERO), Vec3::ONE, Vec3::ZERO);
+    let mut skims = false;
+    // No more than ten samples lie along a line through 4 x 4 x 4.
+    for _ in 0..12 {
+        let p = (from + d * (t + 1e-3)).clamp(Vec3::ZERO, Vec3::splat(3.999));
+        let c = p.floor();
+        let i = c.x as u32 | (c.y as u32) << 2 | (c.z as u32) << 4;
+        if leaf >> i & 1 != 0 {
+            return (true, true);
+        }
+        let out = all((c + up - from) * inverse, f32::INFINITY).min_element();
+        skims |= c.y > 0.0 && leaf >> (i - 4) & 1 != 0 && p.y.min(from.y + d.y * out) - c.y < 0.5;
+        t = out.max(t + 1e-3);
+        if t >= end {
+            break;
+        }
+    }
+    (false, skims)
 }
 
 fn place(i: usize) -> [usize; 3] {
@@ -156,6 +185,72 @@ impl Meta for Words {
             t = out.max(t + 1e-3);
         }
         Pass { meets: skims, ..Pass::default() }
+    }
+
+    fn shade(&self, cube: &mut Cube, lo: Vec3, cell: f32) -> Option<bool> {
+        let (first, last) = (lo, lo + super::CELLS as f32 * cell);
+        // The samples `s..s + n`, as cubes, within the chunk's own cells.
+        let corner = |s: [usize; 3]| lo + (Vec3::from(s.map(|v| v as f32)) - APRON as f32 - 0.5) * cell;
+        let place_of = |s: [usize; 3], n: usize| (corner(s).max(first), corner(s.map(|v| v + n)).min(last));
+        let eye = (-lo / cell + APRON as f32 + 0.5).to_array();
+        // The four parts of a block along an axis, the nearest to the eye first.
+        let order = |axis: usize, at: usize, n: usize| {
+            let e = ((eye[axis] - at as f32) / n as f32).floor().clamp(0.0, 3.0) as i32;
+            let mut out = [0, 1, 2, 3];
+            out.sort_unstable_by_key(|k: &usize| (*k as i32 - e).abs());
+            out
+        };
+        let each = |at: [usize; 3], n: usize, of: u64, f: &mut dyn FnMut(usize, [usize; 3])| {
+            let [xs, ys, zs] = [order(0, at[0], n), order(1, at[1], n), order(2, at[2], n)];
+            for z in zs {
+                for y in ys {
+                    if of >> (4 * y + 16 * z) & 15 == 0 {
+                        continue;
+                    }
+                    for x in xs {
+                        let i = x + 4 * y + 16 * z;
+                        if of >> i & 1 != 0 {
+                            f(i, [at[0] + x * n, at[1] + y * n, at[2] + z * n]);
+                        }
+                    }
+                }
+            }
+        };
+        let mut any = false;
+        let nth = |b: &Block, i: usize| (b.first + (b.mixed & ((1u64 << i) - 1)).count_ones()) as usize;
+        let root = &self.blocks[0];
+        each([0; 3], 16, root.rock | root.mixed, &mut |i, at| {
+            let (a, b) = place_of(at, 16);
+            if a.cmpge(b).any() {
+                return;
+            }
+            if root.rock >> i & 1 != 0 {
+                any |= cube.meets(a, b, true);
+                return;
+            }
+            if !cube.meets(a, b, false) {
+                return;
+            }
+            let block = &self.blocks[nth(root, i)];
+            each(at, 4, block.rock | block.mixed, &mut |j, at| {
+                let (a, b) = place_of(at, 4);
+                if a.cmpge(b).any() {
+                    return;
+                }
+                if block.rock >> j & 1 != 0 {
+                    any |= cube.meets(a, b, true);
+                    return;
+                }
+                let leaf = self.leaves[nth(block, j)];
+                let from = Vec3::from(eye) - Vec3::from(at.map(|v| v as f32));
+                cube.each_line(a, b, |d| {
+                    let (stops, meets) = in_leaf(leaf, from, d, (a / cell, b / cell));
+                    any |= meets;
+                    stops
+                });
+            });
+        });
+        Some(any)
     }
 
     fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {

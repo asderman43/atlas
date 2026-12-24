@@ -30,13 +30,16 @@ fn asked(of: &Option<String>, name: &str) -> bool {
 type Make = Box<dyn Fn() -> Box<dyn Method>>;
 
 fn methods() -> Vec<Make> {
-    fn fan<M: Meta + 'static>(name: &'static str, tiers: Option<f32>) -> Make {
-        Box::new(move || Box::new(Fanned::<M>::new(name, arg("lines").map_or(512, |l| l.parse().expect("lines=count")), tiers)))
+    fn fan<M: Meta + 'static>(name: &'static str, tiers: Option<f32>, walks: Option<(usize, usize, bool)>) -> Make {
+        Box::new(move || Box::new(Fanned::<M>::new(name, walks.map_or_else(|| arg("lines").map_or(512, |l| l.parse().expect("lines=count")), |w| w.1), tiers, walks.map(|w| (w.0, w.2)))))
     }
     vec![
         Box::new(|| Box::<method::Lines>::default()),
-        fan::<Words>("words", None),
-        fan::<Bricks<10>>("tiers", Some(MEETS)),
+        fan::<Words>("words", None, None),
+        fan::<Words>("cube 64", None, Some((64, 0, false))),
+        fan::<Words>("cube 32, face aim", None, Some((32, 64, true))),
+        fan::<Words>("cube 64, face aim", None, Some((64, 64, true))),
+        fan::<Bricks<10>>("tiers", Some(MEETS), None),
     ]
 }
 

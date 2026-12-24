@@ -9,6 +9,7 @@
 
 mod line;
 mod look;
+mod walk;
 #[cfg(test)]
 mod tests;
 
@@ -143,11 +144,15 @@ pub struct Fan<M> {
     turn: u32,
     random: u32,
     pub lines: usize,
+    /// Boxes the last walk held against its cube.
+    pub tests: usize,
+    walks: usize,
+    tree: Option<walk::Tree>,
 }
 
 impl<M> Default for Fan<M> {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, tests: 0, walks: 0, tree: None }
     }
 }
 
@@ -223,6 +228,7 @@ impl<M: Meta> Fan<M> {
     /// The chunks lines go through changed.
     pub fn set_chunks(&mut self, keys: impl IntoIterator<Item = NodeKey>, eye: Vec3) {
         self.keys.clear();
+        self.tree = None;
         self.keys.extend(keys);
         self.grid = Grid::new(&self.keys, eye);
         self.stale = true;
