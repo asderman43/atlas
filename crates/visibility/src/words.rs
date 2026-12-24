@@ -15,7 +15,7 @@ use bevy_math::{prelude::*, Vec3A};
 use atlas_mesh::Masks;
 use atlas_voxel::APRON;
 
-use super::{Meta, Pass};
+use crate::Pass;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Block {
@@ -61,10 +61,9 @@ impl Words {
         }
         self.leaves[nth(block, j)] >> part(0) & 1 != 0
     }
-}
 
-impl Meta for Words {
-    fn of(masks: &Masks) -> Self {
+    /// From a chunk's samples.
+    pub fn of(masks: &Masks) -> Self {
         let mut blocks = vec![Block::default()];
         let mut leaves = Vec::new();
         for i in 0..64 {
@@ -92,11 +91,13 @@ impl Meta for Words {
         Words { blocks: blocks.into(), leaves: leaves.into() }
     }
 
-    fn bytes(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         self.blocks.len() * size_of::<Block>() + self.leaves.len() * 8
     }
 
-    fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass {
+    /// A line from `a` along `d` (a unit long), `length` to where it leaves the chunk, all in
+    /// owned cells (`0..CELLS`). `inside`: it starts here, at the eye.
+    pub fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass {
         // Sample `s` is the cube `s..s + 1`.
         //
         // Places are kept 64 up, in 64..128: there the top six bits of a float's fraction
@@ -158,18 +159,21 @@ impl Meta for Words {
         Pass { meets: skims, ..Pass::default() }
     }
 
-    fn solid_by(&self, p: Vec3, _masks: Option<&Masks>) -> bool {
+    /// Whether the chunk is solid at `p` (owned cells) or a cell beside it.
+    pub fn solid_by(&self, p: Vec3) -> bool {
         let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
         (0..8).any(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2)))
     }
 
-    fn cut_by(&self, p: Vec3, _masks: Option<&Masks>) -> Option<bool> {
+    /// Whether the surface passes the cell holding `p` (owned cells).
+    pub fn cut_by(&self, p: Vec3) -> bool {
         let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
         let solid = (0..8).filter(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2))).count();
-        Some((1..8).contains(&solid))
+        (1..8).contains(&solid)
     }
 
-    fn pick(&self, random: [f32; 4]) -> Option<Vec3> {
+    /// A place in the chunk (owned cells) where it has surface, by chance.
+    pub fn pick(&self, random: [f32; 4]) -> Option<Vec3> {
         if self.leaves.is_empty() {
             return None;
         }

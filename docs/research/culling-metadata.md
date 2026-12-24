@@ -287,3 +287,9 @@ the baseline; 119, 567, 0 words; 119, 84, 0 tiers.
 | tiers, all metadata | 4.4 MB | ~0.8 MB | its second tier as `words` in place of 32 KiB | a day; it is then words with a cheaper rest |
 | either | on the processor | a tenth of a millisecond of GPU | 512 independent lines, 0.7 MB to read | weeks: answers come back frames late |
 
+## Chosen (2026-12-24)
+
+The user kept `words`. Tiers and the baseline are deleted, so the game and the harness run it
+alone; the baseline's numbers to hold a new method to are in "Final numbers". The code of all
+three is in git at `67872be`. Next: a flood fill again, with stricter rules and tables worked
+out beforehand, at the user's word.

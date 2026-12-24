@@ -188,8 +188,7 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     let textures = terrain_textures();
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    let mut culling = crate::visibility::Culling::default();
-    culling.look_far(&generator, eye);
+    let culling = crate::visibility::Culling::default();
     World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, eye, focus }
 }
 
@@ -222,12 +221,12 @@ pub(crate) fn finish_loading(
     if starting.is_some() {
         let Some(lod) = lod else { return };
         let (done, total) = lod.start_progress();
-        if done < total || lod.building() > 0 || culling.is_some_and(|c| !c.settled()) {
+        if done < total || lod.building() > 0 || culling.is_some_and(|c| !c.sight().settled()) {
             show(format!("Generating the world: building the terrain round the camera ({done} of {total} pieces){dots}"));
             return;
         }
         let [ground, trees] = lod.mesh_bytes();
-        info!("terrain: {done} pieces, in {:.1}s; ground {} k triangles {:.0} MB, trees {:.0} MB, {} stand-ins", time.elapsed_secs(), ground.1 / 1000, ground.2 as f32 / 1e6, trees.2 as f32 / 1e6, lod.beyond_count() + lod.stand_in_count());
+        info!("terrain: {done} pieces, in {:.1}s; ground {} k triangles {:.0} MB, trees {:.0} MB, {} out of sight", time.elapsed_secs(), ground.1 / 1000, ground.2 as f32 / 1e6, trees.2 as f32 / 1e6, lod.beyond_count());
         commands.remove_resource::<Starting>();
         for (e, _) in &screen {
             commands.entity(e).despawn();
@@ -293,7 +292,7 @@ pub(crate) fn finish_loading(
         lod.card_extents = Some(atlas.extents);
         info!("tree cards baked in {:.1?}", started.elapsed());
     }
-    lod.start_all(&terrain, &edits, &culling, eye);
+    lod.start_all(eye);
     commands.insert_resource(culling);
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((

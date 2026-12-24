@@ -1,11 +1,31 @@
-//! What the camera can see of the terrain, without the engine
-//! (`docs/culling.md`). Pure: the game's `src/visibility/` runs it each frame.
+//! What the camera can see of the terrain, without the engine (`docs/memory/culling.md`).
+//! Pure: the game's `src/visibility/` runs it in the background.
 //!
-//! - [`solids`]: lines of sight through the chunks' solid samples.
-//! - [`seen`]: which chunks are in sight: those a line gets to the surface of.
-//! - [`far`]: the horizon walk: which far chunks are there at all.
+//! One question for caves, hills and mountains, at every level: does a line from the eye
+//! get there? [`fan`] sends the lines; [`words`] is what each chunk keeps of its samples to
+//! answer them, some 2.7 KB, and all that is kept of a chunk out of sight.
+//!
+//! - [`crests`], [`canopy`]: a chunk's highest ground, to aim at; the trees on it.
+//! - [`grid`]: the chunks of every level, found by place.
 
-pub mod far;
-pub mod meta;
-pub mod seen;
-pub mod solids;
+pub mod canopy;
+pub mod crests;
+pub mod fan;
+pub mod grid;
+pub mod words;
+
+/// Owned cells a side of a chunk.
+pub const CELLS: usize = atlas_world::terrain::STRIDE;
+
+/// What a line does in a chunk.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pass {
+    /// It meets some of the chunk's surface.
+    pub meets: bool,
+    /// It goes no further.
+    pub stops: bool,
+    /// It stopped where it came in: what stopped it is the chunk before's surface.
+    pub at_once: bool,
+    /// How far along it stopped, in cells, from where it came in.
+    pub at: f32,
+}

@@ -1,10 +1,9 @@
-//! A fan of lines through one metadata, as the game would run it: only what lines
-//! meet holds a mesh.
+//! The game's culling: a fan of lines, and only what lines meet holds a mesh.
 
 use std::time::{Duration, Instant};
 
 use bevy::platform::collections::{HashMap, HashSet};
-use atlas_visibility::meta::{fan::{Eyes, Fan, Known as Fill, HOLD}, Meta};
+use atlas_visibility::fan::{Eyes, Fan, Known as Fill, HOLD};
 use atlas_world::lod::NodeKey;
 
 use super::{method::{Look, Method}, world::Known};
@@ -12,9 +11,9 @@ use super::{method::{Look, Method}, world::Known};
 /// How long a mesh is kept after its chunk was last met.
 const KEEP: f32 = 3.0;
 
-pub struct Fanned<M> {
+pub struct Fanned {
     name: String,
-    fan: Fan<M>,
+    fan: Fan,
     lines: usize,
     /// Meshes held, and since when.
     meshes: HashMap<NodeKey, f32>,
@@ -25,16 +24,13 @@ pub struct Fanned<M> {
     home: Option<NodeKey>,
 }
 
-impl<M: Meta> Fanned<M> {
-    pub fn new(name: &str, lines: usize, tiers: Option<f32>) -> Self {
-        let mut fan = Fan::default();
-        fan.tiers = tiers.is_some();
-        fan.meets = tiers.unwrap_or(fan.meets);
-        Fanned { name: name.into(), fan, lines, meshes: HashMap::default(), now: 0.0, said: HashSet::default(), says: HashSet::default(), home: None }
+impl Fanned {
+    pub fn new(name: &str, lines: usize) -> Self {
+        Fanned { name: name.into(), fan: Fan::default(), lines, meshes: HashMap::default(), now: 0.0, said: HashSet::default(), says: HashSet::default(), home: None }
     }
 }
 
-impl<M: Meta> Method for Fanned<M> {
+impl Method for Fanned {
     fn name(&self) -> String {
         self.name.clone()
     }
@@ -49,7 +45,6 @@ impl<M: Meta> Method for Fanned<M> {
         self.said = std::mem::take(&mut self.says);
         self.fan.look(Eyes { now: look.eye, velocity: look.velocity, facing: None }, look.now, self.lines);
         self.says = self.fan.met.keys().filter(|k| self.fan.draws(**k, look.now)).copied().collect();
-        self.fan.drop_fine(look.now, KEEP);
         let (fan, now, home) = (&self.fan, look.now, self.home);
         self.meshes.retain(|k, since| now - *since < KEEP || fan.near_within(*k, now, KEEP) || home == Some(*k));
         Duration::ZERO
@@ -58,9 +53,7 @@ impl<M: Meta> Method for Fanned<M> {
     fn wants(&mut self, look: &Look) -> Vec<NodeKey> {
         let met = self.fan.met.iter().map(|m| *m.0).filter(|k| self.fan.near_within(*k, look.now, HOLD));
         let mut out: Vec<NodeKey> = met.chain(self.home).filter(|k| !self.meshes.contains_key(k) && matches!(self.fan.known.get(k), Some(Fill::Surface(..)))).collect();
-        // As the game: one that has its mesh only when its samples are gone.
-        let lacks = |k: &NodeKey| !self.meshes.contains_key(k) || (self.fan.tiers && !self.fan.fine.contains_key(k));
-        out.extend(self.fan.asked.iter().filter(|a| look.now - a.1 <= HOLD && lacks(a.0)).map(|a| *a.0));
+        out.extend(self.fan.asked.iter().filter(|a| look.now - a.1 <= HOLD && !self.meshes.contains_key(a.0)).map(|a| *a.0));
         out.sort_by(|a, b| a.distance(look.eye).total_cmp(&b.distance(look.eye)));
         out
     }
@@ -69,12 +62,9 @@ impl<M: Meta> Method for Fanned<M> {
         let started = Instant::now();
         let fresh = !self.fan.known.contains_key(&key);
         if fresh {
-            self.fan.learn(key, known.as_ref().map(|n| &*n.masks).map_err(|s| *s));
+            self.fan.learned(key, Fill::of(known.as_ref().map(|n| &*n.masks).map_err(|s| *s)));
         }
         let took = started.elapsed();
-        if let Ok(n) = known {
-            self.fan.lend(key, n.masks.clone(), self.now);
-        }
         self.fan.asked.remove(&key);
         if known.is_ok() {
             // One built only to know it goes again soon if nothing meets it.

@@ -25,7 +25,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [lod-streaming](memory/lod-streaming.md): nodes, selection, seams, mesh memory
 - [window-edits](memory/window-edits.md): the moving window, edits
 - [saves](memory/saves.md): chunk files, formats
-- [culling](memory/culling.md): what is out of sight (in rework)
+- [culling](memory/culling.md): what is out of sight
 - [foliage](memory/foliage.md): trees, grass, far trees
 - [rendering](memory/rendering.md): vertices, textures, light
 - [play-dev](memory/play-dev.md): camera, cursor, developer tools

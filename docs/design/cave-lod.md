@@ -6,6 +6,9 @@ now: docs/memory/culling.md
 
 # Cave LOD: don't build caves nobody can see (proposal)
 
+> **Replaced 2026-12-24:** every chunk out of sight is left out now, caves or not
+> (`docs/memory/culling.md`).
+
 Status: **built (option A, agreed 2026-12-05).** See "As built" at the end: it
 keeps the level-0 tiling and uses solid stand-ins, not coarse nodes.
 
@@ -103,7 +106,7 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
   data "all rock"). That keeps the tiling, the skirts and the swap as they
   were, and uses exact level-0 bounds: coarse bounds sample a subset of
   columns, so they can't say a fine node is under the ground. Cold
-  (`TerrainLod::is_cold`) means all of these:
+  (`TerrainLod::is_cold`, gone since 2026-12-24) means all of these:
   - level 0;
   - outside the window and the ring of level-0 nodes round it (`stream::near`, where grass is built);
   - `BoundsCache::buried`: the buffer's top is under the lowest surface of
@@ -121,7 +124,7 @@ the caves the walk can't reach. Neighbouring cave systems stay unbuilt.
 - **Transitions.** In `stream_terrain`, cold nodes' builds are dropped, and
   cold nodes (new, or built and gone cold) get stand-ins. Stand-ins that
   warmed are marked stale and rebuilt in place.
-- `ATLAS_ALL_CAVES=1` builds every node, as before, for comparison. The
+- `ATLAS_ALL=1` builds every node, as before, for comparison. The
   HUD shows "caves unbuilt".
 
 ### Results (2026-12-05, release, 2560×1440)

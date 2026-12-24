@@ -2,9 +2,11 @@
 
 use bevy_math::prelude::*;
 
-use super::{super::{canopy::OVER, grid::Found, Meta, CELLS}, Fan, For, Here, Met, HOLD, LEADS};
+use crate::{canopy::OVER, grid::Found, CELLS};
 
-impl<M: Meta> Fan<M> {
+use super::{Fan, For, Here, Met, HOLD, LEADS};
+
+impl Fan {
     pub(super) fn meet(&mut self, id: usize, point: Vec3, d: Vec3, now: f32, what: For) {
         let key = self.keys[id];
         let old = self.met.get(&key).copied();
@@ -54,18 +56,11 @@ impl<M: Meta> Fan<M> {
             let mut q = p - origin;
             q[axis] = c.lo[axis] + if by < 0.0 { -0.5 * cell } else { c.size + 0.5 * cell };
             let Some(b) = self.grid.find(q, c.level) else { continue };
-            match &mut self.here[b.id] {
+            match &self.here[b.id] {
                 Here::Unknown => {
                     self.asked.insert(self.keys[b.id], now);
                 }
-                Here::Surface(m, fine, needed, _) => {
-                    if self.tiers {
-                        *needed = now;
-                    }
-                    if m.cut_by((q - b.lo) * (CELLS as f32 / b.size), fine.as_deref()) == Some(true) {
-                        self.meet(b.id, q + origin, d, now, what);
-                    }
-                }
+                Here::Surface(m, _) if m.cut_by((q - b.lo) * (CELLS as f32 / b.size)) => self.meet(b.id, q + origin, d, now, what),
                 _ => {}
             }
         }
@@ -80,7 +75,7 @@ impl<M: Meta> Fan<M> {
             let p = o + d * t;
             let Some(c) = self.grid.find(p, 0) else { return };
             let scale = CELLS as f32 / c.size;
-            match &mut self.here[c.id] {
+            match &self.here[c.id] {
                 Here::Air => break,
                 Here::Unknown => {
                     self.asked.insert(self.keys[c.id], now);
@@ -91,14 +86,8 @@ impl<M: Meta> Fan<M> {
                     let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
                     t = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) / d).min_element().max(t) + 1e-2;
                 }
-                Here::Surface(m, fine, needed, _) => {
-                    if self.tiers {
-                        *needed = now;
-                        if fine.is_none() {
-                            return;
-                        }
-                    }
-                    if !m.solid_by((p - c.lo) * scale, fine.as_deref()) {
+                Here::Surface(m, _) => {
+                    if !m.solid_by((p - c.lo) * scale) {
                         break;
                     }
                     t += 1.0 / scale;
@@ -140,7 +129,7 @@ impl<M: Meta> Fan<M> {
                     }
                 }
             }
-            match &mut self.here[c.id] {
+            match &self.here[c.id] {
                 Here::Unknown => {
                     self.asked.insert(self.keys[c.id], now);
                     return false;
@@ -152,28 +141,13 @@ impl<M: Meta> Fan<M> {
                     }
                     return false;
                 }
-                Here::Surface(m, fine, needed, _) => {
+                Here::Surface(m, _) => {
                     let scale = CELLS as f32 / c.size;
                     let (a, length) = ((o + d * t - c.lo) * scale, (out - t) * scale);
-                    let mut pass = match fine {
-                        Some(f) => {
-                            let (p, close) = m.pass_fine(f, a, d, length, t == 0.0, self.meets);
-                            if close {
-                                *needed = now;
-                            }
-                            p
-                        }
-                        None => m.pass(a, d, length, t == 0.0),
-                    };
+                    let pass = m.pass(a, d, length, t == 0.0);
                     // One that starts in rock says nothing.
                     if t == 0.0 && pass.stops && pass.at_once {
                         return false;
-                    }
-                    if self.tiers && fine.is_none() && pass.meets {
-                        // Its bricks can't tell: the line waits for its samples.
-                        *needed = now;
-                        pass.meets = false;
-                        pass.stops = true;
                     }
                     if pass.at_once {
                         // The surface is where the line was before; of another level, the

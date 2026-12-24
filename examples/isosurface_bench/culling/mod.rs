@@ -2,10 +2,11 @@
 //! against a truth that shares no code with them.
 //!
 //! ```bash
-//! cargo run --release --example isosurface_bench -- culling [scene=hills] [method=baseline] [side=1024]
+//! cargo run --release --example isosurface_bench -- culling [scene=hills] [method=words] [side=1024]
 //! ```
 //!
-//! `scene=` and `method=` take part of a name, or several with commas.
+//! `scene=` and `method=` take part of a name, or several with commas. A new method is an
+//! [`method::Method`] in [`methods`]; what those before it measured is in the record.
 
 mod fanned;
 mod method;
@@ -14,7 +15,6 @@ mod score;
 mod truth;
 mod world;
 
-use atlas_visibility::meta::{bricks::Bricks, fine::MEETS, words::Words, Meta};
 use fanned::Fanned;
 use method::Method;
 
@@ -30,14 +30,8 @@ fn asked(of: &Option<String>, name: &str) -> bool {
 type Make = Box<dyn Fn() -> Box<dyn Method>>;
 
 fn methods() -> Vec<Make> {
-    fn fan<M: Meta + 'static>(name: &'static str, tiers: Option<f32>) -> Make {
-        Box::new(move || Box::new(Fanned::<M>::new(name, arg("lines").map_or(512, |l| l.parse().expect("lines=count")), tiers)))
-    }
-    vec![
-        Box::new(|| Box::<method::Lines>::default()),
-        fan::<Words>("words", None),
-        fan::<Bricks<10>>("tiers", Some(MEETS)),
-    ]
+    let lines = || arg("lines").map_or(512, |l| l.parse().expect("lines=count"));
+    vec![Box::new(move || Box::new(Fanned::new("words", lines())))]
 }
 
 pub fn run() {

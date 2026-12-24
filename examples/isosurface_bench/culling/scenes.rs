@@ -4,11 +4,10 @@
 use std::sync::Arc;
 
 use bevy::math::{IVec3, Vec2, Vec3};
-use atlas_visibility::far::Ground;
 use atlas_voxel::{density_from_distance, Material, Sample};
 use atlas_world::{edits::EditStore, generator::WorldGen};
 
-use super::world::{Source, World};
+use super::world::{Ground, Source, World};
 
 pub struct Scene {
     pub name: &'static str,

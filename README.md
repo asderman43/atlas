@@ -160,10 +160,10 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     regions/                    chunk saves: whole chunks, zlib, Minecraft-style region files
     save.rs                     SaveGame: window, camera, felled trees, torches; versioned binary, atomic writes
     golden.rs                   an ignored release test hashing nodes, blocks and windows, for exact-output checks
-  visibility/                   atlas-visibility: what can be seen (docs/culling.md)
-    seen.rs                     which chunks a line of sight gets to
-    solids.rs                   lines through the chunks' solid samples
-    far.rs                      the horizon walk: which far chunks are there at all
+  visibility/                   atlas-visibility: what can be seen (docs/memory/culling.md)
+    fan/                        lines from the eye: which chunks are in sight
+    words.rs                    what a chunk keeps of its samples for them
+    grid.rs, crests.rs, canopy.rs   chunks by place; high ground to aim at; trees
   perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
@@ -183,7 +183,7 @@ src/                            atlas: the game (Bevy)
   terrain/
     stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
-  visibility/mod.rs             Culling: each frame's look at the chunks, what is hidden
+  visibility/mod.rs             Culling: what the last pass of lines says, put in place
   play/
     camera.rs                   the noclip camera
     cursor.rs                   where the cursor points: window raycast, far height-field march + patch
@@ -197,7 +197,7 @@ assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended ma
 assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 assets/shaders/draw.wgsl                debug draw modes: a triangle's colour from its ID, a wire line's colour
-examples/isosurface_bench.rs    mesher, generator, LOD and culling timings (`-- culling`: culling alone)
+examples/isosurface_bench/      mesher, generator, LOD and culling timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
@@ -386,30 +386,19 @@ window is filled by the same function, and
 
 ### Culling (`crates/visibility`, `src/visibility/`)
 
-**A chunk is drawn if a line from the eye gets to its surface**
-(`docs/culling.md`):
+What can't be seen isn't there: no mesh, no samples (`docs/memory/culling.md`; what was
+tried and measured: `docs/research/culling-metadata.md`).
 
-- **One point each.** A chunk remembers a point of its surface that was in
-  sight. While a line still gets there it is drawn, for one line. When none
-  does, random points are tried, 8 at a time; after 256 in vain it is hidden,
-  and tried now and then. Lines step through the solid samples the mesher
-  reads (a `u64` of bits per row).
-- **Each frame**, about 0.4 ms, from where the eye is and where it will be in
-  0.4 s. Hidden chunks go to render layer 1, which the sun's shadows see and the
-  camera doesn't, so a ridge out of sight still shadows the valley in sight.
-- **What it hides:** on a hillside 77% of the triangles round the eye (levels 0 to
-  2), on a mountain 87%: within a few percent of all that is out of sight.
-  Screenshots with it on and off are identical standing still
-  (`examples/image_diff.rs`).
-- **Far chunks** (level 3 up) behind the horizon aren't built at all, nor kept.
-- **F4** freezes it, to fly round and see why each chunk is drawn or not.
-- **Whole chunks.** A node is built with its whole mesh, once, and drawn or
-  hidden whole; what is seen of it never rebuilds it.
-- **Buried nodes on demand** (`docs/design/cave-lod.md`): a level-0 node outside
-  the window and its ring, wholly under the surface (`Bounds::buried`),
-  unedited and never seen into isn't built at all: it gets a solid
-  stand-in. Caves that no entrance joins to the eye's space are never built.
-  `ATLAS_ALL_CAVES=1` meshes everything, to compare; screenshots match.
+- **One rule** for caves, hills and mountains, at every level: a chunk is there if a line
+  from the eye gets to it.
+- **Lines** go out some 500 at a time, in the background, from the eye, from where it is
+  about to be and from round it. What they meet is drawn; what they come close to is built.
+- **`Words`** are what a chunk keeps for them: its solid samples where rock and air mix, as
+  a tree of 64-bit words, about 2.7 KB, once its mesh is gone.
+- **What it saves:** of 439 MB of ground round a hill, 106 MB is there, for the same pixels.
+- **C** draws what is hidden and there; **F4** freezes it, to fly round. `ATLAS_ALL=1` builds
+  everything, to compare.
+- **Whole chunks.** A node is built with its whole mesh, once, and drawn or hidden whole.
 
 ### The moving window (`terrain/window.rs`, `world/edits.rs`)
 
@@ -662,7 +651,7 @@ Release build, RTX 3050 laptop (`cargo run --release --example isosurface_bench`
 | LOD node, generate + mesh (level 0 hills, 70 k triangles / deep caves / level 2 / 4; the mesh times still with skirts, removed since) | 25 + 10 / 37 + 10 / 6.6 + 1.3 / 6.7 + 1.3 ms |
 | LOD node, sky (known empty from the bounds cache) | 0 (no build) |
 | LOD selection, ~700 nodes | 11 µs |
-| culling, a frame (main thread) | 0.4 ms |
+| culling, a frame (main thread; a pass takes about 1 ms in the background) | 0.1 ms |
 | whole view from the valley floor (~700 nodes, 7.9 M triangles) | 0.72 s (all cores) |
 | streaming per frame while flying at ~480 units/s | under 0.1 ms typical, 0.8 ms worst |
 

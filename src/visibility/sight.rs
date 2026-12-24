@@ -1,15 +1,12 @@
-//! What is in sight, by a fan of lines through one small metadata a chunk
-//! (`atlas_visibility::meta`, `docs/memory/culling.md`), in the background.
+//! What is in sight, by a fan of lines through what each chunk keeps of its samples
+//! (`atlas_visibility`, `docs/memory/culling.md`), in the background.
 //!
 //! The fan lives in a task: a pass goes out, and when it comes back what it says is
 //! put in place and the next one goes, with what was built and dropped meanwhile. The
 //! frame never waits for it.
 //!
-//! `ATLAS_EXP=words` or `ATLAS_EXP=tiers` runs it, in place of the lines of sight
-//! through every chunk's samples and of the horizon walk. What no line meets isn't
-//! there: the stream keeps a stand-in for it ([`Sight::wants`]).
-
-use std::sync::Arc;
+//! What no line meets isn't there: the stream keeps a stand-in for it ([`Sight::wants`]).
+//! `ATLAS_EXP=sightlog` logs each pass, and what is wanted and not built yet.
 
 use bevy::{
     platform::collections::HashSet,
@@ -18,82 +15,10 @@ use bevy::{
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::meta::{bricks::Bricks, canopy::Canopy, fan::{Eyes, Fan, Known}, words::Words, Meta, Pass};
+use atlas_visibility::{canopy::Canopy, fan::{Eyes, Fan, Known}};
 use atlas_world::{foliage::Tree, lod::NodeKey};
 
 use crate::{dev::{exp, span}, render::foliage::trees::widening};
-
-/// Which metadata chunks keep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Way {
-    /// Every chunk's solid samples where rock and air mix, about 3 KB.
-    Words,
-    /// 250 bytes a chunk, and all the samples of those lines pass close to.
-    Tiers,
-}
-
-/// The way asked for by `ATLAS_EXP`, if one is.
-pub(crate) fn way() -> Option<Way> {
-    static WAY: std::sync::LazyLock<Option<Way>> = std::sync::LazyLock::new(|| if exp("words") { Some(Way::Words) } else { exp("tiers").then_some(Way::Tiers) });
-    *WAY
-}
-
-#[derive(PartialEq, Eq)]
-pub(crate) enum Kept {
-    Words(Words),
-    Bricks(Bricks<10>),
-}
-
-impl Meta for Kept {
-    fn of(masks: &Masks) -> Self {
-        match way() {
-            Some(Way::Tiers) => Kept::Bricks(Bricks::of(masks)),
-            _ => Kept::Words(Words::of(masks)),
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        match self {
-            Kept::Words(m) => m.bytes(),
-            Kept::Bricks(m) => m.bytes(),
-        }
-    }
-
-    fn pass(&self, a: Vec3, d: Vec3, length: f32, inside: bool) -> Pass {
-        match self {
-            Kept::Words(m) => m.pass(a, d, length, inside),
-            Kept::Bricks(m) => m.pass(a, d, length, inside),
-        }
-    }
-
-    fn solid_by(&self, p: Vec3, masks: Option<&Masks>) -> bool {
-        match self {
-            Kept::Words(m) => m.solid_by(p, masks),
-            Kept::Bricks(m) => m.solid_by(p, masks),
-        }
-    }
-
-    fn cut_by(&self, p: Vec3, masks: Option<&Masks>) -> Option<bool> {
-        match self {
-            Kept::Words(m) => m.cut_by(p, masks),
-            Kept::Bricks(m) => m.cut_by(p, masks),
-        }
-    }
-
-    fn pick(&self, random: [f32; 4]) -> Option<Vec3> {
-        match self {
-            Kept::Words(m) => m.pick(random),
-            Kept::Bricks(m) => m.pick(random),
-        }
-    }
-
-    fn pass_fine(&self, masks: &Masks, a: Vec3, d: Vec3, length: f32, inside: bool, meets: f32) -> (Pass, bool) {
-        match self {
-            Kept::Words(m) => m.pass_fine(masks, a, d, length, inside, meets),
-            Kept::Bricks(m) => m.pass_fine(masks, a, d, length, inside, meets),
-        }
-    }
-}
 
 /// What stands on a chunk's ground, as boxes in buffer cells: each triangle of its trees
 /// and grass, or each tree where they are `cards`, whose corners the shader places.
@@ -114,15 +39,14 @@ pub(crate) fn foliage_boxes(key: NodeKey, mesh: &Mesh, cards: Option<&Vec<Tree>>
 
 /// What a build found out about its chunk, for the fan.
 pub(crate) struct Learned {
-    known: Known<Kept>,
-    masks: Option<Arc<Masks>>,
+    known: Known,
     canopy: Option<Canopy>,
 }
 
 impl Learned {
     /// (In the build's task.)
-    pub(crate) fn of(masks: Result<&Arc<Masks>, bool>) -> Learned {
-        Learned { known: Known::of(masks.map(|m| &**m)), masks: masks.ok().filter(|_| way() == Some(Way::Tiers)).cloned(), canopy: None }
+    pub(crate) fn of(masks: Result<&Masks, bool>) -> Learned {
+        Learned { known: Known::of(masks), canopy: None }
     }
 
     /// With what stands on its ground: boxes in buffer cells.
@@ -162,8 +86,8 @@ const LINES: usize = 512;
 const SETTLED: u32 = 60;
 
 pub(crate) struct Sight {
-    fan: Option<Box<Fan<Kept>>>,
-    task: Option<Task<(Box<Fan<Kept>>, Answer)>>,
+    fan: Option<Box<Fan>>,
+    task: Option<Task<(Box<Fan>, Answer)>>,
     events: Vec<Event>,
     known: HashSet<NodeKey>,
     chunks: Vec<NodeKey>,
@@ -175,9 +99,7 @@ pub(crate) struct Sight {
 
 impl Default for Sight {
     fn default() -> Self {
-        let mut fan = Fan::default();
-        fan.tiers = way() == Some(Way::Tiers);
-        Sight { fan: Some(Box::new(fan)), task: None, events: Vec::new(), known: HashSet::default(), chunks: Vec::new(), view: (Vec3::ZERO, None), answer: Answer::default(), quiet: 0 }
+        Sight { fan: Some(Box::default()), task: None, events: Vec::new(), known: HashSet::default(), chunks: Vec::new(), view: (Vec3::ZERO, None), answer: Answer::default(), quiet: 0 }
     }
 }
 
@@ -196,11 +118,6 @@ impl Sight {
 
     pub(crate) fn knows(&self, key: NodeKey) -> bool {
         self.known.contains(&key)
-    }
-
-    /// Whether lines wait for a known chunk's samples ([`Way::Tiers`]).
-    pub(crate) fn lacks_samples(&self, key: NodeKey) -> bool {
-        self.answer.asked.contains(&key) && self.known.contains(&key)
     }
 
     /// Whether to have a chunk's mesh, or build it to know it.
@@ -283,16 +200,12 @@ impl Sight {
                         }
                         fan.asked.remove(&key);
                         fan.grown(key, learned.canopy);
-                        if let Some(m) = learned.masks {
-                            fan.lend(key, m, now);
-                        }
                     }
                     Event::Forget(key) => fan.forget(key),
                     Event::Chunks(keys) => fan.set_chunks(keys, eye),
                 }
             }
             fan.look(Eyes { now: eye, velocity, facing: facing.map(|f| (f, WIDE)) }, now, LINES);
-            fan.drop_fine(now, KEEP);
             let answer = Answer {
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.near_within(**k, now, KEEP)).copied().collect(),

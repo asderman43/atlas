@@ -26,7 +26,7 @@ WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window 
 ## Benches and picture checks
 
 ```bash
-cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` (every method on 20 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
+cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` (the culling on 21 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a ATLAS_FRAMES run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
@@ -58,11 +58,10 @@ scripts/reset_world.sh [--all]               # delete the saved world (slot 1, o
 
 ```bash
 ATLAS_GPU_CULL=1 ...                        # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
-ATLAS_ALL_CAVES=1 ...                       # build every cave node (no cave LOD: docs/design/cave-lod.md), to compare
-ATLAS_ALL_FAR=1 ...                         # build and keep every far node, behind the horizon or not (docs/culling.md, "Far terrain"), to compare
+ATLAS_ALL=1 ...                             # build and keep every chunk, in sight or not, to compare (with ATLAS_CMD="culling off" to draw them all)
 ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor cards (docs/design/far-trees.md)
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
-ATLAS_EXP=words ... / ATLAS_EXP=tiers ...  # what is in sight by a fan of lines through a small metadata a chunk; the rest isn't in memory (docs/memory/culling.md); add `sightlog` to log each pass
+ATLAS_EXP=sightlog ...                      # log every pass of the culling's lines, and what is wanted and not built yet (docs/memory/culling.md)
 ATLAS_EXP=lit ...                           # the old lighting (it is off: docs/memory/rendering.md)
 ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
 ```

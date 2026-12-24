@@ -1,13 +1,14 @@
 //! The streaming and the culling run together, without a window or a GPU: a
-//! world is built round an eye, changed, and must come to rest with what is out
-//! of sight hidden, and nothing else.
+//! world is built round an eye, changed, and must come to rest with all that is in sight
+//! drawn, and most of the rest not there.
 
 use super::*;
 
-use std::time::{Duration, Instant};
+use std::{sync::atomic::{AtomicUsize, Ordering}, time::{Duration, Instant}};
 
-use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window, terrain::{brush, Terrain}};
+use atlas_mesh::Masks;
+use atlas_voxel::{Material, Sample, S_MAX};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache, Window, LEVELS}, terrain::{brush, Terrain, CHUNK}};
 
 use crate::terrain::{
     stream::stream_terrain,
@@ -15,7 +16,7 @@ use crate::terrain::{
 };
 
 /// A world with its eye `above` the ground at (x, z), at rest.
-pub(super) fn world(x: f32, z: f32, above: f32) -> App {
+fn world(x: f32, z: f32, above: f32) -> App {
     let gen = WorldGen::default();
     let eye = Vec3::new(x, gen.shape(x, z).height + above, z);
     let window = Window::at_origin(WORLD_CHUNKS);
@@ -28,9 +29,8 @@ pub(super) fn world(x: f32, z: f32, above: f32) -> App {
         .init_resource::<DirtyChunks>()
         .add_systems(Update, (remesh_dirty_chunks, stream_terrain, cull_terrain).chain());
     let mut lod = TerrainLod::new(gen, window, Handle::default());
-    let mut culling = Culling::default();
-    culling.look_far(&lod.gen, eye);
-    lod.start_all(&terrain, &edits, &culling, eye);
+    let culling = Culling::default();
+    lod.start_all(eye);
     app.insert_resource(culling).insert_resource(lod).insert_resource(terrain).insert_resource(edits);
     app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
     rest(&mut app, "starting");
@@ -39,7 +39,7 @@ pub(super) fn world(x: f32, z: f32, above: f32) -> App {
 
 /// Runs frames until nothing is left to build or remesh, and enough more for
 /// every chunk to be looked at.
-pub(super) fn rest(app: &mut App, what: &str) {
+fn rest(app: &mut App, what: &str) {
     let started = Instant::now();
     let mut still = 0;
     while still < 400 {
@@ -48,23 +48,22 @@ pub(super) fn rest(app: &mut App, what: &str) {
         let w = app.world();
         let (lod, culling) = (w.resource::<TerrainLod>(), w.resource::<Culling>());
         let (built, wanted) = lod.start_progress();
-        let busy = culling.far.task.is_some() || !culling.settled() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty();
+        let busy = !culling.sight().settled() || built < wanted || lod.building() > 0 || lod.stale_count() > 0 || lod.remeshing() || !w.resource::<DirtyChunks>().0.is_empty();
         still = if busy { 0 } else { still + 1 };
         if busy {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
             started.elapsed() < Duration::from_secs(180),
-            "{what}: never at rest: {built} of {wanted} nodes, {} building, {} stale, {} stand-ins",
+            "{what}: never at rest: {built} of {wanted} nodes, {} building, {} stale",
             lod.building(),
-            lod.stale_count(),
-            lod.stand_in_count()
+            lod.stale_count()
         );
     }
 }
 
 /// Digs a sphere, as the dig tool does.
-pub(super) fn dig(app: &mut App, at: Vec3, radius: f32) {
+fn dig(app: &mut App, at: Vec3, radius: f32) {
     let w = app.world_mut();
     let mut terrain = w.remove_resource::<Terrain>().unwrap();
     let origin = terrain.origin();
@@ -76,102 +75,138 @@ pub(super) fn dig(app: &mut App, at: Vec3, radius: f32) {
     w.resource_mut::<TerrainLod>().edited(lo, hi);
 }
 
-/// Of a hidden chunk hardly a point is in sight; of a drawn one some was; and
-/// the hidden ones' ground, and nothing else, is on the culled layer. Returns
-/// how many are hidden and drawn.
+/// The world's samples, made afresh: what the culling is held to shares nothing with it.
+struct Samples(HashMap<NodeKey, Result<Masks, bool>>);
+
+impl Samples {
+    fn of(lod: &TerrainLod, edits: &EditStore) -> Samples {
+        let keys: Vec<NodeKey> = lod.wanted().iter().copied().collect();
+        let (next, cache) = (AtomicUsize::new(0), BoundsCache::default());
+        let work = || {
+            let mut out = Vec::new();
+            while let Some(&k) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let lo = k.sample_origin();
+                let buffer = node_buffer(k, &lod.gen, &edits.overlay(lo, lo + CHUNK as i32 * k.step()), &cache);
+                out.push((k, buffer.map(|b| Masks::of_buffer(&b)).ok_or_else(|| cache.known_uniform(k).unwrap_or(false))));
+            }
+            out
+        };
+        Samples(std::thread::scope(|s| (0..4).map(|_| s.spawn(work)).collect::<Vec<_>>().into_iter().flat_map(|h| h.join().unwrap()).collect()))
+    }
+
+    /// Whether a line from `a` gets to within `short` of `b`, half a sample at a time.
+    fn clear(&self, a: Vec3, b: Vec3, short: f32) -> bool {
+        let (way, length) = ((b - a).normalize(), a.distance(b) - short);
+        let (mut t, mut level) = (0.0, 0);
+        while t < length {
+            let p = a + way * t;
+            let at = p.floor().as_ivec3();
+            let Some((key, of)) = (level..LEVELS).chain(0..level).find_map(|l| self.0.get_key_value(&NodeKey::holding(at, l))) else { return true };
+            level = key.level;
+            match of {
+                Err(true) => return false,
+                Err(false) => {}
+                Ok(m) => {
+                    let s = ((p - key.sample_origin().as_vec3()) / key.step() as f32).round().as_uvec3();
+                    if m.row(s.y as usize & 63, s.z as usize & 63) >> (s.x & 63) & 1 != 0 {
+                        return false;
+                    }
+                }
+            }
+            t += key.step() as f32 * 0.5;
+        }
+        true
+    }
+}
+
+/// Every chunk not drawn has hardly a place in sight; and one that isn't there has no mesh.
+/// How many are drawn, and not there.
 fn check(app: &mut App, what: &str) -> (usize, usize) {
     let eye = app.world_mut().query_filtered::<&GlobalTransform, MainCamera>().single(app.world()).unwrap().translation();
     let w = app.world();
     let (lod, culling) = (w.resource::<TerrainLod>(), w.resource::<Culling>());
-    let solids = Solids::new(&culling.chunks, eye);
-    let mut points = Seen::default();
-    let (mut hidden, mut drawn) = (0, 0);
-    for (key, parts) in lod.shown_parts() {
-        let hides = culling.hides(key);
-        *if hides { &mut hidden } else { &mut drawn } += 1;
-        if hides {
-            let tried = points.points(key, &culling.chunks[&key], 1500);
-            let seen = tried.iter().filter(|p| solids.clear(eye, **p, 1.5 * key.step() as f32)).count();
-            assert!(seen * 50 <= tried.len(), "{what}: {key:?} is hidden, and {seen} of {} points of it are in sight", tried.len());
-        } else {
-            let home = key.contains(NodeKey::holding(eye.floor().as_ivec3(), 0));
-            assert!(home || culling.seen.point(key).is_some(), "{what}: {key:?} is drawn, and no point of it in sight");
-        }
-        for p in parts {
-            assert_eq!(w.get::<RenderLayers>(p.entity).is_some_and(|l| *l == RenderLayers::layer(CULLED_LAYER)), hides && !p.tree, "{what}: the layer of {key:?}");
-        }
-    }
-    (hidden, drawn)
-}
-
-/// Far nodes are there if the horizon walk wants them, and, once it hasn't
-/// for a while, only then.
-fn check_far(app: &mut App, what: &str) {
-    let far = |app: &App| {
-        let (lod, culling) = (app.world().resource::<TerrainLod>(), app.world().resource::<Culling>());
-        let far = lod.wanted().iter().filter(|k| k.level >= atlas_visibility::far::FAR_LEVEL);
-        far.map(|&k| (k, culling.wants(k), lod.is_beyond(k))).collect::<Vec<_>>()
+    let samples = Samples::of(lod, w.resource::<EditStore>());
+    let drawn = |k: NodeKey| lod.is_shown(k) && !culling.hides(k) && !lod.is_beyond(k);
+    let mut random = 7u32;
+    let mut next = |n: usize| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (random >> 8) as usize % n
     };
-    for (k, wants, beyond) in far(app) {
-        assert!(!(wants && beyond), "{what}: {k:?} is in sight and not there");
+    for (&key, of) in samples.0.iter().filter(|(k, _)| !drawn(**k)) {
+        let Ok(m) = of else { continue };
+        let (mut tried, mut seen) = (0, 0);
+        for i in 0..6000 {
+            // The top of a column, or anywhere.
+            let (x, z) = (2 + next(60), 2 + next(60));
+            let y = if i % 2 == 0 { (2..62).rev().find(|&y| m.cut(y, z) >> x & 1 != 0) } else { Some(2 + next(60)).filter(|&y| m.cut(y, z) >> x & 1 != 0) };
+            let Some(y) = y else { continue };
+            let p = key.to_world(Vec3::new(x as f32, y as f32, z as f32) + 0.5);
+            tried += 1;
+            seen += samples.clear(eye, p, 1.5 * key.step() as f32) as usize;
+            if tried == 400 {
+                break;
+            }
+        }
+        assert!(seen * 50 <= tried.max(50), "{what}: {key:?} is not drawn, and {seen} of {tried} places of it are in sight");
     }
-    app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(4));
-    rest(app, what);
-    let nodes = far(app);
-    for (k, wants, beyond) in &nodes {
-        assert_eq!(*wants, !beyond, "{what}: {k:?}");
+    let away: Vec<NodeKey> = lod.wanted().iter().filter(|k| lod.is_beyond(**k)).copied().collect();
+    assert!(away.iter().all(|k| !lod.parts().contains_key(k)), "{what}: parts kept of a chunk not there");
+    for (key, parts) in lod.shown_parts() {
+        for p in parts {
+            assert_eq!(w.get::<RenderLayers>(p.entity).is_some_and(|l| *l == RenderLayers::layer(CULLED_LAYER)), culling.hides(key) && !p.tree, "{what}: the layer of {key:?}");
+        }
     }
-    let beyond = nodes.iter().filter(|n| n.2).count();
-    assert!(beyond > 20 && beyond < nodes.len(), "{what}: {beyond} of {} far nodes not there: it proves little", nodes.len());
-    let lod = app.world().resource::<TerrainLod>();
-    assert!(nodes.iter().filter(|n| n.2).all(|(k, ..)| !lod.parts().contains_key(k)), "{what}: parts kept of a node not there");
+    (lod.wanted().iter().filter(|k| drawn(**k)).count(), away.len())
 }
 
-/// Built, dug into, loaded over, and seen from elsewhere, the world comes to
-/// rest each time with what is out of sight hidden.
+/// Built, dug into, loaded over and seen from elsewhere, all in sight is drawn each time
+/// and most of the rest isn't there.
 #[test]
-fn a_world_changed_comes_to_rest_with_what_is_out_of_sight_hidden() {
+fn a_world_changed_comes_to_rest_with_all_in_sight_drawn() {
     let mut app = world(150.0, 120.0, 3.0);
-    let (hidden, drawn) = check(&mut app, "built");
-    assert!(hidden > 50 && drawn > 30, "{hidden} hidden, {drawn} drawn: the view proves little");
-    assert!(app.world().resource::<TerrainLod>().stand_in_count() > 0, "no stand-ins: the load below proves little");
-    check_far(&mut app, "built");
-
-    // A hole beside the eye, deep into whatever caves there are.
-    let gen = WorldGen::default();
-    let (x, z) = (165.0, 131.0);
-    let top = gen.shape(x, z).height;
+    let (drawn, away) = check(&mut app, "built");
+    assert!(drawn > 30 && away > 300, "{drawn} drawn, {away} not there: the view proves little");
+    let gen = app.world().resource::<TerrainLod>().gen.clone();
+    let top = gen.shape(165.0, 131.0).height;
     for i in 0..12 {
-        dig(&mut app, Vec3::new(x, top - 3.0 * i as f32, z), 3.0);
+        dig(&mut app, Vec3::new(165.0, top - 3.0 * i as f32, 131.0), 3.0);
     }
     rest(&mut app, "dug");
     check(&mut app, "dug");
-
-    // Every node marked stale at once, stand-ins too, as a load does. The
-    // foliage off meanwhile: what is built has it hidden from the start.
+    // Another world loaded over it: the hole gone, a wall before the eye, a cavern far off
+    // under the ground. What was known of the old one mustn't stay.
+    let mut other = EditStore::default();
+    for i in 0..60 * 40 * 6 {
+        let p = IVec3::new(180 + i % 6, top as i32 - 10 + i / 6 % 40, 90 + i / 240);
+        other.set(p, Sample::new(255, Material::Stone));
+    }
+    app.insert_resource(other);
     app.world_mut().resource_mut::<TerrainLod>().rebuild_all();
-    app.world_mut().resource_mut::<TerrainLod>().foliage = false;
+    let (gen2, origin) = (gen.clone(), app.world().resource::<TerrainLod>().window.origin);
+    let terrain = crate::terrain::window::build_window(&gen2, app.world().resource::<EditStore>(), origin, None);
+    app.insert_resource(terrain);
     rest(&mut app, "loaded");
     check(&mut app, "loaded");
-    let w = app.world();
-    let trees: Vec<Entity> = w.resource::<TerrainLod>().parts().values().flatten().filter(|p| p.tree).map(|p| p.entity).collect();
-    assert!(trees.len() > 50 && trees.iter().all(|&e| w.get::<Visibility>(e) == Some(&Visibility::Hidden)), "foliage shown while it is off");
-
-    // From over the land much of what was hidden shows again.
     let eye = Vec3::new(120.0, gen.shape(120.0, 100.0).height + 60.0, 100.0);
     *app.world_mut().query_filtered::<&mut GlobalTransform, MainCamera>().single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(eye);
-    let before = app.world().resource::<Culling>().hidden.clone();
     rest(&mut app, "moved");
-    check(&mut app, "moved");
-    check_far(&mut app, "moved");
-    let (lod, culling) = (app.world().resource::<TerrainLod>(), app.world().resource::<Culling>());
-    assert!(before.iter().any(|k| lod.is_shown(*k) && !culling.hides(*k)), "nothing hidden came back: the move proves little");
+    let (more, _) = check(&mut app, "moved");
+    assert!(more > drawn, "{more} drawn from high up, {drawn} from the ground");
+}
 
-    // Culling off: nothing is hidden, nor left on the culled layer.
-    app.world_mut().resource_mut::<Culling>().on = false;
-    app.update();
-    app.update();
-    let w = app.world();
-    assert!(w.resource::<Culling>().hidden.is_empty());
-    assert!(w.resource::<TerrainLod>().parts().values().flatten().all(|p| w.get::<RenderLayers>(p.entity).is_none()));
+/// Far trees are cards, whose mesh says nothing of their height: they are met all the same.
+#[test]
+fn far_trees_stand_up_too() {
+    use atlas_world::{edits::Overlay, foliage::{place, Felled}};
+    let gen = WorldGen::default();
+    let (key, trees) = (-3..3).flat_map(|z| (-3..3).map(move |x| NodeKey { level: 4, index: IVec3::new(x, 0, z) })).find_map(|k| {
+        let b = node_buffer(k, &gen, &Overlay::default(), &BoundsCache::default())?;
+        let trees = place(&gen, k, &b, &Felled::default());
+        (!trees.is_empty()).then_some((k, trees))
+    }).expect("trees");
+    let extents = [Vec2::splat(4.0); crate::render::foliage::impostors::KINDS.len()];
+    let (mesh, ..) = crate::render::foliage::impostors::cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), 1.0, &extents).unwrap();
+    let boxes = sight::foliage_boxes(key, &mesh, Some(&trees));
+    assert!(boxes.len() == trees.len() && boxes.iter().all(|(lo, hi)| hi.y > lo.y));
+    assert!(atlas_visibility::canopy::Canopy::of(boxes.into_iter(), key.step() as f32).is_some());
 }

@@ -328,13 +328,6 @@ impl Bounds {
 }
 
 impl Bounds {
-    /// Whether samples up to `top` are all under the surface (its rock noise
-    /// included): only a cave or a ravine can open there, and one reaches it
-    /// from a node holding the surface, through open space
-    /// (`docs/cave-lod.md`).
-    pub fn buried(self, top: f32) -> bool {
-        top < self.min - ROCK_AMPLITUDE - 2.0 * self.step as f32 - 4.0
-    }
 }
 
 /// The columns of a block of samples, `n[0] × n[1]` at `step`.
@@ -1266,39 +1259,6 @@ mod tests {
 #[cfg(test)]
 mod material_tests {
     use super::*;
-
-    /// `docs/design/cave-lod.md`: a block [`Bounds::buried`] says lies under the
-    /// surface is rock before caves at every sample (its rock noise
-    /// included), so only a cave or a ravine opens there, which a line of sight
-    /// can find. Over hills, a ravine country and mountains.
-    #[test]
-    fn a_buried_block_is_rock_but_for_caves() {
-        let gen = WorldGen::default();
-        let mut checked = 0;
-        for at in [IVec2::new(-60, -60), IVec2::new(840, 900), IVec2::new(1500, 1200), IVec2::new(-9600, -13800), IVec2::new(3000, -2500)] {
-            let columns = gen.columns(at, 1, [64, 64]);
-            let bounds = columns.bounds();
-            // The highest block it calls buried, and one lower.
-            let top = (bounds.min - 20.0) as i32;
-            let mut y0 = top - 63;
-            while bounds.buried((y0 + 63 + 1) as f32) {
-                y0 += 1;
-            }
-            assert!(bounds.buried((y0 + 63) as f32));
-            for y0 in [y0, y0 - 40] {
-                for (n, column) in columns.columns.iter().enumerate() {
-                    let xz = at + IVec2::new((n % 64) as i32, (n / 64) as i32);
-                    let forms = gen.column_formations(column, xz);
-                    for j in 0..64 {
-                        let (_, base, _) = gen.distance_at(column, IVec3::new(xz.x, y0 + j, xz.y), 1, &forms, &mut Proof::default());
-                        assert!(base > 0.0, "open before caves at {xz} y {} (ground {})", y0 + j, column.height);
-                    }
-                }
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 10);
-    }
 
     /// A deep block under far land: 64 × 64 columns from `DEEP_FLOOR` up.
     fn deep_block(gen: &WorldGen, at: IVec2) -> (Vec<Sample>, i32, usize) {

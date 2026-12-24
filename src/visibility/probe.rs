@@ -3,19 +3,15 @@
 //! the camera flies on. What the frozen eye sees stays drawn, what it doesn't
 //! stays gone, and lines show why (F3 changes which):
 //!
-//! - **chunks**: each chunk's box: green drawn, orange hidden, grey a buried
-//!   cave not built;
-//! - **sight**: from the eye to the point of each chunk that is in sight.
+//! - **chunks**: each chunk's box: green drawn, orange hidden, grey not in memory;
+//! - **sight**: from the eye to the middle of each chunk drawn.
 //!
-//! The chunk in the middle of the screen is outlined and named. Drawn, a yellow
-//! line goes to the point of it in sight; hidden, red ones go where lines to its
-//! surface are stopped.
+//! The chunk in the middle of the screen is outlined and named.
 
 use std::time::{Duration, Instant};
 
 use bevy::{prelude::*, render::view::RenderLayers};
 
-use atlas_visibility::{seen::Seen, solids::Solids};
 use atlas_world::lod::NodeKey;
 
 use super::Culling;
@@ -29,8 +25,6 @@ const DRAWN: Color = Color::srgb(0.2, 1.0, 0.3);
 const HIDDEN: Color = Color::srgb(1.0, 0.55, 0.1);
 const UNBUILT: Color = Color::srgb(0.55, 0.55, 0.55);
 const SIGHT: Color = Color::srgba(0.4, 1.0, 0.5, 0.6);
-const SEEN: Color = Color::srgb(1.0, 0.95, 0.2);
-const STOPPED: Color = Color::srgb(1.0, 0.15, 0.1);
 
 /// What F3 goes through: names, and whether chunks and lines of sight show.
 const VIEWS: [(&str, bool, bool); 4] = [("chunks", true, false), ("sight", false, true), ("all", true, true), ("none", false, false)];
@@ -112,7 +106,7 @@ fn cuboid(lo: Vec3, hi: Vec3) -> impl Iterator<Item = (Vec3, Vec3)> {
 
 /// The box a chunk is shown and aimed at by, if it is one shown.
 fn shown_box(culling: &Culling, key: NodeKey) -> Option<(Vec3, Vec3)> {
-    culling.chunks.get(&key)?.bounds
+    *culling.bounds.get(&key)?
 }
 
 /// While frozen, keeps the lines as things are: made again twice a second.
@@ -141,18 +135,18 @@ pub(crate) fn show_probe(mut commands: Commands, mut probe: ResMut<Probe>, mut a
             let pad = 0.01 * (hi - lo);
             cuboid(lo + pad, hi - pad).for_each(|(a, b)| lines.line(a, b, if hides { HIDDEN } else { DRAWN }));
         }
-        if let Some(p) = culling.seen.point(key).filter(|_| sight) {
-            lines.line(eye, p, SIGHT);
+        if sight && !hides {
+            lines.line(eye, (lo + hi) * 0.5, SIGHT);
         }
     }
     if chunks {
-        for key in lod.stand_ins() {
+        for key in lod.wanted().iter().filter(|k| lod.is_beyond(**k)) {
             cuboid(key.min().as_vec3() + 1.0, key.max().as_vec3() - 1.0).for_each(|(a, b)| lines.line(a, b, UNBUILT));
         }
     }
     let counts = format!(
-        "{:>4} chunks {:>6} k  green   drawn\n{:>4} chunks {:>6} k  orange  hidden: no line from the eye gets to them\n{:>4} chunks           grey    buried caves, not built\n{:>4} chunks                   over the horizon, not in memory\n",
-        drawn[0], drawn[1] / 1000, hidden[0], hidden[1] / 1000, lod.stand_in_count(), lod.beyond_count()
+        "{:>4} chunks {:>6} k  green   drawn\n{:>4} chunks {:>6} k  orange  hidden: no line from the eye gets to them\n{:>4} chunks           grey    out of sight, not in memory\n",
+        drawn[0], drawn[1] / 1000, hidden[0], hidden[1] / 1000, lod.beyond_count()
     );
     if first {
         console.print(counts.clone());
@@ -191,26 +185,12 @@ pub(crate) fn aim_probe(mut probe: ResMut<Probe>, culling: Res<Culling>, lod: Re
     };
     cuboid(lo, hi).for_each(|(a, b)| gizmos.line(a, b, Color::WHITE));
     let triangles = parts.iter().map(|p| p.triangles).sum::<usize>() / 1000;
-    let says = if culling.sight().is_some() {
-        // The fan keeps its points to itself, in its task.
-        if culling.hides(key) { "hidden: no line of the fan meets it" } else { "drawn: a line of the fan met it, or it is new" }
-    } else if culling.hides(key) {
-        // The same lines every frame.
-        let points = Seen::default().points(key, &culling.chunks[&key], 40);
-        let solids = Solids::new(&culling.chunks, eye);
-        for p in points {
-            if let Some(stop) = solids.stop(eye, p, 0.0) {
-                gizmos.line(eye, stop, STOPPED);
-            }
-        }
-        "hidden: every line to it is stopped (red, to where)"
-    } else if let Some(p) = culling.seen.point(key) {
-        gizmos.line(eye, p, SEEN);
-        "drawn: this point of it is in sight (yellow)"
+    let says = if culling.hides(key) {
+        "hidden: no line from the eye meets it"
     } else if key.contains(NodeKey::holding(eye.floor().as_ivec3(), 0)) {
         "drawn: the eye is in it"
     } else {
-        "drawn: not looked at enough to hide it yet"
+        "drawn: a line from the eye met it, or it is new"
     };
     probe.aimed = format!("AIMED AT level {} {}: {triangles} k triangles\n  {says}", key.level, key.index);
 }

@@ -99,11 +99,7 @@ pub(crate) fn screenshot_and_exit(
                     c.lines,
                     c.micros
                 );
-                info!(
-                    "caves: {} stand-ins, {} seen into",
-                    lod.stand_in_count(),
-                    culling.warm_count()
-                );
+                info!("sight: {} out of sight and not in memory; {} KB kept of all chunks; a pass takes {} us", lod.beyond_count(), c.meta / 1024, c.pass);
                 // What the camera draws: terrain parts in its frustum, not culled.
                 let seen: bevy::platform::collections::HashSet<Entity> = seen.single().map(|v| v.iter(std::any::TypeId::of::<Mesh3d>()).copied().collect()).unwrap_or_default();
                 let drawn: usize = lod.drawn_parts().filter(|p| !p.3 && seen.contains(&p.1)).map(|p| p.2).sum();

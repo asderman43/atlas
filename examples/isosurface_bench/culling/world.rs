@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use bevy::{math::{IVec3, UVec3, Vec3}, platform::collections::{HashMap, HashSet}};
 use atlas_mesh::{flying_edges, Masks};
-use atlas_visibility::far::Ground;
 use atlas_voxel::{density_from_distance, Material, Sample, VoxelBuffer};
 use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, select, BoundsCache, NodeKey, Window}, terrain::CHUNK};
 use atlas::terrain::window::WORLD_CHUNKS;
@@ -22,7 +21,7 @@ const STEEP: f32 = 3.0;
 
 pub enum Source {
     Generated(EditStore),
-    /// The rock, and the height of its ground (what the baseline's horizon reads).
+    /// The rock, and the height of its ground .
     Made(Shape, Arc<dyn Fn(f32, f32) -> f32 + Send + Sync>),
 }
 
@@ -47,6 +46,17 @@ pub struct World {
     pub source: Source,
     pub cache: BoundsCache,
     pub nodes: HashMap<NodeKey, Known>,
+}
+
+/// Ground known by its height.
+pub trait Ground {
+    fn height(&self, x: f32, z: f32) -> f32;
+}
+
+impl Ground for WorldGen {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        self.shape(x, z).height
+    }
 }
 
 impl Ground for World {

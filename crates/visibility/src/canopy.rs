@@ -3,7 +3,7 @@
 
 use bevy_math::prelude::*;
 
-use super::CELLS;
+use crate::CELLS;
 
 /// Tiles a side.
 const N: usize = 8;

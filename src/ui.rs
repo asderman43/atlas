@@ -158,20 +158,21 @@ pub(crate) fn debug_page(
     }
     let _ = writeln!(
         out,
-        "terrain {} chunks, {} building, {} caves unbuilt, {} far ones not in memory; {} hidden",
+        "terrain {} chunks, {} building, {} out of sight and not in memory; {} hidden",
         lod.counts().0,
         lod.counts().1,
-        lod.stand_in_count(),
         lod.beyond_count(),
         culling.stats.hidden,
     );
     let _ = writeln!(
         out,
-        "triangles {} k, {} k of them hidden; culling took {} us ({} lines of sight)",
+        "triangles {} k, {} k of them hidden; culling took {} us, a pass of {} lines {} us in the background; {} KB kept of the chunks",
         culling.stats.triangles / 1000,
         culling.stats.hidden_triangles / 1000,
         culling.stats.micros,
         culling.stats.lines,
+        culling.stats.pass,
+        culling.stats.meta / 1024,
     );
     // Triangles per level: resident, and in view (what the camera draws:
     // in its frustum and not culled, its `VisibleEntities`); trees apart.

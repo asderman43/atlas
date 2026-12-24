@@ -6,7 +6,7 @@ use bevy_math::prelude::*;
 use atlas_mesh::Masks;
 use atlas_voxel::APRON;
 
-use super::CELLS;
+use crate::CELLS;
 
 const N: usize = 4;
 const NONE: u8 = u8::MAX;

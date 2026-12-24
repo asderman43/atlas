@@ -1,5 +1,8 @@
 # Culling: what is out of sight isn't drawn
 
+> **Replaced 2026-12-24** by one fan of lines for all of it: `docs/memory/culling.md`. This is the
+> line of sight per chunk and the horizon walk that came before.
+
 `crates/visibility` (pure, tested) and `src/visibility/` (the game). Rewritten
 2026-12-22 at the user's word ("over engineered"); what was there before is
 below, "What this replaced".

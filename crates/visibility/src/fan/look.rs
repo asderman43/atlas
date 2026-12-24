@@ -4,9 +4,11 @@ use bevy_math::prelude::*;
 
 use atlas_world::lod::NodeKey;
 
-use super::{super::{grid::Grid, Meta}, Eyes, Fan, For, Here, Known, Met, AGAIN, AIMED, HOLD};
+use crate::grid::Grid;
 
-impl<M: Meta> Fan<M> {
+use super::{Eyes, Fan, For, Here, Known, Met, AGAIN, AIMED, HOLD};
+
+impl Fan {
     pub(super) fn random(&mut self) -> f32 {
         self.random ^= self.random << 13;
         self.random ^= self.random >> 17;
@@ -58,8 +60,7 @@ impl<M: Meta> Fan<M> {
                 let d = self.next();
                 self.from_rock(eye, d, now);
             }
-            self.ask_for_samples(now);
-            return;
+                        return;
         }
         let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
         for (key, met) in due {
@@ -118,7 +119,7 @@ impl<M: Meta> Fan<M> {
             for _ in 0..self.here.len() {
                 self.aim = (self.aim + 1) % self.here.len();
                 let key = self.keys[self.aim];
-                let Here::Surface(m, _, _, crests) = &self.here[self.aim] else { continue };
+                let Here::Surface(m, crests) = &self.here[self.aim] else { continue };
                 if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
                     continue;
                 }
@@ -180,31 +181,13 @@ impl<M: Meta> Fan<M> {
             };
             self.line(from, d, f32::INFINITY, now, what);
         }
-        self.ask_for_samples(now);
-    }
+            }
 
     /// A chunk's place in the list, and its crest that stands highest from `eye` (its cells).
     fn crest(&self, key: NodeKey, eye: Vec3) -> Option<(usize, Vec3)> {
         let Known::Surface(_, crests) = self.known.get(&key)? else { return None };
         let id = self.keys.iter().position(|k| *k == key)?;
         Some((id, crests.highest(eye)?))
-    }
-
-    /// Marks the samples lines needed, and asks for those not at hand.
-    fn ask_for_samples(&mut self, now: f32) {
-        if self.tiers {
-            for (k, h) in self.keys.iter().zip(&self.here) {
-                if let Here::Surface(_, fine, at, _) = h {
-                    if *at == now {
-                        match self.fine.get_mut(k) {
-                            Some(f) if fine.is_some() => f.1 = now,
-                            // Met by its bricks alone: its samples are asked for.
-                            _ => { self.asked.insert(*k, now); }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// A vector of a box a unit wide, by chance.
