@@ -175,3 +175,42 @@ stored but while the walk runs. Written down before coding:
 
 It isn't the flood fill again: that kept only which ways were taken, so any stair over a
 hill counted. Here only the straight way back to the eye does.
+
+### The cube, measured (2026-12-24)
+
+`crates/visibility/src/meta/cube.rs`, `fan/walk.rs`, `Words::shade`; in the harness only
+(`method=cube`). Three runs alone of all 21 scenes (one scene more than in the table
+above); means of the runs, misses as each run had them.
+
+| method | all metadata | meshes held | over-draw | chunks missed | misses, by run | pass, median / worst | late, at worst |
+|---|---|---|---|---|---|---|---|
+| baseline | 7.8 MB | 508 MB | 16% | 34 | 2727, 2727, 2727 | 0.14 / 0.6 ms | 143 frames |
+| words, by the fan | 679 KB | 130 MB | 21% | 9 | 57, 96, 114 | 0.91 / 52 | 22 |
+| tiers | 4.4 MB | 129 MB | 20% | 10 | 139, 117, 93 | 1.00 / 2.5 | 24 |
+| cube 64 | 639 KB | 126 MB | 15% | 23 | 265, 212, 244 | 10.7 / 20 | 23 |
+| cube 32, a face a pass, 64 lines | 664 KB | 125 MB | 16% | 16 | 665, 705, 218 | 1.47 / 6.8 | 29 |
+| cube 64, a face a pass, 64 lines | 665 KB | 125 MB | 16% | 14 | 494, 83, 1407 | 2.4 / 17 | 17 |
+
+- **It answers right.** No opening leaks: "small join" and the pinholes are as with the
+  fan. Every bit is one straight line, so nothing builds up.
+- **It doesn't beat the fan.** Whole, it takes 12 times as long; a face at a time 1.6 to 2.6
+  times, and misses more while moving, since a face waits six passes for its turn ("up
+  over a ridge", "rising fast").
+- **A line costs a quarter of the fan's** (0.44 us against 1.7), but one needs so many: 512
+  lines find what is in sight once they are aimed. What the walk shares, the way through
+  chunks and blocks of air, is the cheap part. The dear part is ground a line skims, and
+  there each line is alone in its samples.
+- **Broke it:** cost, as expected ("pinhole near": 12 ms). "High up": 115, the chunks just
+  past a face that the fan counts by a rule of its own (`beside`), which the walk hasn't.
+  Slivers under a bit came with the next passes, as meant.
+- **Not in it:** trees (`canopy.rs`), so it couldn't run in the game as it is.
+
+**On the way.** Samples tested one by one as boxes: 34 ms. Following only the lit lines in a
+block of 4 samples a side: 12. One walk a pass, and the tree of chunks kept: 10.7.
+
+**How good it could get (estimated, nothing of this measured).** "Pinhole near" holds about
+66,000 boxes against the cube a pass. At some 60 ns each that is 4 ms, the other 8 are the
+lines followed inside 4-sample blocks. Rows of a box and lines in a block could go eight at a
+time (AVX2): a third of the time, so about 3.5 ms whole and under 1 ms a face. A day or two
+of work, to draw level with the fan. On a GPU the count of lines stops mattering, but
+there the fan gains the same.
