@@ -18,6 +18,7 @@
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     forward_io::{VertexOutput, FragmentOutput},
     mesh_functions,
     mesh_view_bindings::view,
@@ -490,6 +491,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     pbr_input.material.base_color = vec4(colour, 1.0);
+    // Lighting off (`render/light/mod.rs`): the texture's own colour.
+    if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
+        var plain: FragmentOutput;
+        plain.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);
+        return plain;
+    }
     // Sky light dims the ambient and the sky fill, on Minecraft's curve (a
     // fifth less per level): caves go dark, overhangs dim. The sun is left
     // to the shadows.

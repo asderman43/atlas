@@ -46,7 +46,7 @@ fn in_flight() -> usize {
 
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
-pub(crate) const SHADOW_LEVELS: u8 = 3;
+const SHADOW_LEVELS: u8 = 3;
 
 /// Trees at this level and coarser cast no shadow (many small shapes are
 /// what the cascades pay for).

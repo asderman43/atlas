@@ -104,6 +104,10 @@ pub fn cave_light(
     mut cameras: Query<(&GlobalTransform, &mut DistanceFog), MainCamera>,
     mut lanterns: Query<(&mut Transform, &mut PointLight), With<Lantern>>,
 ) {
+    // Dark caves and the lantern are lighting.
+    if !super::lit() {
+        return;
+    }
     let Ok((eye, mut fog)) = cameras.single_mut() else { return };
     let eye = eye.translation();
     let step = FADE * time.delta_secs();

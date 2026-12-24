@@ -253,26 +253,30 @@ pub(crate) fn finish_loading(
     commands.insert_resource(chunk_saves);
     commands.insert_resource(Torches(torches));
 
-    // Light, camera, HUD.
+    // Light (off unless `ATLAS_EXP=lit`: `render/light/mod.rs`), camera, HUD.
     let full_shadows = crate::dev::exp("fullshadows");
-    if !full_shadows {
-        commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+    if crate::render::light::lit() {
+        if !full_shadows {
+            commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+        }
+        commands.spawn((
+            DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
+            // Culled terrain still casts shadows: the sun sees its layer.
+            RenderLayers::from_layers(&[0, CULLED_LAYER]),
+            // Sharp near the camera, out to a few hundred units; farther terrain
+            // casts none (`stream.rs`), and fog takes over.
+            // Two cascades to 450 (the second holds every level-0 node in
+            // reach): three cost ~1.5 ms more GPU a frame on the laptop
+            // (`docs/research/frame-pacing.md`); fog has taken over by then anyway.
+            // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
+            CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
+            Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
+        commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
+    } else {
+        commands.insert_resource(AmbientLight { brightness: 0.0, ..default() });
     }
-    commands.spawn((
-        DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
-        // Culled terrain still casts shadows: the sun sees its layer.
-        RenderLayers::from_layers(&[0, CULLED_LAYER]),
-        // Sharp near the camera, out to a few hundred units; farther terrain
-        // casts none (`stream.rs`), and fog takes over.
-        // Two cascades to 450 (the second holds every level-0 node in
-        // reach): three cost ~1.5 ms more GPU a frame on the laptop
-        // (`docs/research/frame-pacing.md`); fog has taken over by then anyway.
-        // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
-        CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
-        Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
-    commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
 
     let climate = images.add(crate::render::terrain::climate::neutral_image());
     commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate.clone()));

@@ -177,6 +177,7 @@ pub fn terrain_material(textures: Handle<Image>, climate: Handle<Image>) -> Terr
         base: StandardMaterial {
             perceptual_roughness: 0.95,
             reflectance: 0.2,
+            unlit: !crate::render::light::lit(),
             ..default()
         },
         extension: TerrainExtension {

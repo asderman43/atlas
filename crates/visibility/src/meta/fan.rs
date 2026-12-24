@@ -42,8 +42,6 @@ pub struct Met {
     pub at: f32,
     /// From anywhere near it, or where it is going: worth having.
     pub near: f32,
-    /// By a line from ground in sight to the sun: it shades what is seen.
-    pub shade: f32,
     pub point: Vec3,
     /// When its point was last looked at in vain, how often.
     tries: u8,
@@ -92,8 +90,6 @@ enum For {
     Sight,
     /// What may be soon.
     Near,
-    /// What stands between the ground in sight and the sun.
-    Shade,
     /// What lies about: chunks not known are asked for, nothing is met.
     Know,
     /// Whether the way is free.
@@ -129,9 +125,6 @@ pub struct Fan<M> {
     tall: Vec<Option<Arc<Canopy>>>,
     stale: bool,
     grid: Grid,
-    /// The way to the sun, and how far from the eye its shadows are drawn, for chunks of
-    /// levels below the last (none coarser casts any).
-    pub sun: Option<(Vec3, f32, u8)>,
     leads: Vec<Vec3>,
     lead: usize,
     aim: usize,
@@ -142,14 +135,12 @@ pub struct Fan<M> {
     count: u32,
     turn: u32,
     random: u32,
-    /// Where the last line stopped, just short of it.
-    end: Option<Vec3>,
     pub lines: usize,
 }
 
 impl<M> Default for Fan<M> {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), sun: None, leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, end: None, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
     }
 }
 
@@ -188,7 +179,7 @@ impl<M: Meta> Fan<M> {
         let before = self.fine.len();
         let (met, still) = (&self.met, self.still);
         // One whose mesh is kept keeps them too: it isn't built again to have them.
-        let kept = |k: &NodeKey| met.get(k).is_some_and(|m| now - m.near.max(m.at).max(m.shade) <= secs || m.at >= still);
+        let kept = |k: &NodeKey| met.get(k).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= still);
         self.fine.retain(|k, f| now - f.1 <= secs || kept(k));
         self.stale |= self.fine.len() != before;
     }
@@ -232,12 +223,6 @@ impl<M: Meta> Fan<M> {
     /// Whether a line from round the eye met a chunk within `secs`.
     pub fn near_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
         self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= self.still)
-    }
-
-    /// Whether a chunk's mesh is worth having: met from round the eye, or in the sun's way,
-    /// within `secs`.
-    pub fn keeps(&self, key: NodeKey, now: f32, secs: f32) -> bool {
-        self.near_within(key, now, secs) || self.met.get(&key).is_some_and(|m| now - m.shade <= secs)
     }
 
     /// Whether `p` is in rock or right beside it, as far as is known: an eye there may see
@@ -419,14 +404,7 @@ impl<M: Meta> Fan<M> {
             } else {
                 self.next()
             };
-            self.end = None;
             self.line(from, d, f32::INFINITY, now, what);
-            // Every other line that met ground asks what shades it.
-            if let (Some((sun, reach, _)), Some(p), true) = (self.sun, self.end, i % 2 == 0) {
-                if p.distance_squared(eye) < reach * reach {
-                    self.line(p, sun, f32::INFINITY, now, For::Shade);
-                }
-            }
         }
         self.ask_for_samples(now);
     }
@@ -458,16 +436,11 @@ impl<M: Meta> Fan<M> {
         let old = self.met.get(&key).copied();
         let met = match what {
             For::Way | For::Know => return,
-            For::Shade => {
-                let none = Met { at: f32::NEG_INFINITY, near: f32::NEG_INFINITY, shade: now, point, tries: 0 };
-                self.met.entry(key).or_insert(none).shade = now;
-                return;
-            }
-            For::Sight => Met { at: now, near: now, shade: old.map_or(f32::NEG_INFINITY, |m| m.shade), point, tries: 0 },
+            For::Sight => Met { at: now, near: now, point, tries: 0 },
             // Where it was seen from the eye is the better point.
             For::Near => match old {
                 Some(m) if now - m.at <= HOLD || m.at >= self.still => Met { near: now, ..m },
-                _ => Met { at: f32::NEG_INFINITY, near: now, shade: old.map_or(f32::NEG_INFINITY, |m| m.shade), point, tries: 0 },
+                _ => Met { at: f32::NEG_INFINITY, near: now, point, tries: 0 },
             },
         };
         self.met.insert(key, met);
@@ -626,13 +599,6 @@ impl<M: Meta> Fan<M> {
                     if what != For::Way && self.tall[c.id].is_some() {
                         let end = if pass.stops { t + pass.at / scale } else { out };
                         self.brush(c, eye, d, t, end, now, what);
-                    }
-                    if what == For::Shade && self.sun.is_some_and(|s| c.level >= s.2) {
-                        return false;
-                    }
-                    if pass.stops && matches!(what, For::Sight | For::Near) {
-                        // A cell or two back along the line, where it is air.
-                        self.end = Some(eye + d * (t + pass.at / scale - 1.5 / scale).max(0.0));
                     }
                     if pass.stops && pass.at > 0.0 && matches!(what, For::Sight | For::Near) {
                         self.beside(c, eye + d * (t + pass.at / scale), d, now, what);

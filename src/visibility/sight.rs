@@ -160,9 +160,6 @@ impl Default for Sight {
     fn default() -> Self {
         let mut fan = Fan::default();
         fan.tiers = way() == Some(Way::Tiers);
-        // The sun's way, and how far its shadows go (`loading.rs`).
-        // (`ATLAS_EXP=nosun`: hidden ground shades nothing, to compare.)
-        fan.sun = (!exp("nosun")).then_some((crate::app::SUN.normalize(), 450.0, crate::terrain::stream::SHADOW_LEVELS));
         Sight { fan: Some(Box::new(fan)), task: None, events: Vec::new(), known: HashSet::default(), chunks: Vec::new(), answer: Answer::default(), quiet: 0 }
     }
 }
@@ -268,7 +265,7 @@ impl Sight {
             let answer = Answer {
                 seen: fan.met.keys().filter(|k| fan.met_within(**k, now, HOLD)).copied().collect(),
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
-                keeps: fan.met.keys().filter(|k| fan.keeps(**k, now, KEEP)).copied().collect(),
+                keeps: fan.met.keys().filter(|k| fan.near_within(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),
                 bytes: fan.bytes(),
                 lines: fan.lines,
