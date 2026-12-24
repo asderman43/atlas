@@ -47,6 +47,8 @@ pub struct Met {
     pub at: f32,
     /// From anywhere near it, or where it is going: worth having.
     pub near: f32,
+    /// From where the eye may be in a moment: drawn already, while it moves.
+    pub close: f32,
     pub point: Vec3,
     /// When its point was last looked at in vain, how often.
     tries: u8,
@@ -59,6 +61,10 @@ const AGAIN: f32 = 0.25;
 
 /// How long one met from close by is drawn, while the eye moves.
 const SOON: f32 = 0.8;
+
+/// Setting off from rest, much comes into sight before lines from the eye can say so: for
+/// this long all that is near is drawn.
+const SET_OFF: f32 = 0.6;
 
 /// Of the lines a frame, one in so many goes to a chunk known and not met: to a place where
 /// it has surface, by chance. A crest that only just stands into a chunk is a sliver
@@ -79,6 +85,8 @@ pub struct Eyes {
 impl Eyes {
     /// What is in sight from here in this many seconds is drawn already.
     const SOON: f32 = 0.15;
+    /// The eye may be anywhere on its way within this many seconds, or this far off it.
+    const CLOSE: (f32, f32) = (0.6, 3.0);
     /// What is in sight from the way ahead, this many seconds on and at most so many
     /// units, and from this far round the eye, is kept or built.
     const AHEAD: (f32, f32) = (2.0, 200.0);
@@ -95,6 +103,8 @@ impl Eyes {
 enum For {
     /// What is in sight.
     Sight,
+    /// What is in sight in a moment.
+    Close,
     /// What may be soon.
     Near,
     /// What lies about: chunks not known are asked for, nothing is met.
@@ -139,6 +149,8 @@ pub struct Fan<M> {
     /// it stays and nothing changes.
     eye: Vec3,
     still: f32,
+    /// When it last set off after a rest.
+    set_off: f32,
     count: u32,
     turn: u32,
     random: u32,
@@ -147,7 +159,7 @@ pub struct Fan<M> {
 
 impl<M> Default for Fan<M> {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), canopies: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
     }
 }
 
@@ -251,7 +263,7 @@ impl<M: Meta> Fan<M> {
     /// Whether to draw a chunk: a line from the eye met it, or, while the eye moves, one
     /// from close by did just now (it may be in sight before a line from the eye says so).
     pub fn draws(&self, key: NodeKey, now: f32) -> bool {
-        self.met_within(key, now, HOLD) || (now - self.still <= HOLD && self.near_within(key, now, SOON))
+        self.met_within(key, now, HOLD) || (now - self.still <= HOLD && self.met.get(&key).is_some_and(|m| now - m.close <= SOON || (now - self.set_off <= SET_OFF && now - m.near <= HOLD)))
     }
 
     /// Whether a line from the eye met a chunk within `secs`.

@@ -34,6 +34,9 @@ impl<M: Meta> Fan<M> {
             self.refresh();
         }
         if self.eye.distance(eye) > Self::STILL {
+            if now - self.still > HOLD {
+                self.set_off = now;
+            }
             (self.eye, self.still) = (eye, now);
         }
         let still = self.still;
@@ -41,13 +44,14 @@ impl<M: Meta> Fan<M> {
         // One asked for and gone from view before it was built isn't asked for any more.
         self.asked.retain(|_, at| now - *at <= HOLD);
         self.turn = self.turn.wrapping_add(1);
+        let moving = eyes.velocity != Vec3::ZERO;
         // Those in sight whose time is running out, and those near that may be in
         // sight by now: at the point they were met.
         let turn = self.turn;
         let due = |k: &NodeKey, m: &Met| {
             let mine = (turn.wrapping_add(k.index.dot(IVec3::new(1, 3, 5)) as u32)) % 4 == 0;
             let seen = now - m.at <= HOLD || m.at >= still;
-            (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && mine)
+            (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && (moving || mine))
         };
         if self.in_rock(eye) {
             for _ in 0..lines {
@@ -60,6 +64,18 @@ impl<M: Meta> Fan<M> {
         let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
         for (key, met) in due {
             let mut to = met.point;
+            // One that may come into sight any moment: by its highest crest, every other time.
+            if moving && met.at < still && now - met.at > HOLD && turn % 2 == 0 {
+                let step = key.step() as f32;
+                if let Some((id, p)) = self.crest(key, (eye - key.min().as_vec3()) / step) {
+                    let to = key.min().as_vec3() + (p + Vec3::Y * 0.8) * step;
+                    let d = (to - eye).normalize_or(Vec3::Y);
+                    if self.line(eye, d, to.distance(eye), now, For::Way) {
+                        self.meet(id, to, d, now, For::Sight);
+                    }
+                    continue;
+                }
+            }
             let random = [self.random(), self.random(), self.random(), self.random()];
             let picked = if met.tries % 2 == 1 { self.known.get(&key).and_then(|k| if let Known::Surface(m, _) = k { m.pick(random) } else { None }) } else { None };
             if let Some(p) = picked {
@@ -73,13 +89,15 @@ impl<M: Meta> Fan<M> {
             }
             self.line(eye, (to - eye).normalize_or(Vec3::Y), f32::INFINITY, now, For::Sight);
         }
-        let moving = eyes.velocity != Vec3::ZERO;
         // A few places near the eye with nothing between: on the way ahead, and round
         // about.
         let resting = now - self.still > HOLD;
         let mut places = [None; 4];
         for (i, place) in places.iter_mut().enumerate() {
-            let way = if moving && i < 2 {
+            let what = if moving && i == 1 { For::Close } else { For::Near };
+            let way = if what == For::Close {
+                eyes.velocity * Eyes::CLOSE.0 * self.random() + self.scatter() * 2.0 * Eyes::CLOSE.1
+            } else if moving && i == 0 {
                 (eyes.velocity * Eyes::AHEAD.0 * self.random()).clamp_length_max(Eyes::AHEAD.1)
             } else if resting && i == 0 {
                 // Mostly up: from there most is seen.
@@ -91,7 +109,7 @@ impl<M: Meta> Fan<M> {
                 (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
             };
             if self.line(eye, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
-                *place = Some(eye + way);
+                *place = Some((eye + way, what));
             }
         }
         let soon = eyes.velocity * Eyes::SOON;
@@ -114,7 +132,7 @@ impl<M: Meta> Fan<M> {
                 let (m, crests) = (m.clone(), *crests);
                 let random = [self.random(), self.random(), self.random(), self.random()];
                 // From the eye and from the places round it by turns.
-                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).map_or((eye, For::Sight), |p| (p, For::Near));
+                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).unwrap_or((eye, For::Sight));
                 // Its crests and the rest of it by turns.
                 let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
                 if let Some(p) = match i % 8 {
@@ -142,8 +160,8 @@ impl<M: Meta> Fan<M> {
                 0..=2 => (eye, For::Sight),
                 3 if soon => (eye + eyes.velocity * Eyes::SOON, For::Sight),
                 n @ 4.. => match places[n - 4] {
-                    Some(p) if resting && n == 4 => (p, For::Know),
-                    Some(p) => (p, For::Near),
+                    Some((p, _)) if resting && n == 4 => (p, For::Know),
+                    Some(p) => p,
                     None => (eye, For::Sight),
                 },
                 _ => (eye, For::Sight),
@@ -163,6 +181,13 @@ impl<M: Meta> Fan<M> {
             self.line(from, d, f32::INFINITY, now, what);
         }
         self.ask_for_samples(now);
+    }
+
+    /// A chunk's place in the list, and its crest that stands highest from `eye` (its cells).
+    fn crest(&self, key: NodeKey, eye: Vec3) -> Option<(usize, Vec3)> {
+        let Known::Surface(_, crests) = self.known.get(&key)? else { return None };
+        let id = self.keys.iter().position(|k| *k == key)?;
+        Some((id, crests.highest(eye)?))
     }
 
     /// Marks the samples lines needed, and asks for those not at hand.

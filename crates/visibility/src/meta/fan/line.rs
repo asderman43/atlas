@@ -10,11 +10,14 @@ impl<M: Meta> Fan<M> {
         let old = self.met.get(&key).copied();
         let met = match what {
             For::Way | For::Know => return,
-            For::Sight => Met { at: now, near: now, point, tries: 0 },
+            For::Sight => Met { at: now, near: now, close: now, point, tries: 0 },
             // Where it was seen from the eye is the better point.
-            For::Near => match old {
-                Some(m) if now - m.at <= HOLD || m.at >= self.still => Met { near: now, ..m },
-                _ => Met { at: f32::NEG_INFINITY, near: now, point, tries: 0 },
+            For::Near | For::Close => match old {
+                Some(m) if now - m.at <= HOLD || m.at >= self.still => Met { near: now, close: if what == For::Close { now } else { m.close }, ..m },
+                _ => {
+                    let close = if what == For::Close { now } else { old.map_or(f32::NEG_INFINITY, |m| m.close) };
+                    Met { at: f32::NEG_INFINITY, near: now, close, point, tries: 0 }
+                }
             },
         };
         self.met.insert(key, met);
@@ -186,7 +189,7 @@ impl<M: Meta> Fan<M> {
                         let end = if pass.stops { t + pass.at / scale } else { out };
                         self.brush(c, eye, d, t, end, now, what);
                     }
-                    if pass.stops && pass.at > 0.0 && matches!(what, For::Sight | For::Near) {
+                    if pass.stops && pass.at > 0.0 && matches!(what, For::Sight | For::Near | For::Close) {
                         self.beside(c, eye + d * (t + pass.at / scale), d, now, what);
                     }
                     if pass.meets || pass.at_once {
