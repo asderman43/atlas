@@ -81,12 +81,18 @@ impl<M: Meta> Method for Fanned<M> {
     }
 
     fn draws(&self, key: NodeKey) -> bool {
-        self.holds(key) && (self.fan.met_within(key, self.now, HOLD) || self.home == Some(key))
+        self.holds(key) && (self.fan.draws(key, self.now) || self.home == Some(key))
     }
 
     fn bytes(&self) -> (usize, usize) {
         // The grid; what is met, a key and 24 bytes; a byte and a key a chunk.
         (self.fan.bytes(), 16 * 16 * 16 * 7 * 2 + self.fan.met.len() * 40 + self.fan.known.len() * 24)
+    }
+
+    fn why(&self, key: NodeKey) -> String {
+        let ago = |t: Option<f32>| t.map_or("never".into(), |t| format!("{:.2} s ago", self.now - t));
+        let met = self.fan.met.get(&key);
+        format!("known {}, asked {}, seen {}, near {}", self.fan.known.contains_key(&key), ago(self.fan.asked.get(&key).copied()), ago(met.map(|m| m.at)), ago(met.map(|m| m.near)))
     }
 
     fn lines(&self) -> usize {

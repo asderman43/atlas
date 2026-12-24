@@ -41,6 +41,14 @@ pub struct Met {
 pub const HOLD: f32 = 1.0;
 const AGAIN: f32 = 0.25;
 
+/// How long one met from close by is drawn, while the eye moves.
+const SOON: f32 = 0.3;
+
+/// Of the lines a frame, one in so many goes to a chunk known and not met: to a place where
+/// it has surface, by chance. A crest that only just stands into a chunk is a sliver
+/// few lines hit unaimed.
+const AIMED: usize = 4;
+
 /// The eyes of a frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Eyes {
@@ -97,6 +105,7 @@ pub struct Fan<M> {
     grid: Grid,
     leads: Vec<Vec3>,
     lead: usize,
+    aim: usize,
     /// Where the eye is, and since when: what was seen from here is in sight as long as
     /// it stays and nothing changes.
     eye: Vec3,
@@ -109,7 +118,7 @@ pub struct Fan<M> {
 
 impl<M> Default for Fan<M> {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), fine: HashMap::default(), tiers: false, meets: super::fine::MEETS, keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
     }
 }
 
@@ -177,6 +186,12 @@ impl<M: Meta> Fan<M> {
     /// Whether a line from round the eye met a chunk within `secs`.
     pub fn near_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
         self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.at >= self.still)
+    }
+
+    /// Whether to draw a chunk: a line from the eye met it, or, while the eye moves, one
+    /// from close by did just now (it may be in sight before a line from the eye says so).
+    pub fn draws(&self, key: NodeKey, now: f32) -> bool {
+        self.met_within(key, now, HOLD) || (now - self.still <= HOLD && self.near_within(key, now, SOON))
     }
 
     /// Whether a line from the eye met a chunk within `secs`.
@@ -260,7 +275,26 @@ impl<M: Meta> Fan<M> {
         }
         let soon = eyes.velocity * Eyes::SOON;
         let soon = moving && self.line(eye, soon.normalize_or(Vec3::Y), soon.length() + 1.0, now, For::Way);
-        for i in 0..lines {
+        for i in 0..if self.here.is_empty() { 0 } else { lines / AIMED } {
+            for _ in 0..self.here.len() {
+                self.aim = (self.aim + 1) % self.here.len();
+                let key = self.keys[self.aim];
+                let Here::Surface(m, ..) = &self.here[self.aim] else { continue };
+                if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
+                    continue;
+                }
+                let m = m.clone();
+                let random = [self.random(), self.random(), self.random(), self.random()];
+                if let Some(p) = m.pick(random) {
+                    // From the eye and from the places round it by turns.
+                    let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0).map_or((eye, For::Sight), |p| (p, For::Near));
+                    let way = key.min().as_vec3() + p * key.step() as f32 - from;
+                    self.line(from, way.normalize_or(Vec3::Y), f32::INFINITY, now, what);
+                }
+                break;
+            }
+        }
+        for i in 0..lines - lines / AIMED {
             // Half from the eye.
             let (from, what) = match i % 8 {
                 0..=2 => (eye, For::Sight),

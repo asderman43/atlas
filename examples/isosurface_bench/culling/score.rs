@@ -157,6 +157,11 @@ pub fn run(scene: &Scene, leaves: &[NodeKey], truths: &[InSight], side: usize, m
                 waiting.entry(*k).or_insert(frame);
             }
             let m = misses(now, method, side / 4);
+            if super::arg("why").is_some() {
+                for (k, px) in now.iter().filter(|s| !method.draws(*s.0)) {
+                    println!("  frame {frame}: L{} {} {px} px, new {}, held {}: {}", k.level, k.index, !before.contains_key(k), method.holds(*k), method.why(*k));
+                }
+            }
             missed = (missed.0.max(m.0), missed.1.max(m.1));
         }
     }

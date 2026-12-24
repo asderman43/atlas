@@ -33,6 +33,10 @@ pub trait Method {
     /// Bytes of all chunks' metadata; of tables and working memory.
     fn bytes(&self) -> (usize, usize);
     fn lines(&self) -> usize;
+    /// What it knows of a chunk, for `why=1`.
+    fn why(&self, _key: NodeKey) -> String {
+        String::new()
+    }
 }
 
 const MASKS: usize = 64 * 64 * 8;
