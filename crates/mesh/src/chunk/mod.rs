@@ -24,7 +24,7 @@ mod tests;
 mod vertices;
 mod walk;
 
-use std::cell::RefCell;
+use std::{cell::RefCell, ops::Range};
 
 use bevy_math::Vec3;
 
@@ -67,9 +67,11 @@ impl Index for u32 {
 /// What a mesh needs while it is made, kept by each thread.
 #[derive(Default)]
 struct Scratch {
-    /// The numbers of the vertices on edges of one layer of cells ([`walk::slot`]).
+    /// The numbers of the vertices on edges of one layer of cells ([`walk`]).
     ids: Vec<u16>,
-    wide_ids: Vec<u32>,
+    /// The cut cells of a layer, and those with corners of two kinds ([`walk`]).
+    cells: Vec<u32>,
+    borders: Vec<[u32; 2]>,
     vertices: Vertices,
     /// Triangles with a corner that isn't flat-shaded: where each starts in the indexes.
     own: Vec<u32>,
@@ -81,11 +83,12 @@ struct Scratch {
     second: Vec<u32>,
 }
 
-/// What is known of each vertex but isn't in the mesh. All edges along x, then y, then z.
-#[derive(Default)]
+/// What is known of each vertex but isn't in the mesh. Plane by plane, those on edges along x,
+/// then y, then z that start there.
 struct Vertices {
-    /// How many are along x, y and z.
-    counts: [usize; 3],
+    total: usize,
+    /// Per plane and axis, the number after the last.
+    ends: [[usize; 3]; N],
     /// The first sample of its edge (`x + 64 y + 4096 z`).
     edges: Vec<u32>,
     /// [`FACE`] and the others.
@@ -95,9 +98,17 @@ struct Vertices {
     packed: Vec<[i8; 4]>,
 }
 
+impl Default for Vertices {
+    fn default() -> Self {
+        Vertices { total: 0, ends: [[0; 3]; N], edges: Vec::new(), uses: Vec::new(), normals: Vec::new(), packed: Vec::new() }
+    }
+}
+
 impl Vertices {
-    fn total(&self) -> usize {
-        self.counts.iter().sum()
+    /// The vertices on edges along each axis that start in plane `z`.
+    fn runs(&self, z: usize) -> [Range<usize>; 3] {
+        let [x, y, z_] = self.ends[z];
+        [if z == FIRST { 0 } else { self.ends[z - 1][2] }..x, x..y, y..z_]
     }
 }
 
@@ -138,34 +149,29 @@ fn mesh_by(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, eight: bool, lap: &mu
     assert_eq!(buffer.size(), N, "chunks are {N} samples a side");
     let counts = count::count(masks, eight);
     lap();
-    let total: usize = counts.edges.iter().sum();
-    if total == 0 {
+    if counts.edges == 0 {
         return None;
     }
     SCRATCH.with_borrow_mut(|s| {
         // A vertex may be there twice.
-        if 2 * total <= u16::MAX as usize {
-            let mut ids = std::mem::take(&mut s.ids);
-            let (vertices, indexes) = build::<u16>(buffer, masks, sky, &counts, &mut ids, s, eight, lap);
-            s.ids = ids;
+        if 2 * counts.edges <= u16::MAX as usize {
+            let (vertices, indexes) = build::<u16>(buffer, masks, sky, &counts, s, eight, lap);
             return Some(vertices.with(Indexes::U16(indexes)));
         }
-        let mut ids = std::mem::take(&mut s.wide_ids);
-        let (vertices, indexes) = build::<u32>(buffer, masks, sky, &counts, &mut ids, s, eight, lap);
-        s.wide_ids = ids;
+        let (vertices, indexes) = build::<u32>(buffer, masks, sky, &counts, s, eight, lap);
         let few = vertices.positions.len() <= u16::MAX as usize + 1;
         Some(vertices.with(if few { Indexes::U16(indexes.iter().map(|&i| i as u16).collect()) } else { Indexes::U32(indexes) }))
     })
 }
 
-fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, counts: &count::Counts, ids: &mut Vec<I>, s: &mut Scratch, eight: bool, lap: &mut impl FnMut()) -> (vertices::Out, Vec<I>) {
-    let mut indexes = walk::walk(masks, sky, counts, ids, s, eight);
+fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, counts: &count::Counts, s: &mut Scratch, eight: bool, lap: &mut impl FnMut()) -> (vertices::Out, Vec<I>) {
+    let mut indexes = walk::walk(masks, counts, s, eight);
     lap();
     let mut out = vertices::vertices(buffer, sky.even().unwrap_or(FULL), &mut s.vertices, eight);
     lap();
     shading::shade(&mut out, &indexes, s, eight);
     lap();
-    light::dim(&mut out, masks, sky, &s.dim);
+    light::dim(&mut out, masks, sky, s, eight);
     lap();
     shading::twice(&mut out, &mut indexes, s);
     lap();

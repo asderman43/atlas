@@ -2,15 +2,11 @@
 //! [`edge_vertex`](crate::flying_edges::edge_vertex), so the same numbers to the last bit; a
 //! test holds it to them.
 
-use std::arch::x86_64::*;
+use std::{arch::x86_64::*, ops::Range};
 
 use atlas_voxel::{Material, VoxelBuffer, CROSSING, ISO};
 
-use super::{super::{Vertices, FACE, N, OWN}, Out};
-
-/// An edge all of whose samples, and theirs in turn, are in the buffer: stands in where fewer
-/// than eight are left.
-const NOWHERE: u32 = (2 + 2 * N + 2 * N * N) as u32;
+use super::{super::{Vertices, FACE, FIRST, LAST, N, OWN}, Out};
 
 const ROW: i32 = N as i32;
 const PLANE: i32 = (N * N) as i32;
@@ -21,16 +17,14 @@ const PLANE: i32 = (N * N) as i32;
 /// The processor has AVX2.
 #[target_feature(enable = "avx2")]
 pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out: &mut Out) {
-    let (total, room) = (v.total(), v.total() + 8);
-    let edges = &mut v.edges[..room];
-    edges[total..].fill(NOWHERE);
-    debug_assert!(edges.iter().all(|&e| [e % 64, e / 64 % 64, e / 4096].iter().all(|c| (2..=62).contains(c))));
-    v.uses[total..room].fill(0);
+    let (total, room) = (v.total, v.total + 8);
+    debug_assert!(v.edges[..total].iter().all(|&e| [e % 64, e / 64 % 64, e / 4096].iter().all(|c| (2..=62).contains(c))));
+    assert!(v.edges.len() >= room && v.uses.len() >= room);
     assert!(buffer.samples().len() == N * N * N && v.normals.len() >= room && v.packed.len() >= room);
     assert!(out.positions.capacity() >= room && out.normals.capacity() >= room && out.weights.iter().all(|w| w.capacity() >= room));
     let mut to = To {
         samples: buffer.samples().as_ptr().cast(),
-        edges: edges.as_ptr(),
+        edges: v.edges.as_ptr(),
         uses: v.uses.as_ptr(),
         positions: out.positions.as_mut_ptr().cast(),
         shown: out.normals.as_mut_ptr().cast(),
@@ -41,15 +35,16 @@ pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out
         lo: [_mm256_set1_ps(f32::INFINITY); 3],
         hi: [_mm256_set1_ps(f32::NEG_INFINITY); 3],
     };
-    let (x, y) = (v.counts[0], v.counts[0] + v.counts[1]);
     // SAFETY: there is room for eight more than all, and every sample read is in the buffer: an
-    // edge's ends are 2 to 62 along each axis. Eights at the end of an axis take edges of the
-    // next one along, whose far samples may lie a row or a plane on, still in the buffer; what
-    // they make is written over.
+    // edge's ends are 2 to 62 along each axis. What the last eight of a run make too many of is
+    // written over by the next.
     unsafe {
-        to.along::<0>(0, x);
-        to.along::<1>(x, y);
-        to.along::<2>(y, total);
+        for z in FIRST..=LAST {
+            let [x, y, z] = v.runs(z);
+            to.along::<0>(x);
+            to.along::<1>(y);
+            to.along::<2>(z);
+        }
         out.positions.set_len(total);
         out.normals.set_len(total);
         out.weights[0].set_len(total);
@@ -142,19 +137,21 @@ impl To {
         }
     }
 
-    /// The vertices `from..to`, on edges along `AXIS`.
+    /// The vertices of a run, on edges along `AXIS`.
     ///
     /// # Safety
     /// The pointers have eight more places than there are vertices, and the samples round every
-    /// edge from `from` on, taken as one along `AXIS`, are in the buffer.
+    /// edge are in the buffer.
     #[target_feature(enable = "avx2")]
-    unsafe fn along<const AXIS: usize>(&mut self, from: usize, to: usize) {
+    unsafe fn along<const AXIS: usize>(&mut self, run: Range<usize>) {
         let ones = _mm256_set1_epi32(255);
-        let mut v = from;
-        while v < to {
+        let mut v = run.start;
+        while v < run.end {
             // SAFETY: as asked of the caller, here and below.
             let edge = unsafe { _mm256_loadu_si256(self.edges.add(v).cast()) };
-            let left = _mm256_cmpgt_epi32(_mm256_set1_epi32((to - v).min(8) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+            let left = _mm256_cmpgt_epi32(_mm256_set1_epi32((run.end - v).min(8) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+            // The first one again past the last: those are along another axis.
+            let edge = _mm256_blendv_epi8(_mm256_broadcastd_epi32(_mm256_castsi256_si128(edge)), edge, left);
             let real = _mm256_castsi256_ps(left);
             let (first, second) = unsafe {
                 let first = self.at(edge, 0);

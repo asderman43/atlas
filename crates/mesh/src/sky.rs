@@ -67,15 +67,13 @@ impl Sky {
         }
     }
 
-    /// The open samples of a row that don't have full light, a bit each.
-    pub(crate) fn dim(&self, masks: &Masks, y: usize, z: usize) -> u64 {
-        match &self.0 {
-            Kind::Even(_) => 0,
-            Kind::Uneven(l) => {
-                let i = y + l.n * z;
-                !masks.row(y, z) & !(l.bits[0][i] & l.bits[1][i] & l.bits[2][i] & l.bits[3][i])
-            }
-        }
+    /// Per row, as in [`Masks`], the open samples that don't have full light, and those that have
+    /// some; `None` if the light is even.
+    pub(crate) fn rows(&self, masks: &Masks) -> Option<[Vec<u64>; 2]> {
+        let Kind::Uneven(l) = &self.0 else { return None };
+        let [a, b, c, d] = &l.bits;
+        let of = |f: fn(u64, u64, u64, u64, u64) -> u64| masks.rows().iter().zip(a).zip(b).zip(c).zip(d).map(|((((r, a), b), c), d)| f(!r, *a, *b, *c, *d)).collect();
+        Some([of(|open, a, b, c, d| open & !(a & b & c & d)), of(|_, a, b, c, d| a | b | c | d)])
     }
 
     /// The light at a point of the chunk's buffer (in samples), 0 to 1: that of the open corners
@@ -113,45 +111,78 @@ impl Levels {
 
 /// Light spread from the samples under the sky (`lit`, a row per `y + n z`).
 fn spread(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has it.
+        return unsafe { spread_avx2(masks, lit, all) };
+    }
+    spread_plain(masks, lit, all)
+}
+
+/// The same code, four rows at once.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn spread_avx2(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
+    spread_plain(masks, lit, all)
+}
+
+#[inline(always)]
+fn spread_plain(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
     let n = masks.size();
-    let mut dark: Vec<u64> = (0..n * n).map(|i| !masks.row(i % n, i / n) & all & !lit[i]).collect();
+    let mut dark: Vec<u64> = masks.rows().iter().zip(&lit).map(|(r, l)| !r & all & !l).collect();
     let mut bits = [lit.clone(), lit.clone(), lit.clone(), lit.clone()];
     let mut last = lit;
     let mut next = vec![0u64; n * n];
+    // The planes z that got light in the last step: only they and those beside them can give
+    // or get any in the next. At first, all with open samples in the dark.
+    let mut planes: Vec<bool> = dark.chunks(n).map(|d| d.iter().any(|d| *d != 0)).collect();
+    let mut first = true;
+    // The planes of `last` with anything in them.
+    let mut held = vec![true; n];
     for level in (1..FULL).rev() {
-        let mut any = 0;
+        let near: Vec<bool> = (0..n).map(|z| planes[z] || !first && (z > 0 && planes[z - 1] || z + 1 < n && planes[z + 1])).collect();
+        let mut any = false;
         for z in 0..n {
             let row = n * z..n * (z + 1);
+            planes[z] = false;
+            if !near[z] {
+                continue;
+            }
             let (out, dark) = (&mut next[row.clone()], &mut dark[row.clone()]);
             let here = &last[row.clone()];
-            for y in 0..n {
-                out[y] = here[y] << 1 | here[y] >> 1;
-            }
-            for y in 1..n {
-                out[y] |= here[y - 1];
-            }
-            for y in 1..n {
-                out[y - 1] |= here[y];
-            }
+            out.iter_mut().zip(here).for_each(|(o, h)| *o = h << 1 | h >> 1);
+            out[1..].iter_mut().zip(here).for_each(|(o, h)| *o |= h);
+            out.iter_mut().zip(&here[1..]).for_each(|(o, h)| *o |= h);
             if z > 0 {
                 out.iter_mut().zip(&last[n * (z - 1)..row.start]).for_each(|(o, l)| *o |= l);
             }
             if z + 1 < n {
                 out.iter_mut().zip(&last[row.end..row.end + n]).for_each(|(o, l)| *o |= l);
             }
-            for y in 0..n {
-                out[y] &= dark[y];
-                dark[y] &= !out[y];
-                any |= out[y];
+            let mut got = 0;
+            for (o, d) in out.iter_mut().zip(dark) {
+                *o &= *d;
+                *d &= !*o;
+                got |= *o;
+            }
+            planes[z] = got != 0;
+            any |= planes[z];
+            if planes[z] {
+                for (_, rows) in bits.iter_mut().enumerate().filter(|(b, _)| level >> b & 1 != 0) {
+                    rows[row.clone()].iter_mut().zip(&*out).for_each(|(r, o)| *r |= o);
+                }
             }
         }
-        if any == 0 {
+        if !any {
             break;
         }
-        for (_, rows) in bits.iter_mut().enumerate().filter(|(b, _)| level >> b & 1 != 0) {
-            rows.iter_mut().zip(&next).for_each(|(r, n)| *r |= n);
-        }
         std::mem::swap(&mut last, &mut next);
+        // What isn't written in the next step must hold nothing from the one before this.
+        for z in (0..n).filter(|&z| held[z]) {
+            next[n * z..n * (z + 1)].fill(0);
+        }
+        held.copy_from_slice(&planes);
+        first = false;
     }
     Levels { n, bits }
 }

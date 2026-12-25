@@ -10,7 +10,7 @@ use atlas_voxel::VoxelBuffer;
 
 use crate::{flying_edges::edge_vertex, packed, sky::FULL};
 
-use super::{Vertices, FACE, N, OWN, SHARP};
+use super::{Vertices, FACE, FIRST, LAST, N, OWN, SHARP};
 
 /// The parts of a [`Packed`](crate::Packed) that belong to vertices.
 pub(super) struct Out {
@@ -24,7 +24,7 @@ pub(super) struct Out {
 /// flat, the others smooth. Fills `normals` and `packed` where [`OWN`] says so.
 pub(super) fn vertices(buffer: &VoxelBuffer, light: u8, v: &mut Vertices, eight: bool) -> Out {
     let light = packed::light(light as f32 / FULL as f32);
-    let total = v.total();
+    let total = v.total;
     // Eight are written at a time, past the end too; and there may be as many again.
     let sharp = v.uses[..total].iter().filter(|u| **u & (FACE | OWN) == FACE | OWN).count();
     let room = total + sharp + 8;
@@ -46,8 +46,8 @@ pub(super) fn vertices(buffer: &VoxelBuffer, light: u8, v: &mut Vertices, eight:
 
 fn plain(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out: &mut Out) {
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    for i in 0..v.total() {
-        let axis = if i < v.counts[0] { 0 } else if i < v.counts[0] + v.counts[1] { 1 } else { 2 };
+    let axes: Vec<usize> = (FIRST..=LAST).flat_map(|z| v.runs(z).into_iter().enumerate().flat_map(|(axis, run)| run.map(move |_| axis))).collect();
+    for (i, axis) in axes.into_iter().enumerate() {
         let e = v.edges[i] as usize;
         let vertex = edge_vertex(buffer, axis, [e % N, e / N % N, e / (N * N)]);
         debug_assert_eq!(vertex.sharp, v.uses[i] & SHARP != 0, "edge {e} along {axis}");
