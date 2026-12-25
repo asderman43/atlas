@@ -11,6 +11,7 @@ use atlas_voxel::Weights;
 
 pub mod flying_edges;
 pub mod masks;
+pub mod packed;
 pub mod tables;
 pub mod test_maps;
 pub mod transition;
@@ -21,6 +22,7 @@ mod tests;
 
 pub use flying_edges::MeshOptions;
 pub use masks::Masks;
+pub use packed::Packed;
 
 /// An extracted surface as raw mesh data.
 ///

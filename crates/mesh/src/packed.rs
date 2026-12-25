@@ -1,0 +1,112 @@
+//! A mesh as the graphics card gets it: 24 bytes a vertex and 16-bit indices where they fit.
+//! The game only puts a [`Packed`] into its own mesh type (`src/render/terrain/material.rs`).
+
+use bevy_math::Vec3;
+use bevy_platform::collections::HashMap;
+
+use crate::Surface;
+
+/// Three a triangle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Indexes {
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+}
+
+impl Indexes {
+    pub fn len(&self) -> usize {
+        match self {
+            Indexes::U16(v) => v.len(),
+            Indexes::U32(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.len()).map(|i| match self {
+            Indexes::U16(v) => v[i] as usize,
+            Indexes::U32(v) => v[i] as usize,
+        })
+    }
+}
+
+/// The vertices' parts run side by side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Packed {
+    pub positions: Vec<[f32; 3]>,
+    /// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light as 1 to 127,
+    /// negative for a flat vertex, whose triangles take their face's normal.
+    pub normals: Vec<[i8; 4]>,
+    /// How much of each material, channels 0 to 3 and 4 to 7.
+    pub weights: [Vec<[u8; 4]>; 2],
+    pub indexes: Indexes,
+    /// The box round the positions.
+    pub bounds: (Vec3, Vec3),
+}
+
+impl Packed {
+    pub fn triangle_count(&self) -> usize {
+        self.indexes.len() / 3
+    }
+
+    /// Everything about vertex `v`, as bits.
+    pub fn vertex(&self, v: usize) -> [u32; 6] {
+        let [x, y, z] = self.positions[v].map(f32::to_bits);
+        [x, y, z, u32::from_le_bytes(self.normals[v].map(|n| n as u8)), u32::from_le_bytes(self.weights[0][v]), u32::from_le_bytes(self.weights[1][v])]
+    }
+
+    /// Packs a surface, `light` (0 to 1) giving the sky light at a point; `None` if it has no
+    /// triangles. A vertex whose normal is the face normal of every triangle using it is a
+    /// flat-shaded corner: copies of it at one position with the same weights become one.
+    pub fn of_surface(surface: &Surface, light: impl Fn(Vec3) -> f32) -> Option<Packed> {
+        let Surface { positions, normals, weights, indices } = surface;
+        if indices.is_empty() {
+            return None;
+        }
+        let face = |t: &[u32]| {
+            let [a, b, c] = [0, 1, 2].map(|i| positions[t[i] as usize]);
+            (b - a).cross(c - a).normalize_or_zero()
+        };
+        let mut flat = vec![true; positions.len()];
+        for t in indices.as_chunks::<3>().0 {
+            let f = face(t);
+            for &v in t {
+                flat[v as usize] &= normals[v as usize].dot(f) > 0.9999;
+            }
+        }
+        let snorm = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+        let unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mut remap = vec![u32::MAX; positions.len()];
+        let mut welded: HashMap<([u32; 3], [u8; 8]), u32> = HashMap::default();
+        let (mut pos, mut nor, mut wei, mut wei2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for v in 0..positions.len() {
+            let w = weights[v].map(unorm);
+            if flat[v] {
+                let key = (positions[v].to_array().map(f32::to_bits), w);
+                if let Some(&i) = welded.get(&key) {
+                    remap[v] = i;
+                    continue;
+                }
+                welded.insert(key, pos.len() as u32);
+            }
+            remap[v] = pos.len() as u32;
+            pos.push(positions[v].to_array());
+            // w: the sky light as 1–127, negative when flat.
+            let l = 1 + (light(positions[v]).clamp(0.0, 1.0) * 126.0).round() as i8;
+            let n = if flat[v] { [0, 0, 0, -l] } else { [snorm(normals[v].x), snorm(normals[v].y), snorm(normals[v].z), l] };
+            nor.push(n);
+            wei.push([w[0], w[1], w[2], w[3]]);
+            wei2.push([w[4], w[5], w[6], w[7]]);
+        }
+        let indexes = if pos.len() <= u16::MAX as usize + 1 {
+            Indexes::U16(indices.iter().map(|&i| remap[i as usize] as u16).collect())
+        } else {
+            Indexes::U32(indices.iter().map(|&i| remap[i as usize]).collect())
+        };
+        let bounds = positions.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        Some(Packed { positions: pos, normals: nor, weights: [wei, wei2], indexes, bounds })
+    }
+}

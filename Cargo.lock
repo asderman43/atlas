@@ -275,8 +275,10 @@ name = "atlas-mesh"
 version = "0.1.0"
 dependencies = [
  "atlas-voxel",
+ "atlas-world",
  "bevy_math",
  "bevy_platform",
+ "mimalloc",
 ]
 
 [[package]]
