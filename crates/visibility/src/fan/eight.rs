@@ -49,6 +49,14 @@ struct Q([u64; 8]);
 
 type Wide = [__m256i; 2];
 
+/// The three axes, written out: a call of `array::from_fn` isn't compiled for AVX2, and passes
+/// every lane through memory.
+macro_rules! three {
+    ($x:ident => $e:expr) => {
+        [{ let $x = 0; $e }, { let $x = 1; $e }, { let $x = 2; $e }]
+    };
+}
+
 macro_rules! avx2 {
     ($($(#[$m:meta])* fn $name:ident($($a:ident: $t:ty),*) $(-> $r:ty)? $b:block)*) => {
         $($(#[$m])* #[inline] #[target_feature(enable = "avx2")] fn $name($($a: $t),*) $(-> $r)? $b)*
@@ -258,22 +266,22 @@ impl Fan {
     #[target_feature(enable = "avx2")]
     unsafe fn cross(&self, l: &mut Lanes, rays: &[Ray], between: &mut u32, inside: &mut u32, tall: bool, events: &mut Vec<Event>) {
         let t = f(&l.t);
-        let (o, d, inverse) = (l.o.each_ref().map(|v| f(v)), l.d.each_ref().map(|v| f(v)), l.inverse.each_ref().map(|v| f(v)));
+        let (o, d, inverse) = (three!(x => f(&l.o[x])), three!(x => f(&l.d[x])), three!(x => f(&l.inverse[x])));
         let going = mask_of(*between);
         // As `Grid::find`: at its level, then one coarser.
         let ahead = _mm256_add_ps(t, _mm256_set1_ps(2e-3));
         let (whole, rest) = self.grid.split();
-        let fine: [__m256i; 3] = std::array::from_fn(|x| {
+        let fine: [__m256i; 3] = three!(x => {
             let p = _mm256_floor_ps(_mm256_add_ps(o[x], _mm256_mul_ps(d[x], ahead)));
             // Half a sample on, so that a whole number of chunks isn't rounded under itself.
             let p = _mm256_mul_ps(_mm256_add_ps(p, _mm256_set1_ps(rest[x] as f32 + 0.5)), _mm256_set1_ps(1.0 / STRIDE as f32));
             _mm256_add_epi32(_mm256_cvtps_epi32(_mm256_floor_ps(p)), _mm256_set1_epi32(whole[x]))
         });
         let first = self.grid.firsts();
-        let first: [__m256i; 3] = std::array::from_fn(|x| unsafe { _mm256_loadu_si256(first[x].as_ptr().cast()) });
+        let first: [__m256i; 3] = three!(x => unsafe { _mm256_loadu_si256(first[x].as_ptr().cast()) });
         let ids = self.grid.ids();
         let at = |level: __m256i| {
-            let j: [__m256i; 3] = std::array::from_fn(|x| _mm256_sub_epi32(_mm256_srav_epi32(fine[x], level), _mm256_permutevar8x32_epi32(first[x], level)));
+            let j: [__m256i; 3] = three!(x => _mm256_sub_epi32(_mm256_srav_epi32(fine[x], level), _mm256_permutevar8x32_epi32(first[x], level)));
             let past = _mm256_and_si256(_mm256_or_si256(j[0], _mm256_or_si256(j[1], j[2])), _mm256_set1_epi32(!(SIDE - 1)));
             let fits = _mm256_and_si256(_mm256_cmpeq_epi32(past, _mm256_setzero_si256()), _mm256_cmpgt_epi32(_mm256_set1_epi32(LEVELS as i32), level));
             let slot = _mm256_add_epi32(j[0], _mm256_slli_epi32::<4>(_mm256_add_epi32(j[1], _mm256_slli_epi32::<4>(_mm256_add_epi32(j[2], _mm256_slli_epi32::<4>(level))))));
@@ -324,7 +332,7 @@ impl Fan {
         let flat = self.flat.as_ptr().cast::<i32>();
         // SAFETY: an id is a place in the list; lanes that wait look at the first.
         let get = |n: usize| unsafe { _mm256_i32gather_epi32::<4>(flat.add(n), row) };
-        let lo: [__m256; 3] = std::array::from_fn(|x| _mm256_castsi256_ps(get(x)));
+        let lo: [__m256; 3] = three!(x => _mm256_castsi256_ps(get(x)));
         let size = _mm256_castsi256_ps(get(3));
         let (level, kind) = (get(4), get(5));
         let zero = _mm256_setzero_ps();
@@ -403,7 +411,7 @@ impl Fan {
         // Into one with surface.
         let new = mask_of(surface);
         let scale = _mm256_div_ps(_mm256_set1_ps(CELLS as f32), size);
-        let a: [__m256; 3] = std::array::from_fn(|x| {
+        let a: [__m256; 3] = three!(x => {
             let a = _mm256_mul_ps(_mm256_sub_ps(_mm256_add_ps(o[x], _mm256_mul_ps(d[x], t)), lo[x]), scale);
             _mm256_add_ps(a, _mm256_set1_ps(APRON as f32 + 0.5 + 64.0))
         });
@@ -415,7 +423,7 @@ impl Fan {
         // SAFETY: a root for each chunk, of five words.
         let get = |n: i64| unsafe { fetch(plus_q(at, [_mm256_set1_epi64x(n * 8); 2]), [_mm256_setzero_si256(); 2], [_mm256_set1_epi64x(-1); 2]) };
         let root = (get(0), get(1), get(2));
-        let place = |t: __m256| std::array::from_fn(|x| place(a[x], d[x], t));
+        let place = |t: __m256| three!(x => place(a[x], d[x], t));
         // Nothing but air in the box round the whole way: through at once.
         let empty = none_q(both_q(either_q(root.0, root.1), span(place(_mm256_setzero_ps()), place(length), _mm_cvtsi32_si128(21))));
         let at = _mm256_and_ps(length, _mm256_castsi256_ps(empty));
@@ -445,12 +453,12 @@ impl Fan {
     #[target_feature(enable = "avx2")]
     unsafe fn step(&self, l: &mut Lanes, rays: &[Ray], between: &mut u32, inside: &mut u32, events: &mut Vec<Event>) {
         let going = mask_of(*inside);
-        let (a, d, inverse) = (l.a.each_ref().map(|v| f(v)), l.d.each_ref().map(|v| f(v)), l.inverse.each_ref().map(|v| f(v)));
+        let (a, d, inverse) = (three!(x => f(&l.a[x])), three!(x => f(&l.d[x])), three!(x => f(&l.inverse[x])));
         let (at, length) = (f(&l.at), f(&l.length));
         let zero = _mm256_setzero_ps();
-        let p: [__m256i; 3] = std::array::from_fn(|x| place(a[x], d[x], at));
+        let p: [__m256i; 3] = three!(x => place(a[x], d[x], at));
         let one = _mm256_set1_ps(1.0);
-        let up: [__m256; 3] = std::array::from_fn(|x| _mm256_and_ps(one, _mm256_cmp_ps::<_CMP_GT_OQ>(d[x], zero)));
+        let up: [__m256; 3] = three!(x => _mm256_and_ps(one, _mm256_cmp_ps::<_CMP_GT_OQ>(d[x], zero)));
         // Where the block round `p` is left, its size by the bits of `mask`.
         let leaves_at = |mask: __m256i, side: __m256| {
             let mut out = _mm256_set1_ps(f32::INFINITY);
@@ -464,7 +472,7 @@ impl Fan {
         // Its last place there, or the line's.
         let last = |mask: __m256i, out: __m256| -> [__m256i; 3] {
             let t = _mm256_min_ps(out, length);
-            std::array::from_fn(|x| {
+            three!(x => {
                 let lo = _mm256_castsi256_ps(_mm256_and_si256(p[x], mask));
                 let hi = _mm256_castsi256_ps(_mm256_or_si256(p[x], _mm256_andnot_si256(mask, _mm256_set1_epi32(-1))));
                 _mm256_castps_si256(_mm256_min_ps(_mm256_max_ps(_mm256_castsi256_ps(place(a[x], d[x], t)), lo), hi))
@@ -489,7 +497,7 @@ impl Fan {
             let new = _mm256_andnot_si256(_mm256_cmpeq_epi32(n, i(&l.in_block)), in_block);
             if lanes(new) != 0 {
                 let nth = plus_q(q(&l.root.2), below(root.1, n));
-                let place = [0, 1].map(|h| _mm256_add_epi64(q(&l.blocks)[h], _mm256_mul_epu32(nth[h], _mm256_set1_epi64x(size_of::<crate::words::Block>() as i64))));
+                let place = { let h = 0; let first = _mm256_add_epi64(q(&l.blocks)[h], _mm256_mul_epu32(nth[h], _mm256_set1_epi64x(size_of::<crate::words::Block>() as i64))); let h = 1; [first, _mm256_add_epi64(q(&l.blocks)[h], _mm256_mul_epu32(nth[h], _mm256_set1_epi64x(size_of::<crate::words::Block>() as i64)))] };
                 let w = widen(new);
                 // SAFETY: the parts that are mixed have a block each, from the first on.
                 block = unsafe { (fetch(place, block.0, w), fetch(plus_q(place, [_mm256_set1_epi64x(8); 2]), block.1, w), fetch(plus_q(place, [_mm256_set1_epi64x(16); 2]), block.2, w)) };
@@ -512,7 +520,7 @@ impl Fan {
                 let new = _mm256_andnot_si256(_mm256_cmpeq_epi32(m, i(&l.in_leaf)), in_leaf);
                 if lanes(new) != 0 {
                     let nth = plus_q(block.2, below(block.1, m));
-                    let place = [0, 1].map(|h| _mm256_add_epi64(q(&l.leaves)[h], _mm256_slli_epi64::<3>(nth[h])));
+                    let place = { let h = 0; let first = _mm256_add_epi64(q(&l.leaves)[h], _mm256_slli_epi64::<3>(nth[h])); let h = 1; [first, _mm256_add_epi64(q(&l.leaves)[h], _mm256_slli_epi64::<3>(nth[h]))] };
                     // SAFETY: as the blocks.
                     leaf = unsafe { fetch(place, leaf, widen(new)) };
                     put_q(&mut l.leaf, leaf);
