@@ -7,7 +7,7 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed. Nothing is built. First step: the experiment under "Building it".
+- Proposed, not agreed as a whole. Nothing is built. One point is decided: see "What the player notices". First step: the experiment under "Building it".
 - Water is not coming back with this. A fluid is only the hardest case to design for.
 - Facts and sources: [simulated-chunks](../research/simulated-chunks.md), [chunk-scheduling](../research/chunk-scheduling.md),
   [chunk-memory](../research/chunk-memory.md). Numbers here are *estimated* unless marked.
@@ -141,8 +141,9 @@ A chunk's **version** goes up with every change, so meshes, packed copies and sa
 
 Parts 1 to 3 pay without any simulation: long digging no longer eats memory.
 
-## Questions for the user
+## What the player notices
 
-1. When you walk away from something that is moving, should it stand still until you come back? (Proposed: yes. The
-   other way, it jumps ahead to where it would have been when you return.)
-2. When the computer can't keep up, should far things move jerkily first, and only then everything slower? (Proposed: yes.)
+- **Decided** (the user, 2026-12-25): what moves, like a fluid, freezes when the player is far away, and goes on from
+  there when they come back. It does not catch up.
+- **Default, not confirmed:** when the computer can't keep up, far things move jerkily first, and only then everything
+  slows down. The user was told, and has neither agreed nor objected.
