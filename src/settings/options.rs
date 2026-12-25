@@ -182,7 +182,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "mouse-sensitivity", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 0.01, 100.0), default: "1", help: "How far the view turns with the mouse; 2 is twice as far." },
     Opt { name: "fly-speed", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 2.0, 400.0), default: "20", help: "Flying speed at the start, 2 to 400 units a second; the mouse wheel changes it." },
     Opt { name: "fast-factor", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 1.0, 100.0), default: "5", help: "How many times faster the fast key makes it." },
-    key("key-forward", "W", "Fly forward. Keys are named A to Z, 0 to 9, F1 to F12, Space, Shift, Ctrl, Alt, Tab, Up, Down, Left, Right."),
+    key("key-forward", "W", "Fly forward. Keys are named A to Z, 9, 0, F1 to F12, Space, Shift, Ctrl, Alt, Tab, Up, Down, Left, Right."),
     key("key-back", "S", "Fly back."),
     key("key-left", "A", "Fly left."),
     key("key-right", "D", "Fly right."),

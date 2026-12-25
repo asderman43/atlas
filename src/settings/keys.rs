@@ -12,7 +12,7 @@ use bevy::{input::keyboard::{KeyboardInput, NativeKeyCode}, prelude::*};
 use super::options::{Group, OPTIONS};
 use crate::dev::{config::config, console::Console};
 
-/// Keys that can be bound besides letters, digits and F1 to F12. `Shift`, `Ctrl` and
+/// Keys that can be bound besides letters, 9, 0 and F1 to F12. `Shift`, `Ctrl` and
 /// `Alt` are both keys of that name. Escape, Enter, Backspace and the console's key are not here:
 /// they always do what they do.
 const NAMED: [(&str, &[KeyCode]); 14] = [
@@ -38,11 +38,6 @@ const LETTERS: [KeyCode; 26] = [
     KeyCode::KeyS, KeyCode::KeyT, KeyCode::KeyU, KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ,
 ];
 
-const DIGITS: [KeyCode; 10] = [
-    KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7,
-    KeyCode::Digit8, KeyCode::Digit9,
-];
-
 const FUNCTION: [KeyCode; 12] = [
     KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10,
     KeyCode::F11, KeyCode::F12,
@@ -57,7 +52,9 @@ fn keys_named(name: &str) -> Option<(String, Vec<KeyCode>)> {
     let upper = name.to_ascii_uppercase();
     let code = match upper.as_bytes() {
         [c @ b'A'..=b'Z'] => LETTERS[(c - b'A') as usize],
-        [c @ b'0'..=b'9'] => DIGITS[(c - b'0') as usize],
+        // 1 to 8 pick the material.
+        [b'9'] => KeyCode::Digit9,
+        [b'0'] => KeyCode::Digit0,
         [b'F', number @ ..] if !number.starts_with(b"0") => *FUNCTION.get(upper[1..].parse::<usize>().ok()?.checked_sub(1)?)?,
         _ => return None,
     };
@@ -66,7 +63,7 @@ fn keys_named(name: &str) -> Option<(String, Vec<KeyCode>)> {
 
 /// Whether `v` names a key that can be bound.
 pub fn check(v: &str) -> Result<(), String> {
-    keys_named(v).map(|_| ()).ok_or_else(|| "expected a key: A to Z, 0 to 9, F1 to F12, Space, Shift, Ctrl, Alt, Tab, Up, Down, Left or Right".into())
+    keys_named(v).map(|_| ()).ok_or_else(|| "expected a key: A to Z, 9, 0, F1 to F12, Space, Shift, Ctrl, Alt, Tab, Up, Down, Left or Right".into())
 }
 
 /// Whether `v` is a script for `--press`: `F6@2,W@4-8`.
@@ -203,7 +200,7 @@ mod tests {
         for good in ["w", "F12", "space", "0", "PageUp"] {
             assert_eq!(check(good), Ok(()), "{good}");
         }
-        for bad in ["", "F13", "F0", "F01", "Escape", "ä", "EE"] {
+        for bad in ["", "F13", "F0", "F01", "1", "Escape", "ä", "EE"] {
             assert!(check(bad).is_err(), "{bad}");
         }
         assert_eq!(check_script("F6@2, W@4-8,"), Ok(()));

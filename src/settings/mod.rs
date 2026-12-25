@@ -92,7 +92,7 @@ pub fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Opti
         Launch::Run(launch) => launch,
     };
     let mut sources = Sources { launch, var: |name: &str| std::env::var(name).ok(), file: Vec::new() };
-    let mut tell = old_variables(&sources.var);
+    let mut tell = old_variables(sources.var);
     tell.extend(sources.read_files().into_iter().map(|w| (true, w)));
     let (config, warnings) = Config::from_sources(&sources);
     tell.extend(warnings.into_iter().map(|w| (true, w)));
