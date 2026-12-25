@@ -8,7 +8,7 @@ use bevy_math::prelude::*;
 
 use crate::{grid::{NONE, SIDE}, words::Root, CELLS};
 
-use super::{super::{line::{Event, Ray, What}, Fan, For, Here}, wide::*, Lanes, AIR, SURFACE};
+use super::{super::{line::{Event, Ray, What}, Fan, Here}, wide::*, Lanes, AIR, SURFACE};
 
 impl Fan {
     /// The lanes between chunks go into the next one, and through it if it is air.
@@ -116,7 +116,7 @@ impl Fan {
             let (ray, id) = (l.ray[k], l.id.0[k] as usize);
             let r = &rays[ray as usize];
             let mut tell = |id: usize, what: What| {
-                if what == What::Unknown || r.what != For::Way {
+                if r.tells(what) {
                     events.push(Event { ray, id: id as u32, what });
                 }
             };

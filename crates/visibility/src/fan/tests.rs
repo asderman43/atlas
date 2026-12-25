@@ -57,6 +57,23 @@ fn a_ridge_hides_what_is_behind_it() {
     assert!((0..5).all(|x| high.contains(&key(x, 0, 0))), "{high:?}");
 }
 
+/// The chunk behind a ridge isn't drawn, but lines went through it, over the ridge and no lower:
+/// what stands behind it that high is in sight.
+#[test]
+fn lines_over_a_ridge_say_how_low_they_went() {
+    let solid = |p: Vec3| p.y < if (125.0..135.0).contains(&p.x) { 50.0 } else { 20.0 };
+    let mut w = World::new(IVec3::new(5, 2, 1), &solid);
+    let eye = Vec3::new(20.0, 46.0, 30.0);
+    let drawn = w.rest(eye);
+    let behind = key(3, 0, 0);
+    let (_, low) = w.fan.seen_through(w.now, HOLD).find(|t| t.0 == behind).expect("lines went through it");
+    // The ridge's top is some 50, and 105 to 115 off; the chunk's near side is at 182.
+    let (low, least) = (behind.min().y as f32 + low, eye.y + (50.0 - eye.y) / 115.0 * 162.0);
+    assert!(!drawn.contains(&behind) && (least - 1.0..least + 3.0).contains(&low), "lowest at {low}, not some {least}");
+    // Under the ground none went.
+    assert!(w.fan.seen_through(w.now, HOLD).all(|(k, low)| k.min().y as f32 + low > 18.0));
+}
+
 /// A cave under the ground, a hole a sample wide to it: hidden but for what the hole
 /// shows. What no line gets to is never built.
 #[test]
