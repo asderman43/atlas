@@ -16,8 +16,8 @@ updated: 2026-12-25
 
 ## The brief
 
-What the user asked for, word for word, kept for the goal and the measures. Its orders on how to
-work ("never push", "don't stop to ask") were for that research and are over: `CLAUDE.md` holds.
+What the user asked for, in their words, kept for the goal and the measures. Two orders that were
+only for that research are taken out. On how to work, `CLAUDE.md` holds.
 
 ### Research: one small, fast per-chunk metadata for not keeping unseen terrain
 
@@ -37,7 +37,7 @@ Bring me working options with measurements and I will choose. Don't choose for
 me. At least one option must work in the running game.
 
 #### Setup
-- This prompt is the agreed design. Don't stop to ask for approval.
+- This prompt is the agreed design.
 - Read CLAUDE.md and docs/memory/lod-streaming.md. docs/memory/culling.md
   describes the old graph culling on dev, not the baseline: read docs/culling.md
   at c43e93b instead, and rewrite the memory file once that commit is over.
@@ -46,7 +46,7 @@ me. At least one option must work in the running game.
   horizon walk for level 3 and up (far.rs). It was cut from an older dev. Make
   feature/culling-metadata from current dev and bring that commit over, keeping
   dev's newer docs, agents and file splits (expect conflicts). Check that it
-  builds and passes tests first. Never push; no PR.
+  builds and passes tests first.
 - The line-of-sight model reads a 32 KiB solid-sample mask per chunk. That is the
   memory to beat.
 - This is Windows: the memory cage in CLAUDE.md is Linux only. Cap what the
