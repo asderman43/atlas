@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-24
+updated: 2026-12-25
 code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 ---
 
@@ -19,7 +19,8 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 - **`crests.rs`** (48 bytes: the highest ground, to aim at) and **`canopy.rs`** (128 bytes where trees or grass stand: lines meet them and go on).
 - **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
 - **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
-- **An eye in rock** sees through it from behind: its lines leave the rock first.
+- **An eye in rock** sees through it from behind: its lines leave the rock first. **Right beside rock** (air, less than a cell from a solid sample) samples don't tell whether it is before the mesh or behind it: all the usual lines go, and half of those from the eye leave the rock first. Only the one or only the other leaves holes.
+- **When a rest ends** (the eye moves, `Fan::changed`), what counted as in sight because of it gets `HOLD - AGAIN` seconds to be met again (`Fan::end_rest`). Never set `at` to now there: what is out of sight would be put off each frame and never go.
 - It is not proven: a sliver few lines hit can be missed for a moment.
 
 ## In the game (`src/visibility/sight.rs`)

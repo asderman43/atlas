@@ -95,6 +95,16 @@ fn an_eye_in_rock_sees_out_of_it() {
     assert!(drawn.contains(&key(3, 0, 0)) && !drawn.contains(&key(4, 0, 0)), "{drawn:?}");
 }
 
+/// The mesh stands up to a cell out from the last solid sample, so an eye in the air right
+/// beside that may be behind it, and sees through the wall. A cell further off it doesn't.
+#[test]
+fn an_eye_right_beside_a_wall_sees_through_it() {
+    let solid = |p: Vec3| p.x < 10.0 || (70.0..90.0).contains(&p.x) || p.x > 200.0;
+    let drawn = [89.6, 91.0].map(|x| World::new(IVec3::new(5, 1, 1), &solid).rest(Vec3::new(x, 30.0, 30.0)));
+    let seen = drawn.each_ref().map(|d| [0, 3].map(|x| d.contains(&key(x, 0, 0))));
+    assert_eq!(seen, [[true, true], [false, true]], "chunk 0, behind the wall, and 3, before it; from 89.6 and 91: {drawn:?}");
+}
+
 /// Trees whose ground is behind a ridge, and whose tops show over it.
 #[test]
 fn trees_show_over_a_ridge() {
@@ -107,4 +117,65 @@ fn trees_show_over_a_ridge() {
     let tree = (Vec3::new(20.0, 18.0, 20.0), Vec3::new(30.0, 45.0, 35.0));
     w.fan.grown(far, Canopy::of([tree].into_iter(), 1.0));
     assert!(w.rest(eye).contains(&far));
+}
+
+/// Right over the ground, where a corner of the eye's cell is solid, as much is in sight as a
+/// cell higher.
+#[test]
+fn an_eye_right_over_the_ground_sees_as_far() {
+    let solid = |p: Vec3| p.y < 40.0;
+    // The highest solid sample is at 39: its cube ends half a cell up.
+    let seen = [41.0, 39.9, 39.6].map(|y| World::new(IVec3::new(14, 1, 5), &solid).rest(Vec3::new(30.0, y, 150.0)).len());
+    assert!(seen[1] * 10 >= seen[0] * 9 && seen[2] * 10 >= seen[0] * 9, "drawn from 41, 39.9 and 39.6 up: {seen:?}");
+}
+
+/// What is in sight of a resting eye stays drawn when it sets off, and when the ground changes:
+/// it is looked at again in time, though no line met it for long and none does by chance.
+#[test]
+fn the_end_of_a_rest_hides_nothing() {
+    let solid = |p: Vec3| p.y < 40.0;
+    for dug in [false, true] {
+        let mut w = World::new(IVec3::new(14, 1, 5), &solid);
+        let eye = Vec3::new(30.0, 46.0, 150.0);
+        let rest = w.rest(eye);
+        let long_ago = w.now - 2.0 * HOLD;
+        for m in w.fan.met.values_mut() {
+            (m.at, m.near, m.close) = (long_ago, long_ago, long_ago);
+        }
+        assert!(rest.iter().all(|k| w.fan.draws(*k, w.now)), "the eye rested for less than {} s", 2.0 * HOLD);
+        for frame in 1..=30 {
+            w.now += 0.016;
+            if dug && frame == 1 {
+                w.fan.changed(w.now);
+            }
+            let velocity = if dug { Vec3::ZERO } else { Vec3::X * 6.0 };
+            w.fan.look(Eyes { now: eye + velocity * 0.016 * frame as f32, velocity, facing: None }, w.now, 0);
+            let lost: Vec<_> = rest.iter().filter(|k| !w.fan.draws(**k, w.now)).collect();
+            assert!(lost.is_empty(), "dug {dug}, frame {frame}: {} of {} gone: {lost:?}", lost.len(), rest.len());
+        }
+    }
+}
+
+/// And what no line meets any more goes `HOLD` seconds later at most: the end of a rest
+/// doesn't count as being met, however often the eye moves.
+#[test]
+fn what_is_not_met_again_goes() {
+    let solid = |p: Vec3| p.y < 40.0;
+    for dug in [false, true] {
+        let mut w = World::new(IVec3::new(14, 1, 5), &solid);
+        let eye = Vec3::new(30.0, 46.0, 150.0);
+        w.rest(eye);
+        // Outside the grid, so no line gets there.
+        let (hidden, now) = (key(3, -9, 3), w.now);
+        w.fan.met.insert(hidden, Met { at: now, near: now, close: now, point: eye - Vec3::Y * 500.0, tries: 0 });
+        for frame in 1..=70 {
+            w.now += 0.016;
+            if dug && frame == 1 {
+                w.fan.changed(w.now);
+            }
+            let velocity = if dug { Vec3::ZERO } else { Vec3::X * 6.0 };
+            w.fan.look(Eyes { now: eye + velocity * 0.016 * frame as f32, velocity, facing: None }, w.now, 512);
+        }
+        assert!(!w.fan.draws(hidden, w.now), "dug {dug}: drawn {:.2} s after it was last met", w.now - now);
+    }
 }

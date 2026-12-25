@@ -117,6 +117,18 @@ enum For {
 /// Directions that found something new, kept to look beside.
 const LEADS: usize = 64;
 
+/// How the eye lies to the rock. Rock isn't drawn from behind: an eye behind the mesh sees
+/// out through it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rock {
+    /// In a solid sample's cube, so behind the mesh.
+    In,
+    /// In air, less than a cell from a solid sample: before the mesh or behind it, which
+    /// samples don't tell. Lines go both ways.
+    Beside,
+    Away,
+}
+
 /// What a line finds at a chunk of the grid.
 enum Here {
     Unknown,
@@ -165,6 +177,18 @@ impl Fan {
 
     /// The ground changed: nothing seen before counts for longer than it holds.
     pub fn changed(&mut self, now: f32) {
+        self.end_rest(now);
+    }
+
+    /// The eye moved or the ground changed. What was in sight because the eye rested is so no
+    /// longer; it keeps the time to be looked at again, or it would be gone at once.
+    ///
+    /// That time lies before `still`. At `now` it would count as met since, and one out of
+    /// sight would be put off again each time the eye moves, and never go.
+    fn end_rest(&mut self, now: f32) {
+        for m in self.met.values_mut().filter(|m| m.at >= self.still) {
+            m.at = m.at.max(now - AGAIN);
+        }
         self.still = now;
     }
 
@@ -215,18 +239,18 @@ impl Fan {
         self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= secs || m.near.max(m.at) >= self.still)
     }
 
-    /// Whether `p` is in rock or right beside it, as far as is known: an eye there may see
-    /// through the ground from behind.
-    pub fn in_rock(&mut self, p: Vec3) -> bool {
+    /// How `p` lies to the rock, as far as is known.
+    fn rock_round(&mut self, p: Vec3) -> Rock {
         if self.stale {
             self.refresh();
         }
-        let Some(c) = self.grid.find(p - self.grid.origin.as_vec3(), 0) else { return false };
+        let Some(c) = self.grid.find(p - self.grid.origin.as_vec3(), 0) else { return Rock::Away };
         let at = (p - self.grid.origin.as_vec3() - c.lo) * (CELLS as f32 / c.size);
         match &self.here[c.id] {
-            Here::Rock => true,
-            Here::Surface(m, _) => m.solid_by(at),
-            _ => false,
+            Here::Rock => Rock::In,
+            Here::Surface(m, _) if m.solid_at(at) => Rock::In,
+            Here::Surface(m, _) if m.solid_by(at) => Rock::Beside,
+            _ => Rock::Away,
         }
     }
 

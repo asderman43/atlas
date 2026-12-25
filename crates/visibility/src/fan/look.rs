@@ -6,7 +6,7 @@ use atlas_world::lod::NodeKey;
 
 use crate::grid::Grid;
 
-use super::{Eyes, Fan, For, Here, Known, Met, AGAIN, AIMED, HOLD};
+use super::{Eyes, Fan, For, Here, Known, Met, Rock, AGAIN, AIMED, HOLD};
 
 impl Fan {
     pub(super) fn random(&mut self) -> f32 {
@@ -39,7 +39,8 @@ impl Fan {
             if now - self.still > HOLD {
                 self.set_off = now;
             }
-            (self.eye, self.still) = (eye, now);
+            self.eye = eye;
+            self.end_rest(now);
         }
         let still = self.still;
         self.lines = 0;
@@ -55,7 +56,8 @@ impl Fan {
             let seen = now - m.at <= HOLD || m.at >= still;
             (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && (moving || mine))
         };
-        if self.in_rock(eye) {
+        let rock = self.rock_round(eye);
+        if rock == Rock::In {
             for _ in 0..lines {
                 let d = self.next();
                 self.from_rock(eye, d, now);
@@ -88,7 +90,13 @@ impl Fan {
             if let Some(m) = self.met.get_mut(&key) {
                 m.tries = if m.tries < 15 { m.tries + 1 } else { 8 };
             }
-            self.line(eye, (to - eye).normalize_or(Vec3::Y), f32::INFINITY, now, For::Sight);
+            let d = (to - eye).normalize_or(Vec3::Y);
+            // Met through the rock, or not: every other try.
+            if rock == Rock::Beside && turn % 2 == 0 {
+                self.from_rock(eye, d, now);
+            } else {
+                self.line(eye, d, f32::INFINITY, now, For::Sight);
+            }
         }
         // A few places near the eye with nothing between: on the way ahead, and round
         // about.
@@ -179,7 +187,11 @@ impl Fan {
             } else {
                 self.next()
             };
-            self.line(from, d, f32::INFINITY, now, what);
+            if rock == Rock::Beside && i % 2 == 0 && what == For::Sight && from == eye {
+                self.from_rock(eye, d, now);
+            } else {
+                self.line(from, d, f32::INFINITY, now, what);
+            }
         }
             }
 

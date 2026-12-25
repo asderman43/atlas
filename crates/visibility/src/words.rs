@@ -159,6 +159,11 @@ impl Words {
         Pass { meets: skims, ..Pass::default() }
     }
 
+    /// Whether `p` (owned cells) is in rock: in the cube round a solid sample, as lines take it.
+    pub fn solid_at(&self, p: Vec3) -> bool {
+        self.solid((p + APRON as f32 + 0.5).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(63)).as_uvec3())
+    }
+
     /// Whether the chunk is solid at `p` (owned cells) or a cell beside it.
     pub fn solid_by(&self, p: Vec3) -> bool {
         let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
