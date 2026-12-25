@@ -43,6 +43,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
+- [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)
@@ -80,6 +81,8 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
 - [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
 - [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
+- [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
+- [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
 - [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
 
 ## Culling, not sorted yet
