@@ -105,20 +105,6 @@ fn an_eye_right_beside_a_wall_sees_through_it() {
     assert_eq!(seen, [[true, true], [false, true]], "chunk 0, behind the wall, and 3, before it; from 89.6 and 91: {drawn:?}");
 }
 
-/// Trees whose ground is behind a ridge, and whose tops show over it.
-#[test]
-fn trees_show_over_a_ridge() {
-    let solid = |p: Vec3| p.y < if (100.0..110.0).contains(&p.x) { 40.0 } else { 20.0 };
-    let eye = Vec3::new(10.0, 38.0, 30.0);
-    let mut w = World::new(IVec3::new(3, 1, 1), &solid);
-    let far = key(2, 0, 0);
-    w.build(far);
-    assert!(!w.rest(eye).contains(&far));
-    let tree = (Vec3::new(20.0, 18.0, 20.0), Vec3::new(30.0, 45.0, 35.0));
-    w.fan.grown(far, Canopy::of([tree].into_iter(), 1.0));
-    assert!(w.rest(eye).contains(&far));
-}
-
 /// Right over the ground, where a corner of the eye's cell is solid, as much is in sight as a
 /// cell higher.
 #[test]

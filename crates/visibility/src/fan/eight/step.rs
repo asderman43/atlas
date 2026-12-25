@@ -152,8 +152,7 @@ impl Fan {
             rest &= rest - 1;
             let (id, ray, stopped) = (l.id.0[k] as usize, l.ray[k], stops >> k & 1 != 0);
             let (t, out, skims) = (l.t.0[k], l.out.0[k], l.skims.0[k] != 0);
-            let (y, to, trees) = (l.o[1].0[k] + l.d[1].0[k] * t, l.o[1].0[k] + l.d[1].0[k] * out, self.flat[id].trees);
-            if stopped || skims || (y.min(to) <= trees[1] && y.max(to) >= trees[0]) {
+            if stopped || skims {
                 let r = &rays[ray as usize];
                 let at = l.at.0[k];
                 let pass = if stopped { Pass { meets: skims || !(at == 0.0 && t == 0.0), stops: true, at_once: at == 0.0, at } } else { Pass { meets: skims, ..Pass::default() } };

@@ -101,13 +101,6 @@ impl Fan {
             set(&mut l.lo[x], lo[x], going);
         }
         let mut rest = now;
-        // Low enough for the trees of the chunk below.
-        let near = {
-            let low = _mm256_min_ps(_mm256_add_ps(o[1], _mm256_mul_ps(d[1], t)), _mm256_add_ps(o[1], _mm256_mul_ps(d[1], out)));
-            // SAFETY: a height for each chunk.
-            let trees = unsafe { _mm256_i32gather_ps::<4>(self.below.as_ptr(), id) };
-            _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LT_OQ>(low, trees)) as u32
-        };
         let air = lanes(_mm256_cmpeq_epi32(kind, _mm256_set1_epi32(AIR)));
         let surface = lanes(_mm256_cmpeq_epi32(kind, _mm256_set1_epi32(SURFACE))) & now;
         let mut ended = 0;
@@ -117,7 +110,7 @@ impl Fan {
             l.entered[k] = true;
             l.rounds[k] += 1;
             let bit = 1 << k;
-            if (air | surface) & bit != 0 && near & bit == 0 {
+            if (air | surface) & bit != 0 {
                 continue;
             }
             let (ray, id) = (l.ray[k], l.id.0[k] as usize);
@@ -127,10 +120,6 @@ impl Fan {
                     events.push(Event { ray, id: id as u32, what });
                 }
             };
-            if near & bit != 0 {
-                let o = Vec3::new(l.o[0].0[k], l.o[1].0[k], l.o[2].0[k]);
-                self.under(&self.grid.chunk(id), r, o, l.t.0[k], l.out.0[k], &mut tell);
-            }
             match &self.here[id] {
                 Here::Unknown => tell(id, What::Unknown),
                 Here::Rock => self.at_rock(r, &Self::walk(l, k), &mut tell),

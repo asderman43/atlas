@@ -15,45 +15,20 @@ use bevy::{
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::{canopy::Canopy, fan::{Eyes, Fan, Known}};
-use atlas_world::{foliage::Tree, lod::NodeKey};
+use atlas_visibility::{fan::{Eyes, Fan, Known}};
+use atlas_world::lod::NodeKey;
 
-use crate::{dev::{exp, span}, render::foliage::trees::widening};
-
-/// What stands on a chunk's ground, as boxes in buffer cells: each triangle of its trees
-/// and grass, or each tree where they are `cards`, whose corners the shader places.
-pub(crate) fn foliage_boxes(key: NodeKey, mesh: &Mesh, cards: Option<&Vec<Tree>>) -> Vec<(Vec3, Vec3)> {
-    let step = key.step() as f32;
-    if let Some(trees) = cards {
-        let of = |t: &Tree| {
-            let (root, h) = ((t.root - key.sample_origin().as_vec3()) / step, t.height() / step);
-            let wide = 0.4 * h * widening(key.level);
-            (root - Vec3::new(wide, 0.0, wide), root + Vec3::new(wide, 1.1 * h, wide))
-        };
-        return trees.iter().map(of).collect();
-    }
-    let at = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap_or(&[]);
-    let corners: Vec<usize> = mesh.indices().map_or(Vec::new(), |i| i.iter().collect());
-    corners.chunks_exact(3).map(|t| t.iter().map(|&i| Vec3::from(at[i])).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))).collect()
-}
+use crate::dev::{exp, span};
 
 /// What a build found out about its chunk, for the fan.
 pub(crate) struct Learned {
     known: Known,
-    canopy: Option<Canopy>,
 }
 
 impl Learned {
     /// (In the build's task.)
     pub(crate) fn of(masks: Result<&Masks, bool>) -> Learned {
-        Learned { known: Known::of(masks), canopy: None }
-    }
-
-    /// With what stands on its ground: boxes in buffer cells.
-    pub(crate) fn under(mut self, boxes: &[(Vec3, Vec3)], key: NodeKey) -> Learned {
-        let a = atlas_voxel::APRON as f32;
-        self.canopy = Canopy::of(boxes.iter().map(|b| (b.0 - a, b.1 - a)), key.step() as f32);
-        self
+        Learned { known: Known::of(masks) }
     }
 }
 
@@ -199,7 +174,6 @@ impl Sight {
                             fan.learned(key, learned.known);
                         }
                         fan.asked.remove(&key);
-                        fan.grown(key, learned.canopy);
                     }
                     Event::Forget(key) => fan.forget(key),
                     Event::Chunks(keys) => fan.set_chunks(keys, eye),

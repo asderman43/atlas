@@ -5,10 +5,9 @@
 //! get there? [`fan`] sends the lines; [`words`] is what each chunk keeps of its samples to
 //! answer them, some 2.7 KB, and all that is kept of a chunk out of sight.
 //!
-//! - [`crests`], [`canopy`]: a chunk's highest ground, to aim at; the trees on it.
+//! - [`crests`]: a chunk's highest ground, to aim at.
 //! - [`grid`]: the chunks of every level, found by place.
 
-pub mod canopy;
 pub mod crests;
 pub mod fan;
 pub mod grid;

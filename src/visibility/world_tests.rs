@@ -193,20 +193,3 @@ fn a_world_changed_comes_to_rest_with_all_in_sight_drawn() {
     let (more, _) = check(&mut app, "moved");
     assert!(more > drawn, "{more} drawn from high up, {drawn} from the ground");
 }
-
-/// Far trees are cards, whose mesh says nothing of their height: they are met all the same.
-#[test]
-fn far_trees_stand_up_too() {
-    use atlas_world::{edits::Overlay, foliage::{place, Felled}};
-    let gen = WorldGen::default();
-    let (key, trees) = (-3..3).flat_map(|z| (-3..3).map(move |x| NodeKey { level: 4, index: IVec3::new(x, 0, z) })).find_map(|k| {
-        let b = node_buffer(k, &gen, &Overlay::default(), &BoundsCache::default())?;
-        let trees = place(&gen, k, &b, &Felled::default());
-        (!trees.is_empty()).then_some((k, trees))
-    }).expect("trees");
-    let extents = [Vec2::splat(4.0); crate::render::foliage::impostors::KINDS.len()];
-    let (mesh, ..) = crate::render::foliage::impostors::cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), 1.0, &extents).unwrap();
-    let boxes = sight::foliage_boxes(key, &mesh, Some(&trees));
-    assert!(boxes.len() == trees.len() && boxes.iter().all(|(lo, hi)| hi.y > lo.y));
-    assert!(atlas_visibility::canopy::Canopy::of(boxes.into_iter(), key.step() as f32).is_some());
-}

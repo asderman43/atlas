@@ -890,10 +890,6 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             None => foliage_mesh(key, &trees, &tufts),
         }
     };
-    let boxes = match &trees_mesh {
-        Some((mesh, ..)) => sight::foliage_boxes(key, mesh, cards.is_some().then_some(&trees)),
-        _ => Vec::new(),
-    };
     // Its box, the trees' too.
     let mut bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))).map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)));
     if let Some((_, aabb, _)) = &trees_mesh {
@@ -924,7 +920,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     let trees = if key.level == 0 { trees } else { Vec::new() };
     let learned = {
         span!("node: sight");
-        Learned::of(Ok(&masks)).under(&boxes, key)
+        Learned::of(Ok(&masks))
     };
     Built { parts, bounds, learned: Some(learned), buried, trees_mesh, cards: cards.is_some(), faces, trees }
 }

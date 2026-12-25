@@ -1,11 +1,11 @@
 use super::{super::{line::What, For}, *};
-use crate::{canopy::Canopy, fan::{Eyes, Known}};
+use crate::fan::{Eyes, Known};
 use atlas_mesh::Masks;
 use atlas_voxel::{Material, Sample, VoxelBuffer};
 use atlas_world::lod::NodeKey;
 use bevy_math::prelude::*;
 
-/// Hills with caves under them, coarser further off; some chunks not known, trees on some.
+/// Hills with caves under them, coarser further off; some chunks not known.
 fn fan(seed: f32) -> Fan {
     let solid = |p: Vec3| {
         let hill = 40.0 + 25.0 * ((p.x * 0.031 + seed).sin() + (p.z * 0.043).cos());
@@ -17,14 +17,11 @@ fn fan(seed: f32) -> Fan {
     let keys: Vec<NodeKey> = near.chain(far).collect();
     let mut fan = Fan::default();
     fan.set_chunks(keys.iter().copied(), Vec3::ZERO);
-    for (i, k) in keys.iter().enumerate().filter(|k| k.0 % 11 != 7) {
+    for (_, k) in keys.iter().enumerate().filter(|k| k.0 % 11 != 7) {
         let b = VoxelBuffer::from_fn(64, |x, y, z| if solid(k.to_world(Vec3::new(x as f32, y as f32, z as f32))) { Sample::new(255, Material::Stone) } else { Sample::AIR });
         let m = Masks::of_buffer(&b);
         let mixed = (0..63).any(|z| (0..63).any(|y| m.cut(y, z) != 0));
         fan.learned(*k, Known::of(if mixed { Ok(&m) } else { Err(m.row(5, 5) != 0) }));
-        if i % 3 == 0 {
-            fan.grown(*k, Canopy::of([(Vec3::new(10.0, 40.0, 10.0), Vec3::new(30.0, 75.0, 40.0))].into_iter(), 1.0));
-        }
     }
     fan.look(Eyes { now: Vec3::new(3.0, 95.0, 5.0), velocity: Vec3::ZERO, facing: None }, 0.0, 0);
     fan

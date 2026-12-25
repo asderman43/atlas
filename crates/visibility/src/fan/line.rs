@@ -5,12 +5,9 @@
 
 use bevy_math::prelude::*;
 
-use crate::{canopy::OVER, grid::Found, Pass, CELLS};
+use crate::{grid::Found, Pass, CELLS};
 
-use super::{Fan, For, Here, Met, Tall, HOLD, LEADS};
-
-/// Room for rounding, in cells, where a line is held against the heights of trees.
-const NEAR: f32 = 0.1;
+use super::{Fan, For, Here, Met, HOLD, LEADS};
 
 /// A line to follow.
 #[derive(Clone, Copy)]
@@ -89,21 +86,6 @@ impl Fan {
                 let i = (self.random() * LEADS as f32) as usize % LEADS;
                 self.leads[i] = d;
             }
-        }
-    }
-
-    /// A line passes through the trees of `c` between `t` and `end`, if it does.
-    fn brush(&self, c: Found, eye: Vec3, d: Vec3, t: f32, end: f32, meet: &mut impl FnMut(usize, What)) {
-        let Some(Tall { canopy, heights: [low, high] }) = &self.tall[c.id] else { return };
-        let scale = CELLS as f32 / c.size;
-        let a = eye - self.grid.origin.as_vec3() + d * t - c.lo;
-        let (a, length) = (a * scale, (end - t) * scale);
-        let (y, z) = (a.y.min(a.y + d.y * length), a.y.max(a.y + d.y * length));
-        if y > high + NEAR || z < low - NEAR {
-            return;
-        }
-        if canopy.meets(a, d, length) {
-            meet(c.id, What::Met(eye + d * (t + end) * 0.5));
         }
     }
 
@@ -223,7 +205,6 @@ impl Fan {
             };
             (w.entered, w.level) = (true, c.level);
             let out = Self::leaves(&c, o, d, inverse, w.t, r.limit);
-            self.under(&c, r, o, w.t, out, &mut tell);
             match &self.here[c.id] {
                 Here::Unknown => return tell(c.id, What::Unknown),
                 Here::Air => {}
@@ -241,17 +222,6 @@ impl Fan {
             if w.t >= r.limit {
                 events.push(Event { ray, id: 0, what: What::Free });
                 return;
-            }
-        }
-    }
-
-    /// Trees of the chunk below may stand into the one a line goes through.
-    pub(super) fn under(&self, c: &Found, r: &Ray, o: Vec3, t: f32, out: f32, tell: &mut impl FnMut(usize, What)) {
-        let d = r.d;
-        if r.what != For::Way && (o.y + d.y * t).min(o.y + d.y * out) < c.lo.y + OVER {
-            let mid = o + d * (t + out) * 0.5;
-            if let Some(b) = self.grid.find(Vec3::new(mid.x, c.lo.y - 1.0, mid.z), c.level) {
-                self.brush(b, r.from, d, t, out, tell);
             }
         }
     }
@@ -281,10 +251,6 @@ impl Fan {
             }
         }
         let scale = CELLS as f32 / c.size;
-        if r.what != For::Way && self.tall[c.id].is_some() {
-            let end = if pass.stops { t + pass.at / scale } else { out };
-            self.brush(*c, eye, d, t, end, tell);
-        }
         if pass.stops && pass.at > 0.0 && matches!(r.what, For::Sight | For::Near | For::Close) {
             self.beside(*c, eye + d * (t + pass.at / scale), tell);
         }

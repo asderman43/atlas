@@ -1,5 +1,5 @@
 //! Lines followed eight at a time, on processors with AVX2. The same as [`Fan::line`], and
-//! held to it by a test: what is rare (trees, faces, where a line ends) goes through the
+//! held to it by a test: what is rare (faces, where a line ends) goes through the
 //! same code, one line at a time.
 //!
 //! A lane holds a line and is either between chunks or in one with surface. Each round does
@@ -11,9 +11,7 @@ mod wide;
 #[cfg(test)]
 mod tests;
 
-use bevy_math::Vec3;
-
-use crate::{canopy::OVER, words::Root, CELLS};
+use crate::words::Root;
 
 use wide::*;
 
@@ -27,9 +25,7 @@ pub(super) struct Flat {
     size: f32,
     level: i32,
     kind: i32,
-    /// The lowest and the highest of its trees, from the grid's corner, with some room; the
-    /// lowest over the highest: none.
-    trees: [f32; 2],
+    _room: [i32; 2],
 }
 
 const AIR: i32 = 1;
@@ -85,23 +81,8 @@ impl Fan {
                 Here::Rock => (2, Root::default()),
                 Here::Surface(m, _) => (SURFACE, m.root()),
             };
-            let cell = c.size / CELLS as f32;
-            let trees = self.tall[i].as_ref().map_or([f32::INFINITY, f32::NEG_INFINITY], |t| [c.lo.y + (t.heights[0] - 1.0) * cell, c.lo.y + (t.heights[1] + 1.0) * cell]);
-            self.flat.push(Flat { lo: c.lo.to_array(), size: c.size, level: c.level as i32, kind, trees });
+            self.flat.push(Flat { lo: c.lo.to_array(), size: c.size, level: c.level as i32, kind, _room: [0; 2] });
             self.roots.push(root);
-        }
-        self.below.clear();
-        let any = self.tall.iter().any(Option::is_some);
-        for i in 0..self.here.len() {
-            let c = self.grid.chunk(i);
-            let under = Vec3::new(c.lo.x + c.size * 0.5, c.lo.y - 1.0, c.lo.z + c.size * 0.5);
-            self.below.push(match any.then(|| self.grid.find(under, c.level)) {
-                None => f32::NEG_INFINITY,
-                // One chunk is under all of it.
-                Some(Some(b)) if b.level >= c.level => self.flat[b.id].trees[1],
-                // Several may be: which, `Fan::under` looks up.
-                Some(_) => c.lo.y + OVER,
-            });
         }
     }
 
