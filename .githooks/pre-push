@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Before a push: refuses `master` and `dev`, and rewriting what is already pushed.
+# Git gives each ref really being pushed on stdin:
+#   <local ref> <local commit> <remote ref> <remote commit>
+# so unlike .claude/hooks/guard-push.sh there is no command to make sense of.
+# `--no-verify` gets past it: the real lock is a rule on GitHub.
+#
+# On, once per clone: git config core.hooksPath .githooks
+refuse() {
+    echo "Refused: $1. Push a feature branch and open a PR into dev (docs/guides/agent-workflow.md)." >&2
+    exit 1
+}
+
+while read -r _ local remote_ref remote; do
+    case "$remote_ref" in
+        refs/heads/master | refs/heads/dev) refuse "push to ${remote_ref#refs/heads/}" ;;
+        refs/heads/*) ;;
+        *) continue ;;
+    esac
+    # All zeros: a branch being deleted, or a new one. Neither rewrites anything.
+    [[ $local =~ ^0+$ || $remote =~ ^0+$ ]] && continue
+    # A commit not known here means someone pushed since the last fetch.
+    if ! git merge-base --is-ancestor "$remote" "$local" 2> /dev/null; then
+        refuse "it would drop commits already on ${remote_ref#refs/heads/} (fetch and look first)"
+    fi
+done
+exit 0
