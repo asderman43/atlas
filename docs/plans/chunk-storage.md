@@ -78,6 +78,9 @@ A player's edit has no such limit.
   The save slots are never touched.
 - Saves are renamed into place but never forced to disk today. Force them, or a power cut may lose both.
 - Chunks only visited are saved as now, made again at the save if they were dropped.
+- **Unchanged chunks don't go to disk** as samples: making a mesh from them still takes most of what a faster generator
+  would leave. Their metadata may, in a cache that can be deleted at any time:
+  [chunk-records](chunk-records.md), "On disk". It is neither the scratch file nor a save slot.
 - **Coarse levels** lay changed samples over the generator, as now. Each changed chunk also keeps every 4th
   sample (7 KB), so levels 2 and up need not open it. They are rebuilt when it settles, or every 2 s at most.
 

@@ -90,6 +90,44 @@ What this can't promise: ground never built, or whose meshes have all cooled awa
 A coarse mesh kept everywhere would close that gap too, but it pokes through finer ground beside it. It comes last, if late
 chunks remain.
 
+## On disk: a cache of what was only generated
+
+The user's question (2026-12-25): "And save them to the drive?" *Changed* chunks go to disk already, in
+[chunk-storage](chunk-storage.md): they can't be made again. This is about the others, in a cache apart from the save slots. All
+*estimated*, for level 0, on a solid-state disk, a region's chunks read together:
+
+| | Bytes a chunk | Read and unpack | Make again | Worth it? |
+|---|---|---|---|---|
+| **metadata** | 2.7 KB (*measured here*) | 0.01 ms | samples 56 ms and 0.1 (*measured here*) | **yes, first**: 64 MB holds 20,000 chunks |
+| packed samples | 20 to 60 KB | 0.3 to 0.5 ms | 56 ms (*measured here*) | no: mesh, seams and trees are still to be made |
+| mesh, seams and trees, packed | 100 to 300 KB | 0.5 to 1 ms, and the upload | the whole build, 64 ms and more | later, if the flight log shows enough returns: 2 GB for 10,000 |
+
+**When a faster generator beats the disk.** Every chunk is written, but few come back: say 1 in 5. Then a copy pays only if making it
+again takes over 5 times what writing and reading cost.
+
+- **Samples:** below about 6 ms for samples and trees, a copy costs more than it saves. Well before that, at some 10 ms, the rest of the build is as
+  long as what it saves. So they are left out now: the generator is getting faster, and a kept mesh saves more.
+- **Mesh:** below about 5 ms for the whole build. Making the ground's mesh alone takes 8 ms (*measured here*), so a faster
+  generator doesn't rule it out; its size may.
+- **Metadata:** pays at any speed likely here. Its use isn't the time saved, but knowing early.
+
+**What metadata from an earlier session gives, and what not.** Sight goes straight through land it knows, so all that is in sight is
+asked for at once, not layer after layer as each chunk is built. Chunks only built to learn that they are hidden need no build at all. But
+what is in sight still has to be built, and with all 4 threads busy, asking sooner gains little. How much it is worth is not known. *Cheapest
+test:* in one run, start at a place, keep the metadata, drop all else, start there again; compare builds and the time until all in sight is
+drawn. If it isn't clearly better, there is no cache.
+
+**Rules**
+
+- **Its name holds the seed, the format and the build of the game** (the program's size and date). Any new build starts an empty cache. A
+  number raised by hand would be forgotten once, and then sight would trust land that is no longer so.
+- **Only unchanged chunks,** at every level. One an edit reaches is passed over, by its version; its metadata is made again.
+- **Safe to delete at any time,** also while playing. Every entry has a checksum; a missing or broken one is simply made again. No save
+  needs it, so it is never forced to disk.
+- **Written in the background,** as the least urgent job, a region at a time (32 x 32 columns of a level), beside the old file and then
+  renamed over it. Read when a region comes near.
+- **Limit:** 64 MB of metadata; the regions longest unused go first. It lies in `cache/` beside `saves/`.
+
 ## Which way of seeing suits this
 
 **Seeing from a small box round the eye suits it best.** It answers what this model asks: in sight from here, and from
@@ -141,7 +179,8 @@ would wait for ever for finer chunks nobody sees.
 2. The marks as the only answer of the culling; `keeps`, `asked`, `touched` and `beyond` go. The 21 scenes must not get worse.
 3. Cooling with kept meshes, over the cache planned on `experiment/chunk-speed`; the parent that is shown again.
 4. Samples, pins and disk, from `chunk-storage.md` (its parts 1 to 3 can be built beside this).
-5. Objects by part, and another way of seeing, each when its own test says so.
+5. The metadata cache on disk, if its test shows a gain. It needs part 1 only.
+6. Objects by part, and another way of seeing, each when its own test says so.
 
 Riskiest is 3: hidden meshes cost the graphics card's memory. Proof first: add each mesh's bytes to
 the chunk log, and count how many builds a kept mesh would have saved, for caps of 50, 100 and 200 MB.
