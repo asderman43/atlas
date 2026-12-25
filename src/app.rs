@@ -160,6 +160,10 @@ impl Plugin for AtlasPlugin {
             app.insert_resource(script)
                 .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(playing.clone()));
         }
+        if config().chunk_log.is_some() {
+            use crate::terrain::stream::log::log_chunks;
+            app.add_systems(Update, log_chunks.after(cull_terrain).in_set(Step::Terrain).run_if(playing.clone()));
+        }
         if config().fps_cap.is_some() {
             app.add_systems(Last, crate::dev::cap_frame_rate);
         }

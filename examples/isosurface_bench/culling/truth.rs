@@ -145,7 +145,7 @@ fn pixel(i: usize, side: usize) -> Vec3 {
 }
 
 /// What a line from `eye` along `d` meets first.
-fn first(chunks: &HashMap<NodeKey, (u32, &Known)>, eye: Vec3, d: Vec3) -> Option<u32> {
+pub fn first(chunks: &HashMap<NodeKey, (u32, &Known)>, eye: Vec3, d: Vec3) -> Option<u32> {
     let mut t = 0.0f32;
     let mut level = 0u8;
     let mut last: Option<(u8, u32)> = None;

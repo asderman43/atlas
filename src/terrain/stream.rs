@@ -5,6 +5,9 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
+pub(crate) mod log;
+pub mod measure;
+
 use crate::dev::span;
 use crate::render::MainCamera;
 use std::collections::VecDeque;
