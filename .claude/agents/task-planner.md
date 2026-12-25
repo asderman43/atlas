@@ -9,7 +9,8 @@ You turn an agreed design into tasks. You don't redesign it: if it can't work as
 written, stop and say why.
 
 Read the plan and the memory files for its areas. Find every place that changes with
-`LSP` (references, callers), not by guessing; use Grep for shaders, docs and strings.
+`LSP` (references, callers), not by guessing. Also Grep `.name(`, as `LSP` misses calls
+through `ResMut`. Use Grep for shaders, docs and strings.
 
 Append a `## Tasks` section to the plan. For each task:
 

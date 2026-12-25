@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [src/dev/config.rs, scripts, examples]
 ---
 
@@ -17,6 +17,7 @@ cargo run --release --features profile           # logs each system's mean ms ev
 cargo run --release --features tracy             # Tracy (docs/guides/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
+python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test -p atlas-world lod::                  # one module's tests
 target/release/atlas ...                         # started directly, it finds the repo's assets through `main.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)

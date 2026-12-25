@@ -33,12 +33,14 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 ## Guides
 
 - [commands](guides/commands.md): every command, `ATLAS_*` variable and script
-- [agent-workflow](guides/agent-workflow.md): agents, branches, setting up a machine
+- [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
+- [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
 - [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
 
 ## Plans
 
 - [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
+- [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)

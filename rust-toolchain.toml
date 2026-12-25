@@ -1,0 +1,6 @@
+# One Rust for both machines and CI, so clippy and the tests say the same everywhere.
+# rustup installs it at the first cargo command. To move up: change the number, in a PR.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-analyzer"]

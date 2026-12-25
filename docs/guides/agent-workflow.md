@@ -1,10 +1,35 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [.claude, CLAUDE.md]
 ---
 
 # Working with agents
+
+## The chat
+
+Open a chat in the repo and say what you want in plain words. It starts with a brief (branch,
+what is only on this machine, the plan and its "Now") and picks the skill itself; the table is
+in `CLAUDE.md`. You can also type a skill's name.
+
+| Say or type | Get |
+|---|---|
+| "where are we", `/next` | what is open everywhere, and one suggestion |
+| "go on" | the next item in the plan's "Now" |
+| "try which way is fastest", `/experiment` | methods scored, on a branch that is never merged |
+| `/handoff` | "Now" written, everything committed, the branch pushed |
+
+**Changing machines.** Type `/handoff` before you leave. At the other one, open a chat and say
+"go on with `feature/<slug>`": it fetches and switches. A chat's history and Claude's private
+memory stay on the machine they were made on; only what is pushed travels. Typing `/handoff`
+is your yes to push that one branch, so Claude can't start it by itself.
+
+**`## Now`** sits under the title of a branch's plan: done, in progress, next, doubts, at most
+ten lines, replaced each time. The brief finds the plan by the branch's name, or by a
+`branch:` line in its front matter. To see the brief yourself: `bash .claude/hooks/brief.sh`.
+
+A chat reads `.claude/` and `CLAUDE.md` from the branch that is checked out: a branch cut
+before these were in `dev` doesn't have them until `dev` is merged into it.
 
 ## The loop
 
@@ -55,6 +80,18 @@ Skip all this for small things: just ask.
 | `dev` | integration, tests green | PR from a feature branch, squashed |
 | `feature/`, `fix/`, `docs/<slug>` | one plan or fix | commits |
 
+**What checks what.** The same for you and for agents, on Linux and Windows:
+
+| When | What runs |
+|---|---|
+| each commit (`.githooks/commit-msg`) | `scripts/check_changed.py`: tests of the changed crates and those over them, a check of the game, the docs. A message starting with `wip:` skips it |
+| each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
+| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates, and into `master` only from `dev` |
+
+The first commit in a new clone or worktree builds everything and is slow. `git commit
+--no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't
+be skipped. Shaders are checked by none of these: run the game.
+
 `.claude/hooks/guard-push.sh` refuses agents a push to `master` or `dev` and any force
 push. It covers Bash, PowerShell and the desktop app's terminal tool. It catches slips
 only; a branch rule on GitHub is the real lock. Agents writing at the same time each get
@@ -68,6 +105,7 @@ session. Until the main checkout's branch has `.claude/`, work in a separate clo
 
 ## Setting up a machine
 
+0. `git config core.hooksPath .githooks`, once per clone (its worktrees share it).
 1. `rustup component add rust-analyzer`. On Linux a distribution package works too; it
    must be on PATH.
 2. The plugin `rust-analyzer-lsp` from `claude-plugins-official`. `.claude/settings.json`
@@ -75,5 +113,5 @@ session. Until the main checkout's branch has `.claude/`, work in a separate clo
 3. `gh auth login`, for PRs.
 4. Restart the app, so it sees the new PATH and plugin.
 
-LSP is for symbols: definitions, references, callers. Grep is for shaders, docs, comments
-and `ATLAS_*` names, which rust-analyzer doesn't read. Its first index of Bevy is slow.
+For Rust symbols always LSP; `docs/guides/writing-code.md` says how, and when Grep is right.
+Its first index of Bevy is slow.
