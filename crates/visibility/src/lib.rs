@@ -7,10 +7,12 @@
 //!
 //! - [`crests`]: a chunk's highest ground, to aim at.
 //! - [`grid`]: the chunks of every level, found by place.
+//! - [`objects`]: trees and what else stands or hangs, drawn by the chunks they touch.
 
 pub mod crests;
 pub mod fan;
 pub mod grid;
+pub mod objects;
 pub mod words;
 
 /// Owned cells a side of a chunk.
