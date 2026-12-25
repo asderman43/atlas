@@ -7,7 +7,8 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed. Nothing is built. It goes with [chunk-storage](chunk-storage.md): that plan says how samples are
+- Proposed, not agreed as a whole. Nothing is built. One point is decided: chunk data and meshes on disk, see "On disk".
+  It goes with [chunk-storage](chunk-storage.md): that plan says how samples are
   kept, this one what is kept *about* a chunk, and how sight decides what stays.
 - The user's wish (2026-12-25): the storage holds the metadata, and the culling marks chunks as hot, possible and so on,
   so that they don't fully disappear.
@@ -92,23 +93,27 @@ chunks remain.
 
 ## On disk: a cache of what was only generated
 
-The user wishes for it (2026-12-25): "compressed mesh and chunkdata on drive", chunk data above all. *Changed* chunks go to disk
-already, in [chunk-storage](chunk-storage.md): they can't be made again. This is about the others, in a cache apart from the save
+**Decided** (the user, 2026-12-25): chunk data *and* meshes are kept packed on disk, of untouched land too, not only of changed
+chunks. Changed chunks are in [chunk-storage](chunk-storage.md): they can't be made again. The others go in a cache apart from the save
 slots. How they are packed: [chunk-compression](../research/chunk-compression.md). All *estimated*, for level 0, on a solid-state
 disk, a region's chunks read together:
 
-| | Bytes a chunk | Read and unpack | Make again | On disk? |
+| | Bytes a chunk | Read and unpack | Make again | On disk |
 |---|---|---|---|---|
-| **metadata** | 2.7 KB (*measured here*) | 0.01 ms | samples 56 ms and 0.1 (*measured here*) | **yes, first**: 64 MB holds 20,000 chunks |
-| **mesh** and seams, packed | 30 to 50 KB, 60 to 100 before the vertex is smaller | 0.1 to 0.5 ms, and the upload | the whole build, 64 ms and more | **yes, second**, if the flight log shows enough returns: 0.3 to 1 GB for 10,000. The trees go along as a list, a few KB |
-| **samples** of land that was opened: the edit window, a simulation | 15 to 45 KB | 0.2 to 0.4 ms | 56 ms (*measured here*) | **yes**: the saves hold what the window visited already |
-| samples of land only looked at | the same | the same | the same | **no**: the mesh is what is needed, and it is on disk itself |
+| **metadata** | 2.7 KB (*measured here*) | 0.01 ms | samples 56 ms and 0.1 (*measured here*) | yes, built first: 64 MB holds 20,000 chunks |
+| **mesh** and seams, packed | 30 to 50 KB, 60 to 100 before the vertex is smaller | 0.1 to 0.5 ms, and the upload | the whole build, 64 ms and more | **yes** (decided). The trees go along as a list, a few KB |
+| **samples**, packed, level 0 | 15 to 45 KB | 0.2 to 0.4 ms | 56 ms (*measured here*) | **yes** (decided). Coarser levels have none to keep: only their mesh |
 
-**When a faster generator beats the disk.** Every chunk is written, but few come back: say 1 in 5. Then a copy pays only if making it
+**How much fits.** A limit of 1.2 GB, *as an example, not decided*, holds some 12,000 to 25,000 level-0 chunks with surface: 48 to 98 KB each,
+samples, mesh and metadata together. With today's larger vertex, 75 to 145 KB, it is 8,000 to 16,000. Coarser chunks take only a mesh, so
+more of those fit. Chunks all rock or all air cost next to nothing.
+
+**Note: when a faster generator beats the disk.** This may make part of the decision pointless. The user hears the measured numbers
+then, and may change their mind. Every chunk is written, but few come back: say 1 in 5. Then a copy pays only if making it
 again takes over 5 times what writing and reading cost.
 
-- **Samples:** below about 5 ms for samples and trees, a copy costs more than it saves. Opened land's samples then go too, but
-  for the saves.
+- **Samples:** below about 5 ms for samples and trees, a copy costs more than it saves. For land only looked at they help least, since
+  its mesh is on disk too: they are read when it is edited, simulated, or its mesh is out of date.
 - **Mesh:** below 2 to 5 ms for the whole build. Making the ground's mesh alone takes 8 ms (*measured here*), so a faster
   generator doesn't rule it out.
 - **Metadata:** pays at any speed likely here. Its use isn't the time saved, but knowing early.
@@ -117,7 +122,7 @@ again takes over 5 times what writing and reading cost.
 asked for at once, not layer after layer as each chunk is built. Chunks only built to learn that they are hidden need no build at all. But
 what is in sight still has to be built, and with all 4 threads busy, asking sooner gains little. How much it is worth is not known. *Cheapest
 test:* in one run, start at a place, keep the metadata, drop all else, start there again; compare builds and the time until all in sight is
-drawn. If it isn't clearly better, the cache starts with meshes.
+drawn. If it isn't clearly better, the cache starts with samples and meshes.
 
 **Rules**
 
@@ -128,7 +133,7 @@ drawn. If it isn't clearly better, the cache starts with meshes.
   needs it, so it is never forced to disk.
 - **Written in the background,** as the least urgent job, a region at a time (32 x 32 columns of a level), beside the old file and then
   renamed over it. Read when a region comes near.
-- **Limit:** 64 MB of metadata, 1 GB of meshes and samples; the regions longest unused go first. It lies in `cache/` beside `saves/`.
+- **Limit:** one number in bytes for all of it (example: 1.2 GB); the regions longest unused go first. It lies in `cache/` beside `saves/`.
 
 ## Which way of seeing suits this
 
@@ -181,7 +186,7 @@ would wait for ever for finer chunks nobody sees.
 2. The marks as the only answer of the culling; `keeps`, `asked`, `touched` and `beyond` go. The 21 scenes must not get worse.
 3. Cooling with kept meshes, over the cache planned on `experiment/chunk-speed`; the parent that is shown again.
 4. Samples, pins and disk, from `chunk-storage.md` (its parts 1 to 3 can be built beside this).
-5. The cache on disk: metadata if its test shows a gain (it needs part 1 only), then meshes, after 3 and the benchmark in
+5. The cache on disk: metadata if its test shows a gain (it needs part 1 only), then samples and meshes, after 3 and the benchmark in
    `chunk-compression.md`.
 6. Objects by part, and another way of seeing, each when its own test says so.
 

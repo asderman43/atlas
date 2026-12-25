@@ -7,7 +7,8 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed as a whole. Nothing is built. One point is decided: see "What the player notices". First step: the experiment under "Building it".
+- Proposed, not agreed as a whole. Nothing is built. Two points are decided: "What the player
+  notices", and chunk data and meshes on disk. First step: the experiment under "Building it".
 - What is kept *about* a chunk (the culling's metadata, how hot it is), and how sight decides what stays:
   [chunk-records](chunk-records.md). Where the two differ on meshes or `Words`, that one holds.
 - Water is not coming back with this. A fluid is only the hardest case to design for.
@@ -25,8 +26,8 @@ So being kept and being drawn are separate.
 
 | State | Held | Goes on when |
 |---|---|---|
-| **Made again** | nothing: the generator makes it | someone pins it |
-| **Open** | bricks, ready to read and write, 90 to 430 KB | no pin for 10 s: changed, it is packed; unchanged, dropped |
+| **Made again** | nothing: the generator makes it, if the disk cache lacks it | someone pins it |
+| **Open** | bricks, ready to read and write, 90 to 430 KB | no pin for 10 s: changed, it is packed; unchanged, dropped once the disk cache has it |
 | **Packed** | LZ4, each brick by itself, 15 to 45 KB | pinned: open. Memory short: to disk |
 | **On disk** | its place in a file | pinned: read and opened |
 
@@ -81,8 +82,8 @@ A player's edit has no such limit.
 - **Packed the same way in memory and on disk:** each brick's density, material and changed bits by themselves, with LZ4
   ([chunk-compression](../research/chunk-compression.md)). Unpacking takes some 0.1 ms, today's zlib 1.3. An edit packs only its
   bricks again. If the benchmark there finds zstd much smaller, the disk takes that.
-- **Unchanged chunks** go to a cache that can be deleted at any time: metadata, meshes, and samples of land that was opened, not of
-  land only looked at ([chunk-records](chunk-records.md), "On disk"). It is neither the scratch file nor a save slot.
+- **Unchanged chunks go to disk too, samples and mesh** (decided by the user, 2026-12-25), in a cache that can be deleted at any time:
+  [chunk-records](chunk-records.md), "On disk", with its size and when it stops paying. It is neither the scratch file nor a save slot.
 - **Coarse levels** lay changed samples over the generator, as now. Each changed chunk also keeps every 4th
   sample (7 KB), so levels 2 and up need not open it. They are rebuilt when it settles, or every 2 s at most.
 
@@ -90,7 +91,7 @@ A player's edit has no such limit.
 
 Aim for 768 MB, never over 1 GB. Kept meshes have their own cap, since they lie on the graphics card. When over the aim, these go first:
 
-1. unchanged chunks no one pins, longest unused first: the generator or the save has them;
+1. unchanged chunks no one pins, longest unused first: the disk cache or the save has them, or the generator makes them;
 2. open changed chunks no one pins: packed;
 3. packed chunks whose copy is on disk;
 4. packed chunks not on disk yet: written, then dropped.
