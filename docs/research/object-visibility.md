@@ -208,19 +208,17 @@ search for trees whose top is in sight and whose chunk's ground isn't.
 | of these drawn | all | 5,358 |
 | tree meshes, mean a view | 138 | 713 |
 | the pass, mean, us | 564 | 575 |
-| flight of 40 s, median frame, three runs, ms | 2.79 / 2.76 / 2.75 | 2.78 / 2.85 / 2.71 |
-| 99th percentile | 4.6 / 4.7 / 4.3 | 4.9 / 4.6 / 6.2 |
-| worst | 57 / 59 / 11 | 28 / 14 / 28 |
-| the culling in the frame, us | 101 | 152 |
+| flight of 40 s, median frame, three runs, ms | 2.92 / 3.07 / 3.00 | 3.10 / 3.02 / 3.06 |
+| 99th percentile | 9.2 / 10.4 / 9.1 | 9.8 / 9.3 / 9.9 |
+| worst | 38 / 69 / 63 | 62 / 69 / 98 |
+| the culling in the frame, us | 111 | 163 |
 
 - **Before lost little**: lines from up to 40 over the eye kept most of these chunks built, and all trees of a built chunk
   were drawn. So the rule is no great saving either: 6 % fewer triangles, up to a half behind a near hill.
-- The flights: runs the desktop held to 17 ms a frame were done again. One more run after, 12,420 frames of some 13,600,
-  had a median of 3.00 and a 99th percentile of 6.5.
+- The flights are of the last build, by turns. Earlier, on a quieter machine and with a larger search, medians were 2.75 to
+  2.79 before and 2.71 to 3.00 after, 99th percentiles 4.3 to 4.7 and 4.6 to 6.5; runs the desktop held to 17 ms are left out.
 - Looking for chunks to ask takes the frame 0.54 ms (median; 1.5 at most), ten times a second.
 - Groups apart by every finest chunk were 1,281 meshes at the first view; by chunks of about their own size, 803.
-- After these measurements the search for trees was made smaller (one task at a time, not two); the flights were not flown again
-  with it, but for one run.
 - **On the move** (40 frames beside one with everything built): no tree was seen to be late. Ground was, before and
   after alike, and differently each run: 0 to 633 pixels before, 0 to 599 after, six runs each.
 
