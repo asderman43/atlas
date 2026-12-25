@@ -297,7 +297,7 @@ pub(crate) fn finish_loading(
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((
         Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
+        Projection::Perspective(PerspectiveProjection { far: FAR, fov: crate::dev::config::config().fov.to_radians(), ..default() }),
         Msaa::Off,
         DepthPrepass,
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),

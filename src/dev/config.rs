@@ -1,20 +1,46 @@
-//! Every `ATLAS_*` environment variable, read once into [`Config`].
+//! Every setting of this run, read once into [`Config`].
 //!
-//! Nothing else reads the environment: systems and builders ask
-//! [`config()`]. The table of variables is in `CLAUDE.md` ("Commands").
+//! Where they come from (launch options, `ATLAS_*` variables, the files in
+//! `data/config/`) is `src/settings/`'s to know; its table (`options.rs`) names
+//! and checks them. Nothing else reads the environment: systems and builders
+//! ask [`config()`]. The fields name the variable; `docs/guides/commands.md`
+//! has the launch option for each.
 
 use std::{path::PathBuf, sync::OnceLock};
 
 use bevy::math::Vec3;
 
+use crate::settings::{keys::Bindings, Sources, DATA};
+
 /// The frame-rate cap unless `ATLAS_FPS_CAP` says otherwise (the user's
 /// choice, 2026-12-12): headroom for the GPU in heavy views.
 pub const FPS_CAP: f32 = 80.0;
+
+/// The camera's view from bottom to top, degrees, unless `--fov` says otherwise (Bevy's default).
+const FOV: f32 = 45.0;
+
+/// How the camera answers the player (`data/config/controls.yaml`).
+#[derive(Clone, Debug, Default)]
+pub struct Controls {
+    /// `--mouse-sensitivity`: the view turns this many times as far (1).
+    pub sensitivity: f32,
+    /// `--fly-speed`: units per second at the start (20).
+    pub fly_speed: f32,
+    /// `--fast-factor`: the fast key multiplies the speed (5).
+    pub fast: f32,
+}
 
 /// How this run was asked to behave. All `None`/`false` (but the cap): a
 /// normal game.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
+    /// `--data`: where saves and config are (`data`).
+    pub data: PathBuf,
+    pub controls: Controls,
+    /// `--key-...`: what the player's keys stand for.
+    pub bindings: Bindings,
+    /// `--fov`: the view from bottom to top, degrees (45).
+    pub fov: f32,
     /// `ATLAS_SCREENSHOT=path`: take a shot (or [`frames`](Self::frames))
     /// after [`screenshot_secs`](Self::screenshot_secs), then exit.
     /// Screenshot runs also hold the wind still, hide the brush, and leave
@@ -35,7 +61,8 @@ pub struct Config {
     pub press: Option<String>,
     /// `ATLAS_DIG=x,y,z,r;...`: spheres dug before the start.
     pub dig: Vec<(Vec3, f32)>,
-    /// `ATLAS_SAVE=path`: slot 1's file (default `saves/world.bvs`).
+    /// `ATLAS_SAVE=path`: slot 1's world folder, or its file in the old layout
+    /// (default `data/saves/world`; `persist/files.rs`).
     pub save: Option<PathBuf>,
     /// `ATLAS_FRESH`: neither load nor save. Set by `ATLAS_REPLAY` too.
     pub fresh: bool,
@@ -97,18 +124,33 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the environment.
+    /// Reads the environment alone.
     pub fn from_env() -> Self {
-        Self::from_vars(|name| std::env::var(name).ok())
+        Self::from_sources(&Sources { launch: Vec::new(), var: |name: &str| std::env::var(name).ok(), file: Vec::new() }).0
     }
 
-    /// Reads the variables from `get` (the environment, or a test's map).
+    /// The settings as the sources together say, and what to warn about.
+    pub fn from_sources(sources: &Sources<impl Fn(&str) -> Option<String>>) -> (Self, Vec<String>) {
+        let (bindings, warnings) = Bindings::new(|name| sources.get(name));
+        (Config { bindings, ..Self::from_vars(|name| sources.get(name)) }, warnings)
+    }
+
+    /// Reads the settings from `get` (the sources together, or a test's map): by the variable's
+    /// name, or the launch option's where there never was a variable.
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Self {
         let set = |name: &str| get(name).is_some();
         let parse = |name: &str| get(name).and_then(|v| v.trim().parse::<f32>().ok());
         let floats = |name: &str| -> Option<Vec<f32>> { Some(get(name)?.split(',').filter_map(|s| s.trim().parse().ok()).collect()) };
         let pair = |v: Vec<f32>| (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])));
         Config {
+            data: get("data").map_or_else(|| DATA.into(), PathBuf::from),
+            controls: Controls {
+                sensitivity: parse("mouse-sensitivity").unwrap_or(1.0),
+                fly_speed: parse("fly-speed").unwrap_or(20.0),
+                fast: parse("fast-factor").unwrap_or(5.0),
+            },
+            bindings: Bindings::new(&get).0,
+            fov: parse("fov").unwrap_or(FOV),
             screenshot: get("ATLAS_SCREENSHOT"),
             screenshot_secs: parse("ATLAS_SCREENSHOT_SECS").unwrap_or(6.0),
             frames: get("ATLAS_FRAMES").and_then(|s| s.trim().parse().ok()).unwrap_or(1u32).max(1),
@@ -154,10 +196,19 @@ impl Config {
     }
 }
 
-/// This run's configuration, read from the environment on first use.
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// This run's configuration: what `settings::launch` read, or in tests and examples, which
+/// don't call it, the environment.
 pub fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(Config::from_env)
+}
+
+/// Sets this run's configuration, before anything asks for it.
+pub(crate) fn set(config: Config) {
+    if CONFIG.set(config).is_err() {
+        panic!("config() was asked before settings::launch had read the settings");
+    }
 }
 
 #[cfg(test)]

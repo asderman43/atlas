@@ -26,6 +26,9 @@ atlas-perf = { path = "crates/perf" }
 [dependencies]
 bevy = { workspace = true }
 mimalloc = "0.1.52"
+# The config files (`src/settings/files.rs`): maintained, unlike serde_yaml, and it
+# says the line of every value.
+saphyr-parser = "0.4.1"
 atlas-voxel = { workspace = true }
 atlas-mesh = { workspace = true }
 atlas-world = { workspace = true }

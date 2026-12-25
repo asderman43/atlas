@@ -69,6 +69,12 @@ struct ConsoleText;
 
 pub(crate) struct ConsolePlugin;
 
+impl Console {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
 impl Plugin for ConsolePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Console>()

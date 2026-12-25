@@ -77,6 +77,14 @@ fn asset_path() -> String {
 }
 
 fn main() {
+    match atlas::settings::launch(std::env::args_os().skip(1)) {
+        Ok(None) => {}
+        Ok(Some(text)) => return println!("{text}"),
+        Err(e) => {
+            eprintln!("atlas: {e}\nSee --help for every option.");
+            std::process::exit(2);
+        }
+    }
     // ATLAS_NOVSYNC: present without waiting for the display, so the
     // FPS counter measures the frame's cost even when the compositor holds
     // frames back (a blanked or hidden screen).

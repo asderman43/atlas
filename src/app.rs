@@ -85,6 +85,7 @@ pub struct AtlasPlugin;
 
 impl Plugin for AtlasPlugin {
     fn build(&self, app: &mut App) {
+        crate::settings::report();
         let playing = in_state(AppState::Playing);
         app.add_plugins((
             MaterialPlugin::<TerrainMaterial>::default(),
@@ -118,6 +119,8 @@ impl Plugin for AtlasPlugin {
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
         .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere))
+        // The player's keys as the game's own (`settings/keys.rs`).
+        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystem))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))

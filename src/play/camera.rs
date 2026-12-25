@@ -3,17 +3,15 @@
 //! (E/R/Q then aim at the crosshair); Esc frees it. It goes through
 //! anything. The window follows the camera itself.
 
+use crate::dev::config::config;
 use crate::render::MainCamera;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, PrimaryWindow};
 
-/// Units per second at the start; the wheel scales it.
-const SPEED: f32 = 20.0;
+/// The wheel keeps the speed in this range.
 const SPEED_RANGE: (f32, f32) = (2.0, 400.0);
-/// Shift multiplies the speed.
-const FAST: f32 = 5.0;
-/// Radians per pixel of mouse motion.
+/// Radians per pixel of mouse motion, times the player's sensitivity.
 const LOOK: f32 = 0.0025;
 
 #[derive(Component)]
@@ -27,7 +25,7 @@ impl NoclipCamera {
     /// Yaw and pitch of a transform's view.
     pub fn from_transform(t: &Transform) -> Self {
         let (yaw, pitch, _) = t.rotation.to_euler(EulerRot::YXZ);
-        NoclipCamera { yaw, pitch, speed: SPEED }
+        NoclipCamera { yaw, pitch, speed: config().controls.fly_speed }
     }
 }
 
@@ -100,8 +98,9 @@ fn fly_noclip(
     let Ok((mut t, mut cam)) = camera.single_mut() else { return };
     let locked = windows.single().is_ok_and(mouse_locked);
     if locked {
-        cam.yaw -= motion.delta.x * LOOK;
-        cam.pitch = (cam.pitch - motion.delta.y * LOOK).clamp(-1.55, 1.55);
+        let look = LOOK * config().controls.sensitivity;
+        cam.yaw -= motion.delta.x * look;
+        cam.pitch = (cam.pitch - motion.delta.y * look).clamp(-1.55, 1.55);
     }
     if scroll.delta.y != 0.0 {
         cam.speed = (cam.speed * 1.2f32.powf(scroll.delta.y.signum())).clamp(SPEED_RANGE.0, SPEED_RANGE.1);
@@ -113,7 +112,7 @@ fn fly_noclip(
     let up = held(KeyCode::Space) - held(KeyCode::ControlLeft).max(held(KeyCode::ControlRight));
     let dir = *t.forward() * forward + *t.right() * right + Vec3::Y * up;
     if dir != Vec3::ZERO {
-        let fast = if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) { FAST } else { 1.0 };
+        let fast = if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) { config().controls.fast } else { 1.0 };
         t.translation += dir.normalize() * cam.speed * fast * time.delta_secs().min(0.1);
     }
 }

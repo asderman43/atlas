@@ -12,6 +12,7 @@ pub mod loading;
 pub mod persist;
 pub mod play;
 pub mod render;
+pub mod settings;
 pub mod terrain;
 pub mod ui;
 pub mod visibility;

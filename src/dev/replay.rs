@@ -37,7 +37,7 @@ pub(crate) fn track() -> Option<&'static Track> {
                     Some(t)
                 }
                 Err(e) => {
-                    error!("ATLAS_REPLAY: can't read {}: {e}", file.display());
+                    error!("--replay: can't read {}: {e}", file.display());
                     std::process::exit(2);
                 }
             }
