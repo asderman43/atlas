@@ -1,17 +1,20 @@
 ---
 status: agreed
 updated: 2026-12-25
-branch: feature/agent-chat
+branch: feature/checks
 ---
 
 # Plan: the agent workflow, second version
 
 ## Now
 
-- Phase 1 (the chat) is built on `feature/agent-chat`, with `docs/guides/writing-code.md` and the
+- Phase 1 (the chat) is in a PR from `feature/agent-chat`, with `docs/guides/writing-code.md` and the
   rust-analyzer rule, asked for on the way. The brief runs in real sessions on Windows; not yet
   tried on Linux. rust-analyzer misses calls through `ResMut`: the rule says to Grep as well.
-- Next: PR into `dev`; stop on one machine and go on at the other; then phase 2 (CI, git hooks).
+- Phase 2 is built on `feature/checks`, cut from it: `check_changed.py`, git hooks, CI. The hooks
+  are tested on Windows. CI has never run: it needs the PR.
+- Next: stop on one machine and go on at the other; PR for phase 2, once CI is green the ruleset
+  asking for `ci`; then `guard-push.sh` can go; then phase 3.
 - Open: does the culling branch land whole or in parts; who sets the GitHub ruleset.
 
 ## The plan
@@ -285,7 +288,7 @@ from text (F7).
 
 | Where | Checks | Cost |
 |---|---|---|
-| `.githooks/pre-commit` | tests of the changed crates and those that depend on them; `cargo check` for the game; `check_docs.py` | seconds to about half a minute (F9) |
+| `.githooks/commit-msg` (not `pre-commit`, which can't see `wip:`) | tests of the changed crates and those that depend on them; `cargo check` for the game; `check_docs.py` | seconds to about half a minute (F9) |
 | `.githooks/pre-push` | refuses `master`, `dev` and forced updates | instant |
 | GitHub CI, on PRs | all tests, clippy, docs; formatting once the format commit is in | minutes, off your machine |
 | GitHub ruleset on `dev`, `master` | PR required, CI green, no force push | the only real lock |

@@ -59,7 +59,8 @@ cargo run                              # the game
 cargo test --workspace                 # everything, about a minute
 cargo test -p atlas-world              # one crate; the pure crates build without Bevy
 cargo clippy --workspace --all-targets
-python scripts/check_docs.py           # doc links, front matter, index (python3 on Linux)
+python scripts/check_changed.py        # just the checks your changes call for (python3 on Linux)
+python scripts/check_docs.py           # doc links, front matter, index
 cargo run --release --example isosurface_bench          # timings; release only
 ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, then exit
 ```

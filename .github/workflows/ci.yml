@@ -1,0 +1,101 @@
+# What must hold before a PR goes in, on both systems atlas is written on.
+# Quick jobs first, so most mistakes show within minutes. `ci` at the end is the one
+# check for a branch rule to ask for.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, master]
+  # Also after a merge: PRs can use the build cache of the branch they go into.
+  push:
+    branches: [dev, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller, quicker builds: nobody debugs them, and each run starts from a cache.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the check compares dates in the history
+          persist-credentials: false
+      - run: python3 scripts/check_docs.py
+
+  # The crates without Bevy: a few minutes, even from nothing.
+  crates:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PURE: -p atlas-voxel -p atlas-mesh -p atlas-world -p atlas-visibility -p atlas-perf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show # installs what rust-toolchain.toml names
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The pure crates stay without Bevy
+        run: |
+          tree=$(cargo tree --locked $PURE -e normal,build --prefix none)
+          if grep '^bevy v' <<< "$tree"; then
+            echo "::error::a pure crate depends on bevy (docs/memory/structure.md)"
+            exit 1
+          fi
+      - run: cargo test --locked $PURE
+
+  # Everything, Bevy included. Slow from nothing, quick from the cache.
+  game:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What Bevy needs on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ pkg-config libx11-dev libasound2-dev libudev-dev libxkbcommon-x11-0 libwayland-dev libxkbcommon-dev
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Kept when a test fails too, or each try starts from nothing.
+          cache-on-failure: true
+      - run: cargo clippy --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+
+  ci:
+    if: always()
+    needs: [docs, crates, game]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

@@ -80,6 +80,18 @@ Skip all this for small things: just ask.
 | `dev` | integration, tests green | PR from a feature branch, squashed |
 | `feature/`, `fix/`, `docs/<slug>` | one plan or fix | commits |
 
+**What checks what.** The same for you and for agents, on Linux and Windows:
+
+| When | What runs |
+|---|---|
+| each commit (`.githooks/commit-msg`) | `scripts/check_changed.py`: tests of the changed crates and those over them, a check of the game, the docs. A message starting with `wip:` skips it |
+| each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
+| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates |
+
+The first commit in a new clone or worktree builds everything and is slow. `git commit
+--no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't
+be skipped. Shaders are checked by none of these: run the game.
+
 `.claude/hooks/guard-push.sh` refuses agents a push to `master` or `dev` and any force
 push. It covers Bash, PowerShell and the desktop app's terminal tool. It catches slips
 only; a branch rule on GitHub is the real lock. Agents writing at the same time each get
@@ -93,6 +105,7 @@ session. Until the main checkout's branch has `.claude/`, work in a separate clo
 
 ## Setting up a machine
 
+0. `git config core.hooksPath .githooks`, once per clone (its worktrees share it).
 1. `rustup component add rust-analyzer`. On Linux a distribution package works too; it
    must be on PATH.
 2. The plugin `rust-analyzer-lsp` from `claude-plugins-official`. `.claude/settings.json`

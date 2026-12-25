@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Before a commit: the checks its files call for (scripts/check_changed.py).
+# A message starting with `wip:` skips them: for unfinished work and experiments.
+# Here and not in `pre-commit`, which can't see the message.
+#
+# It tests the files as they are on disk, so commit whole changes.
+# On, once per clone: git config core.hooksPath .githooks
+if head -n 1 "$1" | grep -qiE '^wip(:|\()'; then
+    echo "wip commit: checks skipped" >&2
+    exit 0
+fi
+
+# `python3` on Linux, `python` on Windows, where `python3` can be a stub that only
+# opens the store: so try it.
+for python in python3 python; do
+    if "$python" -c '' > /dev/null 2>&1; then
+        if "$python" scripts/check_changed.py --staged >&2; then
+            exit 0
+        fi
+        echo "Not committed: fix the above, or start the message with \`wip:\`." >&2
+        exit 1
+    fi
+done
+echo "Not committed: no Python to run scripts/check_changed.py with." >&2
+exit 1

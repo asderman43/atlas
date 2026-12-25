@@ -70,6 +70,10 @@ brief() {
             echo "Plan: none for this branch"
         fi
     fi
+
+    if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
+        echo "Git hooks are off here. On: git config core.hooksPath .githooks"
+    fi
 }
 
 # As the inside of a JSON string.
