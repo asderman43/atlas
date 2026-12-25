@@ -1,45 +1,71 @@
 #!/usr/bin/env bash
 # Deletes the saved world, so the next start generates it fresh.
 #
-#   scripts/reset_world.sh          # slot 1: saves/world.bvs and saves/world.regions/
-#   scripts/reset_world.sh --all    # every slot (1-4), and the .unloaded copies
-#                                   # older builds moved aside
+#   scripts/reset_world.sh                 # slot 1: data/saves/world/
+#   scripts/reset_world.sh --all           # every slot (1-4), and the .unloaded copies
+#                                          # of worlds that would not load
+#   scripts/reset_world.sh --data DIR      # as the game's own --data
+#   scripts/reset_world.sh --save PATH     # as the game's own --save (or ATLAS_SAVE)
 #
-# Follows ATLAS_SAVE like the game does (slot 1's file; slots 2-4 add -2..-4).
-# Close the game first: it saves on exit and would write the world back.
+# The saves from before data/ (saves/) are never touched. Close the game first: it
+# saves on exit and would write the world back.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-base="${ATLAS_SAVE:-saves/world.bvs}"
-dir=$(dirname "$base")
-stem=$(basename "$base")
-ext="${stem##*.}"
-stem="${stem%.*}"
+data=data
+base="${ATLAS_SAVE:-}"
+all=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --all) all=1; shift ;;
+        --data) data="${2:?--data needs a folder}"; shift 2 ;;
+        --save) base="${2:?--save needs a path}"; shift 2 ;;
+        *) echo "usage: $0 [--all] [--data DIR] [--save PATH]" >&2; exit 1 ;;
+    esac
+done
+base="${base:-$data/saves/world}"
+base="${base%/}"
 
-slots=("$dir/$stem")
-if [[ "${1:-}" == "--all" ]]; then
-    for n in 2 3 4; do slots+=("$dir/$stem-$n"); done
-elif [[ $# -gt 0 ]]; then
-    echo "usage: $0 [--all]" >&2
-    exit 1
-fi
-
-if pgrep -x atlas >/dev/null; then
+# pgrep on Linux, tasklist on Windows (Git Bash has no pgrep).
+if pgrep -x atlas >/dev/null 2>&1 || tasklist 2>/dev/null | grep -qi '^atlas\.exe'; then
     echo "the game is running: close it first (it saves on exit)" >&2
     exit 1
 fi
 
+# The game copies saves/ over once, and lists what it did: before that, a world deleted
+# here would come from there.
+if [[ "$base" == "$data/saves/world" && -e saves/world.bvs ]] && ! grep -qsx world "$data/saves/copied.txt"; then
+    echo "note: saves/world.bvs is not copied yet; the next start copies it. For a new world: --fresh"
+fi
+
+# What slot $1 has on disk: a world folder, or a file with its .regions/ (the old layout),
+# told apart as the game does (src/persist/files.rs).
+name=$(basename "$base")
+targets=()
+add_slot() {
+    local dir suffix="$1"
+    dir=$(dirname "$base")
+    if [[ -d "$base" || ( "$name" != *.* && ! -f "$base" ) ]]; then
+        targets+=("$dir/$name$suffix")
+    else
+        local stem="${name%.*}" ext="${name##*.}"
+        [[ "$name" == *.* ]] || ext=bvs
+        targets+=("$dir/$stem$suffix.$ext" "$dir/$stem$suffix.regions")
+    fi
+}
+add_slot ""
+if [[ -n "$all" ]]; then
+    for n in 2 3 4; do add_slot "-$n"; done
+    for t in "${targets[@]}"; do targets+=("$t.unloaded"*); done
+fi
+
 removed=0
-for s in "${slots[@]}"; do
-    targets=("$s.$ext" "$s.regions")
-    [[ "${1:-}" == "--all" ]] && targets+=("$s.$ext.unloaded"* "$s.regions.unloaded"*)
-    for t in "${targets[@]}"; do
-        if [[ -e "$t" ]]; then
-            rm -rf -- "$t"
-            echo "removed $t"
-            removed=$((removed + 1))
-        fi
-    done
+for t in "${targets[@]}"; do
+    if [[ -e "$t" ]]; then
+        rm -rf -- "$t"
+        echo "removed $t"
+        removed=$((removed + 1))
+    fi
 done
 [[ $removed -eq 0 ]] && echo "no saved world to remove"
 exit 0

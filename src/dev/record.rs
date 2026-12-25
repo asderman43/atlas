@@ -591,7 +591,12 @@ fn memory_mb() -> Option<(f32, f32)> {
 
 /// The current UTC date and time, `2026-12-12{between}14{colon}03{colon}09`.
 fn utc_stamp(between: &str, colon: &str) -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    utc(std::time::SystemTime::now(), between, colon)
+}
+
+/// A UTC date and time, written as `utc_stamp` does.
+pub(crate) fn utc(at: std::time::SystemTime, between: &str, colon: &str) -> String {
+    let secs = at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (y, m, d) = civil_from_days((secs / 86_400) as i64);
     let s = secs % 86_400;
     format!("{y:04}-{m:02}-{d:02}{between}{:02}{colon}{:02}{colon}{:02}", s / 3600, s / 60 % 60, s % 60)

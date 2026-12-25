@@ -166,7 +166,7 @@ impl Config {
                     })
                     .collect()
             }),
-            save: get("ATLAS_SAVE").map(PathBuf::from),
+            save: get("ATLAS_SAVE").filter(|p| !p.is_empty()).map(PathBuf::from),
             fresh: set("ATLAS_FRESH") || set("ATLAS_REPLAY"),
             replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),

@@ -8,8 +8,9 @@ use crate::app::SUN;
 use crate::dev::dig_override;
 use crate::dev::view_override;
 use crate::persist::SLOTS;
-use crate::persist::save_path;
-use crate::persist::saves_enabled;
+use crate::persist::HeldSlots;
+use crate::persist::load_at_start;
+use crate::persist::world_files;
 use crate::terrain::window::WORLD_CHUNKS;
 use crate::terrain::window::build_window;
 use crate::ui::Hud;
@@ -28,7 +29,7 @@ use bevy::{
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::{ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::textures::terrain_textures,
@@ -51,7 +52,7 @@ pub(crate) struct StartProgress {
     pub(crate) stage: std::sync::atomic::AtomicUsize,
 }
 
-pub(crate) const STAGES: [&str; 3] = ["reading the save", "generating the window", "making the terrain's textures"];
+pub(crate) const STAGES: [&str; 4] = ["reading the save", "generating the window", "making the terrain's textures", "copying the old saves to their new place"];
 
 /// The world is in place but its terrain is still being built round the
 /// camera ([`TerrainLod::start_all`]): the progress line stays up, and the
@@ -69,6 +70,7 @@ pub(crate) struct World0 {
     pub(crate) chunk_saves: ChunkSaves,
     pub(crate) edits: EditStore,
     pub(crate) torches: Vec<Vec3>,
+    pub(crate) held: HeldSlots,
     pub(crate) eye: Vec3,
     pub(crate) focus: Vec3,
 }
@@ -101,47 +103,18 @@ pub(crate) fn setup(mut commands: Commands) {
     ));
 }
 
-/// Names to keep a save and its regions under when they won't load, with
-/// `.unloaded` after them: neither taken yet (`.unloaded-2`, ... then).
-fn free_aside(save: &std::path::Path, regions: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let named = |p: &std::path::Path, n: u32| {
-        let mut name = p.to_path_buf().into_os_string();
-        name.push(if n == 1 { ".unloaded".into() } else { format!(".unloaded-{n}") });
-        std::path::PathBuf::from(name)
-    };
-    (1..).map(|n| (named(save, n), named(regions, n))).find(|(a, b)| !a.exists() && !b.exists()).expect("a free name")
-}
-
 /// The startup build, off the main thread: the save, the window, and every
 /// terrain node around the camera.
 pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();
     // The last save, if there is one to load.
-    let save = saves_enabled().then(|| save_path(1)).filter(|p| p.exists()).and_then(|path| {
-        match SaveGame::read(&path).and_then(|s| s.load(&generator, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l))) {
-            Ok((save, loaded)) => {
-                let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
-                info!("loaded {}: {} chunks, {edited} with edits{}", path.display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
-                Some((save, loaded))
-            }
-            Err(e) => {
-                // Kept aside, so the next save doesn't overwrite it.
-                // Its chunks too: the next save to a slot not loaded this
-                // session wipes the slot's regions.
-                let regions = Regions::beside(&path).dir;
-                let (aside, to) = free_aside(&path, &regions);
-                let mut kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
-                if regions.exists() {
-                    if let Err(e) = std::fs::rename(&regions, &to) {
-                        kept += &format!("; could not move its regions aside: {e}");
-                    }
-                }
-                warn!("not loading the save: {e}; {kept}");
-                None
-            }
-        }
-    });
+    let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
+    progress.stage.store(0, Relaxed);
+    if let Some((_, loaded)) = &save {
+        let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
+        info!("loaded {}: {} chunks, {edited} with edits{}", world_files(1).path().display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
+    }
     // The save's time of day is left: there is no day cycle now.
     let (mut origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
@@ -189,7 +162,7 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
     let culling = crate::visibility::Culling::default();
-    World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, eye, focus }
+    World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, held, eye, focus }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
@@ -248,8 +221,13 @@ pub(crate) fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { terrain, textures, mut lod, culling, chunk_saves, edits, torches, eye, focus } = world;
+    let World0 { terrain, textures, mut lod, culling, chunk_saves, edits, torches, held, eye, focus } = world;
     commands.insert_resource(chunk_saves);
+    // A slot held is one this session isn't kept in: say so where the player looks.
+    if let Some(why) = held.0[0].as_ref().filter(|_| crate::persist::saves_enabled()) {
+        commands.insert_resource(crate::persist::SaveStatus { message: format!("slot 1 will not be saved to: {why}"), shown_until: f32::INFINITY });
+    }
+    commands.insert_resource(held);
     commands.insert_resource(Torches(torches));
 
     // Light (off unless `ATLAS_EXP=lit`: `render/light/mod.rs`), camera, HUD.
