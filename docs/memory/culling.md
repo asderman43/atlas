@@ -39,6 +39,6 @@ Everything there: `ATLAS_ALL=1 ATLAS_CMD="culling off"`. Then `image_diff a.png 
 
 ## The harness (`examples/isosurface_bench/culling/`)
 
-`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
+`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). No scene has trees: what they cost shows only in the game (`sightlog`). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
 
 21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).
