@@ -7,8 +7,8 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed as a whole. Nothing is built. Two points are decided: "What the player
-  notices", and chunk data and meshes on disk. First step: the experiment under "Building it".
+- Proposed, not agreed as a whole. Nothing is built. Decided: "What the player notices",
+  chunk data and meshes on disk, and "Underground nobody reached". First step: the experiment under "Building it".
 - What is kept *about* a chunk (the culling's metadata, how hot it is), and how sight decides what stays:
   [chunk-records](chunk-records.md). Where the two differ on meshes or `Words`, that one holds.
 - Water is not coming back with this. A fluid is only the hardest case to design for.
@@ -34,8 +34,39 @@ So being kept and being drawn are separate.
 - A **pin** says who needs a chunk open: a simulation, a simulation's neighbour, the edit window, a build, a save.
   Minecraft's tickets work this way.
 - **Simulated** is a pin plus a list of what moves, chosen by distance from the player, never by sight. The ring
-  round it is open to read but stands still. A chunk starts once the neighbours it reads are open.
+  round it is open to read but stands still, and a neighbour never reached isn't made for it: see "Underground nobody reached".
 - **Asleep:** nothing moves in it. It gives its pin back, and wakes when a neighbour or an edit touches it.
+
+## Underground nobody reached
+
+**Decided** (the user, 2026-12-25): "do not generate unreached underground". A chunk under the ground that no way of seeing reached (marked
+neither *in sight* nor *soon*) is **not generated, not kept and not saved**. It has no record. Three things make an exception:
+
+1. **the player changed it:** kept and saved, as every changed chunk;
+2. **the player can dig or walk into it soon;**
+3. **a simulation needs it.**
+
+*Today it is made and saved:* the edit window fills all its 4 x 2 x 4 chunks with samples wherever it goes, and a save writes every chunk the window
+ever held (`track_visited`), solid rock and unseen caves too. The far patch, for digging beyond the window, is made whole as well.
+
+**The edit window** becomes a box of chunks that *may* be opened, not a filled one. In it are made:
+
+- what sight reached, and what was changed;
+- chunks within 32 units of the eye (*estimated*, to be tried): at most 8 of them, where today 32 are made at once;
+- chunks within a few brush radii (3 units each) of the ground the cursor points at, for digging downwards.
+
+Digging makes the next chunk before the brush gets there. If it is not there yet, that stroke waits for it and is then done; none is lost and none
+is cut off at the border. A saved chunk is one that was reached or changed, no longer all the window held. Older saves keep what they have. What
+asks the window about unmade rock, as the cave light does, asks the generator for that point, as it does beyond the window today.
+
+**A simulation that flows into a cave never seen.** A chunk beside it is made only if both are so:
+
+- something moves within two bricks (24 units) of the face between them;
+- there is an opening in that face: air in the border samples. Rock all over is a wall for good, unless someone digs.
+
+Then that one chunk is made: its samples, and the metadata from them, but no mesh. So a fluid opens a cave chunk by chunk as it runs, and never beyond the
+distance at which simulations freeze. Until the chunk is there its face is a wall, some 60 ms or 1 to 2 ticks, so nothing is lost. If the
+flow changes it, it is kept and saved like any changed chunk. If not, it goes again when the flow has settled.
 
 ## Bricks
 
@@ -43,7 +74,8 @@ A chunk is its 60³ own samples, as in the saves, cut into 5³ bricks of 12³. (
 up with chunks.) A brick is one value if it is all alike, else 3.4 KB, shared and copied only when written.
 
 - **Read:** chunk, brick, sample. The mesher gets its 64³ buffer put together from
-  the chunk and its neighbours, so no border is held twice.
+  the chunk and its neighbours, so no border is held twice. A neighbour not kept isn't opened: the generator makes only
+  the 2 samples of border.
 - **Insert and delete:** one pointer is swapped. Whoever still reads the old chunk keeps it.
 - **A changed bit a sample,** in changed bricks only.
 - **More than ground:** a simulation brings its own layer (such as an amount a sample) in the same bricks, packed and
@@ -55,7 +87,7 @@ up with chunks.) A brick is one value if it is all alike, else 3.4 KB, shared an
    and no two threads write the same brick.
 2. Only bricks on the moving list are stepped. One that changed keeps itself and its neighbours on it.
 3. At the end all new bricks go in together, on the main thread: pointers only.
-4. A side towards a chunk that isn't simulated is a wall, so nothing is lost there.
+4. A side towards a chunk that isn't simulated, or not made, is a wall, so nothing is lost there.
 
 | What | Cost |
 |---|---|
@@ -127,7 +159,7 @@ Order, a waiting job slowly rising:
 
 | Now | Then |
 |---|---|
-| `Terrain`, the window | a box of pinned chunks; moving it moves pins |
+| `Terrain`, the window | a box in which chunks are pinned when needed, not all; moving it moves pins |
 | `EditStore` | the same calls, over the store. Builds look up chunks instead of walking all bricks |
 | `ChunkSaves`, `regions` | the packed state and the disk state; a save is read chunk by chunk, not all into memory |
 | `Words` | the same bits, kept in the chunk's record, so they outlive samples and mesh |
@@ -146,7 +178,8 @@ A chunk's **version** goes up with every change, so meshes, packed copies and sa
 2. `EditStore` over it: its tests and the saves' pass as they are.
 3. The memory limit and the scratch file: a test changes more than fits and reads it all back.
 4. The queue, for builds alone: chunks a second no lower than before.
-5. The window as pins, once the rest is trusted, since digging hangs on it.
+5. The window as pins, made when needed, once the rest is trusted, since digging hangs on it. A test digs straight down through
+   unmade chunks and compares with a world made whole.
 6. The tick with a test rule only we can turn on, the new save version, the coarse copies.
 
 Parts 1 to 3 pay without any simulation: long digging no longer eats memory.

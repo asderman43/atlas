@@ -55,8 +55,10 @@ block of `Words`), for objects held by part. Everything else the store works out
 | **Soon** | kept, not drawn | the same | built next, before it is needed |
 | **Seen lately**: 3 s, longer while there is room | kept, not drawn | the same | not built |
 | **Known** | gone | packed, then on disk | not built |
-| **Never reached** | none | none | not built; no record |
+| **Never reached** | none | none | not generated, not saved; no record (decided for underground, 2026-12-25) |
 
+- **Underground never reached** is only made if the player changed it, can dig or walk into it soon, or a simulation runs into it:
+  [chunk-storage](chunk-storage.md), "Underground nobody reached". A chunk made for a pin alone gets metadata, but no mesh and no mark.
 - **A pin counts apart.** A simulation keeps samples open and says nothing about the mesh; sight keeps the mesh and says
   nothing about samples. An unseen simulated chunk is *known* and open.
 - **A finer chunk inherits its parent's mark** until it is built and has been looked at. Today the finer parts of a hill in plain view rank last
@@ -147,6 +149,7 @@ drawn. If it isn't clearly better, the cache starts with samples and meshes.
   - `build_mesh` moves out of `stream.rs` first, or every change to streaming would empty the meshes.
   - A cache with another key is never read. It isn't deleted either; the log says how large it is and that it can go.
 - **Only unchanged chunks,** at every level. One an edit reaches, of this session or in the save, is passed over; its metadata is made again.
+- **Underground nobody reached is never in it,** as it is never made.
 - **Safe to delete at any time,** also while playing. Every entry has a checksum; a missing or broken one is simply made again. No save
   needs it, so it is never forced to disk.
 - **Written in the background,** as the least urgent job. A file holds 8 x 8 columns of one level and only grows: a chunk is put at its
