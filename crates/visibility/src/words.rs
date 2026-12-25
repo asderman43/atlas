@@ -18,11 +18,21 @@ use atlas_voxel::APRON;
 use crate::Pass;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Block {
+#[repr(C)]
+pub(crate) struct Block {
     rock: u64,
     mixed: u64,
     /// Its first mixed part, in the blocks or the leaves; the others follow.
-    first: u32,
+    first: u64,
+}
+
+/// The first block, and where the others and the leaves lie: for `fan/eight.rs`.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct Root {
+    block: Block,
+    blocks: u64,
+    leaves: u64,
 }
 
 #[derive(PartialEq, Eq)]
@@ -79,7 +89,7 @@ impl Words {
     /// Whether a sample of the chunk's buffer is solid.
     pub fn solid(&self, s: UVec3) -> bool {
         let part = |shift: u32| (s.x >> shift & 3 | (s.y >> shift & 3) << 2 | (s.z >> shift & 3) << 4) as u64;
-        let nth = |b: &Block, i: u64| (b.first + (b.mixed & ((1 << i) - 1)).count_ones()) as usize;
+        let nth = |b: &Block, i: u64| b.first as usize + (b.mixed & ((1 << i) - 1)).count_ones() as usize;
         let (root, i) = (&self.blocks[0], part(4));
         if root.mixed >> i & 1 == 0 {
             return root.rock >> i & 1 != 0;
@@ -97,7 +107,7 @@ impl Words {
         let mut leaves = Vec::new();
         for i in 0..64 {
             let at = place(i).map(|v| v * 16);
-            let mut block = Block { first: leaves.len() as u32, ..Block::default() };
+            let mut block = Block { first: leaves.len() as u64, ..Block::default() };
             for j in 0..64 {
                 let p = place(j);
                 match leaf(masks, [at[0] + p[0] * 4, at[1] + p[1] * 4, at[2] + p[2] * 4]) {
@@ -118,6 +128,11 @@ impl Words {
         }
         blocks[0].first = 1;
         Words { blocks: blocks.into(), leaves: leaves.into() }
+    }
+
+    /// Good for as long as this lives.
+    pub(crate) fn root(&self) -> Root {
+        Root { block: self.blocks[0], blocks: self.blocks.as_ptr() as u64, leaves: self.leaves.as_ptr() as u64 }
     }
 
     pub fn bytes(&self) -> usize {
@@ -170,7 +185,7 @@ impl Words {
             if root.mixed >> i & 1 != 0 {
                 if i != in_block {
                     (in_block, in_leaf) = (i, 64);
-                    block = blocks[(root.first + (root.mixed & ((1 << i) - 1)).count_ones()) as usize];
+                    block = blocks[root.first as usize + (root.mixed & ((1 << i) - 1)).count_ones() as usize];
                     let out = leaves_at([x, y, z], 21);
                     if (block.rock | block.mixed) & span([x, y, z], last([x, y, z], out, 21), 19) == 0 {
                         t = out.max(t + 1e-3);
@@ -183,7 +198,7 @@ impl Words {
                 if block.mixed >> j & 1 != 0 {
                     if j != in_leaf {
                         in_leaf = j;
-                        leaf = leaves[(block.first + (block.mixed & ((1 << j) - 1)).count_ones()) as usize];
+                        leaf = leaves[block.first as usize + (block.mixed & ((1 << j) - 1)).count_ones() as usize];
                         // With the samples under it, which it might skim; those of the leaf
                         // below aren't at hand.
                         let out = leaves_at([x, y, z], 19);
@@ -242,7 +257,7 @@ impl Words {
             return None;
         }
         // A leaf, by the block that holds it.
-        let n = (random[0] * self.leaves.len() as f32) as u32;
+        let n = (random[0] * self.leaves.len() as f32) as u64;
         let b = self.blocks[1..].partition_point(|b| b.first <= n);
         let mut mixed = self.blocks[b].mixed;
         for _ in 0..n - self.blocks[b].first {

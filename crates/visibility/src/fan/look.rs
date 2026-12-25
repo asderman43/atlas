@@ -31,6 +31,7 @@ impl Fan {
         let eye = eyes.now;
         if !self.grid.covers(eye) {
             self.grid = Grid::new(&self.keys, eye);
+            self.stale = true;
         }
         if self.stale {
             self.refresh();

@@ -8,8 +8,8 @@ use atlas_world::{lod::{NodeKey, LEVELS}, terrain::STRIDE};
 
 /// Chunks a side, of each level, round the eye. A chunk is drawn at a level only
 /// within about four of its sizes, so this holds them all with room to move.
-const SIDE: i32 = 16;
-const NONE: u16 = u16::MAX;
+pub(crate) const SIDE: i32 = 16;
+pub(crate) const NONE: u16 = u16::MAX;
 
 /// A chunk found: its place in the list the grid was made from.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +26,8 @@ pub struct Grid {
     /// The first chunk of each level's grid.
     first: [IVec3; LEVELS as usize],
     ids: Vec<u16>,
+    /// What [`Grid::find`] says of each chunk.
+    found: Vec<Found>,
     /// Those past their level's grid: the edit window's fine chunks, with the eye far over
     /// or away from it.
     away: HashMap<NodeKey, u16>,
@@ -38,8 +40,10 @@ impl Grid {
     pub fn new(keys: &[NodeKey], eye: Vec3) -> Grid {
         let at = eye.floor().as_ivec3();
         let first = std::array::from_fn(|l| NodeKey::holding(at, l as u8).index - SIDE / 2);
-        let mut out = Grid { first, ids: vec![NONE; (SIDE * SIDE * SIDE) as usize * LEVELS as usize], away: HashMap::default(), origin: at };
+        let mut out = Grid { first, ids: vec![NONE; (SIDE * SIDE * SIDE) as usize * LEVELS as usize + 1], away: HashMap::default(), origin: at, found: Vec::with_capacity(keys.len()) };
         for (i, k) in keys.iter().enumerate() {
+            let size = (STRIDE as i32) << k.level;
+            out.found.push(Found { id: i, level: k.level, lo: (k.index * size + APRON as i32 - at).as_vec3(), size: size as f32 });
             if let Some(j) = out.slot(k.level, k.index) {
                 out.ids[j] = i as u16;
             } else {
@@ -59,6 +63,27 @@ impl Grid {
         ((l.x | l.y | l.z) & !(SIDE - 1) == 0).then(|| (l.x + SIDE * (l.y + SIDE * (l.z + SIDE * level as i32))) as usize)
     }
 
+    /// A chunk of the list.
+    pub(crate) fn chunk(&self, id: usize) -> Found {
+        self.found[id]
+    }
+
+    /// The places of the chunks, a level after another, and one more: they are read two by two.
+    pub(crate) fn ids(&self) -> &[u16] {
+        &self.ids
+    }
+
+    /// The first chunk of each level's grid, axis by axis.
+    pub(crate) fn firsts(&self) -> [[i32; 8]; 3] {
+        std::array::from_fn(|axis| std::array::from_fn(|l| self.first.get(l).map_or(0, |f| f[axis])))
+    }
+
+    /// Where lines are measured from, in finest chunks, and the samples left over.
+    pub(crate) fn split(&self) -> (IVec3, IVec3) {
+        let (at, side) = (self.origin - APRON as i32, IVec3::splat(STRIDE as i32));
+        (at.div_euclid(side), at.rem_euclid(side))
+    }
+
     /// The chunk holding `p` (from [`Grid::origin`]); looked for first at `level`.
     pub fn find(&self, p: Vec3, level: u8) -> Option<Found> {
         let q = p.floor().as_ivec3() + self.origin - APRON as i32;
@@ -74,8 +99,7 @@ impl Grid {
                 None if self.away.is_empty() => return None,
                 None => *self.away.get(&NodeKey { level: l, index })?,
             };
-            let size = (STRIDE as i32) << l;
-            (id != NONE).then(|| Found { id: id as usize, level: l, lo: (index * size + APRON as i32 - self.origin).as_vec3(), size: size as f32 })
+            (id != NONE).then(|| self.found[id as usize])
         };
         at(level).or_else(|| at(level + 1)).or_else(|| (0..LEVELS).filter(|l| *l != level && *l != level + 1).find_map(at))
     }

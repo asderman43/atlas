@@ -155,9 +155,7 @@ impl Fan {
         self.lines += rays.len();
         let mut events = std::mem::take(&mut self.events);
         events.clear();
-        for (i, r) in rays.iter().enumerate() {
-            self.line(i as u32, r, &mut events);
-        }
+        self.find_out(rays, &mut events);
         for e in &events {
             let r = &rays[e.ray as usize];
             match (e.what, r.free) {
@@ -170,6 +168,17 @@ impl Fan {
             }
         }
         self.events = events;
+    }
+
+    fn find_out(&self, rays: &[Ray], events: &mut Vec<Event>) {
+        #[cfg(target_arch = "x86_64")]
+        if rays.len() > 1 && super::eight::able() {
+            // SAFETY: it is able; and `look` brings all up to date before it follows lines.
+            return unsafe { self.eight(rays, events) };
+        }
+        for (i, r) in rays.iter().enumerate() {
+            self.line(i as u32, r, events);
+        }
     }
 
     /// Whether nothing stands in the way for so far.
@@ -185,7 +194,7 @@ impl Fan {
     }
 
     /// Follows a line to where it ends.
-    fn line(&self, ray: u32, r: &Ray, events: &mut Vec<Event>) {
+    pub(super) fn line(&self, ray: u32, r: &Ray, events: &mut Vec<Event>) {
         let mut tell = |id: usize, what: What| {
             if what == What::Unknown || r.what != For::Way {
                 events.push(Event { ray, id: id as u32, what });
