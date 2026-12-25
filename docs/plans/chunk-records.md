@@ -7,7 +7,7 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed as a whole. Nothing is built. One point is decided: chunk data and meshes on disk, see "On disk".
+- Proposed, not agreed as a whole. Nothing is built. Decided: chunk data and meshes on disk, all of it, with no limit for now ("On disk").
   It goes with [chunk-storage](chunk-storage.md): that plan says how samples are
   kept, this one what is kept *about* a chunk, and how sight decides what stays.
 - The user's wish (2026-12-25): the storage holds the metadata, and the culling marks chunks as hot, possible and so on,
@@ -93,8 +93,9 @@ chunks remain.
 
 ## On disk: a cache of what was only generated
 
-**Decided** (the user, 2026-12-25): chunk data *and* meshes are kept packed on disk, of untouched land too, not only of changed
-chunks. Changed chunks are in [chunk-storage](chunk-storage.md): they can't be made again. The others go in a cache apart from the save
+**Decided** (the user, 2026-12-25): chunk data *and* meshes are kept packed on disk, of untouched land too. **Every chunk that was
+built is kept, with no size limit and no automatic deletion.** Deleting land not visited for long may come later, only when the user
+asks for it. Changed chunks are in [chunk-storage](chunk-storage.md): they can't be made again. The others go in a cache apart from the save
 slots. How they are packed: [chunk-compression](../research/chunk-compression.md). All *estimated*, for level 0, on a solid-state
 disk, a region's chunks read together:
 
@@ -104,9 +105,19 @@ disk, a region's chunks read together:
 | **mesh** and seams, packed | 30 to 50 KB, 60 to 100 before the vertex is smaller | 0.1 to 0.5 ms, and the upload | the whole build, 64 ms and more | **yes** (decided). The trees go along as a list, a few KB |
 | **samples**, packed, level 0 | 15 to 45 KB | 0.2 to 0.4 ms | 56 ms (*measured here*) | **yes** (decided). Coarser levels have none to keep: only their mesh |
 
-**How much fits.** A limit of 1.2 GB, *as an example, not decided*, holds some 12,000 to 25,000 level-0 chunks with surface: 48 to 98 KB each,
-samples, mesh and metadata together. With today's larger vertex, 75 to 145 KB, it is 8,000 to 16,000. Coarser chunks take only a mesh, so
-more of those fit. Chunks all rock or all air cost next to nothing.
+**How fast it grows.** A level-0 chunk with surface takes 48 to 98 KB in all (75 to 145 with today's larger vertex), a coarser one a mesh
+only, rock and air next to nothing. So 1 GB holds some 10,000 to 20,000 level-0 chunks. An hour of flying over *new* land, one chunk with
+surface a column, all of them built:
+
+| Speed | New chunks an hour | With the smaller vertex | With today's |
+|---|---|---|---|
+| 20 units a second | 14,000 | 800 MB | 1,400 MB |
+| 40 | 29,000 | 1,700 MB | 2,800 MB |
+| 100 | 71,000 | 4,200 MB | 6,900 MB |
+
+Take these as right within a factor of two: mountains and caves add chunks, hills hide some. **A faster generator hardly changes them:** what
+grows is new land, not building speed. Today's 4 threads could make some 220,000 chunks an hour, more than any of these need. Only where
+chunks are skipped today because they come too late would more be kept. Land flown over again adds nothing.
 
 **Note: when a faster generator beats the disk.** This may make part of the decision pointless. The user hears the measured numbers
 then, and may change their mind. Every chunk is written, but few come back: say 1 in 5. Then a copy pays only if making it
@@ -126,14 +137,26 @@ drawn. If it isn't clearly better, the cache starts with samples and meshes.
 
 **Rules**
 
-- **Its name holds the seed, the format and the build of the game** (the program's size and date). Any new build starts an empty cache. A
-  number raised by hand would be forgotten once, and then sight would trust land that is no longer so.
-- **Only unchanged chunks,** at every level. One an edit reaches is passed over, by its version; its metadata is made again.
+- **Old terrain must never show, but other code changes keep the cache.** Its key is the seed and a hash, made when the game is compiled, of
+  the source that decides the result, and the compiler's version. There are three: *samples* (`atlas-voxel`, `atlas-world`), *mesh* (those,
+  `atlas-mesh`, and the game's own mesh building) and *metadata* (the samples', and `Words`). A new mesher so keeps the samples. Whole crates
+  are taken, less a short list of folders that surely don't matter (saves, the store): one forgotten there costs a new cache, never old terrain.
+  - *Why not only a digest of a few test chunks:* a change in, say, deserts alone would slip past chunks that hold no desert.
+  - It is the second guard: at the start, some hundred samples across all kinds of land are made and compared with those stored with
+    the cache. That catches what the source doesn't show, such as another processor's rounding.
+  - `build_mesh` moves out of `stream.rs` first, or every change to streaming would empty the meshes.
+  - A cache with another key is never read. It isn't deleted either; the log says how large it is and that it can go.
+- **Only unchanged chunks,** at every level. One an edit reaches, of this session or in the save, is passed over; its metadata is made again.
 - **Safe to delete at any time,** also while playing. Every entry has a checksum; a missing or broken one is simply made again. No save
   needs it, so it is never forced to disk.
-- **Written in the background,** as the least urgent job, a region at a time (32 x 32 columns of a level), beside the old file and then
-  renamed over it. Read when a region comes near.
-- **Limit:** one number in bytes for all of it (example: 1.2 GB); the regions longest unused go first. It lies in `cache/` beside `saves/`.
+- **Written in the background,** as the least urgent job. A file holds 8 x 8 columns of one level and only grows: a chunk is put at its
+  end, with its length and checksum, and nothing before it is rewritten. A torn end is skipped. Read when its land comes near.
+- **When each chunk was last visited** (marked *in sight*; the day is enough) is in a small file beside it, written as the land is left.
+  So old land can be deleted later file by file, without touching the rest. A file goes once all in it is old.
+- **Room on the disk:** looked at before each file is opened and every 100 MB. With less than 5 GB free, or twice what the saves take if that is more,
+  the cache stops writing, with one line in the log, and goes on reading. It starts again at twice that. A failed write
+  stops it too. A save never waits for the cache nor fails for it.
+- **No limit for now.** It lies in `cache/` beside `saves/`, and git must ignore it.
 
 ## Which way of seeing suits this
 

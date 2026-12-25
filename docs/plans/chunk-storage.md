@@ -82,8 +82,9 @@ A player's edit has no such limit.
 - **Packed the same way in memory and on disk:** each brick's density, material and changed bits by themselves, with LZ4
   ([chunk-compression](../research/chunk-compression.md)). Unpacking takes some 0.1 ms, today's zlib 1.3. An edit packs only its
   bricks again. If the benchmark there finds zstd much smaller, the disk takes that.
-- **Unchanged chunks go to disk too, samples and mesh** (decided by the user, 2026-12-25), in a cache that can be deleted at any time:
-  [chunk-records](chunk-records.md), "On disk", with its size and when it stops paying. It is neither the scratch file nor a save slot.
+- **Unchanged chunks go to disk too, samples and mesh** (decided by the user, 2026-12-25): every chunk that was built, with no size limit
+  and no automatic deletion for now. Deleting land not visited for long may come later, when the user asks. It is a cache that can
+  be deleted by hand at any time: [chunk-records](chunk-records.md), "On disk", with how fast it grows. The limit on *memory* below stays. It is neither the scratch file nor a save slot.
 - **Coarse levels** lay changed samples over the generator, as now. Each changed chunk also keeps every 4th
   sample (7 KB), so levels 2 and up need not open it. They are rebuilt when it settles, or every 2 s at most.
 
@@ -97,7 +98,8 @@ Aim for 768 MB, never over 1 GB. Kept meshes have their own cap, since they lie 
 4. packed chunks not on disk yet: written, then dropped.
 
 **Never:** a pinned chunk, or a changed one with no copy on disk. At the ceiling the farthest simulated chunks are
-frozen, and no new ones start. If the disk is full, simulations stop and the player is told.
+frozen, and no new ones start. If the disk is full, simulations stop and the player is told; the
+cache stops long before that, to leave room for the scratch file and saves.
 
 ## Who gets the cores
 
