@@ -78,6 +78,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
+- [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
+- [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
+- [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
 
 ## Culling, not sorted yet
 
