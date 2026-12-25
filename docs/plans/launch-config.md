@@ -7,7 +7,10 @@ updated: 2026-12-25
 
 ## Now
 
-- Being built on `feature/launch-config`. The wish is the user's; the technical choices below are ours.
+- Built on `feature/launch-config`, reviewed, run on Windows; not yet run on Linux. The wish is the user's; the technical
+  choices below are ours.
+- Open: F6 to a slot with another world, then leaving, saves over that world (it was so before). The variables go once no
+  branch or script sets them.
 
 ## The wish
 
@@ -58,7 +61,7 @@ newer `format` than the game knows is neither loaded nor written over.
   copy left is thrown away and done again. `data/saves/copied.txt` lists what was dealt with, or a deleted world would
   come back from the old folder. The old folder is never written to.
 - **Only into the usual `data/`:** another `--data` is a place of its own.
-- **A copy that fails** keeps its slot from being saved to for that session: else the fresh world would take the place,
+- **A copy that fails** keeps its slot from being saved to for that session, and so does a run that skips the copy (`--fresh`): else the fresh world would take the place,
   and the old one would never be copied.
 
 ## Where data/ is
