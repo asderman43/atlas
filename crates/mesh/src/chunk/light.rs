@@ -22,8 +22,8 @@ pub(super) fn dim(out: &mut Out, masks: &Masks, sky: &Sky, s: &mut Scratch, eigh
     };
     let mut kinds = [[0u64; 2]; N * N];
     for z in FIRST..=LAST {
-        for i in N * z + FIRST..=N * z + LAST {
-            kinds[i] = [cells(&dim, i), cells(&lit, i)];
+        for (i, kind) in kinds.iter_mut().enumerate().take(N * z + LAST + 1).skip(N * z + FIRST) {
+            *kind = [cells(&dim, i), cells(&lit, i)];
         }
     }
     s.dim.clear();

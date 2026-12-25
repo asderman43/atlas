@@ -207,6 +207,7 @@ fn plain<I: Index, const EIGHT: bool>(masks: &Masks, counts: &Counts, s: &mut Sc
     let mut below = Layer::NONE;
     // Where the numbers of the plane before start.
     let mut first = 0;
+    #[allow(clippy::needless_range_loop)] // z is a place in more than `ends`.
     for z in FIRST..=LAST {
         let here = if z < LAST { Layer::of(w.rows, w.faceted, z) } else { Layer::NONE };
         let start = w.next;
@@ -263,10 +264,10 @@ impl<I: Index> Walk<'_, I> {
                 let v = self.next + at;
                 let (edges, uses): (&mut [u32; 8], &mut [u8; 8]) = ((&mut self.edges[v..v + 8]).try_into().unwrap(), (&mut self.uses[v..v + 8]).try_into().unwrap());
                 *uses = kinds.eight::<EIGHT>();
-                for k in 0..8 {
+                for (k, edge) in edges.iter_mut().enumerate() {
                     let x = bits.trailing_zeros() as usize;
                     bits &= bits.wrapping_sub(1);
-                    edges[k] = (N * i + x) as u32;
+                    *edge = (N * i + x) as u32;
                     // (No bit left: x is 64, a place no edge has.)
                     ids[place(AXIS, x, y)] = (v + k) as u16;
                 }
