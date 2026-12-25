@@ -34,7 +34,7 @@ pub(super) enum Detail {
     Far,
 }
 
-fn detail(level: u8) -> Detail {
+pub(super) fn detail(level: u8) -> Detail {
     match level {
         0 | 1 => Detail::Full,
         2 | 3 => Detail::Mid,
