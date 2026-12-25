@@ -54,6 +54,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-07 no character or sound](decisions/2026-12-07-no-character-or-sound.md)
 - [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
 - [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
+- [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 
 ## Design
 
@@ -78,6 +79,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
+- [culling-next-datatypes](research/culling-next-datatypes.md): what a chunk could keep next, and a brief to start the search from
 
 ## Culling, not sorted yet
 
