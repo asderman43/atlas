@@ -15,9 +15,10 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 ## The lines (`crates/visibility`)
 
 - **`fan/`**: `Fan::look` chooses some 500 lines a pass, by what earlier passes met, then `Fan::follow` follows them all and writes down what they found. Following changes nothing (`&self`). What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A chunk no line gets to costs nothing.
-- **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `under`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.
+- **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.
 - **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`, about 2.7 KB. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
-- **`crests.rs`** (48 bytes: the highest ground, to aim at) and **`canopy.rs`** (128 bytes where trees or grass stand: lines meet them and go on).
+- **`crests.rs`** (48 bytes): the highest ground, to aim at.
+- **Lines know nothing of trees** (the user's order, 2026-12-25). A tree whose ground no line gets to isn't found by its top: if that chunk was never built, the tree isn't there. Don't bring the check back.
 - **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
 - **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
 - **An eye in rock** sees through it from behind: its lines leave the rock first. **Right beside rock** (air, less than a cell from a solid sample) samples don't tell whether it is before the mesh or behind it: all the usual lines go, and half of those from the eye leave the rock first. Only the one or only the other leaves holes.
@@ -39,6 +40,6 @@ Everything there: `ATLAS_ALL=1 ATLAS_CMD="culling off"`. Then `image_diff a.png 
 
 ## The harness (`examples/isosurface_bench/culling/`)
 
-`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). No scene has trees: what they cost shows only in the game (`sightlog`). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
+`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
 
 21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).

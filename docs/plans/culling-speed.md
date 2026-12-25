@@ -9,7 +9,8 @@ branch: experiment/culling-speed
 ## Now
 
 - Agreed by the user's order of 2026-12-25; the points it left open are filled in below.
-- Done: 0.93 ms to 0.40 a pass in the scenes, 1.4 to 0.6 in the game, misses no worse. Numbers, what was dropped, and why not a hundred
+- Done: 0.93 ms to 0.40 a pass in the scenes, 1.4 to 0.5 in the game, misses no worse on the ground.
+  Lines don't look for trees any more (the user, 2026-12-25), so a tree over a ridge can be missing. Numbers, what was dropped, and why not a hundred
   times: `docs/research/culling-speed.md`.
 - Not reached: 9.4 us. This method can't on this machine; that nothing could is not proven.
 - Next: the user says whether this goes into `feature/culling-metadata`. Built on that branch's

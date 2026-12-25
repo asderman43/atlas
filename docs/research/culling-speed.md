@@ -30,7 +30,8 @@ Never compare with numbers from another machine.
 | 5b. eight lines at a time (AVX2) | 403 | 490 | as 5a, line by line (a test) | kept |
 | 6. its helpers for the three axes written out | 393 | 466 | as 5b | kept |
 | 7. a short loop for steps from cell to cell in a leaf | 397 | 475 | as 5b | dropped: nothing |
-| 8. a line over all of a chunk's trees, or under them, isn't walked through their tiles | 405 | 476 | the same as 6, with trees too | kept: it counts where trees stand, below |
+| 8. a line over all of a chunk's trees, or under them, isn't walked through their tiles | 405 | 476 | the same as 6, with trees too | kept, then gone with 9 |
+| 9. lines don't look for trees at all | 397 | 472 | the same without trees; with them, a tree isn't found by its top | kept: the user's order |
 
 - **1.** With nearly all chunks met, each of 128 aimed lines went over all 650 chunks to find one
   that wasn't: 0.8 ms of "high up"'s 1.4. "In a cave" went from 854 to 247 us.
@@ -49,12 +50,13 @@ Never compare with numbers from another machine.
 The middle of the last 250 passes at rest, `ATLAS_EXP=sightlog`, a run each. It takes longer there than in
 the scenes: trees, more chunks, and the frame's own work beside it.
 
-| `ATLAS_VIEW` | baseline | without 8 | with 8 |
-|---|---|---|---|
-| 60,100,85,22,48,30 | 1418 us | 973 | 639 |
-| 150,60,120,300,50,100 | 1444 | - | 596 |
+| `ATLAS_VIEW` | baseline | without 8 | with 8 | with 9, as it is now |
+|---|---|---|---|---|
+| 60,100,85,22,48,30 | 1418 us | 973 | 639 | 538 |
+| 150,60,120,300,50,100 | 1444 | - | 596 | 495 |
 
-Both pictures are the same, to the pixel, as with everything built and drawn. Not measured: flying, and
+Both pictures are the same, to the pixel, as with everything built and drawn, with 8 and with 9. Two
+views don't show that no tree goes missing over a ridge: with 9 some will. Not measured: flying, and
 the frame rate, which doesn't wait for a pass.
 
 ## Misses, before and after
