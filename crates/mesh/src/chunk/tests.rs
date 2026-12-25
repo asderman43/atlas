@@ -89,4 +89,17 @@ fn light_is_spread_as_the_world_does() {
         Sample::new(atlas_voxel::density_from_distance(ground.min(shaft.max(p.y - 60.0)).min(hall)), if x > 30 { Material::Grass } else { Material::Stone })
     });
     check("cave", &cave);
+    let masks = Masks::of_buffer(&cave);
+    for open_top in [false, true] {
+        let (sky, light) = (Sky::of(&masks, open_top), atlas_world::light::sky_light(&cave, open_top));
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..40_000u32 {
+            // All over the chunk, on samples and between them.
+            let p = Vec3::new((i * 37 % 641) as f32, (i * 91 % 643) as f32, (i * 53 % 647) as f32) * 0.1;
+            let (got, want) = (sky.at(&masks, p), atlas_world::light::light_at(&light, &cave, p));
+            assert_eq!(got, want, "at {p}, open top {open_top}");
+            seen.insert((want * 15.0).round() as u32);
+        }
+        assert!(!open_top || seen.len() == 16, "light of {} levels only", seen.len());
+    }
 }

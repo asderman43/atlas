@@ -45,6 +45,8 @@ use atlas_voxel::{crossing_t, Sample, VoxelBuffer, Weights, APRON, CHANNELS};
 
 use crate::Surface;
 
+#[cfg(test)]
+use polygon::area;
 use polygon::subtract;
 
 /// The six faces of a chunk, as bits of a mask: `-x, +x, -y, +y, -z, +z`.
@@ -111,7 +113,6 @@ pub struct Piece {
 /// same plane (`(n + 1) / 2` a side, its sample `(i, j)` on fine `(2i,
 /// 2j)`).
 pub fn patch(fine: &Sheet, coarse: &Sheet) -> Vec<Piece> {
-    assert_eq!(coarse.n * 2 - 1, fine.n, "coarse samples sit on every other fine one");
     let mut pieces = Vec::new();
     each_piece(fine, coarse, |corners, solid, fine_solid| pieces.push(Piece { corners: *corners, solid, fine_solid }));
     pieces
@@ -119,6 +120,7 @@ pub fn patch(fine: &Sheet, coarse: &Sheet) -> Vec<Piece> {
 
 /// [`patch`], a piece at a time: its corners, solid sample, and whether that is on the fine side.
 fn each_piece(fine: &Sheet, coarse: &Sheet, mut out: impl FnMut(&Polygon, Sample, bool)) {
+    assert_eq!(coarse.n * 2 - 1, fine.n, "coarse samples sit on every other fine one");
     let (fine_rows, coarse_rows) = (fine.rows(), coarse.rows());
     let cells = u64::MAX >> (64 - 2 * (coarse.n - 1)) & EVEN;
     for j in 0..coarse.n - 1 {
@@ -279,7 +281,7 @@ fn each_triangle(fine: &Sheet, coarse: &Sheet, size: usize, face: usize, mut out
 
 #[cfg(test)]
 mod tests {
-    use super::{polygon::area, *};
+    use super::*;
     use crate::flying_edges;
     use atlas_voxel::{density_from_distance, Material};
     use bevy_math::IVec3;

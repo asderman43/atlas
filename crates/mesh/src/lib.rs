@@ -2,7 +2,8 @@
 //!
 //! [`flying_edges::mesh`] is marching cubes walked the flying-edges way:
 //! one vertex per cut grid edge, triangles from the case table. See
-//! [`flying_edges`]. Pure: no ECS, no globals. The samples and their rules
+//! [`flying_edges`]. The game builds with [`chunk::mesh`]: the same mesh, faster, as the graphics
+//! card takes it. Pure: no ECS, no globals. The samples and their rules
 //! live in `atlas_voxel`.
 
 use bevy_math::Vec3;
@@ -30,7 +31,7 @@ pub use packed::Packed;
 ///
 /// `normals` and `weights` run parallel to `positions`. `weights` are the
 /// per-material blend weights, one channel per [`Material::channel`](atlas_voxel::Material::channel), summing
-/// to 1 (`terrain_mesh` packs them into two attributes).
+/// to 1 ([`Packed`] has them in bytes).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surface {
     pub positions: Vec<Vec3>,
