@@ -51,8 +51,12 @@ Three runs of the scoring each, 21 scenes ("moving in hills" counted twice, in b
 | 5a | 21, 14, 15 | 990, 1006, 508 | 8, 6, 6 | 13.8 to 14.7% | 38, 34, 35 |
 | 6, what is kept | 13, 12, 12 | 912, 520, 564 | 7, 7, 5 | 14.1 to 14.4% | 22, 34, 34 |
 
-The code before and after sends the same lines a pass, so no difference is expected, and none is
-seen beyond the spread.
+As many lines go out a pass as before, so no difference is expected. One more run of each, alone,
+gave 141 ppm before and 1155 after, 1058 of it in "up over a ridge". That scene alone, 12 runs each:
+261 ppm at the mean before (0 to 724), 182 after (0 to 724). So it is luck, and none is worse.
+
+**Time by the scoring harness**, a run each with nothing else running: 0.93 ms before, 0.40 after
+(the middle scene); the worst pass, middle scene, 1.31 and 0.60.
 
 ## Why not a hundred times
 
