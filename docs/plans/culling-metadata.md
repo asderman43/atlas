@@ -11,7 +11,8 @@ updated: 2026-12-25
   Numbers and what was dropped: `docs/research/culling-metadata.md`.
 - Tried after it and dropped: a stricter flood fill, 40 times slower.
 - `dev` is merged in, with the chat setup, git hooks and CI.
-- Next: check the branch and open its PR into `dev` (`finish-feature`).
+- Next: more speed (the user, 2026-12-25). No PR into `dev` before that. Which speed is to be agreed
+  first; what could be gained is under "Potential" in the research note.
 - Doubt: `words` misses some chunks for a few frames while moving, worst at "up over a ridge".
 
 ## The brief
