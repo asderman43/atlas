@@ -24,6 +24,23 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
+  # `master` takes only `dev`. Passes for everything that isn't a PR into master: a
+  # skipped job would fail `ci`.
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Into master only from dev
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          FROM: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$BASE" = master ] && { [ "$HEAD" != dev ] || [ "$FROM" != "$GITHUB_REPOSITORY" ]; }; then
+            echo "::error::master takes only dev: open this PR into dev (docs/guides/agent-workflow.md)"
+            exit 1
+          fi
+
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -89,7 +106,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [docs, crates, game]
+    needs: [source, docs, crates, game]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -86,7 +86,7 @@ Skip all this for small things: just ask.
 |---|---|
 | each commit (`.githooks/commit-msg`) | `scripts/check_changed.py`: tests of the changed crates and those over them, a check of the game, the docs. A message starting with `wip:` skips it |
 | each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
-| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates |
+| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates, and into `master` only from `dev` |
 
 The first commit in a new clone or worktree builds everything and is slow. `git commit
 --no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't
