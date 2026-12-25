@@ -113,12 +113,12 @@ pub struct Piece {
 pub fn patch(fine: &Sheet, coarse: &Sheet) -> Vec<Piece> {
     assert_eq!(coarse.n * 2 - 1, fine.n, "coarse samples sit on every other fine one");
     let mut pieces = Vec::new();
-    each_piece(fine, coarse, |p| pieces.push(p));
+    each_piece(fine, coarse, |corners, solid, fine_solid| pieces.push(Piece { corners: *corners, solid, fine_solid }));
     pieces
 }
 
-/// [`patch`], a piece at a time.
-fn each_piece(fine: &Sheet, coarse: &Sheet, mut out: impl FnMut(Piece)) {
+/// [`patch`], a piece at a time: its corners, solid sample, and whether that is on the fine side.
+fn each_piece(fine: &Sheet, coarse: &Sheet, mut out: impl FnMut(&Polygon, Sample, bool)) {
     let (fine_rows, coarse_rows) = (fine.rows(), coarse.rows());
     let cells = u64::MAX >> (64 - 2 * (coarse.n - 1)) & EVEN;
     for j in 0..coarse.n - 1 {
@@ -149,35 +149,41 @@ fn apart(bits: u64) -> u64 {
 }
 
 /// The patch's pieces in coarse cell `(i, j)`: its four fine cells.
-fn coarse_cell(fine: &Sheet, coarse: &Sheet, i: usize, j: usize, out: &mut impl FnMut(Piece)) {
+fn coarse_cell(fine: &Sheet, coarse: &Sheet, i: usize, j: usize, out: &mut impl FnMut(&Polygon, Sample, bool)) {
     let (u0, v0) = (2 * i, 2 * j);
-    let coarse_poly = cell_polygon(corners(coarse, i, j), Vec2::new(u0 as f32, v0 as f32), 2.0);
-    let fine_polys = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| {
+    let coarse_corners = corners(coarse, i, j);
+    let mut coarse_poly = Polygon::NONE;
+    fill_polygon(coarse_corners, Vec2::new(u0 as f32, v0 as f32), 2.0, &mut coarse_poly);
+    let mut fine_polys = [(Polygon::NONE, Sample::AIR); 4];
+    for ((poly, solid), (a, b)) in fine_polys.iter_mut().zip([(0, 0), (1, 0), (0, 1), (1, 1)]) {
         let c = corners(fine, u0 + a, v0 + b);
-        let poly = cell_polygon(c, Vec2::new((u0 + a) as f32, (v0 + b) as f32), 1.0)?;
-        Some((poly, solid_corner(c)))
-    });
+        fill_polygon(c, Vec2::new((u0 + a) as f32, (v0 + b) as f32), 1.0, poly);
+        if !poly.is_empty() {
+            *solid = solid_corner(c);
+        }
+    }
     // Fine solid, coarse not.
-    for (poly, solid) in fine_polys.iter().flatten() {
-        let mut out = |corners| out(Piece { corners, solid: *solid, fine_solid: true });
-        match &coarse_poly {
-            Some(c) => subtract(*poly, c, out),
-            None => out(*poly),
+    for (poly, solid) in fine_polys.iter().filter(|(p, _)| !p.is_empty()) {
+        let mut out = |corners: &Polygon| out(corners, *solid, true);
+        if coarse_poly.is_empty() {
+            out(poly);
+        } else {
+            subtract(poly, &coarse_poly, out);
         }
     }
     // Coarse solid, fine not.
-    if let Some(c) = coarse_poly {
-        let solid = solid_corner(corners(coarse, i, j));
-        without(c, &fine_polys, &mut |corners| out(Piece { corners, solid, fine_solid: false }));
+    if !coarse_poly.is_empty() {
+        let solid = solid_corner(coarse_corners);
+        without(&coarse_poly, &fine_polys, &mut |corners| out(corners, solid, false));
     }
 }
 
 /// What the polygons leave of `poly`, taken off one after another.
-fn without(poly: Polygon, off: &[Option<(Polygon, Sample)>], out: &mut dyn FnMut(Polygon)) {
+fn without(poly: &Polygon, off: &[(Polygon, Sample)], out: &mut dyn FnMut(&Polygon)) {
     match off {
         [] => out(poly),
-        [None, rest @ ..] => without(poly, rest, out),
-        [Some((cutter, _)), rest @ ..] => subtract(poly, cutter, |part| without(part, rest, out)),
+        [(cutter, _), rest @ ..] if cutter.is_empty() => without(poly, rest, out),
+        [(cutter, _), rest @ ..] => subtract(poly, cutter, |part| without(part, rest, out)),
     }
 }
 
@@ -194,10 +200,10 @@ fn solid_corner(c: [Sample; 4]) -> Sample {
 
 /// The solid part of a cell (corners counter-clockwise, at `origin`,
 /// `scale` fine cells a side): its solid corners and the contour crossings
-/// between them, walking round it. `None` if it has none.
-fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Polygon> {
+/// between them, walking round it. Nothing if it has none.
+fn fill_polygon(c: [Sample; 4], origin: Vec2, scale: f32, poly: &mut Polygon) {
     const AT: [Vec2; 4] = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
-    let mut poly = Polygon::NONE;
+    poly.clear();
     for k in 0..4 {
         let next = (k + 1) % 4;
         if c[k].is_solid() {
@@ -211,6 +217,13 @@ fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Polygon> {
             poly.push(origin + (AT[lo] + (AT[hi] - AT[lo]) * t) * scale);
         }
     }
+}
+
+/// [`fill_polygon`]'s, or `None`.
+#[cfg(test)]
+fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Polygon> {
+    let mut poly = Polygon::NONE;
+    fill_polygon(c, origin, scale, &mut poly);
     (poly.len() >= 3).then_some(poly)
 }
 
@@ -251,15 +264,15 @@ fn each_triangle(fine: &Sheet, coarse: &Sheet, size: usize, face: usize, mut out
         q[v] = APRON as f32 + p.y;
         q
     };
-    each_piece(fine, coarse, |piece| {
-        let normal = if piece.fine_solid { outward } else { -outward };
-        for k in 1..piece.corners.len() - 1 {
-            let mut tri = [piece.corners[0], piece.corners[k], piece.corners[k + 1]].map(place);
+    each_piece(fine, coarse, |corners, solid, fine_solid| {
+        let normal = if fine_solid { outward } else { -outward };
+        for k in 1..corners.len() - 1 {
+            let mut tri = [place(corners[0]), place(corners[k]), place(corners[k + 1])];
             // Wound to face `normal`, the empty side (as the mesher winds).
             if (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(normal) < 0.0 {
                 tri.swap(1, 2);
             }
-            out(tri, normal, piece.solid);
+            out(tri, normal, solid);
         }
     });
 }

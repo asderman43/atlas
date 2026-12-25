@@ -59,14 +59,6 @@ impl Sky {
         }
     }
 
-    /// The light of a sample; 0 in rock where it isn't the same everywhere.
-    fn level(&self, x: usize, y: usize, z: usize) -> u8 {
-        match &self.0 {
-            Kind::Even(l) => *l,
-            Kind::Uneven(l) => l.at(x, y, z),
-        }
-    }
-
     /// Per row, as in [`Masks`], the open samples that don't have full light, and those that have
     /// some; `None` if the light is even.
     pub(crate) fn rows(&self, masks: &Masks) -> Option<[Vec<u64>; 2]> {
@@ -84,15 +76,18 @@ impl Sky {
         let c = q.floor();
         let f = q - c;
         let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
+        let levels = match &self.0 {
+            Kind::Even(l) => [*l; 8],
+            Kind::Uneven(l) => l.cell(x, y, z),
+        };
+        // The corners that are open, a bit each.
+        let open = (0..4).fold(0, |b, k| b | (!masks.row(y + (k & 1), z + (k >> 1)) >> x & 3) << (2 * k));
         let (mut sum, mut weight) = (0.0, 0.0);
-        for k in 0..8 {
+        for (k, level) in levels.into_iter().enumerate() {
             let (dx, dy, dz) = (k & 1, k >> 1 & 1, k >> 2 & 1);
-            if masks.row(y + dy, z + dz) >> (x + dx) & 1 != 0 {
-                continue;
-            }
             let w = (if dx == 1 { f.x } else { 1.0 - f.x }) * (if dy == 1 { f.y } else { 1.0 - f.y }) * (if dz == 1 { f.z } else { 1.0 - f.z });
-            let w = w.max(1e-4);
-            sum += w * self.level(x + dx, y + dy, z + dz) as f32;
+            let w = if open >> k & 1 != 0 { w.max(1e-4) } else { 0.0 };
+            sum += w * level as f32;
             weight += w;
         }
         if weight == 0.0 {
@@ -103,9 +98,18 @@ impl Sky {
 }
 
 impl Levels {
-    fn at(&self, x: usize, y: usize, z: usize) -> u8 {
-        let i = y + self.n * z;
-        self.bits.iter().enumerate().fold(0, |l, (b, rows)| l | ((rows[i] >> x & 1) as u8) << b)
+    /// The levels of the corners of the cell at a sample; 0 in rock.
+    fn cell(&self, x: usize, y: usize, z: usize) -> [u8; 8] {
+        let mut out = [0; 8];
+        for (k, two) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let i = y + (k & 1) + self.n * (z + (k >> 1));
+            for (b, rows) in self.bits.iter().enumerate() {
+                let bits = rows[i] >> x;
+                two[0] |= (bits as u8 & 1) << b;
+                two[1] |= (bits as u8 >> 1 & 1) << b;
+            }
+        }
+        out
     }
 }
 
