@@ -3,10 +3,12 @@
 //! ```bash
 //! cargo run --release -p atlas-mesh --example mesh_speed            # the old way and the new: times, and that they agree
 //! cargo run --release -p atlas-mesh --example mesh_speed -- steps   # each step's, by kind
+//! cargo run --release -p atlas-mesh --example mesh_speed -- floor   # what only reading and writing would take
 //! ```
 
 mod before;
 mod before_seams;
+mod floor;
 mod places;
 
 use std::{hint::black_box, time::Instant};
@@ -85,7 +87,12 @@ fn new(c: &Chunk) -> (Option<Packed>, Masks, Sky) {
 }
 
 fn new_seams(c: &Chunk, masks: &Masks, sky: &Sky) -> Vec<Option<Packed>> {
-    c.coarse.iter().enumerate().map(|(face, sheet)| packed_patch(&c.buffer, masks, sky, face, sheet)).collect()
+    let patch = |(face, sheet)| {
+        let mut p = packed_patch(&c.buffer, face, sheet)?;
+        p.light(masks, sky);
+        Some(p)
+    };
+    c.coarse.iter().enumerate().map(patch).collect()
 }
 
 /// Everything about every corner of every triangle, in order, and the number of vertices.
@@ -136,8 +143,30 @@ fn new_steps(c: &Chunk) -> [[f64; 2]; 4] {
     [time(|| Masks::of_buffer(&c.buffer)), time(|| Sky::of(&masks, c.open_top)), time(|| chunk::mesh(&c.buffer, &masks, &sky)), time(|| new_seams(c, &masks, &sky))]
 }
 
+/// The least any way takes, beside a hundredth of the old one's time.
+fn least(chunks: &[Chunk]) {
+    println!("{:<12}{:>10}{:>10}{:>10}{:>14}{:>18}{:>10}", "us, best", "read", "write", "KB", "read + write", "a 100th of old", "new");
+    for kind in KINDS {
+        let of: Vec<&Chunk> = chunks.iter().filter(|c| c.kind == kind).collect();
+        let mut sums = [0.0; 5];
+        for c in &of {
+            let mesh = new(c).0;
+            let written = mesh.as_ref().map_or([0.0; 2], |m| time(|| floor::write(m)));
+            let kb = mesh.as_ref().map_or(0, floor::bytes) as f64 / 1024.0;
+            for (sum, t) in sums.iter_mut().zip([time(|| floor::read(&c.buffer))[0], written[0], kb, time(|| old(c))[0] / 100.0, time(|| new(c))[0]]) {
+                *sum += t / of.len() as f64;
+            }
+        }
+        let [read, write, kb, old, new] = sums;
+        println!("{kind:<12}{read:>10.1}{write:>10.1}{kb:>10.0}{:>14.1}{old:>18.1}{new:>10.0}", read + write);
+    }
+}
+
 fn main() {
     let chunks = places::chunks();
+    if std::env::args().any(|a| a == "floor") {
+        return least(&chunks);
+    }
     if !std::env::args().any(|a| a == "steps") {
         return compare(&chunks);
     }

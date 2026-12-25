@@ -4,7 +4,7 @@
 use bevy_math::Vec3;
 use bevy_platform::collections::HashMap;
 
-use crate::Surface;
+use crate::{sky::Sky, Masks, Surface};
 
 /// Three a triangle.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +47,9 @@ pub struct Packed {
     pub bounds: (Vec3, Vec3),
 }
 
+/// Full light in a normal's w.
+pub(crate) const FULL: i8 = 127;
+
 /// Light (0 to 1) as a normal's w has it.
 pub(crate) fn light(light: f32) -> i8 {
     1 + (light.clamp(0.0, 1.0) * 126.0).round() as i8
@@ -64,6 +67,18 @@ pub(crate) const SAME: f32 = 0.9999;
 impl Packed {
     pub fn triangle_count(&self) -> usize {
         self.indexes.len() / 3
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indexes.is_empty()
+    }
+
+    /// Lights every vertex by the sky light of its node.
+    pub fn light(&mut self, masks: &Masks, sky: &Sky) {
+        for (n, p) in self.normals.iter_mut().zip(&self.positions) {
+            let l = light(sky.at(masks, Vec3::from(*p)));
+            n[3] = if n[3] < 0 { -l } else { l };
+        }
     }
 
     /// Everything about vertex `v`, as bits.

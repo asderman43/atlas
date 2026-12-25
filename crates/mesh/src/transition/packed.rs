@@ -8,7 +8,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::VoxelBuffer;
 
-use crate::{packed::{light, smooth, Indexes, SAME}, sky::Sky, Masks, Packed};
+use crate::{packed::{smooth, Indexes, FULL, SAME}, Packed};
 
 use super::{each_triangle, Sheet};
 
@@ -25,8 +25,8 @@ struct Found {
 thread_local!(static FOUND: RefCell<Found> = RefCell::default());
 
 /// The patch on face `face` of `buffer`'s node, as [`add_patch`](super::add_patch) has it;
-/// `None` if it is empty. Lit by the node's own light, `sky`.
-pub fn packed_patch(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, face: usize, coarse: &Sheet) -> Option<Packed> {
+/// `None` if it is empty. In full light: [`Packed::light`] gives it its node's.
+pub fn packed_patch(buffer: &VoxelBuffer, face: usize, coarse: &Sheet) -> Option<Packed> {
     let fine = Sheet::of_face(buffer, face);
     let mut out = Packed { positions: Vec::new(), normals: Vec::new(), weights: [Vec::new(), Vec::new()], indexes: Indexes::U16(Vec::new()), bounds: (Vec3::INFINITY, Vec3::NEG_INFINITY) };
     let mut indexes: Vec<u32> = Vec::new();
@@ -45,9 +45,8 @@ pub fn packed_patch(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, face: usize,
                 if v < new {
                     continue;
                 }
-                let l = light(sky.at(masks, p));
                 out.positions.push(p.to_array());
-                out.normals.push(if flat { [0, 0, 0, -l] } else { smooth(normal, l) });
+                out.normals.push(if flat { [0, 0, 0, -FULL] } else { smooth(normal, FULL) });
                 let mut weights = [0; 8];
                 if let Some(c) = channel {
                     weights[c] = 255;
