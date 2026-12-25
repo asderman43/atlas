@@ -582,6 +582,7 @@ impl Fan {
     /// Lanes that got through their chunk (`ends`), and those that stopped in it.
     #[inline]
     #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
     fn passes(&self, l: &mut Lanes, rays: &[Ray], ends: u32, stops: u32, between: &mut u32, inside: &mut u32, events: &mut Vec<Event>) {
         *inside &= !(ends | stops);
         let mut rest = ends | stops;

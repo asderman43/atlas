@@ -75,6 +75,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [frame-pacing](research/frame-pacing.md): hitches and GPU time, measured
 - [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
 - [culling-metadata](research/culling-metadata.md): one small metadata per chunk for terrain out of sight: candidates and their numbers
+- [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
 

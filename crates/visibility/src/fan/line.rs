@@ -126,7 +126,7 @@ impl Fan {
         let mut t = 0.0f32;
         for _ in 0..2000 {
             let p = o + d * t;
-            let Some(c) = self.grid.find(p, 0) else { return None };
+            let c = self.grid.find(p, 0)?;
             let scale = CELLS as f32 / c.size;
             match &self.here[c.id] {
                 Here::Air => break,
