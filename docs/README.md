@@ -41,6 +41,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 
 - [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
+- [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
