@@ -9,7 +9,7 @@
 //! there may be one is the land's shape worked out, and the field exactly.
 
 use super::{
-    caves::{cavern_alone, Exact, CAVERN, FIELDS},
+    caves::{cavern_alone, Exact, CAVERN, CAVERN_DETAIL, FIELDS, PILLAR},
     rows::NEAR,
     *,
 };
@@ -25,11 +25,9 @@ pub struct Formation {
     pub radius: f32,
 }
 
-/// No sample is further inside a formation than this: 0.85 of the widest's radius.
-pub(super) const FORMATION_INSIDE: f32 = 2.05;
-
-/// A formation reaches no further under the cavern it stands in than this.
-const UNDER: f32 = 2.5;
+/// A formation is asked for no further than this from a height its cavern is open at: it
+/// reaches 1.5 into the rock, and [`Formation::inside`] is asked 1 past that.
+const BESIDE: f32 = 4.0;
 
 impl Formation {
     /// Signed distance-ish to the cone at `p`: positive inside.
@@ -123,6 +121,13 @@ fn unit(roll: u32) -> f32 {
     (roll >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// A sample at world `xz` is no further inside a formation of its cell than this.
+#[inline(always)]
+pub(super) fn most_inside(seed: u32, xz: Vec2) -> f32 {
+    // The widest one's radius less the way to its middle, with room for rounding.
+    centre(seed, cell_of(xz)).map_or(f32::MIN, |c| (2.4 - xz.distance(c)) * 0.85 + 1e-3)
+}
+
 /// Where a cell's formations stand, if it may have any: well inside it, so a cone never reaches
 /// the next one.
 fn centre(seed: u32, cell: IVec2) -> Option<Vec2> {
@@ -132,7 +137,7 @@ fn centre(seed: u32, cell: IVec2) -> Option<Vec2> {
 impl WorldGen {
     /// The formations of a cell.
     pub fn formations(&self, cell: IVec2) -> Formations {
-        formations(self, &[cell; 8], 1, f32::INFINITY)[0]
+        formations(self, &[cell; 8], 1, &Wanted::up_to(f32::INFINITY))[0]
     }
 
     /// The same, height by height and with every noise as it is: what the quick way must give.
@@ -147,7 +152,7 @@ impl WorldGen {
         let top = (shape.height - CAVERN_COVER).floor() as i32;
         let mut run = None;
         for y in DEEP_FLOOR.ceil() as i32..=top + 1 {
-            let open = y <= top && open(self.seed, centre, &shape, y, 1) != 0;
+            let open = y <= top && open(self.seed, centre, &shape, y);
             if step(self.seed, cell, centre, y, open, &mut run, &mut out) {
                 break;
             }
@@ -156,23 +161,15 @@ impl WorldGen {
     }
 }
 
-/// Which of the heights from `from` up of the column at `centre` are open cavern, a bit each.
-#[inline(always)]
-fn open(seed: u32, centre: Vec2, shape: &Shape, from: i32, n: usize) -> u32 {
-    on_lanes! {
-        #[inline(never)]
-        fn eight(seed: u32, x: f32, z: f32, height: f32, deep: f32, from: f32) -> u32 = open_on
-    }
-    let up = |i: usize| (from + i as i32) as f32;
-    if n == 8 { eight(seed, centre.x, centre.y, shape.height, shape.deep, up(0)) } else { (0..n).fold(0, |b, i| b | open_on::<f32>(seed, centre.x, centre.y, shape.height, shape.deep, up(i)) << i) }
+/// Whether the column at `centre` is open cavern at height `y`, exactly.
+fn open(seed: u32, centre: Vec2, shape: &Shape, y: i32) -> bool {
+    let y = y as f32;
+    let noise = [CAVERN, CAVERN_DETAIL, PILLAR].map(|field| Exact { seed }.at(field, centre.x, y, centre.y));
+    cavern_alone(y, shape.height - y, shape.deep, 0.0, noise).0 < OPEN
 }
 
-#[inline(always)]
-fn open_on<V: Lanes>(seed: u32, x: f32, z: f32, height: f32, deep: f32, from: f32) -> u32 {
-    let y = V::from_fn(|i| from + i as f32);
-    let distance = cavern_alone([V::all(x), y, V::all(z)], V::all(height) - y, V::all(deep), &Exact { seed });
-    V::bits(distance.lt(V::all(-0.5)))
-}
+/// A height counts as open this far out of the rock.
+const OPEN: f32 = -0.5;
 
 /// A height further up the scan: `run` is where the cavern it is in began. A cavern that ends
 /// gets its formations. Whether the cell has all it may have.
@@ -203,16 +200,51 @@ fn step(seed: u32, cell: IVec2, centre: Vec2, y: i32, open: bool, run: &mut Opti
 }
 
 on_lanes! {
-    /// The formations of the first `n` of `cells`: all that reach under `limit`, at least.
+    /// The formations of the first `n` of `cells`: all that reach where they are `wanted`, at
+    /// least.
     #[inline(never)]
-    pub(super) fn formations(gen: &WorldGen, cells: &[IVec2; 8], n: usize, limit: f32) -> [Formations; 8] = formations_on
+    pub(super) fn formations(gen: &WorldGen, cells: &[IVec2; 8], n: usize, wanted: &Wanted) -> [Formations; 8] = formations_on
 }
 
-/// Heights a word of flags covers: eight a bit.
+/// Eights of heights there are, up to the world's top.
 const BLOCKS: usize = 128;
 
+/// The heights at which eight cells are asked for their formations.
+pub(super) struct Wanted {
+    /// How many eights of heights from [`DEEP_FLOOR`] up there are to look at.
+    blocks: usize,
+    /// Per eight, the cells (a bit each) that are asked near there.
+    near: [u8; BLOCKS],
+}
+
+impl Wanted {
+    fn block(y: f32) -> usize {
+        ((y.min(crate::lod::WORLD_TOP as f32) - DEEP_FLOOR.ceil()) / 8.0).max(0.0) as usize
+    }
+
+    /// Anywhere under `limit`.
+    pub fn up_to(limit: f32) -> Wanted {
+        Wanted { blocks: Self::block(limit + BESIDE) + 1, near: [u8::MAX; BLOCKS] }
+    }
+
+    /// Nowhere yet.
+    pub fn nowhere() -> Wanted {
+        Wanted { blocks: 0, near: [0; BLOCKS] }
+    }
+
+    /// At height `y` too, by the `cells`.
+    #[inline(always)]
+    pub fn at(&mut self, y: f32, cells: u32) {
+        let (from, to) = (Self::block(y - BESIDE), Self::block(y + BESIDE));
+        self.blocks = self.blocks.max(to + 1);
+        for near in &mut self.near[from..=to] {
+            *near |= cells as u8;
+        }
+    }
+}
+
 #[inline(always)]
-fn formations_on<V: Lanes>(gen: &WorldGen, cells: &[IVec2; 8], n: usize, limit: f32) -> [Formations; 8] {
+fn formations_on<V: Lanes>(gen: &WorldGen, cells: &[IVec2; 8], n: usize, wanted: &Wanted) -> [Formations; 8] {
     let mut out = [Formations::default(); 8];
     let mut centres = [Vec2::ZERO; 8];
     let mut some = 0u32;
@@ -226,38 +258,55 @@ fn formations_on<V: Lanes>(gen: &WorldGen, cells: &[IVec2; 8], n: usize, limit: 
         return out;
     }
     let floor = DEEP_FLOOR.ceil() as i32;
-    let limit = (limit + UNDER).min(crate::lod::WORLD_TOP as f32) as i32;
-    if limit < floor {
-        return out;
-    }
-    let blocks = ((limit - floor) as usize / 8 + 1).min(BLOCKS);
+    let blocks = wanted.blocks;
+    let (x, z) = (V::from_fn(|i| centres[i].x), V::from_fn(|i| centres[i].y));
     let mut may = [0u8; BLOCKS];
-    if may_be_open::<V>(gen.seed, &centres, floor, blocks, &mut may) & some == 0 {
+    may_be_open(Up::new(gen.seed, CAVERN, x, z), floor, &mut may[..blocks]);
+    // One that is met has its cavern open right there.
+    some &= may.iter().zip(&wanted.near).fold(0, |s, (may, near)| s | (may & near) as u32);
+    if some == 0 {
         return out;
     }
     let mut shapes = [Shape::default(); 8];
-    gen.shapes(V::from_fn(|i| centres[i].x), V::from_fn(|i| centres[i].y)).store(&mut shapes);
-    for i in (0..n).filter(|i| some >> i & 1 != 0 && shapes[*i].deep > 0.0) {
-        let top = (shapes[i].height - CAVERN_COVER).floor() as i32;
-        let mut run = None;
-        // On past the limit while a cavern goes on; it ends one past the top.
-        'up: for block in 0.. {
-            let from = floor + 8 * block as i32;
-            if from > top + 1 || block >= blocks && run.is_none() {
+    gen.shapes(x, z).store(&mut shapes);
+    let (height, deep) = (V::from_fn(|i| shapes[i].height), V::from_fn(|i| shapes[i].deep));
+    let top = (height - V::all(CAVERN_COVER)).floor();
+    let mut fields = [Up::new(gen.seed, CAVERN, x, z), Up::new(gen.seed, CAVERN_DETAIL, x, z), Up::new(gen.seed, PILLAR, x, z)];
+    let error = 1.05 * 1.35 * CAVERN_DISTANCE * NEAR;
+    // Which columns are open at the height before, and where the cavern each is in began.
+    let mut were = 0u32;
+    let mut runs = [None; 8];
+    // On past the limit while a cavern goes on; it ends one past its column's top.
+    for block in 0.. {
+        let ask = may.get(block).filter(|_| block < blocks).map_or(u32::MAX, |m| *m as u32) & some;
+        if ask == 0 && were == 0 {
+            if block >= blocks {
                 break;
             }
-            let ask = block >= blocks || may.get(block).is_none_or(|m| m >> i & 1 != 0);
-            if !ask && run.is_none() {
-                continue;
+            continue;
+        }
+        if block >= blocks && were == 0 {
+            break;
+        }
+        for y in (0..8).map(|k| floor + 8 * block as i32 + k) {
+            let v = V::all(y as f32);
+            let mut open_now = 0;
+            if ask != 0 {
+                let noise = [fields[0].at(y), fields[1].at(y), fields[2].at(y)];
+                let (distance, edge) = cavern_alone(v, height - v, deep, NEAR, noise);
+                let under_top = V::bits(v.le(top)) & ask;
+                open_now = V::bits(distance.lt(V::all(OPEN))) & under_top;
+                let unsure = V::bits(V::or(edge, (distance - V::all(OPEN)).abs().le(V::all(error)))) & under_top;
+                for i in (0..n).filter(|i| unsure >> i & 1 != 0) {
+                    open_now = open_now & !(1 << i) | (open(gen.seed, centres[i], &shapes[i], y) as u32) << i;
+                }
             }
-            let under_top = if top < from { 0 } else { u32::MAX >> (31 - (top - from).min(31)) };
-            let open = if ask { open(gen.seed, centres[i], &shapes[i], from, 8) & under_top } else { 0 };
-            if open == 0 && run.is_none() || open == 0xff && run.is_some() {
-                continue;
-            }
-            for k in 0..8 {
-                if step(gen.seed, cells[i], centres[i], from + k, open >> k & 1 != 0, &mut run, &mut out[i]) {
-                    break 'up;
+            let changed = open_now ^ were;
+            were = open_now;
+            for i in (0..n).filter(|i| changed >> i & 1 != 0) {
+                if step(gen.seed, cells[i], centres[i], y, open_now >> i & 1 != 0, &mut runs[i], &mut out[i]) {
+                    some &= !(1 << i);
+                    were &= !(1 << i);
                 }
             }
         }
@@ -266,49 +315,30 @@ fn formations_on<V: Lanes>(gen: &WorldGen, cells: &[IVec2; 8], n: usize, limit: 
 }
 
 /// Sets, for each eight heights from `floor`, the columns (a bit each) where any may be open:
-/// the cavern noise's first octave has to be over 0.2 for it (`cavern`'s cheap reject, where a
-/// cavern is likeliest). Returns the columns with any.
+/// the cavern noise's first octave has to be over 0.2 for it (`cavern_alone`'s cheap reject,
+/// where a cavern is likeliest).
+///
+/// It isn't asked at every height: between two of them less than a lattice plane apart, the
+/// noise is a blend of two straight lines, by a part that only grows. So it is under the blend
+/// of the lines' higher ends, by the one part or by the other.
 #[inline(always)]
-fn may_be_open<V: Lanes>(seed: u32, at: &[Vec2; 8], floor: i32, blocks: usize, may: &mut [u8; BLOCKS]) -> u32 {
-    let field = &FIELDS[CAVERN];
-    let all = V::Whole::all;
-    let x = field.along(0, V::from_fn(|i| at[i].x));
-    let z = field.along(2, V::from_fn(|i| at[i].y));
-    let (x0, z0) = (x.floor(), z.floor());
-    let (dx, dz) = ([x - x0, x - x0 - V::all(1.0)], [z - z0, z - z0 - V::all(1.0)]);
-    let (u, w) = (fade_of(dx[0]), fade_of(dz[0]));
-    let (hx, hz) = (x0.whole().times(all(LATTICE[0])), z0.whole().times(all(LATTICE[2])));
-    let (xs, zs) = ([hx, hx.plus(all(LATTICE[0]))], [hz, hz.plus(all(LATTICE[2]))]);
-    // The noise up a column, between two lattice planes, is two straight lines blended.
-    let y_of = |y: i32| field.along(1, y as f32);
-    let plane = Plane { xs, zs, dx, dz, u, w, seed: lattice_seed(seed + field.salt) };
-    let mut cell = y_of(floor).floor() as i32;
-    let (mut under, mut over) = (plane.line(cell), plane.line(cell + 1));
-    let over_all = V::all(0.2 - 2.0 * NEAR);
-    let mut any = 0;
-    for (block, may) in may.iter_mut().enumerate().take(blocks) {
+fn may_be_open<V: Lanes>(mut noise: Up<V>, floor: i32, may: &mut [u8]) {
+    let over = V::all(0.2 - 2.0 * NEAR);
+    for (block, may) in may.iter_mut().enumerate() {
         let mut most = V::all(f32::MIN);
-        for k in 0..8 {
-            let y = y_of(floor + 8 * block as i32 + k);
-            let c = y.floor() as i32;
-            if c != cell {
-                cell = c;
-                (under, over) = (over, plane.line(cell + 1));
-            }
-            let past = y - y.floor();
-            let a = under[0].near_mul_add(V::all(past), under[1]);
-            let b = over[0].near_mul_add(V::all(past - 1.0), over[1]);
-            most = most.max((b - a).near_mul_add(V::all(fade_of(past)), a));
+        let (from, end) = (floor + 8 * block as i32, floor + 8 * block as i32 + 7);
+        for (lo, hi) in [(from, from + 3), (from + 4, end)] {
+            let (a, b) = (noise.place(lo), noise.place(hi));
+            most = most.max(if a.0 == b.0 { noise.most(a.0, a.1, b.1) } else { noise.most(a.0, a.1, 1.0).max(noise.most(b.0, 0.0, b.1)) });
         }
-        let bits = V::bits(over_all.lt(most));
-        *may = bits as u8;
-        any |= bits;
+        *may = V::bits(over.lt(most)) as u8;
     }
-    any
 }
 
-/// Eight columns' places between the lattice points round them.
-struct Plane<V: Lanes> {
+/// A field read quickly going up eight columns ([`NEAR`] off, as `rows.rs` along x): between
+/// two lattice planes it is two straight lines blended.
+struct Up<V: Lanes> {
+    field: usize,
     xs: [V::Whole; 2],
     zs: [V::Whole; 2],
     dx: [V; 2],
@@ -316,17 +346,65 @@ struct Plane<V: Lanes> {
     u: V,
     w: V,
     seed: u32,
+    /// The lattice plane under the last height, and the lines from it and the one over it.
+    cell: i32,
+    lines: [[V; 2]; 2],
 }
 
-impl<V: Lanes> Plane<V> {
+impl<V: Lanes> Up<V> {
+    #[inline(always)]
+    fn new(seed: u32, field: usize, x: V, z: V) -> Self {
+        let f = &FIELDS[field];
+        let all = V::Whole::all;
+        let (x, z) = (f.along(0, x), f.along(2, z));
+        let (x0, z0) = (x.floor(), z.floor());
+        let (dx, dz) = ([x - x0, x - x0 - V::all(1.0)], [z - z0, z - z0 - V::all(1.0)]);
+        let (hx, hz) = (x0.whole().times(all(LATTICE[0])), z0.whole().times(all(LATTICE[2])));
+        let (xs, zs) = ([hx, hx.plus(all(LATTICE[0]))], [hz, hz.plus(all(LATTICE[2]))]);
+        Up { field, xs, zs, dx, dz, u: fade_of(dx[0]), w: fade_of(dz[0]), seed: lattice_seed(seed + f.salt), cell: i32::MIN, lines: [[V::all(0.0); 2]; 2] }
+    }
+
+    /// The lattice plane under height `y`, and how far over it that is.
+    #[inline(always)]
+    fn place(&self, y: i32) -> (i32, f32) {
+        let y = FIELDS[self.field].along(1, y as f32);
+        (y.floor() as i32, y - y.floor())
+    }
+
+    /// The lines from lattice plane `cell` and the one over it.
+    #[inline(always)]
+    fn go(&mut self, cell: i32) -> [[V; 2]; 2] {
+        if cell != self.cell {
+            self.lines = [if cell == self.cell.wrapping_add(1) { self.lines[1] } else { self.line(cell) }, self.line(cell + 1)];
+            self.cell = cell;
+        }
+        self.lines
+    }
+
+    #[inline(always)]
+    fn at(&mut self, y: i32) -> V {
+        let (cell, past) = self.place(y);
+        let [under, over] = self.go(cell);
+        let a = under[0].near_mul_add(V::all(past), under[1]);
+        let b = over[0].near_mul_add(V::all(past - 1.0), over[1]);
+        mix(a, b, V::all(fade_of(past)))
+    }
+
+    /// No less than the noise from `from` to `to` over lattice plane `cell`.
+    #[inline(always)]
+    fn most(&mut self, cell: i32, from: f32, to: f32) -> V {
+        let [under, over] = self.go(cell);
+        let a = under[0].near_mul_add(V::all(from), under[1]).max(under[0].near_mul_add(V::all(to), under[1]));
+        let b = over[0].near_mul_add(V::all(from - 1.0), over[1]).max(over[0].near_mul_add(V::all(to - 1.0), over[1]));
+        mix(a, b, V::all(fade_of(from))).max(mix(a, b, V::all(fade_of(to))))
+    }
+
     /// The noise near lattice plane `y`: its slope up from there, and its value there.
     #[inline(always)]
     fn line(&self, y: i32) -> [V; 2] {
         let row = V::Whole::all((y as u32).wrapping_mul(LATTICE[1]) ^ self.seed);
-        let a = self.corner(0, 0, row);
-        let b = self.corner(1, 0, row);
-        let c = self.corner(0, 1, row);
-        let d = self.corner(1, 1, row);
+        let (a, b) = (self.corner(0, 0, row), self.corner(1, 0, row));
+        let (c, d) = (self.corner(0, 1, row), self.corner(1, 1, row));
         let (low, high) = ([mix(a[0], b[0], self.u), mix(a[1], b[1], self.u)], [mix(c[0], d[0], self.u), mix(c[1], d[1], self.u)]);
         [mix(low[0], high[0], self.w), mix(low[1], high[1], self.w)]
     }

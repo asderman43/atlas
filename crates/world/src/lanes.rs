@@ -240,6 +240,17 @@ impl Lanes for f32 {
 #[repr(align(32))]
 pub struct Eight(pub [f32; 8]);
 
+/// Eights as their numbers, one after another.
+pub fn flat(of: &[Eight]) -> &[f32] {
+    // SAFETY: an `Eight` is eight `f32`s and nothing else.
+    unsafe { std::slice::from_raw_parts(of.as_ptr().cast(), 8 * of.len()) }
+}
+
+pub fn flat_mut(of: &mut [Eight]) -> &mut [f32] {
+    // SAFETY: as in `flat`.
+    unsafe { std::slice::from_raw_parts_mut(of.as_mut_ptr().cast(), 8 * of.len()) }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[repr(align(32))]
 pub struct EightWhole(pub [u32; 8]);

@@ -73,16 +73,16 @@ fn rows_are_near_the_noise() {
         let ys: Vec<f32> = (0..40).map(|j| (origin.y + j * step) as f32).collect();
         let list: Vec<u32> = (0..40).collect();
         let mut block = Block::new(7, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
-        let mut to = Vec::new();
+        let mut to = [Eight([0.0; 8]); 40];
         for k in 0..24 {
             for g in 0..5 {
                 block.at = [k, g];
                 for (field, f) in FIELDS.iter().enumerate() {
-                    if !rows::read(&mut block, field, &list, &mut to) {
+                    if !rows::read(&mut block, field, 0, &list, &mut to) {
                         continue;
                     }
                     for (y, v) in ys.iter().zip(&to) {
-                        for (lane, v) in v.iter().enumerate() {
+                        for (lane, v) in v.0.iter().enumerate() {
                             let p = [(origin.x + (8 * g + lane) as i32 * step) as f32, *y, (origin.z + k as i32 * step) as f32];
                             let exact = perlin3(f.along(0, p[0]), f.along(1, p[1]), f.along(2, p[2]), 7 + f.salt);
                             worst = worst.max((exact - v).abs());

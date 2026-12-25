@@ -11,7 +11,7 @@
 //! jumps rather than runs on, tell [`Row::unsure`] how near to the jump it is.
 
 use super::{shape::step, *};
-use crate::lanes::Lanes;
+use crate::lanes::{Eight, Lanes};
 
 /// A 3D noise of the world: at `v / over · times + plus` along each axis.
 pub(super) struct Field {
@@ -36,8 +36,8 @@ impl Field {
 pub(super) const ROCK: usize = 0;
 const SHALLOW: [usize; 2] = [1, 2];
 pub(super) const CAVERN: usize = 3;
-const CAVERN_DETAIL: usize = 4;
-const PILLAR: usize = 5;
+pub(super) const CAVERN_DETAIL: usize = 4;
+pub(super) const PILLAR: usize = 5;
 const TUNNEL: [usize; 2] = [6, 7];
 const CRAWL: [usize; 2] = [8, 9];
 const TUNNEL_WIDTH: usize = 10;
@@ -68,8 +68,8 @@ pub(super) trait Noise<V: Lanes> {
     /// How far off a value may be.
     const SLACK: f32;
     /// Field `field` (of [`FIELDS`]) at the rows of `at` that `list` names, one after another,
-    /// a lane each, into `to`.
-    fn read(&mut self, field: usize, at: (V, V), rows: &[Row<V>], list: &[u32], to: &mut Vec<[f32; 8]>);
+    /// a lane each, into `to`. `first`: the place of the first row in its column.
+    fn read(&mut self, field: usize, at: (V, V), first: usize, rows: &[Row<V>], list: &[u32], to: &mut [Eight]);
 }
 
 /// Every noise worked out as it is.
@@ -89,10 +89,9 @@ impl<V: Lanes> Noise<V> for Exact {
     const SLACK: f32 = 0.0;
 
     #[inline(always)]
-    fn read(&mut self, field: usize, (x, z): (V, V), rows: &[Row<V>], list: &[u32], to: &mut Vec<[f32; 8]>) {
-        to.resize(list.len(), [0.0; 8]);
+    fn read(&mut self, field: usize, (x, z): (V, V), _first: usize, rows: &[Row<V>], list: &[u32], to: &mut [Eight]) {
         for (to, &j) in to.iter_mut().zip(list) {
-            self.at(field, x, rows[j as usize].y, z).store(to);
+            self.at(field, x, rows[j as usize].y, z).store(&mut to.0);
         }
     }
 }
@@ -181,20 +180,31 @@ pub(super) struct Rows<'a, V: Lanes> {
     pub z: V,
     /// Two steps: past it a density is full either way.
     pub margin: f32,
+    /// The first one's place in the whole column.
+    pub first: usize,
     pub rows: &'a mut [Row<V>],
     pub room: &'a mut Lists,
 }
 
 /// Room for lists of rows and for noises read there, kept from one column to the next.
-#[derive(Default)]
 pub(super) struct Lists {
     /// The rows with deep caves.
     deep: Vec<u32>,
     /// Those that pass a rule's test.
     list: Vec<u32>,
-    a: Vec<[f32; 8]>,
-    b: Vec<[f32; 8]>,
-    c: Vec<[f32; 8]>,
+    a: [Eight; TOGETHER],
+    b: [Eight; TOGETHER],
+    c: [Eight; TOGETHER],
+}
+
+/// At most so many rows are carved at once: all that is worked on lies in the nearest cache.
+pub(super) const TOGETHER: usize = 66;
+
+impl Default for Lists {
+    fn default() -> Self {
+        let none = [Eight([0.0; 8]); TOGETHER];
+        Lists { deep: Vec::with_capacity(TOGETHER), list: Vec::with_capacity(TOGETHER), a: none, b: none, c: none }
+    }
 }
 
 /// Lists in `$list` the places in `$rows` where `$test`, which sees the row as `$row`, has a
@@ -260,11 +270,11 @@ fn rough<V: Lanes, N: Noise<V>>(c: &Below<V>, at: &mut Rows<V>, noise: &mut N) {
     let error = off::<V, N>(ROCK_AMPLITUDE);
     let Lists { list, a, .. } = &mut *at.room;
     listed!(list, at.rows, |row| V::and(is_rough, row.distance.abs().lt(near)));
-    noise.read(ROCK, (at.x, at.z), at.rows, list, a);
-    for (&j, n) in list.iter().zip(a.iter()) {
+    noise.read(ROCK, (at.x, at.z), at.first, at.rows, list, a);
+    for (&j, n) in list.iter().zip(&*a) {
         let row = &mut at.rows[j as usize];
         let on = V::and(is_rough, row.distance.abs().lt(near));
-        row.distance = V::pick(on, row.distance + rough * V::load(n), row.distance);
+        row.distance = V::pick(on, row.distance + rough * V::load(&n.0), row.distance);
         row.base = row.distance;
         row.error = V::pick(on, V::all(error), row.error);
     }
@@ -284,14 +294,14 @@ fn shallow<V: Lanes, N: Noise<V>>(c: &Below<V>, at: &mut Rows<V>, noise: &mut N)
     let error = off::<V, N>(CAVE_DISTANCE);
     let Lists { list, a, b, .. } = &mut *at.room;
     listed!(list, at.rows, |row| shallow_at(c, row, at.margin));
-    noise.read(SHALLOW[0], (at.x, at.z), at.rows, list, a);
-    noise.read(SHALLOW[1], (at.x, at.z), at.rows, list, b);
-    for (&j, (a, b)) in list.iter().zip(a.iter().zip(b.iter())) {
+    noise.read(SHALLOW[0], (at.x, at.z), at.first, at.rows, list, a);
+    noise.read(SHALLOW[1], (at.x, at.z), at.first, at.rows, list, b);
+    for (&j, (a, b)) in list.iter().zip(a.iter().zip(&*b)) {
         let row = &mut at.rows[j as usize];
         // Narrowing to nothing at the band's ends and toward the floor.
         let band = step(CAVE_DEPTH.0, CAVE_DEPTH.0 + 5.0, row.depth) * step(CAVE_DEPTH.1, CAVE_DEPTH.1 - 8.0, row.depth) * step(CAVE_FLOOR, CAVE_FLOOR + 6.0, row.y);
         let radius = c.cave * band;
-        let (a, b) = (V::load(a).abs(), V::load(b).abs());
+        let (a, b) = (V::load(&a.0).abs(), V::load(&b.0).abs());
         let on = V::and(shallow_at(c, row, at.margin), a.lt(radius + all(at.margin / CAVE_DISTANCE) + all(N::SLACK)));
         row.dig(on, (a.max(b) - radius) * all(CAVE_DISTANCE), error);
     }
@@ -328,7 +338,7 @@ fn caverns<V: Lanes, N: Noise<V>>(at: &mut Rows<V>, noise: &mut N) {
     let error = off::<V, N>(1.35 * CAVERN_DISTANCE);
     let place = (at.x, at.z);
     let Lists { deep, list, a, b, c, .. } = &mut *at.room;
-    noise.read(CAVERN, place, at.rows, deep, a);
+    noise.read(CAVERN, place, at.first, at.rows, deep, a);
     let mut n = 0;
     list.resize(deep.len(), 0);
     for (i, &j) in deep.iter().enumerate() {
@@ -336,7 +346,7 @@ fn caverns<V: Lanes, N: Noise<V>>(at: &mut Rows<V>, noise: &mut N) {
         let on = V::and(row.deep, row.depth.gt(all(CAVERN_COVER)));
         row.kept = cavern_threshold(row.depth, row.allow);
         // The second octave adds at most about 0.3.
-        let over = V::load(&a[i]) + all(0.3) - (row.kept - all(at.margin / CAVERN_DISTANCE));
+        let over = V::load(&a[i].0) + all(0.3) - (row.kept - all(at.margin / CAVERN_DISTANCE));
         row.unsure(on, over, 2.0 * N::SLACK);
         let any = V::any(V::and(on, over.gt(all(0.0))));
         // (Never ahead of what is still to be read.)
@@ -344,31 +354,29 @@ fn caverns<V: Lanes, N: Noise<V>>(at: &mut Rows<V>, noise: &mut N) {
         n += any as usize;
     }
     list.truncate(n);
-    noise.read(CAVERN_DETAIL, place, at.rows, list, b);
-    noise.read(PILLAR, place, at.rows, list, c);
+    noise.read(CAVERN_DETAIL, place, at.first, at.rows, list, b);
+    noise.read(PILLAR, place, at.first, at.rows, list, c);
     for (i, &j) in list.iter().enumerate() {
         let row = &mut at.rows[j as usize];
-        let n = V::load(&a[i]);
+        let n = V::load(&a[i].0);
         let on = V::and(V::and(row.deep, row.depth.gt(all(CAVERN_COVER))), (row.kept - all(at.margin / CAVERN_DISTANCE)).lt(n + all(0.3)));
-        let cavern = (row.kept - (n + all(0.35) * V::load(&b[i]))) * all(CAVERN_DISTANCE);
-        row.dig(on, cavern.max((V::load(&c[i]) - all(0.45)) * all(PILLAR_DISTANCE)), error);
+        let cavern = (row.kept - (n + all(0.35) * V::load(&b[i].0))) * all(CAVERN_DISTANCE);
+        row.dig(on, cavern.max((V::load(&c[i].0) - all(0.45)) * all(PILLAR_DISTANCE)), error);
     }
 }
 
-/// How far samples at `(x, y, z)` are out of the caverns alone, `depth` under the ground, with
-/// nothing beside them to see to; infinitely far where there surely is none.
+/// How far samples at heights `y` are out of the caverns alone, `depth` under the ground, with
+/// nothing beside them to see to; infinitely far where there surely is none. `noise`: the
+/// fields [`CAVERN`], [`CAVERN_DETAIL`] and [`PILLAR`] there, up to `slack` off. With the lanes where that may decide whether there is any.
 #[inline(always)]
-pub(super) fn cavern_alone<V: Lanes>([x, y, z]: [V; 3], depth: V, deep: V, noise: &Exact) -> V {
+pub(super) fn cavern_alone<V: Lanes>(y: V, depth: V, deep: V, slack: f32, [c, detail, pillar]: [V; 3]) -> (V, V::Mask) {
     let all = V::all;
     let allow = deep_allowed(deep, y);
     let threshold = cavern_threshold(depth, allow);
-    let c = noise.at(CAVERN, x, y, z);
     let on = V::and(allow.gt(all(0.0)), threshold.lt(c + all(0.3)));
-    if !V::any(on) {
-        return all(f32::INFINITY);
-    }
-    let cavern = (threshold - (c + all(0.35) * noise.at(CAVERN_DETAIL, x, y, z))) * all(CAVERN_DISTANCE);
-    V::pick(on, cavern.max((noise.at(PILLAR, x, y, z) - all(0.45)) * all(PILLAR_DISTANCE)), all(f32::INFINITY))
+    let cavern = (threshold - (c + all(0.35) * detail)) * all(CAVERN_DISTANCE);
+    let distance = V::pick(on, cavern.max((pillar - all(0.45)) * all(PILLAR_DISTANCE)), all(f32::INFINITY));
+    (distance, (c + all(0.3) - threshold).abs().lt(all(2.0 * slack)))
 }
 
 /// What the cavern noise has to be over: less deeper down.
@@ -404,24 +412,24 @@ fn tunnel<V: Lanes, N: Noise<V>>(scale: f32, (narrow, widen): (f32, f32), fields
     let error = off::<V, N>(units * (1.0 + 0.5 * widen));
     let place = (at.x, at.z);
     let Lists { deep, list, a, b, c, .. } = &mut *at.room;
-    noise.read(fields[0], place, at.rows, deep, a);
+    noise.read(fields[0], place, at.first, at.rows, deep, a);
     let mut n = 0;
     list.resize(deep.len(), 0);
     for (i, &j) in deep.iter().enumerate() {
         let row = &at.rows[j as usize];
-        let any = V::any(V::and(row.deep, V::load(&a[i]).abs().lt(widest * row.kept + margin + all(N::SLACK))));
+        let any = V::any(V::and(row.deep, V::load(&a[i].0).abs().lt(widest * row.kept + margin + all(N::SLACK))));
         (a[n], list[n]) = (a[i], j);
         n += any as usize;
     }
     list.truncate(n);
-    noise.read(TUNNEL_WIDTH, place, at.rows, list, b);
-    noise.read(fields[1], place, at.rows, list, c);
+    noise.read(TUNNEL_WIDTH, place, at.first, at.rows, list, b);
+    noise.read(fields[1], place, at.first, at.rows, list, c);
     for (i, &j) in list.iter().enumerate() {
         let row = &mut at.rows[j as usize];
-        let n = V::load(&a[i]).abs();
-        let wide = all(0.5) + all(0.5) * V::load(&b[i]);
+        let n = V::load(&a[i].0).abs();
+        let wide = all(0.5) + all(0.5) * V::load(&b[i].0);
         let radius = (all(narrow) + all(widen) * wide) * row.kept;
         let on = V::and(n.lt(widest * row.kept + margin + all(N::SLACK)), n.lt(radius + margin + all(2.0 * N::SLACK)));
-        row.dig(V::and(row.deep, on), (n.max(V::load(&c[i]).abs()) - radius) * all(units), error);
+        row.dig(V::and(row.deep, on), (n.max(V::load(&c[i].0).abs()) - radius) * all(units), error);
     }
 }

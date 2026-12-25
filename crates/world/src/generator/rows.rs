@@ -8,7 +8,7 @@
 //! works out the rest exactly.
 
 use super::caves::{Exact, Field, Noise, Row, FIELDS};
-use crate::{lanes::{on_lanes, Lanes, Whole}, noise::{fade_of, gradients_of, lattice_seed, LATTICE}};
+use crate::{lanes::{flat, flat_mut, on_lanes, Eight, Lanes, Whole}, noise::{fade_of, gradients_of, lattice_seed, LATTICE}};
 
 /// How far a value may be from [`perlin3`](crate::noise::perlin3)'s. Worked out: a corner's sum
 /// rounds twice (under 2, so 1.5e-7 off), each of three blends adds up to 3.5e-7 (a difference
@@ -56,7 +56,7 @@ struct Table {
     /// The gradients blended across z: x's, y's, and z's share of the value.
     blended: [Vec<f32>; 3],
     /// Per height: each lattice point's slope along x, then each one's value.
-    lines: Vec<f32>,
+    lines: Vec<Eight>,
 }
 
 /// Where eight samples of a row lie among its lattice points.
@@ -93,7 +93,8 @@ impl Block {
         let (x0, z0) = (x(0).0, z(0).0);
         let (y0, y1) = (along(1, self.ys[self.asked.start]).0, along(1, self.ys[self.asked.end - 1]).0);
         let (nx, high, deep) = ((x(last).0 - x0 + 2) as usize, (y1 - y0 + 2) as usize, (z(self.planes - 1).0 - z0 + 2) as usize);
-        let wide = (nx + 7).next_multiple_of(8);
+        // All in one register if they fit; else a group's window of eight begins anywhere.
+        let wide = if nx <= 8 { 8 } else { (nx + 7).next_multiple_of(8) };
         if reach > 6 || wide * high * deep > MOST {
             return Table::default();
         }
@@ -115,18 +116,18 @@ impl Block {
             }
         }
         for &s in &self.starts {
-            let first = x(s).0;
+            let from = if nx <= 8 { x0 } else { x(s).0 };
             let lane = |l: usize| x(s + l);
             t.groups.push(Group {
-                from: (first - x0) as usize,
-                cell: std::array::from_fn(|l| (lane(l).0 - first) as u32),
+                from: (from - x0) as usize,
+                cell: std::array::from_fn(|l| (lane(l).0 - from) as u32),
                 past: std::array::from_fn(|l| lane(l).1),
                 fade: std::array::from_fn(|l| lane(l).2),
             });
         }
         t.y = self.ys.iter().map(|&y| along(1, y)).map(|(c, past, fade)| ((c - y0).clamp(0, high as i32 - 2) as usize, past, fade)).collect();
         t.blended = [const { Vec::new() }; 3].map(|_: Vec<f32>| vec![0.0; wide * high]);
-        t.lines = vec![0.0; 2 * wide * self.ys.len()];
+        t.lines = vec![Eight([0.0; 8]); 2 * wide / 8 * self.ys.len()];
         t
     }
 }
@@ -160,7 +161,7 @@ impl Table {
     fn row<V: Lanes>(&mut self, j: usize) {
         let (cell, past, fade) = self.y[j];
         let wide = self.wide;
-        let (slope, value) = self.lines[2 * j * wide..2 * (j + 1) * wide].split_at_mut(wide);
+        let (slope, value) = flat_mut(&mut self.lines[2 * j * wide / 8..2 * (j + 1) * wide / 8]).split_at_mut(wide);
         let [x, y, z] = self.blended.each_ref().map(|b| b[cell * wide..(cell + 2) * wide].split_at(wide));
         let (past, before, fade) = (V::all(past), V::all(past - 1.0), V::all(fade));
         for i in (0..self.points).step_by(V::N) {
@@ -173,19 +174,19 @@ impl Table {
 }
 
 on_lanes! {
-    /// Reads a field at `heights` of the plane and group `block` is at, having made its rows
+    /// Reads a field at `heights`, counted from `first`, of the plane and group `block` is at, having made its rows
     /// there, and its table and plane, if they aren't yet. Whether it has a table.
     #[inline(never)]
-    pub(super) fn read(block: &mut Block, field: usize, heights: &[u32], to: &mut Vec<[f32; 8]>) -> bool = read_on
+    pub(super) fn read(block: &mut Block, field: usize, first: usize, heights: &[u32], to: &mut [Eight]) -> bool = read_on
 }
 
 #[inline(always)]
-fn read_on<V: Lanes>(block: &mut Block, field: usize, heights: &[u32], to: &mut Vec<[f32; 8]>) -> bool {
+fn read_on<V: Lanes>(block: &mut Block, field: usize, first: usize, heights: &[u32], to: &mut [Eight]) -> bool {
     let ([k, g], f) = (block.at, &FIELDS[field]);
     if heights.is_empty() {
         return true;
     }
-    debug_assert!(heights.iter().all(|j| block.asked.contains(&(*j as usize))), "{heights:?} of {:?}", block.asked);
+    debug_assert!(heights.iter().all(|j| block.asked.contains(&(first + *j as usize))), "{heights:?} of {:?}", block.asked);
     if block.tables[field].is_none() {
         block.tables[field] = Some(block.table::<V>(f));
     }
@@ -201,9 +202,10 @@ fn read_on<V: Lanes>(block: &mut Block, field: usize, heights: &[u32], to: &mut 
         t.plane = k + 1;
     }
     for &j in heights {
-        if t.made[j as usize] != k + 1 {
-            t.row::<V>(j as usize);
-            t.made[j as usize] = k + 1;
+        let j = first + j as usize;
+        if t.made[j] != k + 1 {
+            t.row::<V>(j);
+            t.made[j] = k + 1;
         }
     }
     let g = &t.groups[g];
@@ -211,14 +213,13 @@ fn read_on<V: Lanes>(block: &mut Block, field: usize, heights: &[u32], to: &mut 
     let next = cell.plus(V::Whole::all(1));
     let (past, fade) = (V::load(&g.past), V::load(&g.fade));
     let before = past - V::all(1.0);
-    to.resize(heights.len(), [0.0; 8]);
     for (to, &j) in to.iter_mut().zip(heights) {
-        let row = &t.lines[2 * j as usize * t.wide + g.from..][..t.wide + 8];
+        let row = &flat(&t.lines[2 * (first + j as usize) * t.wide / 8..][..2 * t.wide / 8])[g.from..];
         let slope: &[f32; 8] = row[..8].try_into().unwrap();
-        let value: &[f32; 8] = row[t.wide..].try_into().unwrap();
+        let value: &[f32; 8] = row[t.wide..t.wide + 8].try_into().unwrap();
         let a = V::look(slope, cell).near_mul_add(past, V::look(value, cell));
         let b = V::look(slope, next).near_mul_add(before, V::look(value, next));
-        blend(a, b, fade).store(to);
+        blend(a, b, fade).store(&mut to.0);
     }
     true
 }
@@ -227,9 +228,9 @@ impl<V: Lanes> Noise<V> for Block {
     const SLACK: f32 = NEAR;
 
     #[inline(always)]
-    fn read(&mut self, field: usize, at: (V, V), rows: &[Row<V>], list: &[u32], to: &mut Vec<[f32; 8]>) {
-        if !read(self, field, list, to) {
-            Noise::<V>::read(&mut Exact { seed: self.seed }, field, at, rows, list, to);
+    fn read(&mut self, field: usize, at: (V, V), first: usize, rows: &[Row<V>], list: &[u32], to: &mut [Eight]) {
+        if !read(self, field, first, list, to) {
+            Noise::<V>::read(&mut Exact { seed: self.seed }, field, at, first, rows, list, to);
         }
     }
 }

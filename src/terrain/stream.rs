@@ -22,7 +22,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet, ALL_FACES}, Masks, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face_cached, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{sight::{self, Learned}, Culling};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
@@ -929,7 +929,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
 }
 
 /// The samples of the node one level coarser across `face` on that face,
-/// for the transition patch ([`coarse_face`]); `None` where the patch is
+/// for the transition patch ([`coarse_face_cached`]); `None` where the patch is
 /// surely empty: that node is known all one side, as is this node's face,
 /// and no edit says otherwise.
 fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer) -> Option<Sheet> {
@@ -939,7 +939,7 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
             return None;
         }
     }
-    Some(coarse_face(key, face, gen, edits))
+    Some(coarse_face_cached(key, face, gen, edits, cache))
 }
 
 /// A node's transition patches (`mesh/transition.rs`) on `faces`, those

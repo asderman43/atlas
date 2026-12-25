@@ -7,13 +7,13 @@
 //! that function gives, whatever the processor (`proofs_change_no_sample`).
 
 use super::{
-    caves::{carve, Below, Exact, Lists, Noise, Row, Rows, MOSS_FIELD},
-    cones::{cell_of, formations, Cones, Formations, FORMATION_INSIDE},
+    caves::{carve, Below, Exact, Lists, Noise, Row, Rows, MOSS_FIELD, TOGETHER},
+    cones::{cell_of, formations, most_inside, Cones, Formations, Wanted},
     rows::Block,
     shape::step as smooth,
     *,
 };
-use crate::lanes::{on_lanes, Lanes, Whole};
+use crate::lanes::{on_lanes, Eight, Lanes, Whole};
 use atlas_voxel::{CROSSING, RAMP};
 
 /// How far a density's sum may round off, where no quickly read noise went into it.
@@ -36,6 +36,23 @@ struct Line<'a> {
     up: usize,
 }
 
+impl Line<'_> {
+    /// The samples of eight columns from `start`, lying `together`, at height `j` (from 1), by
+    /// their codes.
+    #[inline(always)]
+    fn put<V: Lanes>(&self, codes: V, start: usize, j: usize, together: bool, out: &mut [Sample]) {
+        let up = self.up * (j - 1);
+        if together {
+            return codes.store_samples(&mut out[self.first[start] + up..][..8]);
+        }
+        let mut v = [Sample::AIR; 8];
+        codes.store_samples(&mut v);
+        for (i, v) in v.into_iter().enumerate() {
+            out[self.first[start + i] + up] = v;
+        }
+    }
+}
+
 /// The formations of the block's cells, looked for where a cave needs them.
 struct Forms {
     from: IVec2,
@@ -55,28 +72,37 @@ impl Forms {
         Forms { from, wide: size.x as usize, cells, limit }
     }
 
-    /// Those of the eight columns from `start`, none of which asks higher than `limit`.
+    /// Those of the cells of the columns at `at` whose lanes are in `need`, where they are
+    /// `wanted`.
     #[inline(never)]
-    fn of(&mut self, gen: &WorldGen, line: &Line, start: usize, limit: f32) -> [Formations; 8] {
-        let cell = |i: usize| cell_of(Vec2::new(line.xs[start + i], line.zs[start + i]));
+    fn of(&mut self, gen: &WorldGen, at: impl Fn(usize) -> Vec2, need: u32, wanted: &Wanted) -> [Formations; 8] {
+        let mut out = [Formations::default(); 8];
+        let lanes = || (0..8).filter(|i| need >> i & 1 != 0);
+        let mut cells = [IVec2::ZERO; 8];
+        let mut n = 0;
         if self.cells.is_empty() {
-            return formations(gen, &std::array::from_fn(cell), 8, limit);
-        }
-        std::array::from_fn(|i| {
-            let c = cell(i) - self.from;
-            let at = c.x as usize + self.wide * c.y as usize;
-            if self.cells[at].is_none() {
-                // The eight cells of the row it is among.
-                let x = c.x as usize / 8 * 8;
-                let n = (self.wide - x).min(8);
-                let all = std::array::from_fn(|k| self.from + IVec2::new((x + k) as i32, c.y));
-                let first = x + self.wide * c.y as usize;
-                for (to, f) in self.cells[first..first + n].iter_mut().zip(formations(gen, &all, n, self.limit)) {
-                    *to = Some(f);
-                }
+            for (i, c) in cells.iter_mut().enumerate() {
+                *c = cell_of(at(i));
             }
-            self.cells[at].unwrap()
-        })
+            // (None for lanes not in need: they are wanted nowhere.)
+            return formations(gen, &cells, 8, wanted);
+        }
+        let place = |c: IVec2| (c.x - self.from.x) as usize + self.wide * (c.y - self.from.y) as usize;
+        for c in lanes().map(|i| cell_of(at(i))) {
+            if self.cells[place(c)].is_none() && !cells[..n].contains(&c) {
+                cells[n] = c;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            for (f, c) in formations(gen, &cells, n, &Wanted::up_to(self.limit)).into_iter().zip(cells).take(n) {
+                self.cells[place(c)] = Some(f);
+            }
+        }
+        for i in lanes() {
+            out[i] = self.cells[place(cell_of(at(i)))].unwrap();
+        }
+        out
     }
 }
 
@@ -84,6 +110,8 @@ impl Forms {
 const DIRT: f32 = Material::Dirt as u8 as f32;
 const STONE: f32 = Material::Stone as u8 as f32;
 const DEEP: f32 = Material::DeepStone as u8 as f32;
+const GRAVEL: f32 = Material::Gravel as u8 as f32;
+const MOSSY: f32 = Material::Moss as u8 as f32;
 
 /// How deep under the surface a column's top turns to dirt, and to stone (never: infinite).
 fn layers(top: Material) -> (f32, f32) {
@@ -136,7 +164,7 @@ pub(super) fn fill_on<V: Lanes>(gen: &WorldGen, columns: &Columns, y0: i32, ny: 
                 group::<V, _>(gen, &line, start, step, &mut rows, &mut forms, &mut room, &mut out);
             }
         }
-        settle(gen, step, &room.doubts, &mut out);
+        settle(gen, step, &room.doubts, &mut forms, &mut out);
         return out;
     }
     // A thin block: its columns one after another, as they come.
@@ -152,7 +180,7 @@ pub(super) fn fill_on<V: Lanes>(gen: &WorldGen, columns: &Columns, y0: i32, ny: 
     for g in 0..n.div_ceil(8) {
         group::<V, _>(gen, &line, (8 * g).min(n - 8), step, &mut exact, &mut forms, &mut room, &mut out);
     }
-    settle(gen, step, &room.doubts, &mut out);
+    settle(gen, step, &room.doubts, &mut forms, &mut out);
     out
 }
 
@@ -161,29 +189,29 @@ struct Room<V: Lanes> {
     rows: Vec<Row<V>>,
     lists: Lists,
     /// Per height, from one under the block.
-    distances: Vec<[f32; 8]>,
+    distances: Vec<Eight>,
     /// Heights, and the lanes there that are a cave's wall, and the noise of its moss.
     walls: Vec<u32>,
     lanes: Vec<u32>,
-    moss: Vec<[f32; 8]>,
+    /// Those rows' densities and materials so far.
+    were: Vec<[Eight; 2]>,
+    moss: Vec<Eight>,
     /// Per height, the lanes that have to be worked out exactly.
     doubted: Vec<u8>,
     /// Of the whole block: the samples that have to be worked out exactly.
     doubts: Vec<Doubt>,
 }
 
-/// A sample to work out exactly: its place in the block, its column, where it is, and what may
-/// stand there.
+/// A sample to work out exactly: its place in the block, its column, and where it is.
 struct Doubt {
     place: usize,
     column: Column,
     at: Vec3,
-    forms: Formations,
 }
 
 impl<V: Lanes> Default for Room<V> {
     fn default() -> Self {
-        Room { rows: Vec::new(), lists: Lists::default(), distances: Vec::new(), walls: Vec::new(), lanes: Vec::new(), moss: Vec::new(), doubted: Vec::new(), doubts: Vec::new() }
+        Room { rows: Vec::new(), lists: Lists::default(), distances: Vec::new(), walls: Vec::new(), lanes: Vec::new(), were: Vec::new(), moss: Vec::new(), doubted: Vec::new(), doubts: Vec::new() }
     }
 }
 
@@ -202,11 +230,11 @@ fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step:
     let stone = V::from_fn(|i| layers(columns[i].top).1);
     let together = V::N == 8 && line.first[start + 7] == line.first[start] + 7;
     let height = |j: usize| (line.y0 + (j as i32 - 1) * step) as f32;
-    let Room { rows, lists, distances, walls, lanes, moss, doubted, doubts } = room;
+    let Room { rows, lists, distances, walls, lanes, were, moss, doubted, doubts } = room;
     walls.clear();
     lanes.clear();
+    were.clear();
     rows.clear();
-    let mut codes = [0.0f32; 8];
     // The samples up to where all eight are in the air for good: there they are air, and the
     // top's material.
     let sky = -(all(ROCK_AMPLITUDE) * below.rock + all(margin));
@@ -228,43 +256,48 @@ fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step:
         return;
     }
     distances.clear();
-    distances.resize(rows.len() + 1, [-1.0; 8]);
+    distances.resize(rows.len() + 1, Eight([-1.0; 8]));
     doubted.clear();
     doubted.resize(rows.len(), 0);
-    carve(&below, &mut Rows { x, z, margin, rows, room: lists }, noise);
-    // Nothing of the group is asked higher.
-    let limit = height(rows.len() - 1);
-    let mut found: Option<([Formations; 8], Cones<V>)> = None;
+    for (i, rows) in rows.chunks_mut(TOGETHER).enumerate() {
+        carve(&below, &mut Rows { x, z, margin, first: i * TOGETHER, rows, room: lists }, noise);
+    }
+    // What stands in the caves: only where a sample is carved further than one there could reach.
+    let mut cones = None;
+    if V::any(below.deep.gt(zero)) {
+        let reach = V::from_fn(|i| most_inside(gen.seed, Vec2::new(line.xs[start + i], line.zs[start + i])));
+        let (mut need, mut wanted) = (0, Wanted::nowhere());
+        for (j, c) in rows.iter().enumerate() {
+            let near = V::bits(V::and(below.deep.gt(zero), V::and(c.distance.lt(c.base), c.distance.lt(reach + c.error))));
+            if near != 0 {
+                need |= near;
+                wanted.at(height(j), near);
+            }
+        }
+        if need != 0 {
+            cones = Some(Cones::<V>::of(&forms.of(gen, |i| Vec2::new(line.xs[start + i], line.zs[start + i]), need, &wanted)));
+        }
+    }
     for (j, c) in rows.iter_mut().enumerate() {
         let (y, depth) = (height(j), c.depth);
-        // What stands in the caves.
-        let near = V::and(V::and(below.deep.gt(zero), c.distance.lt(c.base)), c.distance.lt(all(FORMATION_INSIDE)));
         let mut formed = zero.lt(zero);
-        if V::any(near) {
-            let (_, cones) = match &found {
-                Some(f) => f,
-                None => {
-                    let forms = forms.of(gen, line, start, limit);
-                    found.insert((forms, Cones::of(&forms)))
+        if let Some(cones) = cones.as_ref().filter(|c| c.from <= y && y <= c.to) {
+            let carved = c.distance;
+            let near = V::and(below.deep.gt(zero), carved.lt(c.base));
+            for k in 0..3 {
+                let (on, inside) = cones.inside(k, x, y, z);
+                let on = V::and(on, near);
+                if V::any(on) {
+                    c.doubt = V::or(c.doubt, V::and(on, (inside - carved).abs().le(c.error)));
+                    c.distance = V::pick(on, c.distance.max(inside), c.distance);
                 }
-            };
-            if cones.from <= y && y <= cones.to {
-                let carved = c.distance;
-                for k in 0..3 {
-                    let (on, inside) = cones.inside(k, x, y, z);
-                    let on = V::and(on, near);
-                    if V::any(on) {
-                        c.doubt = V::or(c.doubt, V::and(on, (inside - carved).abs().le(c.error)));
-                        c.distance = V::pick(on, c.distance.max(inside), c.distance);
-                    }
-                }
-                formed = carved.lt(c.distance);
             }
+            formed = carved.lt(c.distance);
         }
         let distance = c.distance;
         // Which side it is on, for the samples under and over it.
         let unsure = V::or(c.doubt, distance.abs().le(c.error));
-        V::pick(unsure, all(UNSURE), distance).store(&mut distances[j]);
+        V::pick(unsure, all(UNSURE), distance).store(&mut distances[j].0);
         if j == 0 || j > line.ny {
             continue;
         }
@@ -306,51 +339,36 @@ fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step:
             if wall != 0 {
                 walls.push(j as u32);
                 lanes.push(wall);
+                let mut was = [Eight([0.0; 8]); 2];
+                density.store(&mut was[0].0);
+                material.store(&mut was[1].0);
+                were.push(was);
             }
         }
         doubted[j] = V::bits(doubt) as u8;
-        let packed = density + material * all(256.0);
-        let at = line.first[start] + line.up * (j - 1);
-        if together {
-            packed.store_samples(&mut out[at..at + 8]);
-        } else {
-            packed.store(&mut codes);
-            for (i, c) in codes.iter().enumerate().take(V::N) {
-                out[line.first[start + i] + line.up * (j - 1)] = Sample(*c as u16);
-            }
-        }
+        line.put::<V>(density + material * all(256.0), start, j, together, out);
+    }
+    moss.resize(walls.len().max(moss.len()), Eight([0.0; 8]));
+    noise.read(MOSS_FIELD, (x, z), 0, rows, walls, moss);
+    for (i, &j) in walls.iter().enumerate() {
+        let (j, moss, wall) = (j as usize, V::load(&moss[i].0), lanes[i]);
+        // Gravel or moss where it is open over it, moss on walls too but not on ceilings.
+        let (above, under) = (V::load(&distances[j + 1].0), V::load(&distances[j - 1].0));
+        let mossy = moss.gt(all(MOSS));
+        let near = V::or((moss - all(MOSS)).abs().lt(all(N::SLACK)), V::or(all(UNSURE).le(above), all(UNSURE).le(under)));
+        doubted[j] |= (V::bits(near) & wall) as u8;
+        let [density, was] = were[i];
+        let was = V::load(&was.0);
+        let side = V::pick(V::and(mossy, under.gt(zero)), all(MOSSY), was);
+        let material = V::pick(above.le(zero), V::pick(mossy, all(MOSSY), all(GRAVEL)), side);
+        let on = V::from_fn(|i| (wall >> i & 1) as f32).gt(zero);
+        line.put::<V>(V::load(&density.0) + V::pick(on, material, was) * all(256.0), start, j, together, out);
     }
     let place = |i: usize, j: usize| line.first[start + i] + line.up * (j - 1);
-    noise.read(MOSS_FIELD, (x, z), rows, walls, moss);
-    for ((&j, &wall), moss) in walls.iter().zip(lanes.iter()).zip(moss.iter()) {
-        let (j, moss) = (j as usize, V::load(moss));
-        let mossy = V::bits(moss.gt(all(MOSS)));
-        if N::SLACK > 0.0 {
-            doubted[j] |= (V::bits((moss - all(MOSS)).abs().le(all(N::SLACK))) & wall) as u8;
-        }
-        for i in (0..V::N).filter(|i| wall >> i & 1 != 0) {
-            let (above, under) = (distances[j + 1][i], distances[j - 1][i]);
-            if above == UNSURE || under == UNSURE {
-                doubted[j] |= 1 << i;
-            } else if let Some(material) = wall_material(above, under, mossy >> i & 1 != 0) {
-                let to = &mut out[place(i, j)];
-                *to = Sample::new(to.density(), material);
-            }
-        }
-    }
     for (j, lanes) in doubted.iter().enumerate().filter(|d| *d.1 != 0) {
-        let all = match &found {
-            _ if !V::any(below.deep.gt(zero)) => [Formations::default(); 8],
-            Some((forms, _)) => *forms,
-            None => {
-                let f = forms.of(gen, line, start, limit);
-                found = Some((f, Cones::of(&f)));
-                f
-            }
-        };
         for i in (0..V::N).filter(|i| lanes >> i & 1 != 0) {
             let at = Vec3::new(line.xs[start + i], height(j), line.zs[start + i]);
-            doubts.push(Doubt { place: place(i, j), column: columns[i], at, forms: all[i] });
+            doubts.push(Doubt { place: place(i, j), column: columns[i], at });
         }
     }
 }
@@ -368,16 +386,15 @@ fn wall_material(above: f32, under: f32, mossy: bool) -> Option<Material> {
 }
 
 /// Works out the samples in doubt, eight at a time.
-fn settle(gen: &WorldGen, step: i32, doubts: &[Doubt], out: &mut [Sample]) {
+fn settle(gen: &WorldGen, step: i32, doubts: &[Doubt], forms: &mut Forms, out: &mut [Sample]) {
     for some in doubts.chunks(8) {
         // (The last eight filled up with one of them.)
         let of = |i: usize| some.get(i).unwrap_or(&some[0]);
         let columns: [Column; 8] = std::array::from_fn(|i| of(i).column);
-        let forms: [Formations; 8] = std::array::from_fn(|i| of(i).forms);
         let at = |dy: i32| std::array::from_fn(|i| of(i).at + Vec3::Y * (dy * step) as f32);
-        let here = distances(gen, &columns, &at(0), step, &forms);
+        let here = distances(gen, &columns, &at(0), step, forms);
         let walls = (0..8).any(|i| is_wall(&columns[i], of(i).at, step, here[i]));
-        let beside = if walls { [1, -1].map(|dy| distances(gen, &columns, &at(dy), step, &forms).map(|d| d.0)) } else { [[0.0; 8]; 2] };
+        let beside = if walls { [1, -1].map(|dy| distances(gen, &columns, &at(dy), step, forms).map(|d| d.0)) } else { [[0.0; 8]; 2] };
         for (i, d) in some.iter().enumerate() {
             out[d.place] = gen.finish(&d.column, d.at, step, here[i], || (beside[0][i], beside[1][i]));
         }
@@ -388,22 +405,40 @@ fn settle(gen: &WorldGen, step: i32, doubts: &[Doubt], out: &mut [Sample]) {
 type Distance = (f32, f32, bool);
 
 on_lanes! {
-    /// Eight samples' distances, exactly: each at `at` in a column of its own.
+    /// Eight samples' distances, exactly, before what stands in the caves, and before the caves:
+    /// each at `at` in a column of its own.
     #[inline(never)]
-    fn distances(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], step: i32, forms: &[Formations; 8]) -> [Distance; 8] = distances_on
+    fn carved(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], step: i32) -> [[f32; 8]; 2] = carved_on
+}
+
+/// Eight samples' distances, exactly.
+fn distances(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], step: i32, forms: &mut Forms) -> [Distance; 8] {
+    let [carved, base] = carved(gen, columns, at, step);
+    let (mut need, mut wanted) = (0, Wanted::nowhere());
+    for i in 0..8 {
+        if columns[i].deep > 0.0 && carved[i] < base[i] && carved[i] < most_inside(gen.seed, at[i].xz()) {
+            need |= 1 << i;
+            wanted.at(at[i].y, 1 << i);
+        }
+    }
+    if need == 0 {
+        return std::array::from_fn(|i| (carved[i], base[i], false));
+    }
+    let forms = forms.of(gen, |i| at[i].xz(), need, &wanted);
+    std::array::from_fn(|i| stand(carved[i], base[i], at[i], &forms[i]))
 }
 
 #[inline(always)]
-fn distances_on<V: Lanes>(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], step: i32, forms: &[Formations; 8]) -> [Distance; 8] {
+fn carved_on<V: Lanes>(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], step: i32) -> [[f32; 8]; 2] {
     let below = Below::<V>::of(columns);
     let (x, y, z) = (V::from_fn(|i| at[i].x), V::from_fn(|i| at[i].y), V::from_fn(|i| at[i].z));
     let depth = below.height - y;
     let mut rows = [Row::new(y, depth, depth * below.scale)];
-    carve(&below, &mut Rows { x, z, margin: 2.0 * step as f32, rows: &mut rows, room: &mut Lists::default() }, &mut Exact { seed: gen.seed });
-    let (mut distance, mut base) = ([0.0; 8], [0.0; 8]);
-    rows[0].distance.store(&mut distance);
-    rows[0].base.store(&mut base);
-    std::array::from_fn(|i| if i < V::N { stand(distance[i], base[i], at[i], &forms[i]) } else { (0.0, 0.0, false) })
+    carve(&below, &mut Rows { x, z, margin: 2.0 * step as f32, first: 0, rows: &mut rows, room: &mut Lists::default() }, &mut Exact { seed: gen.seed });
+    let mut out = [[0.0; 8]; 2];
+    rows[0].distance.store(&mut out[0]);
+    rows[0].base.store(&mut out[1]);
+    out
 }
 
 /// With what stands in the caves.
@@ -454,7 +489,11 @@ impl WorldGen {
     /// The sample at world `p` of a column, exactly and by itself: what every other way must
     /// give. `forms`: the formations of the column's cell.
     fn sample_alone(&self, column: &Column, p: IVec3, step: i32, forms: &Formations) -> Sample {
-        let distance = |dy: i32| distances_on::<f32>(self, &[*column; 8], &[(p + IVec3::Y * dy * step).as_vec3(); 8], step, &[*forms; 8])[0];
+        let distance = |dy: i32| {
+            let at = (p + IVec3::Y * dy * step).as_vec3();
+            let [carved, base] = carved_on::<f32>(self, &[*column; 8], &[at; 8], step);
+            stand(carved[0], base[0], at, forms)
+        };
         self.finish(column, p.as_vec3(), step, distance(0), || (distance(1).0, distance(-1).0))
     }
 

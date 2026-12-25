@@ -8,9 +8,9 @@ use std::{hash::Hasher, time::Instant};
 use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 
 use atlas_mesh::{flying_edges, transition::ALL_FACES, Masks};
-use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, light::{light_at, sky_light}, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, light::{light_at, sky_light}, lod::{node_buffer, BoundsCache, NodeKey, LEVELS}, terrain::CHUNK};
 
-use super::{build_mesh, patches, Built, Source};
+use super::{build_mesh, coarser_samples, patches, Built, Source};
 use crate::render::{foliage::{impostors::{cards_mesh, CARD_LEVEL, KINDS}, trees::{foliage_mesh, widening}}, terrain::material::terrain_mesh};
 
 /// The cards' extents, as if the atlas were baked.
@@ -67,7 +67,7 @@ pub fn digest(built: &Built) -> u64 {
 }
 
 /// The phases [`phases`] times, in order.
-pub const PHASES: [&str; 11] = ["columns", "samples", "masks", "mesh", "trees", "patches", "grass", "foliage mesh", "sky light", "pack", "sight"];
+pub const PHASES: [&str; 12] = ["columns", "samples", "masks", "mesh", "trees", "coarse faces", "patches", "grass", "foliage mesh", "sky light", "pack", "sight"];
 
 /// Milliseconds of each phase of a build with nothing cached, and of the whole build by itself;
 /// `None` for a node without a surface.
@@ -95,6 +95,11 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     lap(&mut start);
     let trees = if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, &Felled::default()) };
     lap(&mut start);
+    if key.level + 1 < LEVELS {
+        std::hint::black_box((0..6).filter_map(|face| coarser_samples(key, face, gen, &edits, &cache, &buffer)).count());
+    }
+    lap(&mut start);
+    // With the faces again: taken off below.
     let seams = patches(key, gen, &edits, &cache, &buffer, ALL_FACES);
     lap(&mut start);
     let mut tufts = Vec::new();
@@ -118,6 +123,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     std::hint::black_box(super::Learned::of(Ok(&masks)));
     lap(&mut start);
     out[1] -= out[0];
+    out[6] -= out[5];
     let start = Instant::now();
     std::hint::black_box(build(key, gen, &edits, &BoundsCache::default()));
     Some((out, start.elapsed().as_secs_f64() * 1000.0))

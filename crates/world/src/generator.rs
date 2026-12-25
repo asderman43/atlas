@@ -33,7 +33,7 @@ use bevy_platform::collections::HashMap;
 use super::{
     lanes::{on_lanes, Lanes},
     noise::hash,
-    terrain::{Terrain, STRIDE},
+    terrain::{Terrain, CHUNK, STRIDE},
 };
 pub use cones::{Formation, Formations};
 use shape::step as smoothstep_between;
@@ -256,9 +256,32 @@ pub struct Columns {
     any_deep: bool,
     /// The deepest ravine.
     ravine: f32,
+    /// A node's: those of the nodes a level coarser on its faces ([`Self::on_face`]).
+    faces: Option<Box<Columns>>,
 }
 
+/// Samples along a node's face at twice its step.
+const FACE: usize = STRIDE / 2 + 1;
+
 impl Columns {
+    /// The columns of a node's face `face` (`-x, +x, -y, +y, -z, +z`) at twice its step, as
+    /// the node a level coarser across it has them, if these are a node's
+    /// ([`WorldGen::node_columns`]).
+    pub fn on_face(&self, face: usize) -> Option<Columns> {
+        let all = self.faces.as_deref()?;
+        let end = if face % 2 == 0 { 0 } else { FACE - 1 };
+        let (x, z) = match face / 2 {
+            0 => (end..end + 1, 0..FACE),
+            1 => (0..FACE, 0..FACE),
+            _ => (0..FACE, end..end + 1),
+        };
+        let origin = all.origin + IVec2::new(x.start as i32, z.start as i32) * all.step;
+        let n = [x.len(), z.len()];
+        let columns: Vec<Column> = z.flat_map(|k| x.clone().map(move |i| (i, k))).map(|(i, k)| all.columns[i + FACE * k]).collect();
+        // (The bounds of all the faces: only wider than this one's.)
+        Some(Columns { origin, n, columns, faces: None, ..*all })
+    }
+
     pub fn bounds(&self) -> Bounds {
         Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine }
     }
@@ -266,7 +289,7 @@ impl Columns {
 
 /// Recent [`WorldGen::columns`], shared: the nodes stacked over one
 /// footprint (same level, x and z index, any y) ask for the same columns,
-/// about 4 ms a 64² block. The least recently asked go first once over
+/// about half a millisecond a 64² block. The least recently asked go first once over
 /// [`Self::LIMIT`] columns; a block being worked out is waited for, not
 /// worked out twice. Thread-safe; clones share the cache.
 #[derive(Clone, Default)]
@@ -285,7 +308,8 @@ struct ColumnMap {
 }
 
 impl ColumnCache {
-    /// Columns kept: 256 blocks of 64², about 41 MB (`Column` is 40 bytes).
+    /// Columns kept: 256 blocks of 64², about 51 MB (`Column` is 40 bytes, and a node's faces
+    /// have a quarter as many again).
     pub const LIMIT: usize = 256 * 64 * 64;
 
     /// `gen.columns(origin, step, n)`, from the cache if there.
@@ -313,7 +337,7 @@ impl ColumnCache {
                 slot
             }
         };
-        slot.get_or_init(|| Arc::new(gen.columns(origin, step, n))).clone()
+        slot.get_or_init(|| Arc::new(if n == [CHUNK; 2] { gen.node_columns(origin, step) } else { gen.columns(origin, step, n) })).clone()
     }
 }
 
@@ -330,18 +354,41 @@ impl WorldGen {
         out[0]
     }
 
+    /// The shapes of the columns `at`, together.
+    pub fn shapes_at(&self, at: &[Vec2]) -> Vec<Shape> {
+        shapes_among(self, at)
+    }
+
     /// The columns of a block whose sample `(i, k)` sits at world
     /// `origin + (i, k) · step`.
     pub fn columns(&self, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
         // One extra column each side, for the slope.
-        let wx = n[0] + 2;
-        let shapes = shapes(self, origin - step, step, [wx, n[1] + 2]);
-        let h = |i: usize, k: usize| shapes[i + wx * k].height;
+        let shapes = shapes(self, origin - step, step, n.map(|n| n + 2));
+        Self::columns_of(&shapes, n[0] + 2, 0, 1, origin, step, n)
+    }
+
+    /// [`Self::columns`] of a node's buffer, with those of its faces a level coarser: they are
+    /// among the same places.
+    pub fn node_columns(&self, origin: IVec2, step: i32) -> Columns {
+        let wide = CHUNK + 2;
+        let shapes = shapes(self, origin - step, step, [wide; 2]);
+        let mut columns = Self::columns_of(&shapes, wide, 0, 1, origin, step, [CHUNK; 2]);
+        // The faces begin at sample APRON; a coarse column's neighbours are two samples off.
+        let faces = Self::columns_of(&shapes, wide, APRON - 1, 2, origin + APRON as i32 * step, 2 * step, [FACE; 2]);
+        columns.faces = Some(Box::new(faces));
+        columns
+    }
+
+    /// Columns from the shapes of a grid `wide` across: their neighbours' too, every `every`th
+    /// place, from `(first, first)` on.
+    fn columns_of(shapes: &[Shape], wide: usize, first: usize, every: usize, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
+        let at = |i: usize, k: usize| first + every * i + wide * (first + every * k);
+        let h = |i: usize, k: usize| shapes[at(i, k)].height;
         let (mut min, mut max, mut any_caves, mut any_deep, mut ravine) = (f32::MAX, f32::MIN, false, false, 0.0f32);
         let mut columns = Vec::with_capacity(n[0] * n[1]);
         for k in 1..=n[1] {
             for i in 1..=n[0] {
-                let shape = shapes[i + wx * k];
+                let shape = shapes[at(i, k)];
                 let gx = (h(i + 1, k) - h(i - 1, k)) / (2 * step) as f32;
                 let gz = (h(i, k + 1) - h(i, k - 1)) / (2 * step) as f32;
                 let slope = (gx * gx + gz * gz).sqrt();
@@ -387,6 +434,7 @@ impl WorldGen {
             any_caves,
             any_deep,
             ravine,
+            faces: None,
         }
     }
 
@@ -429,6 +477,22 @@ impl WorldGen {
 on_lanes! {
     /// The shapes of a grid of columns, `n[0] × n[1]` at `step` from `origin`.
     fn shapes(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Vec<Shape> = shapes_on
+}
+
+on_lanes! {
+    fn shapes_among(gen: &WorldGen, at: &[Vec2]) -> Vec<Shape> = shapes_among_on
+}
+
+#[inline(always)]
+fn shapes_among_on<V: Lanes>(gen: &WorldGen, at: &[Vec2]) -> Vec<Shape> {
+    let mut out = vec![Shape::default(); at.len().next_multiple_of(V::N)];
+    for (at, out) in at.chunks(V::N).zip(out.chunks_mut(V::N)) {
+        // (The last ones filled up with one of them.)
+        let of = |i: usize| at.get(i).unwrap_or(&at[0]);
+        gen.shapes(V::from_fn(|i| of(i).x), V::from_fn(|i| of(i).y)).store(out);
+    }
+    out.truncate(at.len());
+    out
 }
 
 #[inline(always)]
