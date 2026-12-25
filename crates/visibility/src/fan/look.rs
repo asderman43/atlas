@@ -6,7 +6,7 @@ use atlas_world::lod::NodeKey;
 
 use crate::grid::Grid;
 
-use super::{Eyes, Fan, For, Here, Known, Met, Rock, AGAIN, AIMED, HOLD};
+use super::{line::Ray, Eyes, Fan, For, Here, Known, Met, Rock, AGAIN, AIMED, HOLD};
 
 impl Fan {
     pub(super) fn random(&mut self) -> f32 {
@@ -57,12 +57,15 @@ impl Fan {
             (seen && m.at < still && now - m.at > AGAIN && (m.tries < 8 || mine)) || (!seen && now - m.near <= HOLD && (moving || mine))
         };
         let rock = self.rock_round(eye);
+        // All lines are chosen first, by what earlier passes met, and followed together.
+        let mut rays: Vec<Ray> = Vec::with_capacity(lines + 64);
         if rock == Rock::In {
             for _ in 0..lines {
                 let d = self.next();
-                self.from_rock(eye, d, now);
+                rays.extend(self.out_of_rock(eye, d, now).map(|from| Ray::on(from, d, For::Sight)));
             }
-                        return;
+            self.follow(&rays, now);
+            return;
         }
         let due: Vec<(NodeKey, Met)> = self.met.iter().filter(|m| due(m.0, m.1)).map(|m| (*m.0, *m.1)).collect();
         for (key, met) in due {
@@ -72,10 +75,7 @@ impl Fan {
                 let step = key.step() as f32;
                 if let Some((id, p)) = self.crest(key, (eye - key.min().as_vec3()) / step) {
                     let to = key.min().as_vec3() + (p + Vec3::Y * 0.8) * step;
-                    let d = (to - eye).normalize_or(Vec3::Y);
-                    if self.line(eye, d, to.distance(eye), now, For::Way) {
-                        self.meet(id, to, d, now, For::Sight);
-                    }
+                    rays.push(Ray::to(eye, to, id, For::Sight));
                     continue;
                 }
             }
@@ -92,11 +92,8 @@ impl Fan {
             }
             let d = (to - eye).normalize_or(Vec3::Y);
             // Met through the rock, or not: every other try.
-            if rock == Rock::Beside && turn % 2 == 0 {
-                self.from_rock(eye, d, now);
-            } else {
-                self.line(eye, d, f32::INFINITY, now, For::Sight);
-            }
+            let from = if rock == Rock::Beside && turn % 2 == 0 { self.out_of_rock(eye, d, now) } else { Some(eye) };
+            rays.extend(from.map(|from| Ray::on(from, d, For::Sight)));
         }
         // A few places near the eye with nothing between: on the way ahead, and round
         // about.
@@ -117,16 +114,15 @@ impl Fan {
             } else {
                 (self.scatter() * 2.0 * Eyes::ROUND).clamp_length_max(Eyes::ROUND)
             };
-            if self.line(eye, way.normalize_or(Vec3::Y), way.length() + 1.0, now, For::Way) {
+            if self.free(eye, way, now) {
                 *place = Some((eye + way, what));
             }
         }
         let soon = eyes.velocity * Eyes::SOON;
-        let soon = moving && self.line(eye, soon.normalize_or(Vec3::Y), soon.length() + 1.0, now, For::Way);
+        let soon = moving && self.free(eye, soon, now);
         // Those to aim at, looked up once: most chunks aren't, and going over them all for each
-        // line took longer than the lines. In a pass they only get fewer.
-        let met = |fan: &Fan, key: NodeKey| fan.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still);
-        let mut aims: Vec<usize> = (0..self.here.len()).filter(|&i| {
+        // line took longer than the lines.
+        let aims: Vec<usize> = (0..self.here.len()).filter(|&i| {
             let key = self.keys[i];
             if !matches!(self.here[i], Here::Surface(..)) {
                 return false;
@@ -138,44 +134,31 @@ impl Fan {
                     return false;
                 }
             }
-            !met(self, key)
+            !self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still)
         }).collect();
         // On from the last one aimed at.
         let mut next = aims.partition_point(|&i| i <= self.aim);
-        for i in 0..lines / AIMED {
-            while !aims.is_empty() {
-                next %= aims.len();
-                self.aim = aims[next];
-                let key = self.keys[self.aim];
-                if met(self, key) {
-                    aims.remove(next);
-                    continue;
-                }
-                next += 1;
-                let Here::Surface(m, crests) = &self.here[self.aim] else { unreachable!("only surface is aimed at") };
-                let (m, crests) = (m.clone(), *crests);
-                let random = [self.random(), self.random(), self.random(), self.random()];
-                // From the eye and from the places round it by turns.
-                let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).unwrap_or((eye, For::Sight));
-                // Its crests and the rest of it by turns.
-                let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
-                if let Some(p) = match i % 8 {
-                    0 | 1 | 4 | 5 => crests.highest((from - key.min().as_vec3()) / key.step() as f32),
-                    2 | 6 => crests.pick(random[0]),
-                    _ => None,
-                } {
-                    // The mesh stands up to a cell over its highest sample: a crest is in
-                    // sight if the air just over that sample is.
-                    let to = world(p + Vec3::Y * 0.8);
-                    let way = to - from;
-                    let d = way.normalize_or(Vec3::Y);
-                    if self.line(from, d, way.length(), now, For::Way) {
-                        self.meet(self.aim, to, d, now, what);
-                    }
-                } else if let Some(p) = m.pick(random) {
-                    self.line(from, (world(p) - from).normalize_or(Vec3::Y), f32::INFINITY, now, what);
-                }
-                break;
+        for i in 0..if aims.is_empty() { 0 } else { lines / AIMED } {
+            next %= aims.len();
+            self.aim = aims[next];
+            next += 1;
+            let key = self.keys[self.aim];
+            let random = [self.random(), self.random(), self.random(), self.random()];
+            let Here::Surface(m, crests) = &self.here[self.aim] else { unreachable!("only surface is aimed at") };
+            // From the eye and from the places round it by turns.
+            let (from, what) = places[i % 4].filter(|_| self.turn % 2 == 0 && !(resting && i % 4 == 0)).unwrap_or((eye, For::Sight));
+            // Its crests and the rest of it by turns.
+            let world = |p: Vec3| key.min().as_vec3() + p * key.step() as f32;
+            if let Some(p) = match i % 8 {
+                0 | 1 | 4 | 5 => crests.highest((from - key.min().as_vec3()) / key.step() as f32),
+                2 | 6 => crests.pick(random[0]),
+                _ => None,
+            } {
+                // The mesh stands up to a cell over its highest sample: a crest is in
+                // sight if the air just over that sample is.
+                rays.push(Ray::to(from, world(p + Vec3::Y * 0.8), self.aim, what));
+            } else if let Some(p) = m.pick(random) {
+                rays.push(Ray::on(from, (world(p) - from).normalize_or(Vec3::Y), what));
             }
         }
         for i in 0..lines - lines / AIMED {
@@ -202,13 +185,11 @@ impl Fan {
             } else {
                 self.next()
             };
-            if rock == Rock::Beside && i % 2 == 0 && what == For::Sight && from == eye {
-                self.from_rock(eye, d, now);
-            } else {
-                self.line(from, d, f32::INFINITY, now, what);
-            }
+            let from = if rock == Rock::Beside && i % 2 == 0 && what == For::Sight && from == eye { self.out_of_rock(eye, d, now) } else { Some(from) };
+            rays.extend(from.map(|from| Ray::on(from, d, what)));
         }
-            }
+        self.follow(&rays, now);
+    }
 
     /// A chunk's place in the list, and its crest that stands highest from `eye` (its cells).
     fn crest(&self, key: NodeKey, eye: Vec3) -> Option<(usize, Vec3)> {

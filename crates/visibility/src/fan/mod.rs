@@ -163,11 +163,13 @@ pub struct Fan {
     turn: u32,
     random: u32,
     pub lines: usize,
+    /// Kept from pass to pass for its room.
+    events: Vec<line::Event>,
 }
 
 impl Default for Fan {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), canopies: HashMap::default(), keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0 }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), canopies: HashMap::default(), keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
     }
 }
 
