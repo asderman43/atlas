@@ -12,15 +12,18 @@ or objects as a wholly different kind of data, shown by the chunks in sight and 
 ## Now
 
 - **Agreed 2026-12-25**: "build it with the height check". So question 1 is answered by *a*, the one rule by height.
-- Being built, for trees; buildings and hanging things only fit the type.
+- **Built, for trees**; buildings and hanging things only fit the type. How it works now: `docs/memory/culling.md`, "Objects".
+- One departure: every chunk *known* to be open air counts, not only those a line reached. The fan notes no lines through air.
+- Measured against `c7250e7`: `docs/research/object-visibility.md`, "In the game".
+- Next: the user looks at it, then `/finish-feature`.
 
 ## Tasks
 
 1. [x] The fan's record of the chunks its lines go through, with the lowest line. Check: its tests, the replay's digest.
 2. [x] Objects, their lists and the rule in `crates/visibility/src/objects`, held to brute force.
-3. [ ] The game: trees by the lists, in group meshes; grass apart.
-4. [ ] Trees of chunks never built (`foliage/rim.rs`).
-5. [ ] Measured against before: pictures, a flight, the pass, triangles, memory. Docs.
+3. [x] The game: trees by the lists, in group meshes; grass apart.
+4. [x] Trees of chunks never built (`foliage/rim.rs`).
+5. [x] Measured against before: pictures, a flight, the pass, triangles, memory. Docs.
 
 The prototype and its scenes stay on `experiment/object-visibility` (`crates/visibility/examples/object_visibility`).
 

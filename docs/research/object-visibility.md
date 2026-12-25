@@ -193,10 +193,41 @@ Eight chunks a level, nothing cached. In us, a chunk.
   The table above counts them as known. Unknown chunks over a shown one: 36, 14, 14 and 185.
 - Four columns 60 units under the ground take 73 us. With 25 places a chunk, that is some 2 ms (an estimate).
 
+## In the game
+
+Built for trees on `feature/object-visibility`, against `c7250e7`, on the same machine (GTX 1060, Vulkan, "GPU
+preprocessing is fully supported"). Eight views at rest: two fixed ones and six of a forest behind a ridge, found by a
+search for trees whose top is in sight and whose chunk's ground isn't.
+
+| | before | after |
+|---|---|---|
+| pixels missing at rest, 8 views | 16 (a tree's tip over a ridge), 7 views 0 | 0 |
+| that view 5 more times | 0 | 0 |
+| 12 more views at rest | 0 | 3 (ground, not a tree) |
+| trees and grass there, thousand triangles, summed | 5,670 | 5,752 |
+| of these drawn | all | 5,358 |
+| tree meshes, mean a view | 138 | 713 |
+| the pass, mean, us | 564 | 575 |
+| flight of 40 s, median frame, three runs, ms | 2.79 / 2.76 / 2.75 | 2.78 / 2.85 / 2.71 |
+| 99th percentile | 4.6 / 4.7 / 4.3 | 4.9 / 4.6 / 6.2 |
+| worst | 57 / 59 / 11 | 28 / 14 / 28 |
+| the culling in the frame, us | 101 | 152 |
+
+- **Before lost little**: lines from up to 40 over the eye kept most of these chunks built, and all trees of a built chunk
+  were drawn. So the rule is no great saving either: 6 % fewer triangles, up to a half behind a near hill.
+- The flights: runs the desktop held to 17 ms a frame were done again. One more run after, 12,420 frames of some 13,600,
+  had a median of 3.00 and a 99th percentile of 6.5.
+- Looking for chunks to ask takes the frame 0.54 ms (median; 1.5 at most), ten times a second.
+- Groups apart by every finest chunk were 1,281 meshes at the first view; by chunks of about their own size, 803.
+- After these measurements the search for trees was made smaller (one task at a time, not two); the flights were not flown again
+  with it, but for one run.
+- **On the move** (40 frames beside one with everything built): no tree was seen to be late. Ground was, before and
+  after alike, and differently each run: 0 to 633 pixels before, 0 to 599 after, six runs each.
+
 ## Not tested
 
-- The game itself: frame rate, draw calls on the graphics card, how late an object appears, the crossfade.
+- In the game: draw calls in a capture, DX12, how late an object appears in frames, a slower machine.
 - Hanging things and buildings from a generator, since there is none; objects moving each frame.
-- The fan while it looks one way, as in the game: here it looked all round.
+- The prototype's fan while it looks one way, as in the game: there it looked all round.
 - The height rule in whole groups on the move, and its room other than a fifteenth.
 - Memory of the meshes stored twice, in bytes. Shadows were read in the code, not looked at.
