@@ -18,8 +18,8 @@ use bevy::{
 };
 
 use atlas_voxel::VoxelBuffer;
-use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet, ALL_FACES}, Masks, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_mesh::{chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{sight::{self, Learned}, Culling};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
@@ -514,12 +514,9 @@ impl TerrainLod {
             let source = self.source(key, terrain, edits);
             let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.seam_faces(key), self.felled.clone());
             let cards = self.card_extents;
-            // An edit waits on these: each chunk's slabs meshed on every
-            // compute thread.
-            let bands = pool.thread_num();
             tasks.push((key, pool.spawn(async move {
                 span!("edit remesh");
-                build_mesh(key, &gen, source, &cache, faces, &felled, cards, bands)
+                build_mesh(key, &gen, source, &cache, faces, &felled, cards, 1)
             })));
         }
         if !tasks.is_empty() {
@@ -824,7 +821,8 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: &mut Source, cache: &Bound
 /// Meshes a chunk buffer with its slabs on the compute pool's threads, in
 /// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
 /// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
-/// bands while it waits.
+/// bands while it waits. (For `isosurface_bench`: builds use [`chunk::mesh`],
+/// faster on one thread.)
 pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_edges::MeshOptions, bands: usize) -> Surface {
     let pool = ComputeTaskPool::get();
     flying_edges::mesh_parallel(buffer, masks, options, bands, |f, k| {
@@ -836,12 +834,10 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_
     })
 }
 
-/// Builds a node: buffer, mesh in `bands` slabs at once (1: on this thread
-/// alone; streaming keeps every core busy with whole nodes and leaves the
-/// compute pool to the frame's systems), seams (transition patches on
-/// `faces`), culling data, foliage.
+/// Builds a node, on this thread alone: buffer, light, mesh, seams (transition patches on
+/// `faces`), culling data, foliage. (`_bands`: once how many threads meshed it; a test passes it.)
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, _bands: usize) -> Built {
     // Each phase is a span (Tracy, the profile layer): `docs/guides/perf-tooling.md`.
     span!("build node", level = key.level);
     // No buffer: all one side of the surface, which the bounds now know.
@@ -856,14 +852,22 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: masks");
         Masks::of_buffer(&buffer)
     };
+    // Sky light: a node wholly under its footprint's lowest ground has no
+    // sky over its top face.
+    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
+    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
+    let light = {
+        span!("node: sky light");
+        Sky::of(&masks, open_top)
+    };
     // The whole node, always: what of it can be seen is not asked here.
-    let surface = {
+    let ground = {
         span!("node: mesh");
-        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, &flying_edges::MeshOptions::chunk(buffer.size()), bands) } else { flying_edges::mesh_chunk_masked(&buffer, &masks) }
+        chunk::mesh(&buffer, &masks, &light)
     };
     let trees = {
         span!("node: trees");
-        if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) }
+        if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, felled) }
     };
     let patches = {
         span!("node: patches");
@@ -873,7 +877,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     // well before it ends.
     let tufts = {
         span!("node: grass");
-        if key.level == 0 && !surface.is_empty() {
+        if key.level == 0 && ground.is_some() {
             let mut tufts = grass(gen, key, &buffer);
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
@@ -891,30 +895,23 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         }
     };
     // Its box, the trees' too.
-    let mut bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))).map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)));
+    let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));
     if let Some((_, aabb, _)) = &trees_mesh {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
         bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
-    // Sky light: a node wholly under its footprint's lowest ground has no
-    // sky over its top face.
-    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
-    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
-    let light = {
-        span!("node: sky light");
-        sky_light(&buffer, open_top)
-    };
     let buried = bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = std::iter::once((None, surface))
-        .chain(patches.into_iter().map(|(face, s)| (Some(face), s)))
-        .filter_map(|(seam, s)| {
-            let triangles = s.triangle_count();
-            let lo = s.positions.iter().copied().reduce(Vec3::min)?;
-            let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            let mesh = terrain_mesh(s, |p| light_at(&light, &buffer, p));
-            Some(BuiltPart { seam, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles })
+    let parts = (ground.into_iter().map(|g| (None, g)))
+        .chain(patches.into_iter().map(|(face, mut p)| {
+            p.light(&masks, &light);
+            (Some(face), p)
+        }))
+        .map(|(seam, p)| {
+            let (triangles, (lo, hi)) = (p.triangle_count(), p.bounds);
+            let mesh = terrain_mesh(p);
+            BuiltPart { seam, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
@@ -940,8 +937,8 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
 }
 
 /// A node's transition patches (`mesh/transition.rs`) on `faces`, those
-/// with triangles: each a surface of its own, so it can be shown alone.
-fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Surface)> {
+/// with triangles: each a mesh of its own, so it can be shown alone; not lit yet.
+fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Packed)> {
     if key.level + 1 >= LEVELS {
         return Vec::new();
     }
@@ -949,8 +946,7 @@ fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, b
         .filter(|face| faces & 1 << face != 0)
         .filter_map(|face| {
             let coarse = coarser_samples(key, face, gen, edits, cache, buffer)?;
-            let mut patch = Surface::default();
-            (add_patch(&mut patch, buffer, face, &coarse) > 0).then_some((face, patch))
+            Some((face, packed_patch(buffer, face, &coarse)?))
         })
         .collect()
 }
