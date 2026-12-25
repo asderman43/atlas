@@ -12,7 +12,7 @@ updated: 2026-12-25
   [chunk-records](chunk-records.md). Where the two differ on meshes or `Words`, that one holds.
 - Water is not coming back with this. A fluid is only the hardest case to design for.
 - Facts and sources: [simulated-chunks](../research/simulated-chunks.md), [chunk-scheduling](../research/chunk-scheduling.md),
-  [chunk-memory](../research/chunk-memory.md). Numbers here are *estimated* unless marked.
+  [chunk-memory](../research/chunk-memory.md), [chunk-compression](../research/chunk-compression.md). Numbers here are *estimated* unless marked.
 
 ## The idea
 
@@ -27,7 +27,7 @@ So being kept and being drawn are separate.
 |---|---|---|
 | **Made again** | nothing: the generator makes it | someone pins it |
 | **Open** | bricks, ready to read and write, 90 to 430 KB | no pin for 10 s: changed, it is packed; unchanged, dropped |
-| **Packed** | LZ4 in memory, 20 to 60 KB | pinned: open. Memory short: to disk |
+| **Packed** | LZ4, each brick by itself, 15 to 45 KB | pinned: open. Memory short: to disk |
 | **On disk** | its place in a file | pinned: read and opened |
 
 - A **pin** says who needs a chunk open: a simulation, a simulation's neighbour, the edit window, a build, a save.
@@ -78,9 +78,11 @@ A player's edit has no such limit.
   The save slots are never touched.
 - Saves are renamed into place but never forced to disk today. Force them, or a power cut may lose both.
 - Chunks only visited are saved as now, made again at the save if they were dropped.
-- **Unchanged chunks don't go to disk** as samples: making a mesh from them still takes most of what a faster generator
-  would leave. Their metadata may, in a cache that can be deleted at any time:
-  [chunk-records](chunk-records.md), "On disk". It is neither the scratch file nor a save slot.
+- **Packed the same way in memory and on disk:** each brick's density, material and changed bits by themselves, with LZ4
+  ([chunk-compression](../research/chunk-compression.md)). Unpacking takes some 0.1 ms, today's zlib 1.3. An edit packs only its
+  bricks again. If the benchmark there finds zstd much smaller, the disk takes that.
+- **Unchanged chunks** go to a cache that can be deleted at any time: metadata, meshes, and samples of land that was opened, not of
+  land only looked at ([chunk-records](chunk-records.md), "On disk"). It is neither the scratch file nor a save slot.
 - **Coarse levels** lay changed samples over the generator, as now. Each changed chunk also keeps every 4th
   sample (7 KB), so levels 2 and up need not open it. They are rebuilt when it settles, or every 2 s at most.
 

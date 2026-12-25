@@ -81,6 +81,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
 - [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
+- [chunk-compression](research/chunk-compression.md): the fastest ways to pack samples and meshes, for memory and disk; raw notes in `research/chunk-compression-notes/`
 - [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
 - [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
 - [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
