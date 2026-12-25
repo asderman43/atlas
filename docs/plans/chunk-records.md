@@ -7,7 +7,7 @@ updated: 2026-12-25
 
 ## Now
 
-- Proposed, not agreed as a whole. Nothing is built. Decided: chunk data and meshes on disk, all of it, with no limit for now ("On disk").
+- Proposed, not agreed as a whole. Nothing is built. Decided: what goes to disk ("On disk").
   It goes with [chunk-storage](chunk-storage.md): that plan says how samples are
   kept, this one what is kept *about* a chunk, and how sight decides what stays.
 - The user's wish (2026-12-25): the storage holds the metadata, and the culling marks chunks as hot, possible and so on,
@@ -49,12 +49,12 @@ The culling says **only two things** of a chunk, and nothing about how it found 
 A chunk with no metadata can be marked too: that *is* asking for it. A mark may name parts of the chunk (64 bits, one for each
 block of `Words`), for objects held by part. Everything else the store works out from the time since the last mark:
 
-| Heat | Mesh | Samples, if changed | If something is missing |
+| Heat | Mesh | Samples | If something is missing |
 |---|---|---|---|
 | **In sight** | drawn | packed, or open if pinned | built first; a stand-in is shown |
 | **Soon** | kept, not drawn | the same | built next, before it is needed |
 | **Seen lately**: 3 s, longer while there is room | kept, not drawn | the same | not built |
-| **Known** | gone | packed, then on disk | not built |
+| **Known** | gone | packed while there is room; then changed ones on disk, others gone | not built |
 | **Never reached** | none | none | not generated, not saved; no record (decided for underground, 2026-12-25) |
 
 - **Underground never reached** is only made if the player changed it, can dig or walk into it soon, or a simulation runs into it:
@@ -81,7 +81,7 @@ Drawn → mesh kept, not drawn → metadata only → nothing (and only if unchan
 | built, or changed: version and metadata | looks through it from the next pass |
 | dug, its mesh being made again | uses the old metadata until the new is there, as now |
 | dug, and nothing built there | treats it as not known: it stops the search and is asked for. Old metadata would let sight through, and it would never be built |
-| gone (only at the metadata's cap) | forgets it |
+| gone (only at the metadata's cap; the disk has it still) | forgets it |
 | **the cover**: for each place, the chunk wanted there if it is known, else the nearest level that is | looks through that one |
 
 **A place in sight has something to draw as long as a mesh of it, or of its parent, is kept.** A drawn parent goes only when
@@ -93,73 +93,42 @@ What this can't promise: ground never built, or whose meshes have all cooled awa
 A coarse mesh kept everywhere would close that gap too, but it pokes through finer ground beside it. It comes last, if late
 chunks remain.
 
-## On disk: a cache of what was only generated
+## On disk: only what can't be made again, and metadata
 
-**Decided** (the user, 2026-12-25): chunk data *and* meshes are kept packed on disk, of untouched land too. **Every chunk that was
-built is kept, with no size limit and no automatic deletion.** Deleting land not visited for long may come later, only when the user
-asks for it. Changed chunks are in [chunk-storage](chunk-storage.md): they can't be made again. The others go in a cache apart from the save
-slots. How they are packed: [chunk-compression](../research/chunk-compression.md). All *estimated*, for level 0, on a solid-state
-disk, a region's chunks read together:
+**Decided** (the user, 2026-12-25; it replaces "save everything" and "both on disk" of the same day):
 
-| | Bytes a chunk | Read and unpack | Make again | On disk |
-|---|---|---|---|---|
-| **metadata** | 2.7 KB (*measured here*) | 0.01 ms | samples 56 ms and 0.1 (*measured here*) | yes, built first: 64 MB holds 20,000 chunks |
-| **mesh** and seams, packed | 30 to 50 KB, 60 to 100 before the vertex is smaller | 0.1 to 0.5 ms, and the upload | the whole build, 64 ms and more | **yes** (decided). The trees go along as a list, a few KB |
-| **samples**, packed, level 0 | 15 to 45 KB | 0.2 to 0.4 ms | 56 ms (*measured here*) | **yes** (decided). Coarser levels have none to keep: only their mesh |
+| | On disk | In memory |
+|---|---|---|
+| **changed chunks**, by the player or a simulation | **yes**, whole, packed: [chunk-storage](chunk-storage.md) | yes |
+| **metadata** of visited land | **yes** | yes |
+| untouched samples | no | packed, within the memory limit |
+| meshes | no, of no chunk | on the graphics card, within their own cap |
 
-**How fast it grows.** A level-0 chunk with surface takes 48 to 98 KB in all (75 to 145 with today's larger vertex), a coarser one a mesh
-only, rock and air next to nothing. So 1 GB holds some 10,000 to 20,000 level-0 chunks. An hour of flying over *new* land, one chunk with
-surface a column, all of them built:
+So turning round is quick, and a new start makes the land again. It rests on a fast generator.
 
-| Speed | New chunks an hour | With the smaller vertex | With today's |
-|---|---|---|---|
-| 20 units a second | 14,000 | 800 MB | 1,400 MB |
-| 40 | 29,000 | 1,700 MB | 2,800 MB |
-| 100 | 71,000 | 4,200 MB | 6,900 MB |
+**Growth:** 2.7 KB a chunk (*measured here*), one chunk with surface a column. An hour over *new* land is some 40 MB at 20 units a second, 80 MB at
+40 and 190 MB at 100, within a factor of two. Changed chunks come on top, 15 to 45 KB each. Land flown over again adds nothing.
 
-Take these as right within a factor of two: mountains and caves add chunks, hills hide some. **A faster generator hardly changes them:** what
-grows is new land, not building speed. Today's 4 threads could make some 220,000 chunks an hour, more than any of these need. Only where
-chunks are skipped today because they come too late would more be kept. Land flown over again adds nothing.
+**What the metadata gives after a new start.** Sight goes straight through land it knows, so all that is in sight is asked for at once, not layer
+after layer, and what is hidden isn't built just to learn that. What is in sight still has to be built. How much it saves is not
+known. *Cheapest test:* in one run, start at a place, keep the metadata, drop all else, start there again; compare builds and the time
+until all in sight is drawn.
 
-**Note: when a faster generator beats the disk.** This may make part of the decision pointless. The user hears the measured numbers
-then, and may change their mind. Every chunk is written, but few come back: say 1 in 5. Then a copy pays only if making it
-again takes over 5 times what writing and reading cost.
+**Rules for the metadata**
 
-- **Samples:** below about 5 ms for samples and trees, a copy costs more than it saves. For land only looked at they help least, since
-  its mesh is on disk too: they are read when it is edited, simulated, or its mesh is out of date.
-- **Mesh:** below 2 to 5 ms for the whole build. Making the ground's mesh alone takes 8 ms (*measured here*), so a faster
-  generator doesn't rule it out.
-- **Metadata:** pays at any speed likely here. Its use isn't the time saved, but knowing early.
+- **It must fit the land.** Its key is the seed and a hash, made when the game is compiled, of the source that decides it (`atlas-voxel`, `atlas-world` less
+  saves and store, `Words`) and the compiler's version. Other code changes keep it; with another key it is never read. A digest of a few test
+  chunks alone would miss a change in, say, deserts. It is the second guard: at the start some hundred samples are
+  compared, which also catches another processor's rounding.
+- **Only of unchanged chunks,** at every level. Where an edit reaches, it is made again.
+- **Safe to delete at any time.** Every entry has a checksum, and a missing or broken one is made again. Files hold 8 x 8 columns of a level
+  and only grow. They lie in `cache/` beside `saves/`, ignored by git.
+- **Written in the background,** least urgent. It stops, with a line in the log, when less than 5 GB of the disk is free. A save never waits for it.
 
-**What metadata from an earlier session gives, and what not.** Sight goes straight through land it knows, so all that is in sight is
-asked for at once, not layer after layer as each chunk is built. Chunks only built to learn that they are hidden need no build at all. But
-what is in sight still has to be built, and with all 4 threads busy, asking sooner gains little. How much it is worth is not known. *Cheapest
-test:* in one run, start at a place, keep the metadata, drop all else, start there again; compare builds and the time until all in sight is
-drawn. If it isn't clearly better, the cache starts with samples and meshes.
-
-**Rules**
-
-- **Old terrain must never show, but other code changes keep the cache.** Its key is the seed and a hash, made when the game is compiled, of
-  the source that decides the result, and the compiler's version. There are three: *samples* (`atlas-voxel`, `atlas-world`), *mesh* (those,
-  `atlas-mesh`, and the game's own mesh building) and *metadata* (the samples', and `Words`). A new mesher so keeps the samples. Whole crates
-  are taken, less a short list of folders that surely don't matter (saves, the store): one forgotten there costs a new cache, never old terrain.
-  - *Why not only a digest of a few test chunks:* a change in, say, deserts alone would slip past chunks that hold no desert.
-  - It is the second guard: at the start, some hundred samples across all kinds of land are made and compared with those stored with
-    the cache. That catches what the source doesn't show, such as another processor's rounding.
-  - `build_mesh` moves out of `stream.rs` first, or every change to streaming would empty the meshes.
-  - A cache with another key is never read. It isn't deleted either; the log says how large it is and that it can go.
-- **Only unchanged chunks,** at every level. One an edit reaches, of this session or in the save, is passed over; its metadata is made again.
-- **Underground nobody reached is never in it,** as it is never made.
-- **Safe to delete at any time,** also while playing. Every entry has a checksum; a missing or broken one is simply made again. No save
-  needs it, so it is never forced to disk.
-- **Written in the background,** as the least urgent job. A file holds 8 x 8 columns of one level and only grows: a chunk is put at its
-  end, with its length and checksum, and nothing before it is rewritten. A torn end is skipped. Read when its land comes near.
-- **When each chunk was last visited** (marked *in sight*; the day is enough) is in a small file beside it, written as the land is left.
-  So old land can be deleted later file by file, without touching the rest. A file goes once all in it is old.
-- **Room on the disk:** looked at before each file is opened and every 100 MB. With less than 5 GB free, or twice what the saves take if that is more,
-  the cache stops writing, with one line in the log, and goes on reading. It starts again at twice that. A failed write
-  stops it too. A save never waits for the cache nor fails for it.
-- **No limit for now.** It lies in `cache/` beside `saves/`, and git must ignore it.
+**Fallback, not planned:** a disk cache with a limit for meshes and samples of land visited often. I would bring it back if a finest-level
+build still takes **over 20 ms** once `experiment/chunk-speed` is done. Some 250 chunks with surface are in use at a time, so with 4 threads all in sight
+is then made again in about 1.3 s (*estimated*); today, at 64 ms, in 4 s; at 10 ms, in 0.6 s. How to pack them:
+[chunk-compression](../research/chunk-compression.md).
 
 ## Which way of seeing suits this
 
@@ -212,8 +181,7 @@ would wait for ever for finer chunks nobody sees.
 2. The marks as the only answer of the culling; `keeps`, `asked`, `touched` and `beyond` go. The 21 scenes must not get worse.
 3. Cooling with kept meshes, over the cache planned on `experiment/chunk-speed`; the parent that is shown again.
 4. Samples, pins and disk, from `chunk-storage.md` (its parts 1 to 3 can be built beside this).
-5. The cache on disk: metadata if its test shows a gain (it needs part 1 only), then samples and meshes, after 3 and the benchmark in
-   `chunk-compression.md`.
+5. The metadata on disk. It needs part 1 only; its test comes first.
 6. Objects by part, and another way of seeing, each when its own test says so.
 
 Riskiest is 3: hidden meshes cost the graphics card's memory. Proof first: add each mesh's bytes to

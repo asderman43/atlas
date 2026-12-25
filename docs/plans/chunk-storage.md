@@ -8,7 +8,7 @@ updated: 2026-12-25
 ## Now
 
 - Proposed, not agreed as a whole. Nothing is built. Decided: "What the player notices",
-  chunk data and meshes on disk, and "Underground nobody reached". First step: the experiment under "Building it".
+  what goes to disk, and "Underground nobody reached". First step: the experiment under "Building it".
 - What is kept *about* a chunk (the culling's metadata, how hot it is), and how sight decides what stays:
   [chunk-records](chunk-records.md). Where the two differ on meshes or `Words`, that one holds.
 - Water is not coming back with this. A fluid is only the hardest case to design for.
@@ -26,10 +26,10 @@ So being kept and being drawn are separate.
 
 | State | Held | Goes on when |
 |---|---|---|
-| **Made again** | nothing: the generator makes it, if the disk cache lacks it | someone pins it |
-| **Open** | bricks, ready to read and write, 90 to 430 KB | no pin for 10 s: changed, it is packed; unchanged, dropped once the disk cache has it |
-| **Packed** | LZ4, each brick by itself, 15 to 45 KB | pinned: open. Memory short: to disk |
-| **On disk** | its place in a file | pinned: read and opened |
+| **Made again** | nothing: the generator makes it | someone pins it |
+| **Open** | bricks, ready to read and write, 90 to 430 KB | no pin for 10 s: packed |
+| **Packed** | LZ4, each brick by itself, 15 to 45 KB | pinned: open. Memory short: changed, to disk; unchanged, dropped |
+| **On disk** | changed chunks only: the place in a file | pinned: read and opened |
 
 - A **pin** says who needs a chunk open: a simulation, a simulation's neighbour, the edit window, a build, a save.
   Minecraft's tickets work this way.
@@ -47,7 +47,7 @@ neither *in sight* nor *soon*) is **not generated, not kept and not saved**. It 
 3. **a simulation needs it.**
 
 *Today it is made and saved:* the edit window fills all its 4 x 2 x 4 chunks with samples wherever it goes, and a save writes every chunk the window
-ever held (`track_visited`), solid rock and unseen caves too. The far patch, for digging beyond the window, is made whole as well.
+ever held (`track_visited`), solid rock and unseen caves too.
 
 **The edit window** becomes a box of chunks that *may* be opened, not a filled one. In it are made:
 
@@ -56,8 +56,8 @@ ever held (`track_visited`), solid rock and unseen caves too. The far patch, for
 - chunks within a few brush radii (3 units each) of the ground the cursor points at, for digging downwards.
 
 Digging makes the next chunk before the brush gets there. If it is not there yet, that stroke waits for it and is then done; none is lost and none
-is cut off at the border. A saved chunk is one that was reached or changed, no longer all the window held. Older saves keep what they have. What
-asks the window about unmade rock, as the cave light does, asks the generator for that point, as it does beyond the window today.
+is cut off at the border. What asks the window about unmade rock, as the
+cave light does, asks the generator for that point, as it does beyond the window today.
 
 **A simulation that flows into a cave never seen.** A chunk beside it is made only if both are so:
 
@@ -66,7 +66,7 @@ asks the window about unmade rock, as the cave light does, asks the generator fo
 
 Then that one chunk is made: its samples, and the metadata from them, but no mesh. So a fluid opens a cave chunk by chunk as it runs, and never beyond the
 distance at which simulations freeze. Until the chunk is there its face is a wall, some 60 ms or 1 to 2 ticks, so nothing is lost. If the
-flow changes it, it is kept and saved like any changed chunk. If not, it goes again when the flow has settled.
+flow changes it, it is a changed chunk; if not, it goes again when the flow has settled.
 
 ## Bricks
 
@@ -102,21 +102,23 @@ A player's edit has no such limit.
 
 ## Changed chunks: saving, and seen from afar
 
-- What a simulation changed is no longer what the generator makes. It is saved whole, as edited
-  chunks are now, with the changed bits, its layer and the list of what was moving, so it goes on after a load. That is a new save version.
+- **Only changed chunks go to disk** (decided by the user, 2026-12-25), and beside them the metadata of visited land:
+  [chunk-records](chunk-records.md), "On disk". No meshes, and no untouched samples.
+- **A changed chunk is stored whole,** with its changed bits, its simulation's layer and the list of what was moving, so that goes on after a load
+  (a new save version). Not as its difference from what the generator makes. A difference would save perhaps some 10 to 30 KB a chunk (*estimated*),
+  but reading it means generating first, and after a change of the generator a dug place would come back altered. Whole, it stays as
+  it was left; only its edges may no longer meet the land around it.
 - **A save is one tick.** Pointers to all changed chunks are taken between two ticks and written off the frame.
   Neighbours from different ticks could lose or double what flows between them.
 - **The scratch file.** Saves happen when the player asks, so an unsaved chunk can't be put in a slot to make room. It
   goes to a file of this session, and from there into the slot at the next save. A load or a new start empties it.
   The save slots are never touched.
 - Saves are renamed into place but never forced to disk today. Force them, or a power cut may lose both.
-- Chunks only visited are saved as now, made again at the save if they were dropped.
 - **Packed the same way in memory and on disk:** each brick's density, material and changed bits by themselves, with LZ4
   ([chunk-compression](../research/chunk-compression.md)). Unpacking takes some 0.1 ms, today's zlib 1.3. An edit packs only its
-  bricks again. If the benchmark there finds zstd much smaller, the disk takes that.
-- **Unchanged chunks go to disk too, samples and mesh** (decided by the user, 2026-12-25): every chunk that was built, with no size limit
-  and no automatic deletion for now. Deleting land not visited for long may come later, when the user asks. It is a cache that can
-  be deleted by hand at any time: [chunk-records](chunk-records.md), "On disk", with how fast it grows. The limit on *memory* below stays. It is neither the scratch file nor a save slot.
+  bricks again. If its benchmark finds zstd much smaller, the disk takes that.
+- **A save gets smaller, and promises less.** Today it also holds every untouched chunk the window visited, so explored land stays as it was when the generator
+  changes. Then only changed chunks do; the rest is made anew. Older saves keep what they hold.
 - **Coarse levels** lay changed samples over the generator, as now. Each changed chunk also keeps every 4th
   sample (7 KB), so levels 2 and up need not open it. They are rebuilt when it settles, or every 2 s at most.
 
@@ -124,14 +126,13 @@ A player's edit has no such limit.
 
 Aim for 768 MB, never over 1 GB. Kept meshes have their own cap, since they lie on the graphics card. When over the aim, these go first:
 
-1. unchanged chunks no one pins, longest unused first: the disk cache or the save has them, or the generator makes them;
+1. unchanged chunks no one pins, longest unused first: the generator makes them again;
 2. open changed chunks no one pins: packed;
 3. packed chunks whose copy is on disk;
 4. packed chunks not on disk yet: written, then dropped.
 
 **Never:** a pinned chunk, or a changed one with no copy on disk. At the ceiling the farthest simulated chunks are
-frozen, and no new ones start. If the disk is full, simulations stop and the player is told; the
-cache stops long before that, to leave room for the scratch file and saves.
+frozen, and no new ones start. If the disk is full, simulations stop and the player is told.
 
 ## Who gets the cores
 

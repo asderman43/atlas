@@ -12,6 +12,9 @@ updated: 2026-12-25
 Nothing was run. *Reported* figures are for other data on other machines, all sizes and times for atlas are *estimated*. No
 published figures were found for data like ours (8-bit distances, cut off near the surface).
 
+**Decided since** (2026-12-25, `docs/plans/chunk-records.md`): only changed chunks and metadata go to disk, no meshes. What this
+note says of meshes on disk is for a fallback; the smaller vertex still saves graphics memory.
+
 ## Answer
 
 - **Samples:** LZ4 for each brick, density and material apart. 15 to 45 KB instead of 512, some 0.1 ms to unpack. Today's
