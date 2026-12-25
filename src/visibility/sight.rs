@@ -9,13 +9,13 @@
 //! `ATLAS_EXP=sightlog` logs each pass, and what is wanted and not built yet.
 
 use bevy::{
-    platform::collections::HashSet,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     tasks::{block_on, ComputeTaskPool, Task},
 };
 
 use atlas_mesh::Masks;
-use atlas_visibility::{fan::{Eyes, Fan, Known}};
+use atlas_visibility::{fan::{Eyes, Fan, Known, HOLD}};
 use atlas_world::lod::NodeKey;
 
 use crate::dev::{exp, span};
@@ -45,6 +45,8 @@ struct Answer {
     /// Worth a mesh, and chunks not known that a line got to.
     keeps: HashSet<NodeKey>,
     asked: HashSet<NodeKey>,
+    /// The chunks lines from the eye went through ([`Fan::seen_through`]).
+    through: HashMap<NodeKey, f32>,
     bytes: usize,
     lines: usize,
     micros: u128,
@@ -65,6 +67,9 @@ pub(crate) struct Sight {
     task: Option<Task<(Box<Fan>, Answer)>>,
     events: Vec<Event>,
     known: HashSet<NodeKey>,
+    /// Those known to be all air, and all rock.
+    air: HashSet<NodeKey>,
+    rock: HashSet<NodeKey>,
     chunks: Vec<NodeKey>,
     /// The eye of the last pass, and where it looked.
     view: (Vec3, Option<Vec3>),
@@ -74,19 +79,28 @@ pub(crate) struct Sight {
 
 impl Default for Sight {
     fn default() -> Self {
-        Sight { fan: Some(Box::default()), task: None, events: Vec::new(), known: HashSet::default(), chunks: Vec::new(), view: (Vec3::ZERO, None), answer: Answer::default(), quiet: 0 }
+        Sight { fan: Some(Box::default()), task: None, events: Vec::new(), known: HashSet::default(), air: HashSet::default(), rock: HashSet::default(), chunks: Vec::new(), view: (Vec3::ZERO, None), answer: Answer::default(), quiet: 0 }
     }
 }
 
 impl Sight {
     pub(crate) fn learned(&mut self, key: NodeKey, learned: Learned) {
         self.known.insert(key);
+        self.air.remove(&key);
+        self.rock.remove(&key);
+        match learned.known {
+            Known::Air => self.air.insert(key),
+            Known::Rock => self.rock.insert(key),
+            Known::Surface(..) => false,
+        };
         self.events.push(Event::Learned(key, Box::new(learned)));
     }
 
     /// A chunk is gone, or its samples changed while nothing was built of it.
     pub(crate) fn forget(&mut self, key: NodeKey) {
         if self.known.remove(&key) {
+            self.air.remove(&key);
+            self.rock.remove(&key);
             self.events.push(Event::Forget(key));
         }
     }
@@ -95,13 +109,28 @@ impl Sight {
         self.known.contains(&key)
     }
 
+    /// Whether a chunk is known to be open air.
+    pub(crate) fn is_air(&self, key: NodeKey) -> bool {
+        self.air.contains(&key)
+    }
+
+    /// Whether a chunk is known to have no ground for anything to stand on.
+    pub(crate) fn is_bare(&self, key: NodeKey) -> bool {
+        self.air.contains(&key) || self.rock.contains(&key)
+    }
+
+    /// How high the lowest line from the eye through a chunk was, over its lower side.
+    pub(crate) fn lowest_line(&self, key: NodeKey) -> Option<f32> {
+        self.answer.through.get(&key).copied()
+    }
+
     /// Whether to have a chunk's mesh, or build it to know it.
     pub(crate) fn wants(&self, key: NodeKey) -> bool {
         self.answer.keeps.contains(&key) || self.answer.asked.contains(&key)
     }
 
     /// Whether some of a chunk's box may be where the camera looks (a wide cone).
-    fn in_view(&self, key: NodeKey) -> bool {
+    pub(crate) fn in_view(&self, key: NodeKey) -> bool {
         let (eye, Some(ahead)) = self.view else { return true };
         let half = key.size() as f32 * 0.5;
         let to = key.min().as_vec3() + half - eye;
@@ -184,6 +213,7 @@ impl Sight {
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.near_within(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),
+                through: fan.seen_through(now, HOLD).collect(),
                 bytes: fan.bytes(),
                 lines: fan.lines,
                 micros: started.elapsed().as_micros(),

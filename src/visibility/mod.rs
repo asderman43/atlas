@@ -3,8 +3,9 @@
 //! Lines go out from the eye in the background ([`sight`]); a chunk none meets is hidden
 //! whole, by moving its parts to [`CULLED_LAYER`], and after a while isn't there at all. The
 //! stream hands each chunk it builds over ([`Culling::node_built`], [`Culling::node_gone`])
-//! and asks what to build ([`Culling::sight`]).
+//! and asks what to build ([`Culling::sight`]). Trees go by a rule of their own ([`objects`]).
 
+pub(crate) mod objects;
 pub(crate) mod probe;
 pub(crate) mod sight;
 
@@ -14,6 +15,7 @@ use bevy::{
     render::view::RenderLayers,
 };
 
+use atlas_visibility::objects::lists::{over_line, EVERYTHING};
 use atlas_world::lod::NodeKey;
 
 use crate::{dev::span, render::MainCamera, terrain::stream::TerrainLod};
@@ -24,7 +26,7 @@ pub const CULLED_LAYER: usize = 1;
 /// What the last frame's culling did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CullStats {
-    /// Chunks hidden, and triangles: drawn and hidden, and hidden.
+    /// Chunks hidden, and triangles of the ground: drawn and hidden, and hidden.
     pub hidden: usize,
     pub triangles: usize,
     pub hidden_triangles: usize,
@@ -51,6 +53,8 @@ pub struct Culling {
     /// Chunks hidden or shown since the recorder last took it.
     pub changes: u32,
     sight: sight::Sight,
+    /// Trees, by a rule of their own.
+    pub(crate) objects: objects::Objects,
     /// When chunks were built: one just built is drawn until it has been looked at.
     fresh: HashMap<NodeKey, f32>,
     now: f32,
@@ -67,6 +71,7 @@ impl Default for Culling {
             stats: CullStats::default(),
             changes: 0,
             sight: sight::Sight::default(),
+            objects: Default::default(),
             fresh: HashMap::default(),
             now: 0.0,
         }
@@ -111,6 +116,11 @@ impl Culling {
     /// A chunk's samples changed, and nothing was built of it.
     pub(crate) fn unlearn(&mut self, key: NodeKey) {
         self.sight.forget(key);
+    }
+
+    /// The time of the last frame's culling.
+    pub(crate) fn now(&self) -> f32 {
+        self.now
     }
 
     /// What lines say of the chunks.
@@ -173,7 +183,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     let mut stats = CullStats { lines, meta, pass, ..default() };
     let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
     for (key, parts) in lod.shown_parts() {
-        let triangles: usize = parts.iter().map(|p| p.triangles).sum();
+        let triangles: usize = parts.iter().filter(|p| !p.tree).map(|p| p.triangles).sum();
         stats.triangles += triangles;
         // Not one being replaced, nor the one the eye is in, nor one not looked at yet.
         let new = culling.fresh.get(&key).is_some_and(|t| now - t <= FRESH);
@@ -186,7 +196,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             continue;
         }
         culling.changes += 1;
-        // Its trees stay: they may stand over what hides the ground.
+        // Its trees go by their own rule: they may stand over what hides the ground.
         for part in parts.iter().filter(|p| !p.tree) {
             if hide {
                 commands.entity(part.entity).try_insert(RenderLayers::layer(CULLED_LAYER));
@@ -200,6 +210,16 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
             culling.hidden.remove(&key);
         }
     }
+    // From what height on things are in sight, chunk by chunk.
+    let sight = &culling.sight;
+    let from = |(key, ground): (NodeKey, bool)| {
+        if ground && !culling.hidden.contains(&key) || key.contains(home) || sight.is_air(key) {
+            return Some((key, EVERYTHING));
+        }
+        Some((key, over_line(key, sight.lowest_line(key)?)))
+    };
+    let from: HashMap<NodeKey, f32> = lod.shown_nodes().filter_map(from).collect();
+    culling.changes += culling.objects.see(&mut commands, from);
     stats.micros = started.elapsed().as_micros();
     culling.stats = stats;
 }

@@ -82,14 +82,15 @@ pub(crate) fn screenshot_and_exit(
                     for (key, parts) in lod.shown_parts().filter(|(k, _)| k.level == level) {
                         nodes += 1;
                         hidden += culling.hides(key) as usize;
-                        parts.iter().for_each(|p| triangles[p.tree as usize] += p.triangles);
+                        parts.iter().for_each(|p| triangles[(p.tree || p.grass) as usize] += p.triangles);
                     }
                     if nodes > 0 {
                         info!("census L{level}: {nodes} chunks, {hidden} hidden, {} k ground triangles, {} k tree triangles", triangles[0] / 1000, triangles[1] / 1000);
                     }
                 }
-                let (trees, triangles) = lod.tree_counts();
-                info!("trees: {} k triangles in {trees} nodes", triangles / 1000);
+                let [trees, hidden] = lod.tree_counts(&culling);
+                let (_, foliage, bytes) = lod.mesh_bytes()[1];
+                info!("trees: {} k triangles in {} meshes, {:.1} MB; {} k in {} of them hidden; grass {} k, {:.1} MB", trees.1 / 1000, trees.0, trees.2 as f32 / 1e6, hidden.1 / 1000, hidden.0, (foliage - trees.1) / 1000, (bytes - trees.2) as f32 / 1e6);
                 let c = culling.stats;
                 info!(
                     "culling: {} k of {} k triangles hidden; {} chunks; {} lines, {} us",
