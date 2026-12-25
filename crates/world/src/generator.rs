@@ -22,6 +22,7 @@ mod cones;
 mod fill;
 mod rows;
 mod shape;
+mod window;
 #[cfg(test)]
 mod quick_tests;
 
@@ -442,35 +443,6 @@ impl WorldGen {
     /// is all one side of the surface: `Some(solid)` if so.
     pub fn uniform(columns: &Columns, y0: i32, ny: usize) -> Option<bool> {
         columns.bounds().uniform(y0, ny)
-    }
-
-    /// Fills the dense window `terrain` with the world, at step 1 from its
-    /// origin, on every core.
-    pub fn generate(&self, terrain: &mut Terrain) {
-        self.generate_on(terrain, std::thread::available_parallelism().map_or(4, |n| n.get()).min(16));
-    }
-
-    /// [`generate`](Self::generate) on `threads` threads of its own. While
-    /// playing, a window move uses a few: on every core it crowded out the
-    /// frame's threads, a frame over 16 ms at every move
-    /// (`docs/research/frame-pacing.md`).
-    pub fn generate_on(&self, terrain: &mut Terrain, threads: usize) {
-        let [nx, ny, nz] = terrain.dims();
-        let o = terrain.origin();
-        // Slabs along z, one per thread: columns are a pure function of
-        // position, so the slabs needn't know about each other.
-        let threads = threads.max(1);
-        let slab = nz.div_ceil(threads);
-        std::thread::scope(|scope| {
-            for (k, out) in terrain.samples_mut().chunks_mut(nx * ny * slab).enumerate() {
-                scope.spawn(move || {
-                    let z0 = k * slab;
-                    let depth = out.len() / (nx * ny);
-                    let columns = self.columns(o.xz() + IVec2::new(0, z0 as i32), 1, [nx, depth]);
-                    out.copy_from_slice(&self.fill(&columns, o.y, ny));
-                });
-            }
-        });
     }
 }
 

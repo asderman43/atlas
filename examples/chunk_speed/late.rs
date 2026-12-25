@@ -70,8 +70,19 @@ pub fn report(path: &str, every: usize) {
     let (mut hole, mut blur, mut worst_hole) = (0.0, 0.0, 0.0f64);
     let mut last_look = start;
     let mut needed = 0;
+    // Every build: whether a line had asked for it, or it goes in the place of one there.
+    let mut builds: Vec<(NodeKey, &str)> = Vec::new();
+    let mut shown: HashSet<NodeKey> = HashSet::default();
     for (i, f) in frames.iter().enumerate() {
         for (kind, key) in &f.changes {
+            if *kind == 'B' {
+                let asked = now[&'A'].contains_key(key) || f.changes.contains(&('A', *key));
+                let instead = now[&'I'].keys().any(|k| k != key && k.overlaps(*key));
+                builds.push((*key, if asked { "a line got to it" } else if instead { "in the place of one there" } else { "other" }));
+            }
+            if *kind == 'V' {
+                shown.insert(*key);
+            }
             let set = now.get_mut(&kind.to_ascii_uppercase()).unwrap();
             if kind.is_ascii_uppercase() {
                 set.insert(*key, f.t);
@@ -173,6 +184,13 @@ pub fn report(path: &str, every: usize) {
         for (step, s) in ["found by a line", "waiting to be built", "building", "built, not shown"].iter().zip(&mut steps) {
             println!("    {step:<20} {:>5.1}% of it; {}", 100.0 * s.iter().sum::<f64>() / of.iter().map(|o| o.2 - o.1.since).sum::<f64>().max(1e-9), ms(s));
         }
+    }
+    // Under the ground, and in sight at no look (nor, for the game, drawn for good reason).
+    let buried: Vec<bool> = builds.iter().map(|b| world.underground(b.0) && !seen.contains(&b.0)).collect();
+    println!("  {} builds, {} of them under the ground and never in sight:", builds.len(), buried.iter().filter(|b| **b).count());
+    for why in ["a line got to it", "in the place of one there", "other"] {
+        let of = |b: bool| builds.iter().zip(&buried).filter(|x| x.0 .1 == why && *x.1 == b).count();
+        println!("    {why:<26} {:>4} such, {:>4} not", of(true), of(false));
     }
     let mut times: Vec<f64> = frames.iter().skip(1).map(|f| f.ms).collect();
     times.sort_by(f64::total_cmp);
