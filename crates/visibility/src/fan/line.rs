@@ -7,7 +7,10 @@ use bevy_math::prelude::*;
 
 use crate::{canopy::OVER, grid::Found, Pass, CELLS};
 
-use super::{Fan, For, Here, Met, HOLD, LEADS};
+use super::{Fan, For, Here, Met, Tall, HOLD, LEADS};
+
+/// Room for rounding, in cells, where a line is held against the heights of trees.
+const NEAR: f32 = 0.1;
 
 /// A line to follow.
 #[derive(Clone, Copy)]
@@ -91,10 +94,15 @@ impl Fan {
 
     /// A line passes through the trees of `c` between `t` and `end`, if it does.
     fn brush(&self, c: Found, eye: Vec3, d: Vec3, t: f32, end: f32, meet: &mut impl FnMut(usize, What)) {
-        let Some(canopy) = &self.tall[c.id] else { return };
+        let Some(Tall { canopy, heights: [low, high] }) = &self.tall[c.id] else { return };
         let scale = CELLS as f32 / c.size;
         let a = eye - self.grid.origin.as_vec3() + d * t - c.lo;
-        if canopy.meets(a * scale, d, (end - t) * scale) {
+        let (a, length) = (a * scale, (end - t) * scale);
+        let (y, z) = (a.y.min(a.y + d.y * length), a.y.max(a.y + d.y * length));
+        if y > high + NEAR || z < low - NEAR {
+            return;
+        }
+        if canopy.meets(a, d, length) {
             meet(c.id, What::Met(eye + d * (t + end) * 0.5));
         }
     }

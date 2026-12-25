@@ -6,7 +6,7 @@ use atlas_voxel::APRON;
 use atlas_world::{lod::LEVELS, terrain::STRIDE};
 use bevy_math::prelude::*;
 
-use crate::{canopy::OVER, grid::{NONE, SIDE}, words::Root, CELLS};
+use crate::{grid::{NONE, SIDE}, words::Root, CELLS};
 
 use super::{super::{line::{Event, Ray, What}, Fan, For, Here}, wide::*, Lanes, AIR, SURFACE};
 
@@ -14,7 +14,7 @@ impl Fan {
     /// The lanes between chunks go into the next one, and through it if it is air.
     #[inline]
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn cross(&self, l: &mut Lanes, rays: &[Ray], between: &mut u32, inside: &mut u32, tall: bool, events: &mut Vec<Event>) {
+    pub(super) unsafe fn cross(&self, l: &mut Lanes, rays: &[Ray], between: &mut u32, inside: &mut u32, events: &mut Vec<Event>) {
         let t = f(&l.t);
         let (o, d, inverse) = (three!(x => f(&l.o[x])), three!(x => f(&l.d[x])), three!(x => f(&l.inverse[x])));
         let going = mask_of(*between);
@@ -101,11 +101,13 @@ impl Fan {
             set(&mut l.lo[x], lo[x], going);
         }
         let mut rest = now;
-        let mut near = 0;
-        if tall {
+        // Low enough for the trees of the chunk below.
+        let near = {
             let low = _mm256_min_ps(_mm256_add_ps(o[1], _mm256_mul_ps(d[1], t)), _mm256_add_ps(o[1], _mm256_mul_ps(d[1], out)));
-            near = _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LT_OQ>(low, _mm256_add_ps(lo[1], _mm256_set1_ps(OVER)))) as u32;
-        }
+            // SAFETY: a height for each chunk.
+            let trees = unsafe { _mm256_i32gather_ps::<4>(self.below.as_ptr(), id) };
+            _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LT_OQ>(low, trees)) as u32
+        };
         let air = lanes(_mm256_cmpeq_epi32(kind, _mm256_set1_epi32(AIR)));
         let surface = lanes(_mm256_cmpeq_epi32(kind, _mm256_set1_epi32(SURFACE))) & now;
         let mut ended = 0;

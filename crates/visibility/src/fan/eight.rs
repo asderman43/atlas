@@ -11,7 +11,9 @@ mod wide;
 #[cfg(test)]
 mod tests;
 
-use crate::words::Root;
+use bevy_math::Vec3;
+
+use crate::{canopy::OVER, words::Root, CELLS};
 
 use wide::*;
 
@@ -25,9 +27,9 @@ pub(super) struct Flat {
     size: f32,
     level: i32,
     kind: i32,
-    /// Trees or grass stand on it.
-    tall: i32,
-    _room: i32,
+    /// The lowest and the highest of its trees, from the grid's corner, with some room; the
+    /// lowest over the highest: none.
+    trees: [f32; 2],
 }
 
 const AIR: i32 = 1;
@@ -83,8 +85,23 @@ impl Fan {
                 Here::Rock => (2, Root::default()),
                 Here::Surface(m, _) => (SURFACE, m.root()),
             };
-            self.flat.push(Flat { lo: c.lo.to_array(), size: c.size, level: c.level as i32, kind, tall: -(self.tall[i].is_some() as i32), _room: 0 });
+            let cell = c.size / CELLS as f32;
+            let trees = self.tall[i].as_ref().map_or([f32::INFINITY, f32::NEG_INFINITY], |t| [c.lo.y + (t.heights[0] - 1.0) * cell, c.lo.y + (t.heights[1] + 1.0) * cell]);
+            self.flat.push(Flat { lo: c.lo.to_array(), size: c.size, level: c.level as i32, kind, trees });
             self.roots.push(root);
+        }
+        self.below.clear();
+        let any = self.tall.iter().any(Option::is_some);
+        for i in 0..self.here.len() {
+            let c = self.grid.chunk(i);
+            let under = Vec3::new(c.lo.x + c.size * 0.5, c.lo.y - 1.0, c.lo.z + c.size * 0.5);
+            self.below.push(match any.then(|| self.grid.find(under, c.level)) {
+                None => f32::NEG_INFINITY,
+                // One chunk is under all of it.
+                Some(Some(b)) if b.level >= c.level => self.flat[b.id].trees[1],
+                // Several may be: which, `Fan::under` looks up.
+                Some(_) => c.lo.y + OVER,
+            });
         }
     }
 
@@ -102,7 +119,6 @@ impl Fan {
         let mut next = 0;
         // Lanes between chunks, and those in one.
         let (mut between, mut inside) = (0u32, 0u32);
-        let tall = self.tall.iter().any(Option::is_some);
         loop {
             let mut idle = !(between | inside) & 255;
             while idle != 0 && next < rays.len() {
@@ -122,7 +138,7 @@ impl Fan {
             }
             if between.count_ones() >= inside.count_ones() {
                 // SAFETY: as asked of the caller.
-                unsafe { self.cross(&mut l, rays, &mut between, &mut inside, tall, events) };
+                unsafe { self.cross(&mut l, rays, &mut between, &mut inside, events) };
             } else {
                 // SAFETY: the same.
                 unsafe { self.step(&mut l, rays, &mut between, &mut inside, events) };

@@ -139,6 +139,12 @@ enum Here {
     Surface(Arc<Words>, Crests),
 }
 
+/// What stands on a chunk, and [`Canopy::heights`]: most lines pass over all of it.
+struct Tall {
+    canopy: Arc<Canopy>,
+    heights: [f32; 2],
+}
+
 pub struct Fan {
     pub known: HashMap<NodeKey, Known>,
     pub met: HashMap<NodeKey, Met>,
@@ -149,13 +155,16 @@ pub struct Fan {
     keys: Vec<NodeKey>,
     /// Per chunk of `keys`: what lines find there; brought up to date when changed.
     here: Vec<Here>,
-    tall: Vec<Option<Arc<Canopy>>>,
+    tall: Vec<Option<Tall>>,
     stale: bool,
     grid: Grid,
     /// `here` and `grid` as `eight.rs` reads them. The roots point into the words `here` holds:
     /// both are made anew together ([`Fan::flatten`]).
     #[cfg(target_arch = "x86_64")]
     flat: Vec<eight::Flat>,
+    /// Per chunk, how high the trees of the one below stand into it.
+    #[cfg(target_arch = "x86_64")]
+    below: Vec<f32>,
     #[cfg(target_arch = "x86_64")]
     roots: Vec<crate::words::Root>,
     leads: Vec<Vec3>,
@@ -177,7 +186,7 @@ pub struct Fan {
 
 impl Default for Fan {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), canopies: HashMap::default(), keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
+        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), canopies: HashMap::default(), keys: Vec::new(), here: Vec::new(), tall: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] below: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
     }
 }
 
@@ -211,7 +220,7 @@ impl Fan {
 
     fn refresh(&mut self) {
         self.stale = false;
-        self.tall = self.keys.iter().map(|k| self.canopies.get(k).cloned()).collect();
+        self.tall = self.keys.iter().map(|k| self.canopies.get(k).map(|c| Tall { canopy: c.clone(), heights: c.heights() })).collect();
         self.here = self.keys.iter().map(|k| match self.known.get(k) {
             None => Here::Unknown,
             Some(Known::Air) => Here::Air,

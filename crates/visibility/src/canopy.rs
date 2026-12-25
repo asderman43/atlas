@@ -47,6 +47,12 @@ impl Canopy {
         out.iter().any(|t| t[1] > 0).then_some(Canopy(out))
     }
 
+    /// The lowest and the highest of it, in owned cells: a line all over or all under that
+    /// doesn't meet it.
+    pub fn heights(&self) -> [f32; 2] {
+        self.0.iter().filter(|t| t[1] > 0).fold([f32::INFINITY, f32::NEG_INFINITY], |h, t| [h[0].min(t[0] as f32), h[1].max(t[1] as f32)])
+    }
+
     /// Whether a line from `a` along `d`, `length` on, passes through it (owned cells; `y`
     /// may be over the chunk).
     pub fn meets(&self, a: Vec3, d: Vec3, length: f32) -> bool {
