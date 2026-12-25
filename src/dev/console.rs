@@ -322,6 +322,11 @@ fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod
     for mut v in &mut foliage {
         v.set_if_neq(want);
     }
+    for e in lod.waiting_trees() {
+        if let Ok(mut v) = foliage.get_mut(e) {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
 }
 
 fn show_console(console: Res<Console>, mut panel: Query<&mut Visibility, With<ConsolePanel>>, mut text: Query<&mut Text, With<ConsoleText>>) {

@@ -7,6 +7,8 @@
 //! > It touches a chunk that is shown (its ground drawn, or open air a line reached), or one a line
 //! > from the eye went through, and it stands as high there as the lowest of those lines.
 //!
+//! The game takes all air it knows of for reached, as the lines don't say (`docs/memory/culling.md`).
+//!
 //! - [`touch`]: which chunks a shape touches.
 //! - [`lists`]: which groups of objects are drawn, kept up as chunks come into sight and go.
 //! - [`reach`]: which chunks not built may have objects that reach into one that counts.
@@ -43,8 +45,8 @@ impl Kind {
     /// objects no farther off than that ([`reach`]).
     pub fn reach(self) -> Reach {
         match self {
-            // The widest canopies of the coarsest levels.
-            Kind::Tree => Reach { side: 22.0, up: 19.0, down: 2.0 },
+            // The widest canopies of the coarsest levels; bushes there, as meshes, go into the ground.
+            Kind::Tree => Reach { side: 22.0, up: 19.0, down: 4.0 },
             Kind::Building => Reach { side: 260.0, up: 260.0, down: 10.0 },
             Kind::Hanging => Reach { side: 12.0, up: 2.0, down: 170.0 },
         }

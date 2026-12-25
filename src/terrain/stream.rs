@@ -356,6 +356,11 @@ impl TerrainLod {
         parts.filter(|p| p.object.is_some_and(|id| culling.objects.draws(id))).map(|p| p.entity)
     }
 
+    /// Trees of chunks that aren't there, in the place of ones still drawn: hidden till those go.
+    pub(crate) fn waiting_trees(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.standing.waiting(|k| self.is_shown(k))
+    }
+
     /// Node builds in flight.
     pub fn building(&self) -> usize {
         self.pending.len()
@@ -1129,7 +1134,7 @@ pub fn stream_terrain(
     }
     let pending = &lod.pending;
     lod.outdated.retain(|k| pending.contains_key(k));
-    lod.tend_standing(&mut commands, &mut meshes, &handles, &mut culling, &edits, eye, secs);
+    lod.tend_standing(&mut commands, &mut meshes, &handles, &mut culling, &edits, eye, secs, started + INSTALL_BUDGET);
     lod.stats.install_ms += ms(started);
 
     let t_queue = std::time::Instant::now();

@@ -39,6 +39,10 @@ impl Objects {
         self.lists.draws(id)
     }
 
+    pub(crate) fn group(&self, id: u32) -> &Group {
+        self.lists.group(id)
+    }
+
     /// The chunks where objects may be in sight, and from what height on.
     pub(crate) fn from(&self) -> &HashMap<NodeKey, f32> {
         self.lists.from()

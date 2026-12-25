@@ -12,7 +12,9 @@ struct Random(u32);
 
 impl Random {
     fn next(&mut self) -> f32 {
-        (self.0 ^= self.0 << 13, self.0 ^= self.0 >> 17, self.0 ^= self.0 << 5);
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
         (self.0 >> 8) as f32 / (1 << 24) as f32
     }
 

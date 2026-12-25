@@ -32,7 +32,7 @@ pub fn tree_object(key: NodeKey, tree: &Tree, cards: Option<&[Vec2; KINDS.len()]
     }
     let mut b = Builder::default();
     add_tree(&mut b, tree, Vec3::ZERO, detail(key.level), wide);
-    Object::new(Kind::Tree, key, tree.root, b.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|i| b.positions[t[i] as usize])))
+    Object::new(Kind::Tree, key, tree.root, b.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| b.positions[i as usize])))
 }
 
 /// Node `key`'s trees in groups. Each tree is in one mesh only, whatever it touches.

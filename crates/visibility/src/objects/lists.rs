@@ -28,6 +28,13 @@ pub struct Group {
     pub top: f32,
 }
 
+impl Group {
+    /// Whether it is in sight, by these chunks and from what height on each counts.
+    pub fn seen_from(&self, chunks: &[(NodeKey, f32)]) -> bool {
+        chunks.iter().any(|(k, from)| self.top >= *from && self.chunks.contains(k))
+    }
+}
+
 #[derive(Default)]
 pub struct Lists {
     /// Per chunk, the groups that touch it.
@@ -70,6 +77,11 @@ impl Lists {
 
     pub fn draws(&self, id: u32) -> bool {
         self.count[id as usize] > 0
+    }
+
+    /// A group that is there.
+    pub fn group(&self, id: u32) -> &Group {
+        self.groups[id as usize].as_ref().expect("a group that is there")
     }
 
     /// The chunks where something may be in sight, and from what height on.

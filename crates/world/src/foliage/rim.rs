@@ -16,6 +16,8 @@ use atlas_voxel::VoxelBuffer;
 /// canopy as wide as it is near by.
 const TALL: f32 = 13.3;
 const WIDE: f32 = 5.0;
+/// How far under its root any goes: a far bush, drawn wide.
+const DEEP: f32 = 3.6;
 
 /// The trees rooted in `key` that may reach into one of `boxes`: all that do, and some near
 /// them that don't. Canopies are drawn `wide` times as wide as near by; `margin` is kept
@@ -62,7 +64,7 @@ fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, m
             let (side, tall) = (scale * WIDE * wide + margin, scale * TALL + margin);
             let inside = p.cmpge(min.xz()).all() && p.cmplt(max.xz()).all();
             // What a tree there may reach, its root anywhere from `low` to `high`.
-            let reaches = |low: f32, high: f32| boxes.iter().any(|(lo, hi)| p.cmpge(lo.xz() - side).all() && p.cmple(hi.xz() + side).all() && low - 1.0 - margin <= hi.y && high + tall >= lo.y);
+            let reaches = |low: f32, high: f32| boxes.iter().any(|(lo, hi)| p.cmpge(lo.xz() - side).all() && p.cmple(hi.xz() + side).all() && low - DEEP - margin <= hi.y && high + tall >= lo.y);
             // Most are too far in: told before the generator is asked.
             if !inside || !reaches(min.y, max.y) || felled.contains(cell) {
                 continue;
