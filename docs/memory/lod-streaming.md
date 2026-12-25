@@ -20,7 +20,7 @@ Reasoning: `docs/design/world-and-lod.md`, `docs/research/lod-seams.md`. What is
 
 ## Memory
 
-- **Memory.** Terrain meshes are GPU-only (`render::terrain::material::terrain_mesh`: `RENDER_WORLD`, 24-byte packed vertices, flat-shaded copies welded, 16-bit indices where they fit; the entity gets its `Aabb` at spawn, since Bevy can't compute one later). Grass is built for every level-0 node, in its trees' mesh. A window move rebuilds only chunks lacking patches they now need (edited in the old window; those it left first: `TerrainLod::urgent`). Start-up installs nodes as they land (`TerrainLod::start_all`), so meshes never pile up in RAM. Run experiments in a cage (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 ...`): an OOM once took the machine down.
+- **Memory.** Terrain meshes are GPU-only (`render::terrain::material::terrain_mesh`: `RENDER_WORLD`, 24-byte packed vertices, flat-shaded copies welded, 16-bit indices where they fit; the entity gets its `Aabb` at spawn, since Bevy can't compute one later). Grass is built for every level-0 node. A window move rebuilds only chunks lacking patches they now need (edited in the old window; those it left first: `TerrainLod::urgent`). Start-up installs nodes as they land (`TerrainLod::start_all`), so meshes never pile up in RAM. Run experiments in a cage (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 ...`): an OOM once took the machine down.
 
 ## Replacing what is drawn
 
