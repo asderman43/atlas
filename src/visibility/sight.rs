@@ -9,14 +9,14 @@
 //! `ATLAS_EXP=sightlog` logs each pass, and what is wanted and not built yet.
 
 use bevy::{
-    platform::collections::HashSet,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     tasks::{block_on, ComputeTaskPool, Task},
 };
 
 use atlas_mesh::Masks;
 use atlas_visibility::{fan::{Eyes, Fan, Known}};
-use atlas_world::lod::NodeKey;
+use atlas_world::lod::{ancestor, NodeKey};
 
 use crate::dev::{exp, span};
 
@@ -45,6 +45,8 @@ struct Answer {
     /// Worth a mesh, and chunks not known that a line got to.
     keeps: HashSet<NodeKey>,
     asked: HashSet<NodeKey>,
+    /// The eighths of the chunks met that lines got to.
+    parts: HashMap<NodeKey, u8>,
     bytes: usize,
     lines: usize,
     micros: u128,
@@ -124,6 +126,12 @@ impl Sight {
         }
     }
 
+    /// Whether a line got to the part of `old` that finer `key` is to take the place of.
+    pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> bool {
+        let part = ancestor(key, old.level - 1).index - old.index * 2;
+        self.answer.parts.get(&old).is_some_and(|p| p >> (part.x + 2 * part.y + 4 * part.z) & 1 != 0)
+    }
+
     pub(crate) fn draws(&self, key: NodeKey) -> bool {
         self.answer.draws.contains(&key)
     }
@@ -189,6 +197,7 @@ impl Sight {
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.near_within(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),
+                parts: fan.parts(now, KEEP),
                 bytes: fan.bytes(),
                 lines: fan.lines,
                 micros: started.elapsed().as_micros(),

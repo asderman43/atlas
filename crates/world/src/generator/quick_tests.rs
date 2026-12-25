@@ -96,3 +96,62 @@ fn rows_are_near_the_noise() {
     println!("{n} values, at the most {worst} off");
     assert!(n > 1_000_000 && worst < NEAR / 2.0, "{worst} of {n}");
 }
+
+/// What this processor needs at the least for the noises a chunk can't do without, against what
+/// it takes now (`docs/research/chunk-speed.md`):
+/// `cargo test --release -p atlas-world least -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn the_least_a_chunk_costs() {
+    let best = |runs: usize, f: &mut dyn FnMut()| {
+        (0..runs).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e6 }).fold(f64::MAX, f64::min)
+    };
+    let gen = WorldGen::default();
+    // One octave of the land's noise at every column of a node, eight at a time; nothing else.
+    let mut sum = 0.0;
+    let grid = 66 * 66;
+    let octave = best(2000, &mut || sum += octaves(grid, 1));
+    // The octaves a column asks with no term skipped that this one place needs.
+    println!("columns: one octave at {grid} places {octave:.1} us");
+    for (name, key) in [("hills", IVec3::new(6, 0, -7)), ("under them", IVec3::new(6, -1, -7)), ("deep caves", IVec3::new(24, -1, 20))] {
+        let key = crate::lod::NodeKey { level: 0, index: key };
+        let o = key.sample_origin();
+        let columns = gen.columns(o.xz(), 1, [64, 64]);
+        let block = gen.fill(&columns, o.y, 64);
+        // Under the ground, a density that isn't full either way is a cave's distance: it rests
+        // on two noise values or more.
+        let partly = (0..block.len()).filter(|i| {
+            let (x, y, z) = (i % 64, i / 64 % 64, i / 4096);
+            let c = &columns.columns[x + 64 * z];
+            c.height - (o.y + y as i32) as f32 > 6.0 && !matches!(block[*i].density(), 0 | 255)
+        }).count();
+        let mut read = [Eight([0.0; 8]); 64];
+        let list: Vec<u32> = (0..64).collect();
+        let mut rows = Block::new(7, 1, o.x, o.z, 64, 1, (0..64).map(|j| (o.y + j) as f32).collect(), 0..64);
+        rows::read(&mut rows, 0, 0, &list, &mut read);
+        let value = best(20_000, &mut || drop(std::hint::black_box(rows::read(&mut rows, 0, 0, &list, &mut read)))) / 512.0;
+        let whole = best(200, &mut || drop(std::hint::black_box(gen.fill(&columns, o.y, 64))));
+        let shapes = best(200, &mut || drop(std::hint::black_box(gen.columns(o.xz(), 1, [64, 64]))));
+        println!("{name}: columns {shapes:.0} us; samples {whole:.0} us; {partly} samples rest on 2 noise values or more, {:.4} us a value read: {:.0} us at the least", value, partly as f64 * 2.0 * value);
+    }
+    std::hint::black_box(sum);
+}
+
+on_lanes! {
+    fn octaves(places: usize, count: u32) -> f32 = octaves_on
+}
+
+#[inline(always)]
+fn octaves_on<V: Lanes>(places: usize, count: u32) -> f32 {
+    let mut sum = V::all(0.0);
+    let ahead = V::from_fn(|i| i as f32 * 0.01);
+    for j in (0..places).step_by(V::N) {
+        let x = ahead + V::all(j as f32 * 0.01);
+        for o in 0..count {
+            sum = sum + x.perlin2(x * V::all(0.7), o);
+        }
+    }
+    let mut v = [0.0; 8];
+    sum.store(&mut v);
+    v[0]
+}

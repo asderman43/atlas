@@ -79,6 +79,18 @@ impl Fan {
             },
         };
         self.met.insert(key, met);
+        if key.level > 0 {
+            // A little over to the next ones: a mesh goes on to its chunk's face, and the lines
+            // go by samples.
+            let near = 2.0 * key.step() as f32;
+            let from = point - (key.min().as_vec3() + key.size() as f32 * 0.5);
+            let parts = self.parts.entry(key).or_insert([f32::NEG_INFINITY; 8]);
+            for (i, at) in parts.iter_mut().enumerate() {
+                if (0..3).all(|a| if i >> a & 1 != 0 { from[a] >= -near } else { from[a] <= near }) {
+                    *at = now;
+                }
+            }
+        }
         if old.is_none_or(|m| now - m.near.max(m.at) > HOLD || (what == For::Sight && now - m.at > HOLD)) {
             if self.leads.len() < LEADS {
                 self.leads.push(d);

@@ -205,6 +205,8 @@ pub struct TerrainLod {
     unlearned: Vec<NodeKey>,
     /// Per node wanted, when a line last asked for it, or it was built.
     touched: HashMap<NodeKey, f32>,
+    /// Per node wanted in the place of an old one, whether it is under the ground.
+    buried: HashMap<NodeKey, bool>,
     /// Nodes whose seam parts may have to show or hide: a node across a
     /// face came, went, showed, hid or changed.
     seams_dirty: HashSet<NodeKey>,
@@ -282,6 +284,7 @@ impl TerrainLod {
             unlearned: Vec::new(),
             beyond: HashSet::default(),
             touched: HashMap::default(),
+            buried: HashMap::default(),
             seams_dirty: HashSet::default(),
             seam_hides: Vec::new(),
             fading: Vec::new(),
@@ -751,14 +754,16 @@ impl TerrainLod {
     /// The nodes wanted that no line meets nor asks for, of every level: at once
     /// if they aren't built. Those built stay a moment, and so do builds under way.
     /// A new node in the place of one that is drawn is built whatever the lines say:
-    /// they haven't looked at it yet, and the old one waits for it.
+    /// they haven't looked at it yet, and the old one waits for it. But not one wholly under
+    /// the ground where no line got to that part of the old one: it isn't made unless one does.
     fn out_of_sight(&mut self, culling: &Culling, edits: &EditStore, eye: Vec3, now: f32) -> HashSet<NodeKey> {
         if crate::dev::config::config().all {
             return HashSet::default();
         }
         let sight = culling.sight();
-        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, .. } = self;
+        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, gen, buried, .. } = self;
         touched.retain(|k, _| wanted.contains(k));
+        buried.retain(|k, _| wanted.contains(k));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.entity.is_some() && r.shown && !culling.hides(**k)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
@@ -772,7 +777,8 @@ impl TerrainLod {
             }
             // Known sky or bedrock costs nothing to know.
             let known = !resident.contains_key(*k) && bounds.known_empty(**k) && edits_for(**k, edits).is_empty();
-            !known && !pending.contains_key(*k) && !old.iter().any(|o| o.overlaps(**k))
+            let needed = |o: &NodeKey| o.overlaps(**k) && !(o.level > k.level && *buried.entry(**k).or_insert_with(|| is_buried(**k, gen)) && !sight.gets_to(*o, **k));
+            !known && !pending.contains_key(*k) && !old.iter().any(needed)
         };
         wanted.iter().filter(|k| unseen(k)).copied().collect()
     }
@@ -812,6 +818,14 @@ fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&
         meshes.remove(h.id());
     }
     commands.entity(e).despawn();
+}
+
+/// Whether a node lies under the generated ground, by the ground at 25 places over it. (Wrong
+/// for a pit between them: then it is made once a line gets there.)
+fn is_buried(key: NodeKey, gen: &WorldGen) -> bool {
+    let (from, quarter) = (key.min().as_vec3(), key.size() as f32 / 4.0);
+    let at: [Vec2; 25] = std::array::from_fn(|i| from.xz() + Vec2::new((i % 5) as f32, (i / 5) as f32) * quarter);
+    gen.shapes_at(&at).iter().all(|s| s.height > key.max().y as f32 + 4.0)
 }
 
 /// The edit bricks a node's buffer reads: its samples span `CHUNK` steps.
