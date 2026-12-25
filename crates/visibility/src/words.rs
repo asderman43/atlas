@@ -46,6 +46,35 @@ fn place(i: usize) -> [usize; 3] {
     [i & 3, i >> 2 & 3, i >> 4]
 }
 
+/// The parts from `lo` to `hi` along each axis, as bits of a block. By `lo + 4 * hi`,
+/// either way round.
+const SPANS: [[u64; 16]; 3] = {
+    let mut out = [[0; 16]; 3];
+    let mut i = 0;
+    while i < 64 * 16 {
+        let (part, span) = (i % 64, i / 64);
+        let (lo, hi) = if span % 4 < span / 4 { (span % 4, span / 4) } else { (span / 4, span % 4) };
+        let at = [part & 3, part >> 2 & 3, part >> 4];
+        let mut axis = 0;
+        while axis < 3 {
+            if at[axis] >= lo && at[axis] <= hi {
+                out[axis][span] |= 1 << part;
+            }
+            axis += 1;
+        }
+        i += 1;
+    }
+    out
+};
+
+/// The parts of the box round two places of a block, whose size is `1 << shift - 17`
+/// samples a part. Places are as [`Words::pass`] keeps them.
+#[inline(always)]
+fn span(a: [u32; 3], b: [u32; 3], shift: u32) -> u64 {
+    let of = |axis: usize| SPANS[axis][(a[axis] >> shift & 3 | (b[axis] >> shift & 3) << 2) as usize];
+    of(0) & of(1) & of(2)
+}
+
 impl Words {
     /// Whether a sample of the chunk's buffer is solid.
     pub fn solid(&self, s: UVec3) -> bool {
@@ -110,13 +139,30 @@ impl Words {
         let still = d.cmpeq(Vec3A::ZERO);
         let (blocks, leaves) = (&self.blocks[..], &self.leaves[..]);
         let root = blocks[0];
+        let place = |t: f32| (a + d * (t + 1e-3)).clamp(Vec3A::splat(64.0), Vec3A::splat(127.999));
+        // Nothing but air in the box round the whole way.
+        if (root.rock | root.mixed) & span(place(0.0).to_array().map(f32::to_bits), place(length).to_array().map(f32::to_bits), 21) == 0 {
+            return Pass::default();
+        }
+        // Where the block of `1 << bits - 17` samples round a place is left.
+        let leaves_at = |at: [u32; 3], bits: u32| {
+            let [x, y, z] = at.map(|v| f32::from_bits(v & u32::MAX << bits));
+            let edge = Vec3A::new(x, y, z) + up * (1u32 << (bits - 17)) as f32;
+            Vec3A::select(still, Vec3A::INFINITY, (edge - a) * inverse).min_element()
+        };
+        // Its last place on the way there, or the line's.
+        let last = |at: [u32; 3], out: f32, bits: u32| {
+            let lo = Vec3A::from_array(at.map(|v| f32::from_bits(v & u32::MAX << bits)));
+            let hi = Vec3A::from_array(at.map(|v| f32::from_bits(v | !(u32::MAX << bits))));
+            place(out.min(length)).clamp(lo, hi).to_array().map(f32::to_bits)
+        };
         let mut t = 0.0f32;
         let mut skims = false;
         // The leaf and the block last stepped through: the next step is mostly there too.
         let (mut in_block, mut block) = (64, Block::default());
         let (mut in_leaf, mut leaf) = (64, 0u64);
         while t < length {
-            let p = (a + d * (t + 1e-3)).clamp(Vec3A::splat(64.0), Vec3A::splat(127.999));
+            let p = place(t);
             let [x, y, z] = p.to_array().map(f32::to_bits);
             let i = x >> 21 & 3 | (y >> 21 & 3) << 2 | (z >> 21 & 3) << 4;
             let mut bits = 21;
@@ -125,6 +171,11 @@ impl Words {
                 if i != in_block {
                     (in_block, in_leaf) = (i, 64);
                     block = blocks[(root.first + (root.mixed & ((1 << i) - 1)).count_ones()) as usize];
+                    let out = leaves_at([x, y, z], 21);
+                    if (block.rock | block.mixed) & span([x, y, z], last([x, y, z], out, 21), 19) == 0 {
+                        t = out.max(t + 1e-3);
+                        continue;
+                    }
                 }
                 let j = x >> 19 & 3 | (y >> 19 & 3) << 2 | (z >> 19 & 3) << 4;
                 bits = 19;
@@ -133,6 +184,16 @@ impl Words {
                     if j != in_leaf {
                         in_leaf = j;
                         leaf = leaves[(block.first + (block.mixed & ((1 << j) - 1)).count_ones()) as usize];
+                        // With the samples under it, which it might skim; those of the leaf
+                        // below aren't at hand.
+                        let out = leaves_at([x, y, z], 19);
+                        let end = last([x, y, z], out, 19);
+                        let box_ = span([x, y, z], end, 17);
+                        let low = y.min(end[1]) >> 17 & 3;
+                        if leaf & (box_ | box_ >> 4) == 0 && (skims || low > 0) {
+                            t = out.max(t + 1e-3);
+                            continue;
+                        }
                     }
                     rock = leaf >> (x >> 17 & 3 | (y >> 17 & 3) << 2 | (z >> 17 & 3) << 4) & 1 != 0;
                     bits = 17;
@@ -142,12 +203,10 @@ impl Words {
                 let at_once = t == 0.0;
                 return Pass { meets: skims || !(at_once && inside), stops: true, at_once, at: t };
             }
-            let mask = u32::MAX << bits;
-            let edge = Vec3A::new(f32::from_bits(x & mask), f32::from_bits(y & mask), f32::from_bits(z & mask)) + up * (1u32 << (bits - 17)) as f32;
-            let out = Vec3A::select(still, Vec3A::INFINITY, (edge - a) * inverse).min_element();
+            let out = leaves_at([x, y, z], bits);
             // The mesh stands up to a cell over its highest sample, the cube half: a line
             // through the half between meets it, though it may go on.
-            if bits == 17 && !skims && p.y.min(a.y + d.y * out) - f32::from_bits(y & mask) < 0.5 {
+            if bits == 17 && !skims && p.y.min(a.y + d.y * out) - f32::from_bits(y & u32::MAX << bits) < 0.5 {
                 skims = if y >> 17 & 3 > 0 {
                     leaf >> (x >> 17 & 3 | ((y >> 17 & 3) - 1) << 2 | (z >> 17 & 3) << 4) & 1 != 0
                 } else {
