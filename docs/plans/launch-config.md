@@ -57,6 +57,7 @@ newer `format` than the game knows is neither loaded nor written over.
   compared, then the folder renamed to its name. So a folder with its final name is whole, and what an interrupted
   copy left is thrown away and done again. `data/saves/copied.txt` lists what was dealt with, or a deleted world would
   come back from the old folder. The old folder is never written to.
+- **Only into the usual `data/`:** another `--data` is a place of its own.
 - **A copy that fails** keeps its slot from being saved to for that session: else the fresh world would take the place,
   and the old one would never be copied.
 

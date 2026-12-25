@@ -36,7 +36,7 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 
 ## Comparing pictures
 
-Everything there: `ATLAS_ALL=1 ATLAS_CMD="culling off"`. Then `image_diff a.png b.png 8 50-670 158,196,240`: rows without the HUD, and with the sky's colour it also counts holes, which is the number to trust while moving. `ATLAS_EXP=sightlog` logs every pass and what is lacking. F4 freezes the culling to fly round it.
+Everything there: `--all-chunks --command "culling off"`. Then `image_diff a.png b.png 8 50-670 158,196,240`: rows without the HUD, and with the sky's colour it also counts holes, which is the number to trust while moving. `ATLAS_EXP=sightlog` logs every pass and what is lacking. F4 freezes the culling to fly round it.
 
 ## The harness (`examples/isosurface_bench/culling/`)
 

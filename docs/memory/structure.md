@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 ---
 
@@ -26,7 +26,8 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
 
 - `src/` (`atlas`, the game):
   - `app.rs`: `AtlasPlugin`, all wiring. `AppState` (`Loading`, `Playing`) gates the world's systems. `Update` runs in `Step` sets, chained: `Load`, `Window`, `Act`, `Terrain`, `Show`. A new system goes in the step it belongs to, rather than getting its own `.after()`;
-  - `loading.rs`, `persist.rs` (save/load systems), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs` reads every `ATLAS_*` variable once: use `dev::config::config()`, never `std::env`; `profile.rs`);
+  - `loading.rs`, `persist.rs` (save/load systems; `persist/`: the world folder, old saves, the start), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs`: this run's settings, use `dev::config::config()`, never `std::env`; `profile.rs`);
+  - `settings/` (where the settings come from: launch options, old variables, `data/config/*.yaml`, key bindings; `docs/memory/play-dev.md`);
   - `terrain/` (`stream.rs`: LOD streaming; `window.rs`: the moving window and remeshing);
   - `visibility/` (`Culling`, a resource of its own: each node's cull data, the cull pass `cull_terrain`, the stand-ins seen into; the stream tells it when a node is built or gone and asks it which buried nodes to build; `world_tests.rs` runs streaming and culling headless on a world dug into and loaded over);
   - `play/` (`camera`, `cursor`, `tools`);

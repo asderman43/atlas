@@ -89,44 +89,27 @@ streamed around the camera.
 | **R** | build (never into the camera) |
 | **1–8** | build material: grass, dirt, sand, stone, deep stone, snow, gravel, moss |
 | **Q** | place a torch, or take back the one there (the nearest 24 are lit; digging takes them away) |
-| **F1** | debug view: eye, focus and the `ATLAS_VIEW` to take the same view again, frame times, terrain counts, GPU pass times with `ATLAS_GPU_TIMES=1` (`ATLAS_DEBUG=1` starts with it open). F2–F4, F10–F12 open pages not bound yet |
-| **F7** | draw mode, cycling normal → faces (every triangle of terrain, trees and cards in its own flat colour) → wire (only the edges of every drawn triangle, near and far; faces not drawn) → normal (`ATLAS_DRAW=faces` or `wire` starts in one; `src/render/draw.rs`) |
+| **F1** | debug view: eye, focus and the `--view` to take the same view again, frame times, terrain counts, GPU pass times with `--gpu-times` (`--debug` starts with it open). F2–F4, F10–F12 open pages not bound yet |
+| **F7** | draw mode, cycling normal → faces (every triangle of terrain, trees and cards in its own flat colour) → wire (only the edges of every drawn triangle, near and far; faces not drawn) → normal (`--draw faces` or `wire` starts in one; `src/render/draw.rs`) |
 | **C** | culling of terrain out of sight on or off (on by default; the HUD counts what it hides) |
 | **F4**, **F3** | freeze the culling and fly round it; change its lines |
-| **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`ATLAS_RECORD=dir` records a whole run) |
+| **F8** | record: every frame (time, memory, camera, streaming work, keys) and events to `recordings/<date-time>/` until F8 again; `scripts/record_report.py <dir>` finds the hitches and what they had in common (`--record dir` records a whole run) |
 | **F5** | save to the current slot (also saved on exit; slot 1 loads on start) |
 | **F6** | next save slot (1–4) |
 | **F9** | load the current slot |
 
-Environment variables, for scripted captures:
+### Settings
 
-- `ATLAS_SCREENSHOT=out.png` saves a screenshot after
-  `ATLAS_SCREENSHOT_SECS` (default 6) seconds and exits.
-- `ATLAS_VIEW=x,y,z,fx,fy,fz` places the camera at `x,y,z` looking at
-  `fx,fy,fz`, and locks it there (mouse input is ignored).
-- `ATLAS_DIG=x,y,z,r;...` digs spheres anywhere in the world before it
-  starts, to look at exposed ground.
-- `ATLAS_FLY=vx,vz`: the camera and its focus glide at this speed (units
-  per second), so the window follows. Frame times are logged, and any frame
-  over 50 ms is reported.
-- `ATLAS_FRAMES=n` with `ATLAS_MOVE=dx,dy,dz,fx,fy,fz`: saves `n`
-  consecutive frames (`out_000.png`, ...), moving the camera and its focus
-  by the given amounts each frame. Used to check flicker, stepping and
-  streaming.
-- `ATLAS_SAVE=path` saves slot 1 to and loads it from `path` instead
-  of `saves/world.bvs`; slots 2–4 are the same name with `-2`, `-3`, `-4`.
-  `ATLAS_FRESH=1` neither loads nor saves. Screenshot runs ignore
-  saves unless `ATLAS_SAVE` is set.
-- `ATLAS_PRESS=F6@2,F9@3`: presses keys (F1, F5, F6, F7, F8, F9, C, E, R, Q,
-  W, A, S, D, Space, Shift, 1–8) at those seconds (`K@a-b` holds from a to b), to test saving and loading without a keyboard.
-- `ATLAS_DRAW=faces` or `wire` starts in that draw mode (F7).
-- `ATLAS_NOVSYNC=1` presents without waiting for the display, so the
-  FPS counter shows the frame's real cost even when the compositor holds
-  frames back.
-- `ATLAS_RECORD=dir` records the whole run (as F8 does), `ATLAS_REPLAY=dir`
-  plays a recording back on a fresh world; `scripts/perf.py` runs and
-  compares builds under fixed conditions (`docs/guides/perf-tooling.md`).
-- `CLAUDE.md` lists every other `ATLAS_*` variable.
+The first start writes `data/config/graphics.yaml`, `controls.yaml` and `game.yaml`, with every option, its
+default and a comment: frame rate, vsync, field of view, mouse and flying speed, keys. Change them and start again.
+A launch option goes before the file, for one run; `cargo run -- --help` lists them all:
+
+- `--fps-cap 60`, `--vsync off`, `--key-dig F`: any option of the files.
+- `--fresh` starts a new world and doesn't save it on exit; `--data DIR` keeps saves and config elsewhere.
+- `--screenshot out.png` saves a picture after `--screenshot-after` (6) seconds and exits; `--view "x,y,z,fx,fy,fz"` puts the
+  camera at `x,y,z` looking at `fx,fy,fz`. Such runs leave your saves and config alone.
+- `--dig`, `--fly`, `--press`, `--command`, `--record`, `--replay`: scripted runs and measuring
+  (`docs/guides/commands.md`, with the `ATLAS_*` variables these had before).
 
 `cargo run --release --example world_map -- map.ppm 1000 8` draws a
 top-down shaded map of the generator (1000² pixels, 8 samples each), the
@@ -174,12 +157,14 @@ src/                            atlas: the game (Bevy)
   app.rs                        AtlasPlugin: every resource and system, wired in order
   loading.rs                    start-up: the world built on the async pool, then put in place; AppState::Playing
   persist.rs                    save and load systems, slots, F5/F6/F9
+  persist/                      a world's folder, the copy of old saves, what start-up loads
+  settings/                     launch options, config files, key bindings
   ui.rs                         HUD, menus, debug page
   dev/                          scripted runs: screenshots, views, keys, glides, digs
-    config.rs                   every ATLAS_* variable, read once
+    config.rs                   this run's settings, for everything to ask
     profile.rs                  --features profile: slow-update logging
-    record.rs                   recordings (F8, ATLAS_RECORD): frames, events, hitches, threads
-    replay.rs                   ATLAS_REPLAY: a recording played back
+    record.rs                   recordings (F8, --record): frames, events, hitches, threads
+    replay.rs                   --replay: a recording played back
   terrain/
     stream.rs                   TerrainLod: streams LOD nodes round the camera, builds, remeshes edits, fells trees
     window.rs                   the editable window following the camera; remeshing what edits touch
@@ -192,7 +177,7 @@ src/                            atlas: the game (Bevy)
     terrain/                    material.rs (ExtendedMaterial, packed vertices), textures.rs (pixel-art array), climate.rs (climate map)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     light/                      cave.rs (lantern, cave fog), torches.rs
-    draw.rs                     debug draw modes (F7, ATLAS_DRAW): per-triangle colours, wireframe only
+    draw.rs                     debug draw modes (F7, --draw): per-triangle colours, wireframe only
 assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
 assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
@@ -396,7 +381,7 @@ tried and measured: `docs/research/culling-metadata.md`).
 - **`Words`** are what a chunk keeps for them: its solid samples where rock and air mix, as
   a tree of 64-bit words, about 2.7 KB, once its mesh is gone.
 - **What it saves:** of 439 MB of ground round a hill, 106 MB is there, for the same pixels.
-- **C** draws what is hidden and there; **F4** freezes it, to fly round. `ATLAS_ALL=1` builds
+- **C** draws what is hidden and there; **F4** freezes it, to fly round. `--all-chunks` builds
   everything, to compare.
 - **Whole chunks.** A node is built with its whole mesh, once, and drawn or hidden whole.
 
@@ -425,13 +410,13 @@ The terrain is saved as whole chunks, as Minecraft does: every chunk the
 window has held, and every chunk with an edit, all 60³ of its samples.
 Each is stored as two planes (densities, then materials), zlib-compressed:
 about 14 KB a chunk. Chunks sit in region files of 32×32 chunk columns
-(`saves/world.regions/r.<x>.<z>.bvr`). A save writes only the chunks
+(`data/saves/world/chunks/r.<x>.<z>.bvr`). A save writes only the chunks
 changed since that slot last held them (the start valley's 33: 462 KB in
 12 ms). Loading compares nothing: the compressed chunks go into a store and are
 decoded when a build reads them, so the explored world stays as it was
 saved even if the generator changes.
 
-The save file beside it holds the rest:
+`world.bvs` beside them holds the rest:
 - felled trees;
 - placed torches;
 - the time of day (unused since the day cycle was removed; kept so saves stay v14);
@@ -443,10 +428,11 @@ Loading refuses a save from another seed or window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
 file renamed over the old one, region files too.
 
-There are four slots (`saves/world.bvs`, `world-2.bvs`, ...). F6 picks one,
+There are four slots, a folder each (`data/saves/world/`, `world-2/`, ...). Saves from before, in
+`saves/`, are copied there at the first start and left as they are. F6 picks one,
 F5 saves to it, exit saves to it, and start-up loads slot 1 if it exists.
 A save that fails to load at start-up (an older version, say) is reported
-and moved aside to `world.bvs.unloaded`, so the next save doesn't
+and moved aside to `world.unloaded`, so the next save doesn't
 overwrite it, and the world starts fresh. F9 loads the slot while playing:
 the edits are replaced at once, the window is rebuilt at the save's
 origin in the background as a move is, and every terrain node rebuilds
@@ -492,7 +478,7 @@ trees felled.
     nearest directions blend by the view's azimuth to the tree's turn,
     and the baked normal is lit by the same PBR as the meshes, so a far
     forest shades as soft masses instead of glittering facets.
-    `ATLAS_NO_CARDS=1` keeps the single shapes.
+    `--tree-cards off` keeps the single shapes.
   
   Past level 2 a node keeps every `2^(L−2)`th cell each way (at most 1600
   candidates), the same trees as nearer, drawn up to 3× wider so forests
@@ -501,7 +487,7 @@ trees felled.
   node's tree mesh is detached and kept 0.4 s while the new one fades in;
   a `MeshTag` per entity holds the fade's start and direction, and the two
   dither on complementary patterns, so each pixel shows one of them (in
-  every pass, shadows too). `ATLAS_TREE_FADE` sets the seconds.
+  every pass, shadows too). `--tree-fade` sets the seconds.
 - **Memory:** vertices are shared and packed: position `Float32x3` plus
   sRGB colour `Unorm8x4`, 16 bytes. Flat faces get their normal from the
   position's derivatives, as the terrain's do. That is about 17 bytes a
@@ -661,20 +647,20 @@ The mesher is about 4× faster than the dual marching cubes it replaced
 The demo (release, RTX 3050 laptop, 120 Hz display, under X11:
 `WAYLAND_DISPLAY= cargo run --release`) runs at the display's rate. A
 window the compositor doesn't show (scripted runs under Wayland, or a blanked screen) is
-throttled to 1 fps; that is not the renderer. `ATLAS_NOVSYNC=1`
+throttled to 1 fps; that is not the renderer. `--vsync off`
 measures past it. With the streamed world the frame rate is unchanged:
 window-only and full LOD measured the same (59 vs 60 fps on a display
 held to 60).
 
 Culling saves little frame time on this GPU, where terrain triangles
 aren't the bottleneck: at the start, hiding 27% of the triangles takes
-the frame from 12.6 to 12.1 ms (`ATLAS_NOVSYNC`), in the valley at
+the frame from 12.6 to 12.1 ms (`--vsync off`), in the valley at
 (−400, 500) 5.2 to 5.0 ms. Bevy's experimental GPU occlusion culling
-(`ATLAS_GPU_CULL=1`) draws the same picture but made both frames
+(`--gpu-culling`) draws the same picture but made both frames
 slower (12.8, 5.7 ms), so it stays off.
 
 Where a wide view's frame goes (2026-12-05, 2560×1440, from 140 up over
-forest toward the lowlands, about 6 M triangles drawn; `ATLAS_GPU_TIMES=1`
+forest toward the lowlands, about 6 M triangles drawn; `--gpu-times`
 logs GPU time per pass at the shot). Times vary by up to a third from run
 to run on this laptop GPU, so these are the best of three:
 
@@ -687,7 +673,7 @@ to run on this laptop GPU, so these are the best of three:
 | sun shadows (cascades 2 and 3 most) | 2.1 ms |
 | depth prepass | 0.9 ms |
 
-2026-12-06, over rock (`ATLAS_VIEW=3200,200,1980,3260,120,2060`; the F1
+2026-12-06, over rock (`--view 3200,200,1980,3260,120,2060`; the F1
 page shows triangles per LOD level, in view and resident): the terrain
 shader now samples the stone scale the region favours first and skips the
 other where its weight is provably zero, and likewise skips any material

@@ -24,15 +24,15 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [generator](memory/generator.md): land, caves, biomes, mountains
 - [lod-streaming](memory/lod-streaming.md): nodes, selection, seams, mesh memory
 - [window-edits](memory/window-edits.md): the moving window, edits
-- [saves](memory/saves.md): chunk files, formats
+- [saves](memory/saves.md): the data folder, chunk files, formats
 - [culling](memory/culling.md): what is out of sight
 - [foliage](memory/foliage.md): trees, grass, far trees
 - [rendering](memory/rendering.md): vertices, textures, light
-- [play-dev](memory/play-dev.md): camera, cursor, developer tools
+- [play-dev](memory/play-dev.md): settings, camera, cursor, developer tools
 
 ## Guides
 
-- [commands](guides/commands.md): every command, `ATLAS_*` variable and script
+- [commands](guides/commands.md): every command, launch option and script
 - [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
 - [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
 - [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
