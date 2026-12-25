@@ -42,6 +42,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
+- [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
@@ -76,6 +77,10 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
 - [culling-metadata](research/culling-metadata.md): one small metadata per chunk for terrain out of sight: candidates and their numbers
 - [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
+- [object-visibility](research/object-visibility.md): which objects to draw when chunks are hidden: seven ways and their numbers
+- [objects-visibility-rules](research/objects-visibility-rules.md): which objects other engines draw when visibility is known per cell
+- [objects-unbuilt-chunks](research/objects-unbuilt-chunks.md): knowing the objects of chunks that are not built
+- [objects-drawing](research/objects-drawing.md): merged meshes or instances in Bevy 0.16, and what is multi-drawn
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
 
