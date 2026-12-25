@@ -109,13 +109,18 @@ impl Sight {
         to.dot(ahead) > to.length() * 0.64 - half * 1.74
     }
 
-    /// Which to build first: what is in sight or stops lines before the camera, then such
-    /// elsewhere, then what may be in sight soon.
-    pub(crate) fn rank(&self, key: NodeKey) -> u8 {
-        if self.answer.draws.contains(&key) || self.answer.asked.contains(&key) {
-            !self.in_view(key) as u8
-        } else {
-            2
+    /// Which to build first, by what is lacking on the screen. `instead`: another level of it
+    /// is drawn until it is there. First what lines before the camera get to and nothing is
+    /// there; then what is there but coarser or finer than it should be; then the same out of
+    /// view, and last what may be in sight soon.
+    pub(crate) fn rank(&self, key: NodeKey, instead: bool) -> u8 {
+        let met = self.answer.draws.contains(&key) || self.answer.asked.contains(&key);
+        match (self.in_view(key), met && !instead, instead) {
+            (true, true, _) => 0,
+            (true, _, true) => 1,
+            (false, true, _) => 2,
+            (false, _, true) => 3,
+            _ => 4,
         }
     }
 

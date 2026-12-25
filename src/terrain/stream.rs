@@ -31,8 +31,8 @@ use crate::render::{
     };
 
 /// Nodes being built at once: few, so that what comes into sight doesn't wait behind what
-/// may.
-const IN_FLIGHT: usize = 6;
+/// may; enough that no thread runs out of them within a frame (4 threads, 5 to 15 ms each).
+const IN_FLIGHT: usize = 12;
 
 /// The same with everything built (`ATLAS_ALL`).
 const ALL_IN_FLIGHT: usize = 16;
@@ -686,14 +686,17 @@ impl TerrainLod {
             self.install(commands, meshes, handles, culling, key, Built::uniform(solid));
         }
         // Nearest first; the rock row below the surface last, by when its
-        // footprints' bounds are cached (it is mostly known solid).
-        todo.sort_by(|a, b| {
-            let urgent = |k: &NodeKey| !self.urgent.contains(k);
-            let rank = |k: &NodeKey| culling.sight().rank(*k);
-            rank(a).cmp(&rank(b)).then(urgent(a).cmp(&urgent(b)))
-                .then((a.index.y < 0).cmp(&(b.index.y < 0))).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
-        });
-        for key in todo.into_iter().take(at_once - self.pending.len()) {
+        // footprints' bounds are cached (it is mostly known solid). The nodes in the place of
+        // an old one one after another: it goes only when all of them are there.
+        let old: Vec<NodeKey> = self.resident.iter().filter(|(k, r)| r.shown && r.entity.is_some() && !self.wanted.contains(*k)).map(|r| *r.0).collect();
+        let mut order: Vec<_> = todo.drain(..).map(|k| {
+            let instead = old.iter().find(|o| o.overlaps(k));
+            let whole = instead.map_or(k, |o| if o.level > k.level { *o } else { k });
+            let near = whole.distance(eye);
+            ((culling.sight().rank(k, instead.is_some()), !self.urgent.contains(&k), k.index.y < 0 && instead.is_none()), near, whole.index.to_array(), k.distance(eye), k)
+        }).collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.total_cmp(&b.3)).then(a.4.index.y.cmp(&b.4.index.y)));
+        for key in order.into_iter().map(|o| o.4).take(at_once - self.pending.len()) {
             self.start_build(key, terrain, edits);
         }
     }
