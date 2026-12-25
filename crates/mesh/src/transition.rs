@@ -26,12 +26,18 @@
 //! corners are kept apart). Per coarse cell, the fine cells' polygons
 //! minus the coarse one, and the coarse one minus the fine ones, are the
 //! patch; the difference of convex polygons is cut out edge by edge
-//! ([`subtract`]).
+//! (`subtract`).
 //!
 //! The fine node builds the patches, one per face, for the game to show
 //! only while the node across that face is one level coarser: it has its
 //! fine samples, and the coarse samples on a face are few (31², generated
 //! at the coarse step by the world crate).
+
+mod packed;
+mod polygon;
+
+pub use packed::packed_patch;
+pub use polygon::Polygon;
 
 use bevy_math::{Vec2, Vec3};
 
@@ -39,12 +45,10 @@ use atlas_voxel::{crossing_t, Sample, VoxelBuffer, Weights, APRON, CHANNELS};
 
 use crate::Surface;
 
+use polygon::subtract;
+
 /// The six faces of a chunk, as bits of a mask: `-x, +x, -y, +y, -z, +z`.
 pub const ALL_FACES: u8 = 0b11_1111;
-
-/// Polygons smaller than this (in fine cells²) are dropped: slivers where
-/// the two contours nearly meet.
-const MIN_AREA: f32 = 1e-6;
 
 /// A square grid of samples in a face plane, `u + n·v`: the plane's first
 /// in-plane axis is `u`, its second `v` ([`plane_axes`]).
@@ -66,17 +70,18 @@ impl Sheet {
         let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
         let plane = face_plane(face, size);
         let n = size - 2 * APRON + 1;
+        let step = [1, size, size * size];
+        let first = plane * step[axis] + APRON * (step[u] + step[v]);
         let mut samples = Vec::with_capacity(n * n);
         for j in 0..n {
-            for i in 0..n {
-                let mut p = [0usize; 3];
-                p[axis] = plane;
-                p[u] = APRON + i;
-                p[v] = APRON + j;
-                samples.push(buffer.get(p[0], p[1], p[2]));
-            }
+            samples.extend(buffer.samples()[first + j * step[v]..].iter().step_by(step[u]).take(n));
         }
         Sheet { n, samples }
+    }
+
+    /// Its solid samples, a bit per `u` in a row per `v`. (At most 64 a side.)
+    fn rows(&self) -> Vec<u64> {
+        self.samples.chunks_exact(self.n).map(|row| row.iter().enumerate().fold(0, |b, (u, s)| b | (s.is_solid() as u64) << u)).collect()
     }
 }
 
@@ -94,7 +99,7 @@ fn face_plane(face: usize, size: usize) -> usize {
 /// cells from the sheet's first sample.
 #[derive(Clone, Debug)]
 pub struct Piece {
-    pub corners: Vec<Vec2>,
+    pub corners: Polygon,
     /// The solid side's sample (for its material).
     pub solid: Sample,
     /// Solid on the fine side (it faces the coarse node), else on the
@@ -108,50 +113,71 @@ pub struct Piece {
 pub fn patch(fine: &Sheet, coarse: &Sheet) -> Vec<Piece> {
     assert_eq!(coarse.n * 2 - 1, fine.n, "coarse samples sit on every other fine one");
     let mut pieces = Vec::new();
-    for j in 0..coarse.n - 1 {
-        for i in 0..coarse.n - 1 {
-            coarse_cell(fine, coarse, i, j, &mut pieces);
-        }
-    }
+    each_piece(fine, coarse, |p| pieces.push(p));
     pieces
 }
 
-/// The patch's pieces in coarse cell `(i, j)`: its four fine cells.
-fn coarse_cell(fine: &Sheet, coarse: &Sheet, i: usize, j: usize, out: &mut Vec<Piece>) {
-    let (u0, v0) = (2 * i, 2 * j);
-    // Nothing to do where all nine fine samples and the four coarse ones
-    // are on one side.
-    let first = fine.get(u0, v0).is_solid();
-    let all_fine = (0..3).all(|b| (0..3).all(|a| fine.get(u0 + a, v0 + b).is_solid() == first));
-    let all_coarse = [(0, 0), (1, 0), (1, 1), (0, 1)].iter().all(|&(a, b)| coarse.get(i + a, j + b).is_solid() == first);
-    if all_fine && all_coarse {
-        return;
+/// [`patch`], a piece at a time.
+fn each_piece(fine: &Sheet, coarse: &Sheet, mut out: impl FnMut(Piece)) {
+    let (fine_rows, coarse_rows) = (fine.rows(), coarse.rows());
+    let cells = u64::MAX >> (64 - 2 * (coarse.n - 1)) & EVEN;
+    for j in 0..coarse.n - 1 {
+        // Nothing to do where all nine fine samples and the four coarse ones are on one side.
+        let f = &fine_rows[2 * j..][..3];
+        let c = [apart(coarse_rows[j]), apart(coarse_rows[j + 1])];
+        let (all, some) = (f[0] & f[1] & f[2], f[0] | f[1] | f[2]);
+        let (all, some) = (all & all >> 1 & all >> 2, some | some >> 1 | some >> 2);
+        let (all_c, some_c) = (c[0] & c[1], c[0] | c[1]);
+        let (all_c, some_c) = (all_c & all_c >> 2, some_c | some_c >> 2);
+        let mut left = cells & !(all & all_c) & (some | some_c);
+        while left != 0 {
+            coarse_cell(fine, coarse, left.trailing_zeros() as usize / 2, j, &mut out);
+            left &= left - 1;
+        }
     }
+}
+
+const EVEN: u64 = 0x5555_5555_5555_5555;
+
+/// The lower 32 bits, bit `i` at `2 i`.
+fn apart(bits: u64) -> u64 {
+    let mut b = bits & 0xffff_ffff;
+    for (shift, mask) in [(16, 0x0000_ffff_0000_ffff), (8, 0x00ff_00ff_00ff_00ff), (4, 0x0f0f_0f0f_0f0f_0f0f), (2, 0x3333_3333_3333_3333), (1, EVEN)] {
+        b = (b | b << shift) & mask;
+    }
+    b
+}
+
+/// The patch's pieces in coarse cell `(i, j)`: its four fine cells.
+fn coarse_cell(fine: &Sheet, coarse: &Sheet, i: usize, j: usize, out: &mut impl FnMut(Piece)) {
+    let (u0, v0) = (2 * i, 2 * j);
     let coarse_poly = cell_polygon(corners(coarse, i, j), Vec2::new(u0 as f32, v0 as f32), 2.0);
-    let fine_polys: Vec<(Vec<Vec2>, Sample)> = [(0, 0), (1, 0), (0, 1), (1, 1)]
-        .into_iter()
-        .filter_map(|(a, b)| {
-            let c = corners(fine, u0 + a, v0 + b);
-            let poly = cell_polygon(c, Vec2::new((u0 + a) as f32, (v0 + b) as f32), 1.0)?;
-            Some((poly, solid_corner(c)))
-        })
-        .collect();
+    let fine_polys = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| {
+        let c = corners(fine, u0 + a, v0 + b);
+        let poly = cell_polygon(c, Vec2::new((u0 + a) as f32, (v0 + b) as f32), 1.0)?;
+        Some((poly, solid_corner(c)))
+    });
     // Fine solid, coarse not.
-    for (poly, solid) in &fine_polys {
-        let parts = match &coarse_poly {
-            Some(c) => subtract(poly.clone(), c),
-            None => vec![poly.clone()],
-        };
-        out.extend(parts.into_iter().map(|corners| Piece { corners, solid: *solid, fine_solid: true }));
+    for (poly, solid) in fine_polys.iter().flatten() {
+        let mut out = |corners| out(Piece { corners, solid: *solid, fine_solid: true });
+        match &coarse_poly {
+            Some(c) => subtract(*poly, c, out),
+            None => out(*poly),
+        }
     }
     // Coarse solid, fine not.
     if let Some(c) = coarse_poly {
         let solid = solid_corner(corners(coarse, i, j));
-        let mut parts = vec![c];
-        for (poly, _) in &fine_polys {
-            parts = parts.into_iter().flat_map(|p| subtract(p, poly)).collect();
-        }
-        out.extend(parts.into_iter().map(|corners| Piece { corners, solid, fine_solid: false }));
+        without(c, &fine_polys, &mut |corners| out(Piece { corners, solid, fine_solid: false }));
+    }
+}
+
+/// What the polygons leave of `poly`, taken off one after another.
+fn without(poly: Polygon, off: &[Option<(Polygon, Sample)>], out: &mut dyn FnMut(Polygon)) {
+    match off {
+        [] => out(poly),
+        [None, rest @ ..] => without(poly, rest, out),
+        [Some((cutter, _)), rest @ ..] => subtract(poly, cutter, |part| without(part, rest, out)),
     }
 }
 
@@ -169,9 +195,9 @@ fn solid_corner(c: [Sample; 4]) -> Sample {
 /// The solid part of a cell (corners counter-clockwise, at `origin`,
 /// `scale` fine cells a side): its solid corners and the contour crossings
 /// between them, walking round it. `None` if it has none.
-fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Vec<Vec2>> {
+fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Polygon> {
     const AT: [Vec2; 4] = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
-    let mut poly = Vec::with_capacity(8);
+    let mut poly = Polygon::NONE;
     for k in 0..4 {
         let next = (k + 1) % 4;
         if c[k].is_solid() {
@@ -188,65 +214,33 @@ fn cell_polygon(c: [Sample; 4], origin: Vec2, scale: f32) -> Option<Vec<Vec2>> {
     (poly.len() >= 3).then_some(poly)
 }
 
-/// Convex polygon `piece` minus convex polygon `cutter` (both
-/// counter-clockwise), as convex polygons: what lies outside each of the
-/// cutter's edges in turn, the rest going on to the next edge.
-fn subtract(piece: Vec<Vec2>, cutter: &[Vec2]) -> Vec<Vec<Vec2>> {
-    let mut out = Vec::new();
-    let mut rest = piece;
-    for k in 0..cutter.len() {
-        let (a, b) = (cutter[k], cutter[(k + 1) % cutter.len()]);
-        let outside = clip(&rest, a, b, false);
-        if area(&outside) > MIN_AREA {
-            out.push(outside);
-        }
-        rest = clip(&rest, a, b, true);
-        if area(&rest) <= MIN_AREA {
-            return out;
-        }
-    }
-    // `rest` is inside the cutter: gone.
-    out
-}
-
-/// The part of convex `poly` left of the line `a → b` (`left`), or right
-/// of it (Sutherland–Hodgman, one edge).
-fn clip(poly: &[Vec2], a: Vec2, b: Vec2, left: bool) -> Vec<Vec2> {
-    let side = |p: Vec2| {
-        let s = (b - a).perp_dot(p - a);
-        if left { s } else { -s }
-    };
-    let mut out = Vec::with_capacity(poly.len() + 2);
-    for k in 0..poly.len() {
-        let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
-        let (sp, sq) = (side(p), side(q));
-        if sp >= 0.0 {
-            out.push(p);
-        }
-        if (sp >= 0.0) != (sq >= 0.0) {
-            out.push(p + (q - p) * (sp / (sp - sq)));
-        }
-    }
-    out
-}
-
-/// A polygon's area (counter-clockwise: positive).
-fn area(poly: &[Vec2]) -> f32 {
-    if poly.len() < 3 {
-        return 0.0;
-    }
-    (0..poly.len()).map(|k| poly[k].perp_dot(poly[(k + 1) % poly.len()])).sum::<f32>() * 0.5
-}
-
 /// Adds the patch on face `face` of `buffer`'s node (`-x, +x, -y, +y, -z,
 /// +z`) against `coarse`, the coarser neighbour's samples on that plane, to
 /// `surface` in buffer-local cells. Its triangles are flat (each corner its
 /// own vertex, with the face's normal) and one-hot in the solid side's
 /// material. Returns how many were added.
 pub fn add_patch(surface: &mut Surface, buffer: &VoxelBuffer, face: usize, coarse: &Sheet) -> usize {
-    let fine = Sheet::of_face(buffer, face);
+    let before = surface.triangle_count();
+    each_triangle(&Sheet::of_face(buffer, face), coarse, buffer.size(), face, |tri, normal, solid| {
+        let mut weights: Weights = [0.0; CHANNELS];
+        if let Some(ch) = solid.material().channel() {
+            weights[ch] = 1.0;
+        }
+        for p in tri {
+            surface.indices.push(surface.positions.len() as u32);
+            surface.positions.push(p);
+            surface.normals.push(normal);
+            surface.weights.push(weights);
+        }
+    });
+    surface.triangle_count() - before
+}
+
+/// The triangles of the patch on face `face` of a node of `size` samples a side, in buffer-local
+/// cells, each with its normal and a sample of the rock it bounds.
+fn each_triangle(fine: &Sheet, coarse: &Sheet, size: usize, face: usize, mut out: impl FnMut([Vec3; 3], Vec3, Sample)) {
     let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
-    let plane = face_plane(face, buffer.size()) as f32;
+    let plane = face_plane(face, size) as f32;
     // Out of the node, across the face.
     let mut outward = Vec3::ZERO;
     outward[axis] = if face % 2 == 0 { -1.0 } else { 1.0 };
@@ -257,34 +251,22 @@ pub fn add_patch(surface: &mut Surface, buffer: &VoxelBuffer, face: usize, coars
         q[v] = APRON as f32 + p.y;
         q
     };
-    let before = surface.triangle_count();
-    for piece in patch(&fine, coarse) {
+    each_piece(fine, coarse, |piece| {
         let normal = if piece.fine_solid { outward } else { -outward };
-        let mut weights: Weights = [0.0; CHANNELS];
-        if let Some(ch) = piece.solid.material().channel() {
-            weights[ch] = 1.0;
-        }
-        let corners: Vec<Vec3> = piece.corners.iter().map(|&p| place(p)).collect();
-        for k in 1..corners.len() - 1 {
-            let mut tri = [corners[0], corners[k], corners[k + 1]];
+        for k in 1..piece.corners.len() - 1 {
+            let mut tri = [piece.corners[0], piece.corners[k], piece.corners[k + 1]].map(place);
             // Wound to face `normal`, the empty side (as the mesher winds).
             if (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(normal) < 0.0 {
                 tri.swap(1, 2);
             }
-            for p in tri {
-                surface.indices.push(surface.positions.len() as u32);
-                surface.positions.push(p);
-                surface.normals.push(normal);
-                surface.weights.push(weights);
-            }
+            out(tri, normal, piece.solid);
         }
-    }
-    surface.triangle_count() - before
+    });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{polygon::area, *};
     use crate::flying_edges;
     use atlas_voxel::{density_from_distance, Material};
     use bevy_math::IVec3;
