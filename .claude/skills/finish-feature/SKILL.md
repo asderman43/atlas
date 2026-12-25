@@ -4,7 +4,8 @@ description: Finish a feature branch - full checks, independent review, docs bro
 ---
 
 1. `cargo test --workspace` and `cargo clippy --workspace --all-targets`, and
-   `scripts/check_docs.py`. Then the checks
+   `scripts/check_docs.py --base origin/dev`, as CI runs it: a doc this branch made stale
+   goes to `docs-writer` in step 3. Then the checks
    the plan names (screenshots, benchmarks, golden digest).
 2. Start `reviewer` with the plan's path and the range `dev...HEAD`. Don't describe how
    the work went. Fix real findings and run the checks again.

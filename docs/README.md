@@ -12,7 +12,7 @@ Every doc, by what it is for. To work on the code, start with `docs/memory/`.
 | `research/` | what others do, and measurements | sources and numbers of their date |
 
 Each doc starts with front matter: `status`, `updated`, and where useful `code` (paths it
-describes), `now` (the memory file with the present state) or `superseded_by`.
+describes) with `verified` (a fingerprint of them, written by `scripts/check_docs.py --verified`), `now` (the memory file with the present state) or `superseded_by`.
 Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 `superseded`. `scripts/check_docs.py` checks links, front matter and this index.
 

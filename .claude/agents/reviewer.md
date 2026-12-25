@@ -11,7 +11,8 @@ run tests; change nothing.
 1. Read the plan, the diff, and the memory files for the areas it touches.
 2. Look for: wrong results, broken invariants from the memory files, callers the change
    missed (`LSP` references, and Grep `.name(`: `LSP` misses calls through `ResMut`), missing tests, parts of the plan not done or done
-   differently, and `docs/memory/` files the change made untrue.
+   differently, and `docs/memory/` files the change made untrue. A doc newly stamped
+   `verified` though its text no longer fits the code is a finding.
    Also departures from `docs/guides/writing-code.md` that could cause a bug: a rule that
    only a comment holds and a type or test could, mixed coordinate spaces, effects the
    signature hides.

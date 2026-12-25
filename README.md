@@ -164,7 +164,7 @@ crates/                         engine-free (bevy_math/bevy_platform at most), t
     fan/                        lines from the eye: which chunks are in sight
     words.rs                    what a chunk keeps of its samples for them
     grid.rs, crests.rs, canopy.rs   chunks by place; high ground to aim at; trees
-  perf/                         atlas-perf: measuring without the engine (docs/perf-tooling.md)
+  perf/                         atlas-perf: measuring without the engine (docs/guides/perf-tooling.md)
     alloc.rs                    counting global allocator (--features perf)
     os.rs                       getrusage, /proc memory, per-thread run and runqueue wait sampler
     gpu.rs                      nvidia-smi sidecar: GPU use, clocks, temperature, throttle reasons

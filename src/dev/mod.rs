@@ -314,7 +314,7 @@ pub(crate) fn dig_override() -> Vec<(Vec3, f32)> {
     config().dig.clone()
 }
 
-/// C: culling hidden terrain on or off (`docs/culling.md`), to compare.
+/// C: culling hidden terrain on or off (`docs/memory/culling.md`), to compare.
 pub(crate) fn toggle_culling(keys: Res<ButtonInput<KeyCode>>, mut culling: ResMut<crate::visibility::Culling>) {
     if keys.just_pressed(KeyCode::KeyC) {
         let on = !culling.on;

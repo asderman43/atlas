@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/world/src/terrain.rs, crates/world/src/edits.rs, src/terrain/window.rs, crates/world/src/lod.rs, src/play/tools.rs, src/play/cursor.rs]
+verified: d407e3b2f30f
 ---
 
 # The moving window and edits
@@ -56,7 +57,7 @@ The player's edit (`src/play/tools.rs` `edit`) does all of these. A new way of e
 - One move at a time. `build_window` (generator, then a copy of the store) runs on the async pool. The old window keeps taking edits.
 - At the swap, if `PendingMove::edited` is not empty, the whole live store is applied to the new window. A change that skipped step 5 is missing from it.
 - The swap then calls `TerrainLod::set_window` and compresses the chunks left behind from the old window (`compress_left`, see `saves.md`).
-- A load (F9, `src/persist.rs`) uses the same path with `load: true`. The store is replaced at once, but the window holds the old world until the swap. All terrain nodes then rebuild, and nothing is compressed from the old window.
+- A load (F9, `src/persist.rs`) uses the same path with `load: true`. The store is replaced at once, but the window holds the old world until the swap. All built terrain nodes then rebuild (`TerrainLod::rebuild_all`; what the culling knew of chunks not built is forgotten, `culling.md`), and nothing is compressed from the old window.
 
 ## What proves it
 

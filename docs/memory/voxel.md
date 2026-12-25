@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/voxel]
+verified: 54c28c28d43d
 ---
 
 # Voxels: samples, signs, corners

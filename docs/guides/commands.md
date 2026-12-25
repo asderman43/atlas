@@ -2,6 +2,7 @@
 status: current
 updated: 2026-12-25
 code: [src/dev/config.rs, scripts, examples]
+verified: 151c54146113
 ---
 
 # Commands
@@ -20,6 +21,10 @@ cargo test -p atlas-world                        # one crate (the pure crates bu
 python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test -p atlas-world lod::                  # one module's tests
+cargo clippy --workspace --all-targets
+python scripts/check_docs.py                     # doc links, front matter, index, names in docs/memory; `--verified <doc>` stamps a doc just compared with its code, `--base origin/dev` as CI runs it
+git config core.hooksPath .githooks              # once per clone: the git hooks
+python3 -I scripts/transvoxel_tables.py Transvoxel.cpp crates/mesh/src/transvoxel/tables.rs   # regenerate the transition tables (the script says where to get the input)
 target/release/atlas ...                         # started directly, it finds the repo's assets through `main.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 ```
@@ -27,7 +32,7 @@ WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window 
 ## Benches and picture checks
 
 ```bash
-cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` (the culling on 21 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
+cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, window move, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes the timings (not the culling's); `-- culling` (the culling on 21 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) / `-- build` (a node build's mesh and masks) run that part alone
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a ATLAS_FRAMES run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
@@ -42,9 +47,9 @@ ATLAS_DIG="160,21,145,6" ...                # dig spheres (world coordinates, an
 ATLAS_FLY=60,25[,vy] ...                    # camera and focus glide (units/s; vy climbs, to cross height bands) so the window follows; logs frames over 50 ms
 ATLAS_FRAMES=30 ATLAS_MOVE=0.05,0,0,0,0,0 ...   # with SCREENSHOT+VIEW: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 ATLAS_PRESS="F6@2,F9@3,W@4-8" ...           # scripted key presses (F1 F3 F4 F5 F6 F7 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
-ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where, probe), run once the world is ready
+ATLAS_CMD="trees off;culling off" ...       # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where, probe), run once the world is ready (`shadows` needs `ATLAS_EXP=lit`)
 ATLAS_CMD="freeze at x y z;freeze chunks;draw off" ...   # the culling frozen at an eye (`src/visibility/probe.rs`, F4), its lines (chunks, sight, all, none), and no meshes
-ATLAS_DRAW=faces|wire ...                   # start in a debug draw mode (F7 cycles normal → faces → wire): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
+ATLAS_DRAW=faces|wire ...                   # start in a debug draw mode (F7 cycles normal → faces → wire → off, no meshes): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
 ATLAS_DEBUG=1 ...                           # start with the F1 debug page open (view to reproduce, frame and GPU pass times with GPU_TIMES); the user's screenshots carry it
 ```
 
@@ -64,7 +69,7 @@ ATLAS_NO_CARDS=1 ...                        # far trees as meshes, not impostor 
 ATLAS_TREE_FADE=20 ...                      # tree crossfade seconds (default 0.4): long, to see the dither
 ATLAS_EXP=sightlog ...                      # log every pass of the culling's lines, and what is wanted and not built yet (docs/memory/culling.md)
 ATLAS_EXP=lit ...                           # the old lighting (it is off: docs/memory/rendering.md)
-ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
+ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows (3 cascades, 2048 map) and noshadows (both only with lit), noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
 ```
 
 ## Measuring
@@ -73,7 +78,7 @@ ATLAS_EXP=noshadows,notrees ...             # GPU cost experiments: fullshadows 
 scripts/setup_tracy.sh                           # once: the official Tracy 0.14.0 Linux release into tools/bin (must match Bevy 0.16's tracy-client); then tools/bin/tracy-capture -o x.tracy -f -s 30 & (before the game), tools/bin/tracy-csvexport x.tracy (-u zones, -m messages, -p plots, -g GPU), tools/bin/tracy x.tracy (GUI)
 ATLAS_NOVSYNC=1 ...                         # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
 ATLAS_GPU_TIMES=1 ...                       # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
-ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
+ATLAS_FRAME_LOG=/tmp/f.csv ...              # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing, then the streaming work, top_systems, gpu_passes
 ATLAS_RECORD=dir ...                        # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt, threads.csv (run and runqueue wait per thread, 250 ms); frames also carry getrusage CPU/switches/faults (os_ms is the main thread's interval: frame_ms is the render thread's) and an nvidia-smi sidecar's GPU use, clocks, temperature, throttle reasons; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; ATLAS_RECORD_HITCH_MS (33) sets what a hitch is
 ATLAS_REPLAY=dir ...                        # play a recording back (`dev/replay.rs`): its camera path, E/R holds and action keys, on a fresh world, window built where it starts; exits at its end; with ATLAS_RECORD the replay is recorded too (F8 recordings miss what came before them)
 scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, CPU, GPU and thread-pool sections, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)

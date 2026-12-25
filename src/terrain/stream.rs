@@ -81,7 +81,7 @@ pub(crate) struct Part {
     /// The face whose seam it closes, if it is a transition patch
     /// (`mesh/transition.rs`): shown only while the node across that face is
     /// a level coarser ([`TerrainLod::update_seams`]); its visibility is its
-    /// alone (the culling sets it only on parts with a space).
+    /// alone (the culling hides by render layer).
     seam: Option<usize>,
     /// Whether this seam part is shown now.
     seam_shown: bool,

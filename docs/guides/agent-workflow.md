@@ -2,6 +2,7 @@
 status: current
 updated: 2026-12-25
 code: [.claude, CLAUDE.md]
+verified: 98db885787c4
 ---
 
 # Working with agents
@@ -87,6 +88,13 @@ Skip all this for small things: just ask.
 | each commit (`.githooks/commit-msg`) | `scripts/check_changed.py`: tests of the changed crates and those over them, a check of the game, the docs. A message starting with `wip:` skips it |
 | each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
 | each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates, and into `master` only from `dev` |
+
+**Docs that stay true.** `scripts/check_docs.py` fails when `docs/memory/` names something the
+code no longer has. A doc with `code` in its front matter also has `verified`, a fingerprint of
+that code from when the two were last compared. Once the code changes, the doc is stale: a
+warning while you work, an error in the PR that changed the code. Read the doc against the
+change, correct it, then `python scripts/check_docs.py --verified <doc>`. That stamp is a
+promise that someone looked; nothing can check the promise but a reviewer.
 
 The first commit in a new clone or worktree builds everything and is slow. `git commit
 --no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't

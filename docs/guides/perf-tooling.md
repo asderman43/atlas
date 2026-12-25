@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/perf, scripts/perf.py, scripts/tracy_report.py, scripts/record_report.py, src/dev/record.rs, src/dev/replay.rs]
+verified: ef0143fb12d5
 ---
 
 # Performance tooling
@@ -25,22 +26,22 @@ are separate Cargo features.
 | Replay | `crates/perf` format, `src/dev/` hooks | every build | A recording's camera path and key presses played back, so a real session becomes a repeatable scenario. |
 | Runner | `scripts/perf.py` | Python | Scenarios (a flight, or a replay) run under fixed conditions; setups and builds compared with statistics; JSON for Claude, text for the user. |
 | Tracy analyser | `scripts/tracy_report.py` | Python | A capture frame by frame: which thread waited for which, what ran in each hitch frame, GPU passes. |
-| Microbenchmarks | `examples/isosurface_bench.rs --json=path`, `perf.py bench` | release | Mesher, generator, LOD, culling without the GPU's noise; builds and commits compared. |
+| Microbenchmarks | `examples/isosurface_bench/main.rs` `--json=path`, `perf.py bench` | release | Mesher, generator, LOD without the GPU's noise; builds and commits compared. |
 
 ## Spans
 
 The game marks its own work with `dev::span!("name")` (compiled only with
-`profile` or `tracy`): the phases of a node build (generate, mesh, patches,
-foliage, sky light, occlusion, packing), edit remeshes, the window build,
-chunk compression, the culling pass, a save's compression and writing. The
+`profile` or `tracy`): the phases of a node build (buffer, masks, mesh, trees,
+patches, grass, foliage mesh, sky light, packing, sight), edit remeshes, the
+window build, chunk compression, the culling and its sight pass, a save's
+compression and writing. The
 pure crates stay without `tracing`; the spans are where the game calls them.
 
 ## Running conditions (`scripts/perf.py`)
 
 Every run: X11 (`WAYLAND_DISPLAY=`), no vsync, no frame cap, a fresh world
-(`ATLAS_FRESH`), a fixed window size, in a 3 GB memory cage, warm-up frames
-left out. Setups alternate run by run; before each run the GPU cools below a
-set temperature; runs that were throttled (frames near 1 s, clocks dropped)
+(`ATLAS_FRESH`), in a 6 GB memory cage, warm-up frames left out. Setups alternate run by run; before each run the GPU cools below a
+set temperature; runs that were throttled (by the compositor or GPU heat)
 are redone. Each build is copied to its own binary, so a comparison measures
 exactly those. A comparison reports medians with a bootstrap interval and
 says when a difference is within noise (the laptop's GPU varies ±30% run to
@@ -67,7 +68,7 @@ act while held) for it. The replay starts a fresh world (it implies
 `ATLAS_FRESH`: no load, no save) with the start-up window where the path
 starts, sets the camera from the path each frame (interpolated between the
 recorded frames, yaw the short way round; the noclip camera is off), holds
-E and R as recorded and presses Q, C, F1, F5, F6, F9 and 1-8 when they were
+E and R as recorded and presses Q, C, F1, F5, F6, F7, F9 and 1-8 when they were
 pressed, through the same scripted-key system as `ATLAS_PRESS`. Movement
 keys aren't replayed (the path is), nor F8. At the path's end the game
 exits (a screenshot run ends it instead).
@@ -86,7 +87,7 @@ where the recording did, without the session's history.
 
 ```bash
 scripts/perf.py run                                              # 5 flights of the current code
-scripts/perf.py run --label x --setup base --setup b:ATLAS_EXP=noshadows
+scripts/perf.py run --label x --setup base --setup b:ATLAS_EXP=noprepass
 scripts/perf.py run --setup old:bin=bench/old-atlas --setup new  # two builds
 scripts/perf.py run --setup plain --setup p:features=perf        # built with features
 scripts/perf.py run --replay recordings/<dir> --runs 3           # a recorded session
@@ -132,14 +133,16 @@ thread in extract; no CPU work stands out. Not yet investigated.
 
 ## Microbenchmarks (step 4): `perf.py bench`
 
-`isosurface_bench --json=path` writes every timing it prints (mesher on test
+`isosurface_bench --json=path` writes its timings (mesher on test
 maps and window chunks, the window's generation and meshing, node generation
-and meshing by level, LOD selection, the whole view, culling, the window
-move; a section's alone with `culling`, `bands`, `foliage`) as
+and meshing by level, LOD selection, the whole view, the node build, the
+window move; a section's alone with `bands`, `foliage`, `build`) as
 `{"metrics": {name: ms}}`. `scripts/perf.py bench --setup a --setup b`
 builds it per setup, runs the builds alternately (`--runs`, 5) and compares
 every timing as `run` does: faster / slower / within noise against the
-first setup. No GPU, no window: CPU work only, quick (~7 s a run).
+first setup. No GPU, no window: CPU work only. A whole run also goes through
+the culling's scenes (`culling/`), whose results are printed, not written to
+the JSON; `--section bands` or `foliage` runs one part.
 
 Setups can name a commit: `--setup before:rev=HEAD~1 --setup after` (in
 `run` too). The commit is checked out in a worktree under `bench/.trees`
@@ -181,11 +184,6 @@ With `kernel.perf_event_paranoid` at 1 or less (`sudo sysctl
 kernel.perf_event_paranoid=1`; it goes back to 4 at a reboot), Tracy also
 samples call stacks and records context switches: the GUI shows the hot
 functions inside a zone and when threads were off the CPU.
-
-The first capture (a 17.7 s flight with a save and a dig, 1.5 M zones, 73 MB)
-showed the node build's phases: buffer (generation) 12 ms mean, skirts and
-occlusion 5.3 ms each, packing 4.6 ms, mesh 2.8 ms, sky light 1.5 ms; level-0
-builds 39 ms mean; the culling pass 7.3 ms; edit remeshes 13.7 ms.
 
 ## OS and GPU counters (step 2)
 

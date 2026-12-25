@@ -1,7 +1,7 @@
 //! Every `ATLAS_*` environment variable, read once into [`Config`].
 //!
 //! Nothing else reads the environment: systems and builders ask
-//! [`config()`]. The table of variables is in `CLAUDE.md` ("Commands").
+//! [`config()`]. The table of variables is in `docs/guides/commands.md`.
 
 use std::{path::PathBuf, sync::OnceLock};
 

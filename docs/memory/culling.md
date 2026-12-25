@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-24
+updated: 2026-12-25
 code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
+verified: 7eebf7fb77e3
 ---
 
 # Culling: what is out of sight
@@ -10,15 +11,15 @@ code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 
 What was tried, and measured: `docs/research/culling-metadata.md`. The ones before it: `docs/culling.md`.
 
-One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule). Trees of a chunk that is there are always drawn.
+One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only what the lines keep of it (below). (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule). Trees of a chunk that is there are always drawn.
 
 ## The lines (`crates/visibility`)
 
-- **`fan/`**: `Fan::look` sends some 500 lines a pass. What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A chunk no line gets to costs nothing.
+- **`fan/`**: `Fan::look` sends some 500 lines a pass. What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A quarter of them aim at chunks known and not met.
 - **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`, about 2.7 KB. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
 - **`crests.rs`** (48 bytes: the highest ground, to aim at) and **`canopy.rs`** (128 bytes where trees or grass stand: lines meet them and go on).
 - **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
-- **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
+- **Lines go** (some where the camera looks, some beside lines that found something new, some all round) from the eye, from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
 - **An eye in rock** sees through it from behind: its lines leave the rock first.
 - It is not proven: a sliver few lines hit can be missed for a moment.
 
@@ -37,4 +38,4 @@ Everything there: `ATLAS_ALL=1 ATLAS_CMD="culling off"`. Then `image_diff a.png 
 
 ## The harness (`examples/isosurface_bench/culling/`)
 
-21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).
+21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method implements `Method` (`method.rs`) and goes in `methods()` (`mod.rs`). `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).

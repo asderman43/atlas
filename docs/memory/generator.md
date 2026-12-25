@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/world/src/generator.rs, crates/world/src/noise.rs, src/render/terrain/climate.rs]
+verified: c886a8c06883
 ---
 
 # The world generator

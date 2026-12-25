@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
+verified: e9385d2c702b
 ---
 
 # Structure: crates, layers, wiring
@@ -28,15 +29,15 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
   - `app.rs`: `AtlasPlugin`, all wiring. `AppState` (`Loading`, `Playing`) gates the world's systems. `Update` runs in `Step` sets, chained: `Load`, `Window`, `Act`, `Terrain`, `Show`. A new system goes in the step it belongs to, rather than getting its own `.after()`;
   - `loading.rs`, `persist.rs` (save/load systems), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs` reads every `ATLAS_*` variable once: use `dev::config::config()`, never `std::env`; `profile.rs`);
   - `terrain/` (`stream.rs`: LOD streaming; `window.rs`: the moving window and remeshing);
-  - `visibility/` (`Culling`, a resource of its own: each node's cull data, the cull pass `cull_terrain`, the stand-ins seen into; the stream tells it when a node is built or gone and asks it which buried nodes to build; `world_tests.rs` runs streaming and culling headless on a world dug into and loaded over);
+  - `visibility/` (`Culling`, a resource of its own: which chunks are hidden; the cull pass `cull_terrain`; `sight.rs`, the fan of lines in a background task; the stream tells it when a node is built or gone and asks it what to build (`Culling::sight`); `world_tests.rs` runs streaming and culling headless on a world dug into and loaded over);
   - `play/` (`camera`, `cursor`, `tools`);
   - `render/` (`terrain/`, `foliage/`, `light/`; `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
 
 ## Wiring and loading
 
 - **Wiring.** `app.rs` registers everything. Edits (`play/tools.rs`) are remeshed by `TerrainLod::remesh`: sources copied, meshes built on the compute pool, a batch installed together by `finish_remeshes` once all are done, one batch in flight. Never block the frame on a mesh.
-- **Loading.** `loading.rs` `setup` only starts `build_world` (save, window, textures) on the async pool and shows a progress line; `finish_loading` puts it in place, then `TerrainLod::start_all` streams the terrain in. Systems touching the world run in `AppState::Playing` (`Window`/`Act`/`Show` sets gate on it; `stream_terrain` runs from `TerrainLod` existing, so it streams during loading too). `WorldReady { at }` says since when: scripted timings (screenshot delay, `PRESS`) count from it.
+- **Loading.** `loading.rs` `setup` only starts `build_world` (save, window, textures) on the async pool and shows a progress line; `finish_loading` puts it in place, `TerrainLod::start_all` selects the nodes, and `stream_terrain` builds what `cull_terrain`'s lines ask for. `Playing` starts once all are in, none is building and the lines have settled. Systems touching the world run in `AppState::Playing` (`Window`/`Act`/`Show` sets gate on it; `stream_terrain` and `cull_terrain` run from `TerrainLod` existing, so during loading too). `WorldReady { at }` says since when: scripted timings (screenshot delay, `PRESS`) count from it.
 
 ## Where the tests are
 
-- **Tests:** `mesh/tests.rs` checks flying edges: closure (manifold for clean shapes), winding and normals, vertices on grid edges and all used, flat stone and smooth grass, one-hot weights, uniform fields empty, chunk seams (2×2×2 chunks vs the whole field, to 1/1024 of a cell) and sphere accuracy; `world/generator.rs`, `world/lod.rs`, `world/edits.rs`, `world/save.rs`, `world/regions/tests.rs`, `visibility/fan/tests.rs`, `visibility/words.rs`, `src/visibility/world_tests.rs`, `world/foliage/tests.rs` and `mesh/transition.rs` test the generator, LOD selection and swaps, window following and moved-window chunk parity, edits, saves, culling, trees and seams. Extend them whenever extraction logic changes.
+- **Tests:** `mesh/tests.rs` checks flying edges: closure (manifold for clean shapes), winding and normals, vertices on grid edges and all used, flat stone and smooth grass, one-hot weights, uniform fields empty, chunk seams (2×2×2 chunks vs the whole field, to 1/1024 of a cell) and sphere accuracy; `world/generator.rs`, `world/lod.rs`, `world/edits.rs`, `world/save.rs`, `world/regions/tests.rs`, `visibility/fan/tests.rs`, `visibility/words.rs`, `visibility/grid.rs`, `visibility/crests.rs`, `visibility/canopy.rs`, `src/visibility/world_tests.rs`, `world/foliage/tests.rs` and `mesh/transition.rs` test the generator, LOD selection and swaps, window following and moved-window chunk parity, edits, saves, culling, trees and seams. Extend them whenever extraction logic changes.

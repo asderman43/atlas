@@ -34,7 +34,7 @@ Around it (`src/visibility/mod.rs`), each frame, on the main thread:
 - Chunks are hidden whole (the user's rule), by moving their ground and seams to
   `CULLED_LAYER`: the sun sees it, so a ridge out of sight still casts its shadow. Trees
   stay: they may stand over what hides the ground.
-- Buried caves not built (`docs/cave-lod.md`) are built once a line gets to a face
+- Buried caves not built (`docs/design/cave-lod.md`) are built once a line gets to a face
   of one.
 
 **It can miss** a sliver of a chunk for a moment, when less than a hundredth or so

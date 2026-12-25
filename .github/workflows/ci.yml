@@ -47,9 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the check compares dates in the history
+          fetch-depth: 0 # the check looks at what changed since the base branch
           persist-credentials: false
-      - run: python3 scripts/check_docs.py
+      # In a PR, a doc whose code it changes must have been compared with it again.
+      - env:
+          BASE: ${{ github.base_ref }}
+        run: python3 scripts/check_docs.py ${BASE:+--base "origin/$BASE"}
 
   # The crates without Bevy: a few minutes, even from nothing.
   crates:

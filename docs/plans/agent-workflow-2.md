@@ -1,21 +1,18 @@
 ---
 status: agreed
 updated: 2026-12-25
-branch: feature/checks
+branch: feature/true-docs
 ---
 
 # Plan: the agent workflow, second version
 
 ## Now
 
-- Phase 1 (the chat) is in a PR from `feature/agent-chat`, with `docs/guides/writing-code.md` and the
-  rust-analyzer rule, asked for on the way. The brief runs in real sessions on Windows; not yet
-  tried on Linux. rust-analyzer misses calls through `ResMut`: the rule says to Grep as well.
-- Phase 2 is built on `feature/checks`, cut from it: `check_changed.py`, git hooks, CI. The hooks
-  are tested on Windows. CI has never run: it needs the PR.
-- Next: stop on one machine and go on at the other; PR for phase 2, once CI is green the ruleset
-  asking for `ci`; then `guard-push.sh` can go; then phase 3.
-- Open: does the culling branch land whole or in parts; who sets the GitHub ruleset.
+- Done, in `dev`: phase 1 (the chat) and phase 2 (hooks, CI, the GitHub rule on `dev` and `master`).
+- Phase 3 (docs that stay true) is on `feature/true-docs`, cut from `feature/culling-metadata`:
+  the docs have to fit that code. So the culling lands first, then this.
+- Next: a real `/handoff` between the machines; then phase 4 (`profiler`, `.claude/rules` trial).
+- Open: `guard-push.sh` can go, now that the push hook and the GitHub rule are there.
 
 ## The plan
 
@@ -357,8 +354,9 @@ F4 and F5 are one problem: whether a doc is still true is judged by its date.
 1. **Dead names fail the check.** `check_docs.py` collects names in backticks from
    `docs/memory/` that look like Rust (`CullData::bounds`) and fails if no source file has them.
    This would have caught F4. A short allow-list covers names from Bevy and removed things.
-2. **`verified: <commit>` replaces the date test.** It means "someone compared this with the code
-   at that commit". A later change to its `code` paths makes it stale.
+2. **`verified:` replaces the date test.** It means "someone compared this with the code as it
+   was then". A later change to its `code` paths makes it stale. As built, it is a fingerprint of
+   those files and not a commit: PRs are squashed, so a branch's commits are gone afterwards.
 3. **Stale warns on a branch and fails in a PR**, only for docs whose code that PR changed. That
    makes the warning rare enough to matter.
 4. **Small rules that point to the file.** The first plan said to add `.claude/rules/` only if

@@ -1,7 +1,8 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/mesh]
+verified: 0f2c30ab7044
 ---
 
 # The mesher: flying edges
@@ -13,7 +14,7 @@ Reasoning: `docs/design/flying-edges.md`, `docs/design/transvoxel-face-ambiguity
 ## The walk
 
 - **`mesh/`: the mesher.** It is pure, with no ECS: flying-edges marching cubes (`flying_edges.rs`, the only mesher since 2026-12-07; `docs/design/flying-edges.md`). `flying_edges::mesh(buffer, options)` / `mesh_chunk(buffer)` return a `Surface`: positions, normals, material weights (written into the colour attribute) and indices. Nothing wraps it in ECS: the game calls it from build tasks.
-  - **Masks.** `Masks::of_buffer` (`mesh/masks.rs`): a buffer's solid samples, one `u64` row along x per (y, z) (buffers ≤ `MAX_SIZE` = 64 a side), made once per node build; every set of cells is four rows ANDed: `rock` (eight solid corners), `empty`, `cut`, `open`. The mesher (`mesh_masked`, `mesh_chunk_masked`; `mesh` makes them itself) and the culling (regions, roofs) read the same masks: nothing else binarizes a buffer (`docs/visibility.md`).
+  - **Masks.** `Masks::of_buffer` (`mesh/masks.rs`): a buffer's solid samples, one `u64` row along x per (y, z) (buffers ≤ `MAX_SIZE` = 64 a side), made once per node build; every set of cells comes from four rows by bit operations: `rock` (eight solid corners), `empty`, `cut`, `open`. The mesher (`mesh_masked`, `mesh_chunk_masked`; `mesh` makes them itself) and the culling (`words.rs`, `crests.rs` in `crates/visibility`) read the same masks (`docs/memory/culling.md`).
   - **Cells.** Cut cells are found per x-row from the masks: a cell is cut unless its eight corner bits agree, walked with `trailing_zeros`. Each emits `TRIANGLE_TABLE`'s triangles for its case, so the table's ambiguity rule is the mesher's.
   - **Vertices.** One welded vertex per cut grid edge (ids kept per slab), at `crossing_t` (linear to `CROSSING`); normal = central-difference gradient (`sample_gradient`) at both ends, interpolated by `t`; one-hot material of the solid end. No snapping: a vertex moves only along its edge, so it is a function of the edge's two samples.
   - **Shading.** `Material::flat_shaded` (stone, deep stone): a triangle whose three corners are all flat-shaded gets its own copies with the face normal; everything else is shared and smooth.

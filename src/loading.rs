@@ -112,8 +112,8 @@ fn free_aside(save: &std::path::Path, regions: &std::path::Path) -> (std::path::
     (1..).map(|n| (named(save, n), named(regions, n))).find(|(a, b)| !a.exists() && !b.exists()).expect("a free name")
 }
 
-/// The startup build, off the main thread: the save, the window, and every
-/// terrain node around the camera.
+/// The startup build, off the main thread: the save and the window. The nodes
+/// around the camera come after it (`TerrainLod::start_all`).
 pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();

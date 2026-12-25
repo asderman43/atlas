@@ -1,11 +1,10 @@
 //! A buffer's solid samples as bits, made once per build
-//! (`docs/visibility.md`).
+//! (`docs/memory/mesher.md`).
 //!
 //! A row along x is one `u64` (a buffer is at most [`MAX_SIZE`] samples a
 //! side). Every set of cells a build needs comes from four rows by bit
-//! operations: the mesher's cut cells, the culling's rock and open cells,
-//! its regions and roofs. Nothing else reads the samples to ask which
-//! are solid.
+//! operations: the mesher's cut cells, and what the culling keeps of a
+//! chunk (`words.rs`, `crests.rs` in `crates/visibility`).
 
 use atlas_voxel::VoxelBuffer;
 

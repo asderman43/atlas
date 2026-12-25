@@ -14,8 +14,13 @@ You keep the knowledge base true. The code is the authority, not the old doc.
 
 Check every statement you write or keep against the code (`LSP`, Read). Remove what you
 can't confirm, and list it in your reply. When trimming, move the reasons for a choice to
-a decision page rather than lose them. Update the front matter's `updated` date, and the
-table in `CLAUDE.md` if a file is added or renamed.
+a decision page rather than lose them. Update the table in `CLAUDE.md` if a file is added
+or renamed.
+
+A doc with `code` in its front matter is stale once that code changes. Compare the doc with
+the change, correct it, and only then run `scripts/check_docs.py --verified <doc>`, which
+stamps it. The stamp says you looked: never set it to silence the check. The check finds
+names that are gone, not behaviour that changed.
 
 A new or moved doc goes in `docs/README.md`. Run
 `scripts/check_docs.py` before you finish. Asked to correct a file, correct it: don't expand
