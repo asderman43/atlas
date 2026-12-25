@@ -8,6 +8,8 @@ updated: 2026-12-25
 ## Now
 
 - Proposed, not agreed as a whole. Nothing is built. One point is decided: see "What the player notices". First step: the experiment under "Building it".
+- What is kept *about* a chunk (the culling's metadata, how hot it is), and how sight decides what stays:
+  [chunk-records](chunk-records.md). Where the two differ on meshes or `Words`, that one holds.
 - Water is not coming back with this. A fluid is only the hardest case to design for.
 - Facts and sources: [simulated-chunks](../research/simulated-chunks.md), [chunk-scheduling](../research/chunk-scheduling.md),
   [chunk-memory](../research/chunk-memory.md). Numbers here are *estimated* unless marked.
@@ -120,8 +122,8 @@ Order, a waiting job slowly rising:
 | `Terrain`, the window | a box of pinned chunks; moving it moves pins |
 | `EditStore` | the same calls, over the store. Builds look up chunks instead of walking all bricks |
 | `ChunkSaves`, `regions` | the packed state and the disk state; a save is read chunk by chunk, not all into memory |
-| `Words` | unchanged; made from an open chunk, and outlives it |
-| LOD, `swap` | unchanged; a build pins what it reads |
+| `Words` | the same bits, kept in the chunk's record, so they outlive samples and mesh |
+| LOD, `swap` | a build pins what it reads; `swap` changes as in `chunk-records.md` |
 | the kept meshes of `experiment/chunk-speed` | stay beside the store. They need: node and version in, mesh out; forget a node; a cap in bytes |
 
 A chunk's **version** goes up with every change, so meshes, packed copies and saves know when they are out of date.
