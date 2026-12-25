@@ -122,7 +122,7 @@ fn the_lists_keep_up_with_the_rule() {
     let mut random = Random(11);
     let chunks = chunks(Vec3::new(100.0, 60.0, 100.0));
     let objects: Vec<Object> = things(&chunks, &mut random, 900).into_iter().map(|t| t.0).collect();
-    let all: Vec<Group> = groups(&objects).into_iter().map(|g| g.0).collect();
+    let all: Vec<Group> = objects.iter().flat_map(|o| groups(std::slice::from_ref(o))).map(|g| g.0).collect();
     let near: Vec<NodeKey> = chunks.iter().filter(|k| all.iter().any(|g| g.chunks.contains(k))).copied().collect();
     let (mut lists, mut there) = (Lists::default(), HashMap::<u32, Group>::default());
     let (mut drawn, mut by_height, mut changes) = (0, 0, 0);
@@ -158,17 +158,25 @@ fn the_lists_keep_up_with_the_rule() {
     assert!(drawn > 1000 && by_height > 300 && changes > 1000, "{drawn} drawn, {by_height} under the lines: too little to tell");
 }
 
-/// Objects drawn as one touch the same chunks, and each object is in one group.
+/// Objects drawn as one touch the same chunks of about their own size; the group lists all that
+/// any of them touches and no more; and each object is in one group.
 #[test]
 fn a_group_is_of_objects_that_touch_the_same() {
     let objects: Vec<Object> = things(&chunks(Vec3::new(100.0, 60.0, 100.0)), &mut Random(3), 600).into_iter().map(|t| t.0).collect();
-    let groups = groups(&objects);
-    let mut seen: Vec<usize> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
-    seen.sort_unstable();
-    assert_eq!(seen, (0..objects.len()).collect::<Vec<_>>());
-    for (g, of) in &groups {
-        assert!(of.iter().all(|i| objects[*i].touches == g.chunks));
-        assert_eq!(g.top, of.iter().map(|i| objects[*i].top).fold(f32::NEG_INFINITY, f32::max));
+    let owners: HashSet<NodeKey> = objects.iter().map(|o| o.owner).collect();
+    for owner in owners {
+        let mine: Vec<Object> = objects.iter().filter(|o| o.owner == owner).cloned().collect();
+        let groups = groups(&mine);
+        let mut seen: Vec<usize> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..mine.len()).collect::<Vec<_>>());
+        for (g, of) in &groups {
+            let of: Vec<&Object> = of.iter().map(|i| &mine[*i]).collect();
+            let near = |o: &Object| o.touches.iter().filter(|k| k.level + 1 >= owner.level).copied().collect::<Vec<_>>();
+            assert!(of.iter().all(|o| near(o) == near(of[0]) && o.touches.iter().all(|k| g.chunks.contains(k))), "{g:?}");
+            assert!(g.chunks.iter().all(|k| of.iter().any(|o| o.touches.contains(k))), "{g:?}");
+            assert_eq!(g.top, of.iter().map(|o| o.top).fold(f32::NEG_INFINITY, f32::max));
+        }
     }
 }
 

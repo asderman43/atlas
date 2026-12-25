@@ -99,16 +99,23 @@ impl Object {
 
 /// A chunk's objects in groups that are drawn as one: those that touch the same chunks. Per group,
 /// the places in `objects` of its own.
-pub fn groups<'a>(objects: impl IntoIterator<Item = &'a Object>) -> Vec<(Group, Vec<usize>)> {
+///
+/// Chunks more than a level finer than their own don't keep them apart: those are hardly ever
+/// beside it, and a coarse chunk's side has hundreds of places for them, each a mesh of a tree or
+/// two. The group lists all that its objects do.
+pub fn groups(objects: &[Object]) -> Vec<(Group, Vec<usize>)> {
     let mut out: Vec<(Group, Vec<usize>)> = Vec::new();
-    let mut at: HashMap<&[NodeKey], usize> = HashMap::default();
-    for (i, o) in objects.into_iter().enumerate() {
-        let g = *at.entry(&o.touches).or_insert_with(|| {
-            out.push((Group { chunks: o.touches.clone(), top: f32::NEG_INFINITY }, Vec::new()));
+    let mut at: HashMap<Vec<NodeKey>, usize> = HashMap::default();
+    for (i, o) in objects.iter().enumerate() {
+        let apart = o.touches.iter().filter(|k| k.level + 1 >= o.owner.level).copied().collect();
+        let g = *at.entry(apart).or_insert_with(|| {
+            out.push((Group { chunks: Vec::new(), top: f32::NEG_INFINITY }, Vec::new()));
             out.len() - 1
         });
-        out[g].0.top = out[g].0.top.max(o.top);
-        out[g].1.push(i);
+        let (group, of) = &mut out[g];
+        group.top = group.top.max(o.top);
+        group.chunks.extend(o.touches.iter().filter(|k| !group.chunks.contains(k)).copied().collect::<Vec<_>>());
+        of.push(i);
     }
     out
 }

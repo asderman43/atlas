@@ -54,16 +54,18 @@ impl Lists {
         id
     }
 
-    pub fn remove(&mut self, id: u32) {
-        for k in self.groups[id as usize].take().expect("a group that is there").chunks {
-            let list = self.of.get_mut(&k).expect("the list of its chunk");
+    pub fn remove(&mut self, id: u32) -> Group {
+        let group = self.groups[id as usize].take().expect("a group that is there");
+        for k in &group.chunks {
+            let list = self.of.get_mut(k).expect("the list of its chunk");
             list.swap_remove(list.iter().position(|i| *i == id).expect("itself in the list"));
             if list.is_empty() {
-                self.of.remove(&k);
+                self.of.remove(k);
             }
         }
         self.count[id as usize] = 0;
         self.free.push(id);
+        group
     }
 
     pub fn draws(&self, id: u32) -> bool {
