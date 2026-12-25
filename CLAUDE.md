@@ -8,6 +8,26 @@ removed at the user's request, so don't bring them back unasked.
 This file holds how to work here. What is known about the code is in
 `docs/memory/`, one file per topic.
 
+## In a chat
+
+A new chat starts with a brief: branch, plan, its "Now". The user speaks in plain words; pick
+the skill, they needn't know its name. What you could describe in one sentence, like a colour
+or a constant, needs none: just do it.
+
+| The user wants | Skill |
+|---|---|
+| where we are, what's next, to go on from another machine | `next` |
+| something new or changed, not designed yet | `plan-feature` |
+| to know what others do | `research` |
+| to find the best method by trying | `experiment` |
+| an agreed plan built | `implement-plan` |
+| a finished branch checked and made a PR | `finish-feature` |
+| to stop for now | ask them to type `/handoff` |
+
+"Go on" means the first open item in "Now"; "build it" means this branch's plan. Work that
+belongs on another branch, with this one uncommitted: ask. Once a task is done, or a chat is
+past about 150k tokens, suggest `/handoff` and a new chat; never fork a chat that long.
+
 ## Before editing, read the file for your area
 
 Nothing loads these for you. Read the one or two your task touches, not all.
@@ -50,10 +70,13 @@ ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, th
   iteration. Plans go in `docs/plans/`.
 - **Branches.** Work on `feature/<slug>`, `fix/<slug>` or `docs/<slug>`, cut from
   `dev`. PRs go into `dev`; `master` takes only `dev`. Never push to either.
-- **Find code by symbol.** Use the `LSP` tool for definitions, references, callers
-  and implementations. Use Grep for text: WGSL, docs, comments, `ATLAS_*` names,
-  code behind a feature. Early in a session an empty `LSP` result may only mean it is
-  still indexing: try again, or check with Grep. No `LSP` tool: Grep, and say so.
+  `experiment/<slug>` is for trying things and is never merged.
+- **Always use rust-analyzer for Rust symbols**: the `LSP` tool, for definitions, references,
+  callers and implementations. Listed but not loaded? `ToolSearch` `select:LSP` first.
+  It misses calls through Bevy's `ResMut<T>` parameters, and all of them while indexing: before
+  changing or removing a function, also Grep `.name(`. Grep alone is for text: WGSL, docs,
+  `ATLAS_*` names, code behind a feature. No `LSP` tool at all: Grep, and say so.
+- **Write code as `docs/guides/writing-code.md` says.** Read it before writing Rust.
 - **Small files.** One idea per file; aim for under 300 lines, look for a split at
   400. Data tables are exempt. Splits are moves only: no other change in the commit.
 - **Prove it.** Run the check named in the memory file before calling work done, and

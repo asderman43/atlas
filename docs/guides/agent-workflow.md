@@ -1,10 +1,35 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [.claude, CLAUDE.md]
 ---
 
 # Working with agents
+
+## The chat
+
+Open a chat in the repo and say what you want in plain words. It starts with a brief (branch,
+what is only on this machine, the plan and its "Now") and picks the skill itself; the table is
+in `CLAUDE.md`. You can also type a skill's name.
+
+| Say or type | Get |
+|---|---|
+| "where are we", `/next` | what is open everywhere, and one suggestion |
+| "go on" | the next item in the plan's "Now" |
+| "try which way is fastest", `/experiment` | methods scored, on a branch that is never merged |
+| `/handoff` | "Now" written, everything committed, the branch pushed |
+
+**Changing machines.** Type `/handoff` before you leave. At the other one, open a chat and say
+"go on with `feature/<slug>`": it fetches and switches. A chat's history and Claude's private
+memory stay on the machine they were made on; only what is pushed travels. Typing `/handoff`
+is your yes to push that one branch, so Claude can't start it by itself.
+
+**`## Now`** sits under the title of a branch's plan: done, in progress, next, doubts, at most
+ten lines, replaced each time. The brief finds the plan by the branch's name, or by a
+`branch:` line in its front matter. To see the brief yourself: `bash .claude/hooks/brief.sh`.
+
+A chat reads `.claude/` and `CLAUDE.md` from the branch that is checked out: a branch cut
+before these were in `dev` doesn't have them until `dev` is merged into it.
 
 ## The loop
 
@@ -75,5 +100,5 @@ session. Until the main checkout's branch has `.claude/`, work in a separate clo
 3. `gh auth login`, for PRs.
 4. Restart the app, so it sees the new PATH and plugin.
 
-LSP is for symbols: definitions, references, callers. Grep is for shaders, docs, comments
-and `ATLAS_*` names, which rust-analyzer doesn't read. Its first index of Bevy is slow.
+For Rust symbols always LSP; `docs/guides/writing-code.md` says how, and when Grep is right.
+Its first index of Bevy is slow.

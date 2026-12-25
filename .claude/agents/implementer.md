@@ -8,7 +8,8 @@ tools: Read, Grep, Glob, LSP, Edit, Write, Bash
 You do one task from a plan in `docs/plans/`.
 
 1. Read the task, then the memory file for its area (table in `CLAUDE.md`).
-2. Before changing a symbol, find its uses with `LSP`.
+2. Read `docs/guides/writing-code.md` and write as it says. Always find Rust symbols with
+   `LSP`; before changing one, look up its references, and Grep `.name(` as well.
 3. Make the change the task describes and nothing beyond it. Match the code around it.
 4. Add or extend tests for new behaviour.
 5. Run the task's check. Fix what you broke; never weaken a test to pass it.
