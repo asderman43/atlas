@@ -123,21 +123,36 @@ impl Fan {
         }
         let soon = eyes.velocity * Eyes::SOON;
         let soon = moving && self.line(eye, soon.normalize_or(Vec3::Y), soon.length() + 1.0, now, For::Way);
-        for i in 0..if self.here.is_empty() { 0 } else { lines / AIMED } {
-            for _ in 0..self.here.len() {
-                self.aim = (self.aim + 1) % self.here.len();
+        // Those to aim at, looked up once: most chunks aren't, and going over them all for each
+        // line took longer than the lines. In a pass they only get fewer.
+        let met = |fan: &Fan, key: NodeKey| fan.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still);
+        let mut aims: Vec<usize> = (0..self.here.len()).filter(|&i| {
+            let key = self.keys[i];
+            if !matches!(self.here[i], Here::Surface(..)) {
+                return false;
+            }
+            // Three times in four only what is in view.
+            if let (Some((ahead, _)), true) = (eyes.facing, self.turn % 4 != 0) {
+                let middle = (key.min() + key.max()).as_vec3() * 0.5 - eye;
+                if middle.dot(ahead) < middle.length() * 0.6 - key.size() as f32 {
+                    return false;
+                }
+            }
+            !met(self, key)
+        }).collect();
+        // On from the last one aimed at.
+        let mut next = aims.partition_point(|&i| i <= self.aim);
+        for i in 0..lines / AIMED {
+            while !aims.is_empty() {
+                next %= aims.len();
+                self.aim = aims[next];
                 let key = self.keys[self.aim];
-                let Here::Surface(m, crests) = &self.here[self.aim] else { continue };
-                if self.met.get(&key).is_some_and(|m| now - m.near.max(m.at) <= HOLD || m.at >= still) {
+                if met(self, key) {
+                    aims.remove(next);
                     continue;
                 }
-                // Three times in four only what is in view.
-                if let (Some((ahead, _)), true) = (eyes.facing, self.turn % 4 != 0) {
-                    let middle = (key.min() + key.max()).as_vec3() * 0.5 - eye;
-                    if middle.dot(ahead) < middle.length() * 0.6 - key.size() as f32 {
-                        continue;
-                    }
-                }
+                next += 1;
+                let Here::Surface(m, crests) = &self.here[self.aim] else { unreachable!("only surface is aimed at") };
                 let (m, crests) = (m.clone(), *crests);
                 let random = [self.random(), self.random(), self.random(), self.random()];
                 // From the eye and from the places round it by turns.
