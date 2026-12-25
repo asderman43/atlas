@@ -119,6 +119,10 @@ fn node_build(generator: &WorldGen) {
 }
 
 fn main() {
+    // `-- replay`: the culling's fan with nothing left to chance.
+    if std::env::args().any(|a| a == "replay") {
+        return culling::replay();
+    }
     // `-- culling`: that section alone.
     if std::env::args().any(|a| a == "culling") {
         culling::run();

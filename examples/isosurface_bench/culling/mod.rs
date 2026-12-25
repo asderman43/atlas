@@ -10,6 +10,7 @@
 
 mod fanned;
 mod method;
+mod replay;
 mod scenes;
 mod score;
 mod truth;
@@ -17,6 +18,7 @@ mod world;
 
 use fanned::Fanned;
 use method::Method;
+pub use replay::run as replay;
 
 fn arg(name: &str) -> Option<String> {
     std::env::args().find_map(|a| a.strip_prefix(&format!("{name}=")).map(str::to_string))
