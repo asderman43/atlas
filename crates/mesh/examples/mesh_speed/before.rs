@@ -5,7 +5,7 @@
 
 use std::{collections::VecDeque, ops::Range};
 
-use atlas_mesh::{packed::{Indexes, Packed}, tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE}, Masks, MeshOptions, Surface};
+use atlas_mesh::{packed::{Indexes, Packed}, tables::{EDGE_VERTEX_INDICES, TRIANGLE_TABLE}, MeshOptions, Surface};
 use atlas_voxel::{crossing_t, sample_gradient, VoxelBuffer, Weights, CHANNELS};
 use bevy_math::Vec3;
 use bevy_platform::collections::HashMap;
@@ -18,8 +18,36 @@ pub const NORMALS: u8 = 3;
 pub const ALL: u8 = 4;
 
 /// The solid samples' bits, row by row.
-pub fn masks(buffer: &VoxelBuffer) -> Box<[u64]> {
-    buffer.samples().chunks_exact(buffer.size()).map(|line| line.iter().enumerate().fold(0u64, |b, (i, s)| b | (s.is_solid() as u64) << i)).collect()
+pub struct Masks {
+    n: usize,
+    rows: Box<[u64]>,
+    cells: u64,
+}
+
+impl Masks {
+    pub fn of_buffer(buffer: &VoxelBuffer) -> Masks {
+        let n = buffer.size();
+        let rows = buffer.samples().chunks_exact(n.max(1)).map(|line| line.iter().enumerate().fold(0u64, |b, (i, s)| b | (s.is_solid() as u64) << i)).collect();
+        let cells = if n < 2 { 0 } else { u64::MAX >> (65 - n) };
+        Masks { n, rows, cells }
+    }
+
+    fn size(&self) -> usize {
+        self.n
+    }
+
+    fn row(&self, y: usize, z: usize) -> u64 {
+        self.rows[y + self.n * z]
+    }
+
+    fn quad(&self, y: usize, z: usize) -> [u64; 4] {
+        [self.row(y, z), self.row(y + 1, z), self.row(y, z + 1), self.row(y + 1, z + 1)]
+    }
+
+    fn cut_of(&self, r: [u64; 4]) -> u64 {
+        let (all, any) = (r[0] & r[1] & r[2] & r[3], r[0] | r[1] | r[2] | r[3]);
+        !(all & all >> 1 | !any & !(any >> 1)) & self.cells
+    }
 }
 
 /// Per table edge: its axis and the offset of its low corner in the cell.

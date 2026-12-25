@@ -9,9 +9,11 @@ use bevy_math::Vec3;
 
 use atlas_voxel::Weights;
 
+pub mod chunk;
 pub mod flying_edges;
 pub mod masks;
 pub mod packed;
+pub mod sky;
 pub mod tables;
 pub mod test_maps;
 pub mod transition;

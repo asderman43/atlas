@@ -47,6 +47,20 @@ pub struct Packed {
     pub bounds: (Vec3, Vec3),
 }
 
+/// Light (0 to 1) as a normal's w has it.
+pub(crate) fn light(light: f32) -> i8 {
+    1 + (light.clamp(0.0, 1.0) * 126.0).round() as i8
+}
+
+/// A smooth vertex's normal, with its light.
+pub(crate) fn smooth(normal: Vec3, light: i8) -> [i8; 4] {
+    let [x, y, z] = normal.to_array().map(|v| (v.clamp(-1.0, 1.0) * 127.0).round() as i8);
+    [x, y, z, light]
+}
+
+/// Whether a normal is that of a face, near enough for the vertex to count as flat.
+pub(crate) const SAME: f32 = 0.9999;
+
 impl Packed {
     pub fn triangle_count(&self) -> usize {
         self.indexes.len() / 3
@@ -74,10 +88,9 @@ impl Packed {
         for t in indices.as_chunks::<3>().0 {
             let f = face(t);
             for &v in t {
-                flat[v as usize] &= normals[v as usize].dot(f) > 0.9999;
+                flat[v as usize] &= normals[v as usize].dot(f) > SAME;
             }
         }
-        let snorm = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
         let unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         let mut remap = vec![u32::MAX; positions.len()];
         let mut welded: HashMap<([u32; 3], [u8; 8]), u32> = HashMap::default();
@@ -94,10 +107,8 @@ impl Packed {
             }
             remap[v] = pos.len() as u32;
             pos.push(positions[v].to_array());
-            // w: the sky light as 1–127, negative when flat.
-            let l = 1 + (light(positions[v]).clamp(0.0, 1.0) * 126.0).round() as i8;
-            let n = if flat[v] { [0, 0, 0, -l] } else { [snorm(normals[v].x), snorm(normals[v].y), snorm(normals[v].z), l] };
-            nor.push(n);
+            let l = self::light(light(positions[v]));
+            nor.push(if flat[v] { [0, 0, 0, -l] } else { smooth(normals[v], l) });
             wei.push([w[0], w[1], w[2], w[3]]);
             wei2.push([w[4], w[5], w[6], w[7]]);
         }
