@@ -1,0 +1,98 @@
+//! The quick ways give what the plain ones give, bit for bit; and the noises read a row at a
+//! time are as near as `fill` takes them to be.
+
+use super::{caves::FIELDS, fill::fill_on, rows::{Block, NEAR}, *};
+use crate::{lanes::Eight, noise::perlin3};
+
+/// Blocks at the start (shallow tunnels), over deep caves, ravines and mountains, at every step.
+fn blocks() -> Vec<(IVec2, i32, [usize; 2], i32, usize)> {
+    vec![
+        (IVec2::new(40, 60), 1, [24, 24], -10, 70),
+        (IVec2::new(1437, 1203), 1, [31, 9], -117, 140),
+        (IVec2::new(302, 1563), 2, [16, 16], -120, 100),
+        (IVec2::new(-2611, 395), 4, [17, 12], -124, 70),
+        (IVec2::new(1078, 1951), 8, [16, 16], -140, 60),
+        (IVec2::new(3891, 2824), 16, [16, 16], -140, 50),
+        (IVec2::new(-9000, 4100), 64, [16, 16], -200, 20),
+        // Thin ones: the faces a transition patch meets.
+        (IVec2::new(1437, 1203), 2, [1, 31], -116, 31),
+        (IVec2::new(1437, 1203), 2, [31, 31], 12, 1),
+    ]
+}
+
+#[test]
+fn quick_blocks_are_the_plain_ones() {
+    let gen = WorldGen::default();
+    for (origin, step, n, y0, ny) in blocks() {
+        let columns = gen.columns(origin, step, n);
+        let plain = gen.fill_proving(&columns, y0, ny, false);
+        let quick = gen.fill(&columns, y0, ny);
+        // What a processor without AVX2 does.
+        let portable = fill_on::<Eight>(&gen, &columns, y0, ny);
+        for (i, p) in plain.iter().enumerate() {
+            assert_eq!((quick[i], portable[i]), (*p, *p), "sample {i} of the block at {origin} step {step}");
+        }
+    }
+}
+
+#[test]
+fn eight_shapes_are_one_after_another() {
+    let gen = WorldGen::default();
+    for (origin, step) in [(IVec2::new(-40, -40), 9), (IVec2::new(-2000, 1000), 61), (IVec2::new(3500, 2500), 7), (IVec2::new(-60_000, 30_000), 997)] {
+        let n = [21, 20];
+        let quick = shapes(&gen, origin, step, n);
+        let portable = shapes_on::<Eight>(&gen, origin, step, n);
+        for (i, s) in quick.iter().enumerate() {
+            let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2();
+            let one = gen.shape(p.x, p.y);
+            assert_eq!(format!("{one:?}"), format!("{s:?}"), "at {p}");
+            assert_eq!(format!("{one:?}"), format!("{:?}", portable[i]), "at {p}");
+        }
+    }
+}
+
+#[test]
+fn quick_formations_are_the_plain_ones() {
+    let gen = WorldGen::default();
+    let mut some = 0;
+    for z in 0..60 {
+        for x in 0..60 {
+            let cell = IVec2::new(120 + x * 3, 90 - z * 5);
+            let plain = gen.place_formations(cell);
+            assert_eq!(gen.formations(cell), plain, "cell {cell}");
+            some += (plain.iter().count() > 0) as usize;
+        }
+    }
+    assert!(some > 100, "{some}");
+}
+
+#[test]
+fn rows_are_near_the_noise() {
+    let (mut worst, mut n) = (0.0f32, 0);
+    for (origin, step) in [(IVec3::new(1437, -117, 1203), 1), (IVec3::new(-2611, -60, 395), 2), (IVec3::new(9000, -124, -30_000), 4), (IVec3::new(700, -124, 900), 16)] {
+        let ys: Vec<f32> = (0..40).map(|j| (origin.y + j * step) as f32).collect();
+        let list: Vec<u32> = (0..40).collect();
+        let mut block = Block::new(7, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
+        let mut to = Vec::new();
+        for k in 0..24 {
+            for g in 0..5 {
+                block.at = [k, g];
+                for (field, f) in FIELDS.iter().enumerate() {
+                    if !rows::read(&mut block, field, &list, &mut to) {
+                        continue;
+                    }
+                    for (y, v) in ys.iter().zip(&to) {
+                        for (lane, v) in v.iter().enumerate() {
+                            let p = [(origin.x + (8 * g + lane) as i32 * step) as f32, *y, (origin.z + k as i32 * step) as f32];
+                            let exact = perlin3(f.along(0, p[0]), f.along(1, p[1]), f.along(2, p[2]), 7 + f.salt);
+                            worst = worst.max((exact - v).abs());
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{n} values, at the most {worst} off");
+    assert!(n > 1_000_000 && worst < NEAR / 2.0, "{worst} of {n}");
+}
