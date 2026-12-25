@@ -69,9 +69,9 @@ impl Index for u32 {
 struct Scratch {
     /// The numbers of the vertices on edges of one layer of cells ([`walk`]).
     ids: Vec<u16>,
-    /// The cut cells of a layer, and those with corners of two kinds ([`walk`]).
+    /// The cut cells of a layer, and the triangles of those with corners of two kinds ([`walk`]).
     cells: Vec<u32>,
-    borders: Vec<[u32; 2]>,
+    borders: Vec<u32>,
     vertices: Vertices,
     /// Triangles with a corner that isn't flat-shaded: where each starts in the indexes.
     own: Vec<u32>,

@@ -33,6 +33,9 @@ const fn place(axis: usize, x: usize, y: usize) -> usize {
     if axis == 0 { y + N * x } else { x + N * y }
 }
 
+/// In the list of a layer's cells, `x + 64 y`, the bits from here on are its case.
+const CASE: u32 = 12;
+
 /// Per case, how many indexes its triangles have.
 const LENGTH: [u8; 256] = {
     let mut out = [0; 256];
@@ -102,6 +105,52 @@ impl Layer {
     }
 }
 
+/// Of a row's edges, those at flat-shaded rock, and of these those with [`FACE`]: a bit each, in
+/// the edges' order.
+struct Kinds {
+    sharp: u64,
+    faced: u64,
+}
+
+impl Kinds {
+    #[inline(always)]
+    fn of<const EIGHT: bool>(cut: u64, sharp: u64, faced: u64) -> Kinds {
+        #[cfg(target_arch = "x86_64")]
+        if EIGHT {
+            // SAFETY: the processor has BMI2 where `EIGHT` is asked for.
+            return unsafe { Kinds { sharp: std::arch::x86_64::_pext_u64(sharp, cut), faced: std::arch::x86_64::_pext_u64(faced, cut) } };
+        }
+        let (mut out, mut left, mut k) = (Kinds { sharp: 0, faced: 0 }, cut, 0);
+        while left != 0 {
+            let x = left.trailing_zeros();
+            left &= left - 1;
+            out.sharp |= (sharp >> x & 1) << k;
+            out.faced |= (faced >> x & 1) << k;
+            k += 1;
+        }
+        out
+    }
+
+    /// The next eight's: [`OWN`], or [`SHARP`] and maybe [`FACE`].
+    #[inline(always)]
+    fn eight<const EIGHT: bool>(&mut self) -> [u8; 8] {
+        const ONES: u64 = u64::from_ne_bytes([1; 8]);
+        // A byte for each of the lowest eight bits.
+        let bytes = |bits: u64| {
+            #[cfg(target_arch = "x86_64")]
+            if EIGHT {
+                // SAFETY: as in `of`.
+                return unsafe { std::arch::x86_64::_pdep_u64(bits, ONES) };
+            }
+            (0..8).fold(0, |all, k| all | (bits >> k & 1) << (8 * k))
+        };
+        let all = ONES * OWN as u64 + bytes(self.sharp) * (SHARP - OWN) as u64 + bytes(self.faced) * FACE as u64;
+        self.sharp >>= 8;
+        self.faced >>= 8;
+        all.to_le_bytes()
+    }
+}
+
 /// What is asked of each plane and layer, and where it goes.
 struct Walk<'a, I> {
     rows: &'a [u64],
@@ -119,8 +168,8 @@ struct Walk<'a, I> {
     mixed: &'a mut Vec<u32>,
     /// The cut cells of a layer.
     cells: &'a mut Vec<u32>,
-    /// Those with corners of both kinds: where their triangles start, and end.
-    borders: &'a mut Vec<[u32; 2]>,
+    /// Where the triangles start of those with corners of both kinds.
+    borders: &'a mut Vec<u32>,
     out: Vec<I>,
 }
 
@@ -133,14 +182,14 @@ fn plain<I: Index, const EIGHT: bool>(masks: &Masks, counts: &Counts, s: &mut Sc
     v.uses.resize(v.uses.len().max(v.total + 8), 0);
     s.ids.resize(ROOM, 0);
     s.cells.resize(N * N + 8, 0);
-    s.borders.resize(N * N + 1, [0; 2]);
+    s.borders.resize(5 * N * N, 0);
     s.own.clear();
     s.mixed.clear();
     // A cell's triangles are its cut edges less two for each loop they make. An edge is in
     // four cells at most.
     let most = 4 * v.total - 2 * counts.cells;
-    s.own.reserve(most + 8);
-    s.mixed.reserve(most + 8);
+    s.own.reserve(most + 5 * N * N);
+    s.mixed.reserve(most);
     let mut w = Walk {
         rows: masks.rows(),
         faceted: masks.faceted(),
@@ -161,15 +210,15 @@ fn plain<I: Index, const EIGHT: bool>(masks: &Masks, counts: &Counts, s: &mut Sc
     for z in FIRST..=LAST {
         let here = if z < LAST { Layer::of(w.rows, w.faceted, z) } else { Layer::NONE };
         let start = w.next;
-        w.number::<0>(z, &below, &here);
+        w.number::<0, EIGHT>(z, &below, &here);
         v.ends[z][0] = w.next;
-        w.number::<1>(z, &below, &here);
+        w.number::<1, EIGHT>(z, &below, &here);
         v.ends[z][1] = w.next;
         if z > FIRST {
             // Both planes of the layer below have their numbers now, and its z-edges still.
             w.triangles::<EIGHT>(z - 1, &below, first);
         }
-        w.number::<2>(z, &below, &here);
+        w.number::<2, EIGHT>(z, &below, &here);
         v.ends[z][2] = w.next;
         (below, first) = (here, start);
     }
@@ -181,7 +230,7 @@ impl<I: Index> Walk<'_, I> {
     /// Numbers the cut edges along `AXIS` that start in plane `z`, between the layers `below`
     /// and `here`.
     #[inline(always)]
-    fn number<const AXIS: usize>(&mut self, z: usize, below: &Layer, here: &Layer) {
+    fn number<const AXIS: usize, const EIGHT: bool>(&mut self, z: usize, below: &Layer, here: &Layer) {
         let step = [0, 1, N][AXIS];
         let mut left = self.any[z] & if AXIS == 1 { CELLS } else { CORNERS };
         if AXIS == 2 && z == LAST {
@@ -195,7 +244,7 @@ impl<I: Index> Walk<'_, I> {
             let (r, f) = (self.rows[i], self.faceted[i]);
             let cut = if AXIS == 0 { (r ^ r >> 1) & CELLS } else { (r ^ self.rows[i + step]) & CORNERS };
             // The edges at flat-shaded rock, and those in a cell all of whose triangles have
-            // their face's normal. Others may be in such a triangle too: `border` finds these.
+            // their face's normal. Others may be in such a triangle too: `borders` finds these.
             let sharp = if AXIS == 0 { f | f >> 1 } else { f | self.faceted[i + step] };
             let mut faced = match AXIS {
                 0 => here.faces(y) | here.faces(y - 1) | below.faces(y) | below.faces(y - 1),
@@ -206,20 +255,20 @@ impl<I: Index> Walk<'_, I> {
                 faced |= faced << 1;
             }
             let (n, mut bits, mut at) = (cut.count_ones() as usize, cut, 0);
+            // The kinds, in the edges' order.
+            let mut kinds = Kinds::of::<EIGHT>(cut, sharp, sharp & faced);
             // Eight are written whatever there is, so that there is nothing to guess: what is
             // written past the last is written over by the next row.
             while at < n {
                 let v = self.next + at;
                 let (edges, uses): (&mut [u32; 8], &mut [u8; 8]) = ((&mut self.edges[v..v + 8]).try_into().unwrap(), (&mut self.uses[v..v + 8]).try_into().unwrap());
+                *uses = kinds.eight::<EIGHT>();
                 for k in 0..8 {
                     let x = bits.trailing_zeros() as usize;
                     bits &= bits.wrapping_sub(1);
                     edges[k] = (N * i + x) as u32;
                     // (No bit left: x is 64, a place no edge has.)
                     ids[place(AXIS, x, y)] = (v + k) as u16;
-                    // OWN, or SHARP and maybe FACE.
-                    let (sharp, faced) = (sharp >> (x & 63) & 1, (sharp & faced) >> (x & 63) & 1);
-                    uses[k] = OWN + sharp as u8 * (SHARP - OWN) + faced as u8 * FACE;
                 }
                 at += 8;
             }
@@ -248,65 +297,85 @@ impl<I: Index> Walk<'_, I> {
             }
             n = end;
         }
+        // In three short loops, each with little to keep in mind: the cases, the indexes, and
+        // which triangles have vertices of what kind.
         let rows: &[u64; 2 * N] = self.rows[N * z..][..2 * N].try_into().unwrap();
-        let mut borders = 0;
-        for &cell in &self.cells[..n] {
-            let (x, y) = (cell as usize % N, cell as usize / N % N);
-            let four = |i: usize| (rows[i % (2 * N)] >> x & 3) as usize;
+        let cells = &mut self.cells[..n];
+        for cell in &mut *cells {
+            let (x, y) = (*cell as usize % N, *cell as usize / N % N);
+            let four = |i: usize| (rows[i % (2 * N)] >> x) as u32 & 3;
             let case = 255 ^ (four(y) | four(y + 1) << 2 | four(y + N) << 4 | four(y + N + 1) << 6);
-            let length = LENGTH[case] as usize;
-            let (soft, sharp) = (layer.soft[y] >> x & 1, layer.sharp[y] >> x & 1);
-            let have = self.out.len();
-            debug_assert!(have + 16 <= self.out.capacity() && self.own.len() + 8 <= self.own.capacity(), "{have} indexes, room for {}", self.out.capacity());
-            // SAFETY: `plain` made room for every triangle there can be and 16 indexes more, 8
-            // triangles in `own`; what is written past the ends isn't counted.
-            unsafe {
-                let to = self.out.as_mut_ptr().add(have);
+            *cell |= case << CASE;
+        }
+        let start = self.out.len();
+        
+        // SAFETY: `plain` made room for every triangle there can be and 16 indexes more; what is
+        // written past the end isn't counted.
+        unsafe {
+            let mut to = self.out.as_mut_ptr().add(start);
+            for &cell in &*cells {
+                let (x, y, case) = (cell as usize % N, cell as usize / N % N, cell as usize >> CASE);
                 #[cfg(target_arch = "x86_64")]
                 if EIGHT {
                     eight::cell(self.ids, z & 1, x, y, case, first, to);
                 }
                 if !EIGHT {
-                    for k in 0..length {
+                    for k in 0..LENGTH[case] as usize {
                         let (axis, at) = EDGES[TRIANGLE_TABLE[case][k] as usize];
                         let id = self.ids[N * N * block(z & 1, axis, at[2]) + place(axis, x + at[0], y + at[1])];
                         to.add(k).write(I::of(first + id.wrapping_sub(first as u16) as usize));
                     }
                 }
-                self.out.set_len(have + length);
-                let own = self.own.as_mut_ptr().add(self.own.len());
-                for t in 0..5 {
-                    own.add(t).write((have + 3 * t) as u32);
-                }
-                self.own.set_len(self.own.len() + if soft & !sharp != 0 { length / 3 } else { 0 });
+                to = to.add(LENGTH[case] as usize);
             }
-            self.borders[borders] = [have as u32, (have + length) as u32];
-            borders += (soft & sharp) as usize;
+            let have = to.offset_from(self.out.as_ptr()) as usize;
+            debug_assert!(have + 16 <= self.out.capacity(), "{have} indexes, room for {}", self.out.capacity());
+            self.out.set_len(have);
         }
-        for k in 0..borders {
-            let [from, to] = self.borders[k];
-            self.border(from as usize, to as usize);
+        let mut have = start as u32;
+        let (mut own, mut borders) = (self.own.len(), 0);
+        assert!(own + 5 * n <= self.own.capacity() && 5 * n + 5 <= self.borders.len());
+        // SAFETY: there is room for five triangles of every cell.
+        unsafe {
+            let (all_own, all_borders) = (self.own.as_mut_ptr(), self.borders.as_mut_ptr());
+            for &cell in &*cells {
+                let (x, y, case) = (cell as usize % N, cell as usize / N % N, cell as usize >> CASE);
+                let (soft, sharp) = (layer.soft[y] >> x & 1, layer.sharp[y] >> x & 1);
+                for t in 0..5 {
+                    all_own.add(own + t).write(have + 3 * t as u32);
+                    all_borders.add(borders + t).write(have + 3 * t as u32);
+                }
+                let length = LENGTH[case] as usize;
+                own += (soft & !sharp) as usize * (length / 3);
+                borders += (soft & sharp) as usize * (length / 3);
+                have += length as u32;
+            }
+            self.own.set_len(own);
         }
+        self.borders(borders);
     }
 
-    /// The triangles of a cell with corners of both kinds: indexes `from..to`.
+    /// The first so many triangles of `borders`, of cells with corners of both kinds.
     #[inline(always)]
-    fn border(&mut self, from: usize, to: usize) {
-        for t in (from..to).step_by(3) {
-            let v = [self.out[t].at(), self.out[t + 1].at(), self.out[t + 2].at()];
+    fn borders(&mut self, n: usize) {
+        assert!(self.own.len() + n <= self.own.capacity() && self.mixed.len() + n <= self.mixed.capacity());
+        for &t in &self.borders[..n] {
+            let i = t as usize;
+            let v = [self.out[i].at(), self.out[i + 1].at(), self.out[i + 2].at()];
             let uses = &mut *self.uses;
-            let kinds = [uses[v[0]] & SHARP, uses[v[1]] & SHARP, uses[v[2]] & SHARP];
-            let face = kinds[0] & kinds[1] & kinds[2] != 0;
-            for v in v {
-                uses[v] |= if face { FACE } else { OWN };
+            let kinds = [uses[v[0]], uses[v[1]], uses[v[2]]];
+            let face = kinds[0] & kinds[1] & kinds[2] & SHARP != 0;
+            let any = (kinds[0] | kinds[1] | kinds[2]) & SHARP != 0;
+            let kind = if face { FACE } else { OWN };
+            for (v, had) in v.into_iter().zip(kinds) {
+                uses[v] = had | kind;
             }
-            debug_assert!(self.own.len() < self.own.capacity() && self.mixed.len() < self.mixed.capacity());
-            // SAFETY: there is room for every triangle.
+            // SAFETY: there is room for all.
             unsafe {
-                self.own.as_mut_ptr().add(self.own.len()).write(t as u32);
+                self.own.as_mut_ptr().add(self.own.len()).write(t);
                 self.own.set_len(self.own.len() + !face as usize);
-                self.mixed.as_mut_ptr().add(self.mixed.len()).write(t as u32);
-                self.mixed.set_len(self.mixed.len() + (!face && kinds != [0; 3]) as usize);
+                self.mixed.as_mut_ptr().add(self.mixed.len()).write(t);
+                self.mixed.set_len(self.mixed.len() + (!face & any) as usize);
             }
         }
     }
