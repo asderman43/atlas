@@ -1086,8 +1086,8 @@ pub fn stream_terrain(
         lod.stats.queue = 0;
     }
     // A stand-in that a line got to and that is being built isn't there yet: the old node in its
-    // place waits for it.
-    let waiting = |k: &NodeKey| lod.beyond.contains(k) && (lod.stale.contains(k) || lod.pending.contains_key(k));
+    // place waits for it. (Not one no longer wanted itself: that one goes.)
+    let waiting = |k: &NodeKey| lod.wanted.contains(k) && lod.beyond.contains(k) && (lod.stale.contains(k) || lod.pending.contains_key(k));
     let (retire, shown) = if lod.beyond.iter().any(waiting) {
         let there: HashMap<NodeKey, ()> = lod.resident.keys().filter(|k| !waiting(k)).map(|k| (*k, ())).collect();
         swap(&lod.wanted, &there)
