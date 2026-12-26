@@ -13,8 +13,8 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 - **Agreed 2026-12-26** ("Yes, build it"): `VIEW` may change, the disk is left out for now. The code that picks the levels isn't touched, and
   caves aren't cut out of the meshes.
 - **Built, measured and written up** (tasks 1 to 4). The disk copy is left out.
-- Open: the user is asked about the edge at the horizon, older than this: land in full fog and the sky differ in colour
-  ([rendering](../memory/rendering.md)).
+- **The disk after all** (the user, 2026-12-26: "generated once then its saved"): task 5, being built.
+- The edge at the horizon stays ([rendering](../memory/rendering.md)): asked, the user didn't mind.
 
 ## Tasks
 
@@ -35,6 +35,23 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
    - Check: `cargo test -p atlas-world -p atlas-visibility -p atlas`; the coordinator's pictures.
 3. [x] **Measured** (coordinator): pictures, `pops`, a flight, frame time, memory, against the build before.
 4. [x] **Docs** (docs-writer): `culling.md`, `lod-streaming.md`, `rendering.md`, a decision page, `ideas.md`.
+
+5. [ ] **Far chunks on disk** (implementer). A far chunk is generated once: samples, flying edges, shown, all else dropped, the finished mesh saved. From then
+   on it is read back, and nothing is generated.
+   - **What a file holds** (`crates/world/src/far/`, pure, tested there): all air, all rock, or a surface: the ground (`Packed`), the six outlines (`Outline`), and the
+     trees as `place` gives them with nothing felled. No samples, no `Words`: the fan never asks for a far chunk's.
+   - **Where:** `data/cache/far/<key>/<level>/<x>.<y>.<z>.bin`, zlib at its fastest, a checksum over the content. Written beside and renamed, as `array.rs` does. A
+     missing, short, damaged or foreign file means the chunk is made again and written over; never a panic, whatever the bytes.
+   - **The key:** the seed, a format version, and a hash made by a `build.rs` of the sources that decide the result (`crates/voxel`, `crates/mesh`,
+     `crates/world`, line ends evened out) and `rust-toolchain.toml`. Folders of other keys are deleted in the background at the start: only folders in `cache/far/`
+     named as a key is.
+   - **Only untouched land:** a chunk with edits in reach is neither read nor written. Trees are saved unfelled and the felled ones left out after reading.
+   - **Not on a frame:** read in the chunk's own build task; written in a task of its own after the chunk is handed over, so that showing it doesn't wait.
+   - **Limit:** 2 GB. Past it nothing more is written, with one line in the log. A failed write is one warning, not one a chunk.
+   - Off in tests unless one asks for it, and with `--experiment nofarcache`.
+   - Tests: read back equals made, for chunks with and without surface; every cut-off length and a flipped byte anywhere is refused; an edited chunk leaves no file and reads none;
+     a felled tree stays felled from the cache; the hash changes with a source file.
+   - Check: `cargo test --workspace`; the coordinator times a first against a second start.
 
 ## What there was before
 
@@ -72,7 +89,7 @@ Not measured: the graphics card's time, and dug land.
 3. **To the fan every far chunk is open air.** Its lines go through, meet nothing and ask for nothing. In view it is built after the near ones in sight.
 4. **Seams:** the rule stays. None between two chunks of one level; caps only at the changes, near 1, 2 and 4 km.
 5. **5 km:** `VIEW` 5000, the fog's end 4800, the climate map's texel 32. How levels are picked stays as it is.
-6. **On disk:** left out ([ideas](ideas.md) b).
+6. **On disk:** task 5. It sets aside "meshes on disk: no, of no chunk" ([chunk-records](chunk-records.md)), for far chunks only.
 
 ## How it is checked
 
