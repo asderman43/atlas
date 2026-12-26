@@ -124,6 +124,11 @@ other build or game running in the last three (at most three processes in the ot
 
 So memory is the same.
 
+After the second review's fixes (a split chunk's parts ranked as one; `061b85c`), in quiet, two fast flights
+and a slow one: nothing there 0.005 (worst moment 4%) and 0.001 (1.2%), slow 0.0004; another level there 0.51, 0.50,
+slow 0.21; middle delay of those 92, 91, 95 ms; 66 and 70 builds under the ground never seen. No gain that can be told from
+chance, and no loss: the fixes are for cases that seldom come up in these flights.
+
 (The middle frame rose in some runs and not in others: the frame cap is 12.5 ms and the screen 60 Hz, so
 it jumps between the two.)
 
