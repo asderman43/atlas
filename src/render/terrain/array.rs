@@ -100,7 +100,7 @@ fn key(sources: &[sources::Source; CHANNELS], shape: Shape) -> String {
 
 /// Makes the layers, a few at once.
 pub fn make(sources: &[sources::Source; CHANNELS], shape: Shape, warnings: &mut Vec<String>) -> Layers {
-    let mut layers: [(Vec<u8>, Vec<String>); CHANNELS] = Default::default();
+    let mut layers: [(Vec<u8>, f32, Vec<String>); CHANNELS] = Default::default();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4);
     let mut jobs: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
     for (channel, layer) in layers.iter_mut().enumerate() {
@@ -109,19 +109,22 @@ pub fn make(sources: &[sources::Source; CHANNELS], shape: Shape, warnings: &mut 
     std::thread::scope(|scope| {
         for job in jobs {
             scope.spawn(move || {
-                for (channel, (data, warnings)) in job {
-                    let texels = sources::texels(channel, &sources[channel], shape.side, warnings);
+                for (channel, (data, units, warnings)) in job {
+                    let (texels, covers) = sources::texels(channel, &sources[channel], shape.side, warnings);
+                    *units = covers;
                     mipped(texels, shape, data);
                 }
             });
         }
     });
     let mut data = Vec::with_capacity(shape.bytes());
-    for (layer, said) in layers {
+    let mut repeats = [0.0; CHANNELS];
+    for ((layer, units, said), repeat) in layers.into_iter().zip(&mut repeats) {
+        *repeat = 1.0 / units;
         data.extend_from_slice(&layer);
         warnings.extend(said);
     }
-    Layers { shape, repeats: std::array::from_fn(|i| 1.0 / sources[i].units), broad: broad::make(), data }
+    Layers { shape, repeats, broad: broad::make(), data }
 }
 
 /// `texels` and its mips after one another, each averaged from the one before in linear light.

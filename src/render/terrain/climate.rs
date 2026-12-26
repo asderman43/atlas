@@ -6,7 +6,7 @@
 //!
 //! `SIZE`² texels of `TEXEL` world units (8 km across), re-baked on the
 //! async pool when the camera has gone `REBAKE` from the map's centre.
-//! Outside the map the shader takes the start's climate (no tint).
+//! Outside the map its edge goes on.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -46,7 +46,7 @@ pub struct Tint {
 }
 
 /// A tint's channels are held as shares of this.
-const TINT_MAX: f32 = 2.0;
+pub(crate) const TINT_MAX: f32 = 2.0;
 
 /// The grass's tint and the share of badlands in a climate (`docs/design/biomes.md`, the
 /// same weights as `WorldGen`'s biomes).

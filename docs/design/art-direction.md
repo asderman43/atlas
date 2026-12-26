@@ -81,7 +81,8 @@ are gone; they are in git history). How each was settled:
   borders.
 - **Textures:** 32×32 procedural pixel-art textures per material, 4 variants each
   (`render/terrain/textures.rs`), sampled linearly with the texels kept hard-edged
-  in the shader.
+  in the shader. (Since 2026-12-26 files, 1024×1024 over 32 units, painted in the same
+  palettes and sampled smoothly, as the 3DS remake's are: `docs/memory/rendering.md`.)
 - **LOD swap:** trees crossfade by a dither (0.4 s). Terrain swaps hard:
   transition patches close the seams between levels, and a replaced mesh
   stays drawn 3 more frames (`OVERLAP_FRAMES`).

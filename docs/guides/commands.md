@@ -20,7 +20,7 @@ cargo test -p atlas-world                        # one crate (the pure crates bu
 python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test -p atlas-world lod::                  # one module's tests
-target/release/atlas ...                         # started directly, it finds the repo's assets through `main.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)
+target/release/atlas ...                         # started directly, it finds the repo's assets through `lib.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)
 WAYLAND_DISPLAY= cargo run --release             # under GNOME/Wayland a window the compositor isn't showing runs at 1 fps; X11 gives real frame rates
 ```
 
@@ -69,7 +69,8 @@ The variables still work, for scripts and for builds from before the options (`s
 | `--default-pools` | `ATLAS_DEFAULT_POOLS=1` |
 | `--experiment NAME,...` | `ATLAS_EXP` |
 
-New, without a variable: `--data DIR` (where saves and config are, default `data`), `--fov`,
+New, without a variable: `--texture-quality high|low` (11 MB or 3 of video memory), `--window WxH`
+(a frameless window of so many pixels, for pictures and timings that compare), `--data DIR` (where saves and config are, default `data`), `--fov`,
 `--mouse-sensitivity`, `--fly-speed`, `--fast-factor`, and a key for each action (`--key-dig F`).
 Scripted keys and recordings go by the default keys, whatever is bound.
 
@@ -80,7 +81,8 @@ cargo run --release --example isosurface_bench   # timings (flying-edges mesher 
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a --screenshot-frames run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
-cargo run --release --example texture_sheet -- sheet.ppm  # every texture layer tiled 3×3: repeating motifs show at a glance
+cargo run --release --example texture_sheet -- sheet.ppm  # the fallback textures made in code, each layer tiled 3×3
+cargo run --release --example make_textures -- assets/textures/terrain [grass]   # draws the terrain's own textures again, over the files there (all, or those named)
 ```
 
 ## Scripted runs
@@ -115,7 +117,7 @@ atlas --tree-cards off                      # far trees as meshes, not impostor 
 atlas --tree-fade 20                        # tree crossfade seconds (default 0.4): long, to see the dither
 atlas --experiment sightlog                 # log every pass of the culling's lines, and what is wanted and not built yet (docs/memory/culling.md)
 atlas --experiment lit                      # the old lighting (it is off: docs/memory/rendering.md)
-atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader flatterrain nonoise stone1 tri1 plaintap
+atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog); nobc (textures as on a graphics card without BC7)
 ```
 
 ## Measuring

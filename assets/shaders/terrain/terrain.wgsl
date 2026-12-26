@@ -120,7 +120,7 @@ struct Varying {
 // The broad noise (`render/terrain/broad.rs`).
 @group(2) @binding(107) var broad: texture_2d<f32>;
 
-// `broad::UNITS`, `climate::TINT_MAX`.
+// `broad::UNITS`, `climate::TINT_MAX` (a test compares them).
 const BROAD_UNITS: f32 = 512.0;
 const TINT_MAX: f32 = 2.0;
 
@@ -348,7 +348,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
     // little steeper, and higher up steeper still, then shows the rock.
     if (!one || two.channel.x == GRASS || two.channel.x == SNOW) {
-        let up = select(in.rest.w, steep.y * inverseSqrt(dot(face, face)), in.rest.w > 1.0) + 0.22 * (slow.y - 0.5);
+        let up = select(in.rest.w, -sign(dot(face, offset)) * face.y * inverseSqrt(dot(face, face)), in.rest.w > 1.0) + 0.22 * (slow.y - 0.5);
         if (!one || up < 0.72) {
             let grassy = smoothstep(0.5, 0.72, up);
             let alpine = smoothstep(380.0, 560.0, world.y);
@@ -363,13 +363,15 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     }
 
     let channel = two.channel.x;
-    let texel = textureSample(textures, textures_sampler, uv * repeats[channel >> 2u][channel & 3u], channel);
+    // The derivatives passed: neighbouring pixels can be of materials of other sizes.
+    let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
+    let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
+    let size = repeats[channel >> 2u][channel & 3u];
+    let texel = textureSampleGrad(textures, textures_sampler, uv * size, channel, along * size, down * size);
     var colour = look(channel, texel.rgb, world, slow);
     // Near a border the second one too, blended by height plus weight. Farther than
     // `BLEND_REACH` the line between the two is as sharp either way.
     if (two.weight.y > 0.01 && dot(offset, offset) < BLEND_REACH * BLEND_REACH) {
-        let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
-        let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
         let other = two.channel.y;
         let repeat = repeats[other >> 2u][other & 3u];
         let second = textureSampleGrad(textures, textures_sampler, uv * repeat, other, along * repeat, down * repeat);

@@ -24,9 +24,8 @@ pub const SIZE: u32 = 32;
 pub const MATERIALS: u32 = 8;
 
 /// Variants per material: the same palette and character, drawn with other
-/// seeds (and, for grass, with or without flowers). `terrain.wgsl` picks one
-/// per patch of ground, together with a rotation and an offset, so no two
-/// neighbouring patches repeat.
+/// seeds (and, for grass, with or without flowers). The game draws the first
+/// ([`tile`]).
 pub const VARIANTS: u32 = 4;
 
 /// Array layers: material `m`'s variant `v` is layer `m * VARIANTS + v`.
@@ -317,8 +316,6 @@ pub fn terrain_textures() -> Image {
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
-        // Linear: `terrain.wgsl` keeps texels hard-edged itself (its `tap`),
-        // without nearest filtering's shimmer.
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,

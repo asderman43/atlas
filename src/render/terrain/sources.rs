@@ -60,7 +60,9 @@ pub fn find(dir: &Path) -> ([Source; CHANNELS], Vec<String>) {
 }
 
 /// A material's texels, `side`² of RGBA8: colour (sRGB) and height.
-pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<String>) -> Vec<u8> {
+///
+/// With them the units a copy covers: the file's, or those of the code's own.
+pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<String>) -> (Vec<u8>, f32) {
     let mut read = |path: &Option<PathBuf>| {
         let path = path.as_ref()?;
         match open(path, side) {
@@ -71,7 +73,7 @@ pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<S
             }
         }
     };
-    let Some(mut out) = read(&source.colour) else { return made(channel, side) };
+    let Some(mut out) = read(&source.colour) else { return (made(channel, side), UNITS) };
     let (height, normal) = (read(&source.height), read(&source.normal));
     for (i, t) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         // Without a height, bright stands above dark.
@@ -84,31 +86,41 @@ pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<S
             t[..3].iter_mut().for_each(|v| *v = (*v as f32 * light).min(255.0) as u8);
         }
     }
-    out
+    (out, source.units)
 }
 
 /// An image file as `side`² texels of RGBA8.
 fn open(path: &Path, side: usize) -> Result<Vec<u8>, String> {
-    let image = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
-    let mut image = image.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let mut reader = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    // Four are read at once: 8192² of colour is 200 MB for that moment.
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(8192), Some(8192), Some(512 << 20));
+    reader.limits(limits);
+    // A decoder that panics on a strange file is a file that can't be read.
+    let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.decode())).map_err(|_| "it can't be read".to_string())?;
+    Ok(sized(image.map_err(|e| e.to_string())?.into_rgba8(), side))
+}
+
+/// `image` as `side`² texels.
+fn sized(image: image::RgbaImage, side: usize) -> Vec<u8> {
     let side = side as u32;
-    if image.dimensions() != (side, side) {
-        image = image::imageops::resize(&image, side, side, image::imageops::FilterType::Triangle);
+    if image.dimensions() == (side, side) {
+        return image.into_raw();
     }
-    Ok(image.into_raw())
+    image::imageops::resize(&image, side, side, image::imageops::FilterType::Triangle).into_raw()
 }
 
 /// The material as the code makes it, its first variant repeated to fill `side`.
 fn made(channel: usize, side: usize) -> Vec<u8> {
     let tile = textures::tile(channel as u32);
-    let small = textures::SIZE as usize;
+    let small = textures::SIZE;
     // 16 texels a unit in code: a copy covers 2 units, `UNITS` here.
-    let copies = (UNITS / 2.0) as usize;
-    (0..side * side).flat_map(|i| {
-        let at = |v: usize| v * copies * small / side % small;
-        let t = (at(i / side) * small + at(i % side)) * 4;
-        [tile[t], tile[t + 1], tile[t + 2], tile[t + 3]]
-    }).collect()
+    let whole = small * (UNITS / 2.0) as u32;
+    let whole = image::RgbaImage::from_fn(whole, whole, |x, y| {
+        let t = ((y % small * small + x % small) * 4) as usize;
+        image::Rgba([tile[t], tile[t + 1], tile[t + 2], tile[t + 3]])
+    });
+    sized(whole, side)
 }
 
 #[cfg(test)]
@@ -127,7 +139,7 @@ mod tests {
         let (sources, warnings) = find(Path::new("no/such/folder"));
         assert_eq!(warnings.len(), 1 + CHANNELS, "{warnings:?}");
         let mut more = Vec::new();
-        assert_eq!(texels(0, &sources[0], 64, &mut more).len(), 64 * 64 * 4);
+        assert_eq!(texels(0, &sources[0], 64, &mut more).0.len(), 64 * 64 * 4);
         assert!(more.is_empty(), "said once: {more:?}");
     }
 
@@ -140,7 +152,8 @@ mod tests {
         assert_eq!(sources[0].units, 4.0);
         assert!(warnings.iter().any(|w| w.contains("line 2")) && warnings.iter().any(|w| w.contains("lava")), "{warnings:?}");
         let mut more = Vec::new();
-        assert_eq!(texels(0, &sources[0], 32, &mut more), made(0, 32));
+        // Drawn at the code's own size, not the 4 units of the list.
+        assert_eq!(texels(0, &sources[0], 32, &mut more), (made(0, 32), UNITS));
         assert!(more.len() == 1 && more[0].contains("colour.png"), "{more:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -151,7 +164,7 @@ mod tests {
         image::RgbaImage::from_pixel(50, 50, image::Rgba([90, 160, 60, 255])).save(dir.join("grass/colour.png")).unwrap();
         image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 200, 200, 255])).save(dir.join("grass/height.png")).unwrap();
         let (sources, _) = find(&dir);
-        let texels = texels(0, &sources[0], 32, &mut Vec::new());
+        let (texels, _) = texels(0, &sources[0], 32, &mut Vec::new());
         assert_eq!(texels.len(), 32 * 32 * 4);
         assert!(texels.as_chunks::<4>().0.iter().all(|t| *t == [90, 160, 60, 200]));
         std::fs::remove_dir_all(dir).unwrap();
