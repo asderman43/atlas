@@ -1,8 +1,12 @@
-"""Layered rock: flat-lying blocks in uneven courses, some broken, small lichen stains."""
+"""Natural rock: broken faces of two sizes, open cracks in every direction, lichen speckle.
+
+No courses and no closed blocks, and nothing wider than a few metres, so that no
+feature gives the tile's period away.
+"""
 
 import numpy as np
 
-from common import (blur, cavity, flatten, flatten_hue, grit, noise, noise2, quantise, ramp, rgb,
+from common import (band, blur, facets, flatten, flatten_hue, grit, quantise, ramp, rgb,
                     stamp, stroke, to_height, walk)
 
 SIZE = 512
@@ -10,156 +14,116 @@ SIZE = 512
 STONE = dict(
     ramp=["3b383d", "767372", "b1ada0"],
     stains=["9a7c4c", "8a6c44", "6f7a60", "82886c"],
-    stain_count=700,
-    course=(15, 44),
-    block=(1.4, 3.6),
-    merge=0.28,
-    broken=0.09,
-    cracks=170,
+    stain_count=420,
+    faces=(9, 21),
+    relief=0.9,
+    cracks=8,
     veins=0,
-    warp=1.0,
+    grain=0.08,
 )
 DEEP = dict(
     ramp=["3c3c54", "4c4c64", "676576"],
     stains=["58586e", "424258"],
-    stain_count=300,
-    course=(34, 66),
-    block=(1.0, 2.0),
-    merge=0.15,
-    broken=0.12,
-    cracks=45,
-    veins=34,
-    warp=0.8,
+    stain_count=350,
+    faces=(8, 18),
+    relief=1.3,
+    cracks=6,
+    veins=7,
+    grain=0.055,
 )
 
 
-def splits(rng, low, high):
-    """Cuts 0..SIZE into uneven pieces; returns where each begins."""
-    sizes = []
-    while sum(sizes) < SIZE:
-        sizes.append(rng.uniform(low, high))
-    sizes = np.array(sizes) * SIZE / sum(sizes)
-    return (np.concatenate([[0], np.cumsum(sizes)[:-1]]) + rng.uniform(0, SIZE)) % SIZE
+def broken_faces(rng, cells, x, y):
+    """Tilted flat faces: tone of each texel, and where two faces meet."""
+    ident, border, off = facets(SIZE, cells, x, y, rng)
+    n = cells * cells
+    tone = rng.uniform(-1, 1, n)[ident]
+    tilt = rng.normal(0, 1, (n, 2))[ident]
+    slope = (tilt * off).sum(-1)
+    return (0.4 * tone + 0.8 * slope).astype(np.float32), border
 
 
-def wrapped(a):
-    return (a + SIZE / 2) % SIZE - SIZE / 2
+def shifted(a, down, right):
+    return np.roll(a, (down, right), (0, 1))
 
 
-def layout(rng, style, u, v):
-    """Which block every texel belongs to."""
-    starts = np.sort(splits(rng, *style["course"]))
-    course = np.searchsorted(starts, v % SIZE, side="right") - 1
-    course %= len(starts)
-    ident = np.zeros(u.shape, np.int32)
-    total = 0
-    for c in range(len(starts)):
-        tall = (starts[(c + 1) % len(starts)] - starts[c]) % SIZE
-        cuts = np.sort(splits(rng, tall * style["block"][0], tall * style["block"][1]))
-        here = course == c
-        # Sides lean a little, so that no joint stands plumb.
-        lean = rng.uniform(-0.45, 0.45)
-        at = (u[here] + lean * wrapped(v[here] - starts[c] - tall / 2)) % SIZE
-        ident[here] = total + (np.searchsorted(cuts, at, side="right") - 1) % len(cuts)
-        total += len(cuts)
-    return ident, total
+def jagged(rng, legs, start, heading):
+    """Short straight legs with sharp kinks, as rock splits."""
+    points = [start]
+    for _ in range(legs):
+        turn = heading + rng.normal(0, 0.65)
+        points += walk(rng, int(rng.integers(6, 15)), 0.07, points[-1], turn)
+    return points[1:]
 
 
-def merge(rng, ident, count, share):
-    """Joins some neighbours, so that joints stop and start and make no net."""
-    root = np.arange(count)
-
-    def find(i):
-        while root[i] != i:
-            root[i] = root[root[i]]
-            i = root[i]
-        return i
-
-    pairs = set()
-    for axis in (0, 1):
-        other = np.roll(ident, -4, axis)
-        differ = ident != other
-        pairs |= set(zip(ident[differ].tolist(), other[differ].tolist()))
-    for a, b in sorted(pairs):
-        if rng.random() < share / 3:
-            root[find(a)] = find(b)
-    return np.array([find(i) for i in range(count)])[ident]
-
-
-def break_up(rng, ident, count, share, u, v):
-    """Splits some blocks into smaller pieces along slanting lines."""
-    picked = rng.random(count) < share
-    # Whole numbers of steps each way, so the lines meet themselves over the wrap.
-    ways = np.array([(1, 0), (3, 1), (3, -1), (0, 1)])
-    way = ways[rng.choice(len(ways), count, p=[0.55, 0.2, 0.2, 0.05])]
-    # Pieces wide enough that the shade of their two joints does not fill them.
-    pieces = np.round(SIZE / (np.hypot(*way.T) * rng.uniform(22, 40, count)))
-    wave = (way[:, 0][ident] * u + way[:, 1][ident] * v) % SIZE
-    piece = np.floor(wave * pieces[ident] / SIZE).astype(np.int64)
-    return ident.astype(np.int64) * 1000 + np.where(picked[ident], piece, 0)
-
-
-def veins(colour, rng, count):
-    for _ in range(count):
-        path = walk(rng, int(rng.integers(20, 70)), 0.16, heading=rng.uniform(-0.7, 0.7))
-        stroke(colour, np.zeros(colour.shape[:2], np.float32), rng, path, 0.9, rgb("6c6a7e"), 0)
+def cracks(colour, height, rng, cells, paint):
+    """One wandering, forking crack to a cell, heading anywhere."""
+    step = SIZE / cells
+    for j in range(cells):
+        for i in range(cells):
+            start = ((i + rng.uniform(0, 1)) * step, (j + rng.uniform(0, 1)) * step)
+            path = jagged(rng, int(rng.integers(2, 6)), start, rng.uniform(0, 6.3))
+            stroke(colour, height, rng, path, rng.uniform(0.8, 1.35), paint, -4, 0.82)
+            if rng.random() < 0.35:
+                at = path[int(rng.integers(len(path) // 4, 3 * len(path) // 4))]
+                branch = jagged(rng, int(rng.integers(1, 3)), at, rng.uniform(0, 6.3))
+                stroke(colour, height, rng, branch, 0.9, paint, -3, 0.88)
 
 
 def make(seed=23, style=STONE):
     rng = np.random.default_rng(seed)
     y, x = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
-    k = style["warp"]
-    jag = lambda big: k * (big * noise(SIZE, 46, rng) + 3.5 * noise(SIZE, 15, rng)
-                           + 1.6 * noise(SIZE, 6, rng))
-    u, v = x + jag(9), y + jag(11)
-    ident, count = layout(rng, style, u, v)
-    ident = merge(rng, ident, count, style["merge"])
-    ident = break_up(rng, ident, count, style["broken"], u, v)
-    ident = np.unique(ident, return_inverse=True)[1].reshape(u.shape)
-    count = int(ident.max()) + 1
+    # Bend everything, so that no face has straight sides.
+    wx = x + 9 * band(SIZE, 30, 120, rng) + 1.0 * band(SIZE, 7, 26, rng)
+    wy = y + 9 * band(SIZE, 30, 120, rng) + 1.0 * band(SIZE, 7, 26, rng)
 
-    across = ident != np.roll(ident, -1, 0)
-    edge = (across | (ident != np.roll(ident, -1, 1))).astype(np.float32)
-    wide = np.clip(0.8 + 1.1 * noise(SIZE, 31, rng) + 0.5 * noise(SIZE, 9, rng), 0.3, 2.0)
-    joint = np.clip(blur(edge, 0.9) * (1.2 + 1.7 * wide) - 0.12, 0, 1)
-    foot = np.clip(blur(edge, 4.0) * 3.0, 0, 1)
-    # The pale upper lip: just under a bed joint.
-    lip = blur(np.roll(across.astype(np.float32), 3, 0), 1.4) * 2.4
-    lip = np.clip(lip, 0, 1) * np.clip(noise(SIZE, 19, rng) + 0.7, 0, 1) * (1 - joint)
+    big, big_border = broken_faces(rng, style["faces"][0], wx, wy)
+    small, small_border = broken_faces(rng, style["faces"][1], wx + 0.4 * (wy - y), wy)
+    # Small faces show only in places: elsewhere the large form stays whole.
+    broken = np.clip(band(SIZE, 30, 130, rng) * 0.6 + 0.55, 0, 1)
+    swell = band(SIZE, 24, 110, rng)
+    rough = band(SIZE, 4, 26, rng)
 
-    tone = rng.random(count).astype(np.float32)[ident]
-    level = 0.56 + 0.2 * (tone - 0.5)
-    level += 0.08 * noise(SIZE, 21, rng) + 0.11 * noise(SIZE, 8, rng) + 0.11 * noise(SIZE, 4, rng)
-    # Bedding lines inside the blocks, level like the courses.
-    bed = noise2(SIZE, 30, 3, rng) * np.clip(noise(SIZE, 17, rng) + 0.4, 0, 1)
-    level += 0.14 * bed
+    k = style["relief"]
+    level = 0.55 + k * (0.25 * big + 0.15 * small * broken + 0.0 * swell) + 0.035 * rough
+    # No face stands out: the palest and darkest would be found again in every tile.
+    level = 0.55 + 0.17 * np.tanh((level - 0.55) / 0.17)
+    height = 4 * big + 2.5 * small * broken + 1.5 * swell + 1.2 * rough
+
+    # Sharp edges, only along stretches of a border: a dark seam here, a pale arris there.
+    seam = np.zeros_like(level)
+    for border, share, width in ((big_border, 0.45, 2.8), (small_border, 0.0, 2.0)):
+        mask = np.clip((band(SIZE, 14, 60, rng) - 0.35 + share) * 1.6, 0, 1)
+        seam = np.maximum(seam, np.clip(1 - border / width, 0, 1) * mask)
+    arris = np.clip(shifted(seam, 3, 1) - seam, 0, 1)
+    level += 0.2 * arris - 0.04 * np.clip(blur(seam, 3) * 2.5, 0, 1)
+
     colour = ramp(level, style["ramp"]).astype(np.float32)
-    height = 6 * tone + 2.5 * noise(SIZE, 9, rng) + 1.2 * noise(SIZE, 3, rng)
+    # Warm and cool stone in soft patches.
+    warm = np.clip(band(SIZE, 30, 110, rng) * 0.5, -1, 1)[..., None]
+    colour *= 1 + warm * np.array([0.04, 0.005, -0.045], np.float32)
+
+    dark = rgb(style["ramp"][0]) * 0.9
+    colour = colour * (1 - seam[..., None] * 0.75) + dark * seam[..., None] * 0.75
+    height -= 4 * seam
 
     for _ in range(style["stain_count"]):
         tint = rgb(style["stains"][rng.integers(len(style["stains"]))])
         cx, cy = rng.uniform(0, SIZE, 2)
-        for _ in range(int(rng.integers(1, 5))):
+        for _ in range(int(rng.integers(1, 6))):
             px, py = (np.array([cx, cy]) + rng.normal(0, 3.5, 2)) % SIZE
-            mix = rng.uniform(0.35, 0.75)
-            stamp(colour, height, rng, px, py, rng.uniform(1.2, 3.4),
+            mix = rng.uniform(0.3, 0.7)
+            stamp(colour, height, rng, px, py, rng.uniform(1.1, 3.2),
                   lambda under, d, r, c: under * (1 - mix) + tint * mix, 0, 1.0, 1.6, 0.6)
 
-    colour *= (1 + 0.24 * lip - 0.16 * foot * (1 - lip))[..., None]
-    height -= 3 * foot
-    dark = rgb(style["ramp"][0]) * 0.86
-    colour = colour * (1 - joint[..., None] * 0.9) + dark * joint[..., None] * 0.9
-    height -= joint * 8
+    for _ in range(style["veins"] ** 2):
+        path = walk(rng, int(rng.integers(12, 40)), 0.2)
+        stroke(colour, height, rng, path, 0.9, rgb("6c6a7e"), 0)
+    cracks(colour, height, rng, style["cracks"], dark * 1.3)
 
-    veins(colour, rng, style["veins"])
-    for _ in range(style["cracks"]):
-        path = walk(rng, int(rng.integers(6, 24)), 0.18, heading=rng.normal(1.57, 0.7))
-        stroke(colour, height, rng, path, rng.uniform(0.75, 1.1), dark * 1.3, -3, 0.85)
-
-    grit(colour, rng, 0.14 if style is STONE else 0.09, 0.56, -0.64)
-    cavity(colour, height, 5, 0.03, -0.2, 0.14)
-    colour = flatten(colour.astype(np.float32), 17, 0.1)
-    colour = flatten_hue(colour, 14, 0.1)
+    grit(colour, rng, style["grain"], 0.56, -0.64)
+    colour = flatten(colour.astype(np.float32), 24, 0.1)
+    colour = flatten_hue(colour, 20, 0.15)
     if style is DEEP:
         colour = np.maximum(colour, rgb("34344a"))
     return quantise(colour, 32), to_height(height)

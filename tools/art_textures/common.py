@@ -159,3 +159,51 @@ def grit(colour, rng, grain=0.15, dark=0.52, light=-0.62):
 def cavity(colour, height, sigma, gain, low=-0.25, high=0.14):
     """Darkens what lies below its surroundings, from all sides alike."""
     colour *= (1 + np.clip((height - blur(height, sigma)) * gain, low, high))[..., None]
+
+
+def band(size, short, long, rng):
+    """Cloudy noise holding only features between `short` and `long` texels, unit spread; wraps."""
+    freq = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.rfftfreq(size)[None, :])
+    freq[0, 0] = 1 / size
+    keep = np.exp(-((freq * short) ** 4)) * (1 - np.exp(-((freq * long) ** 4))) / freq
+    out = np.fft.irfft2(np.fft.rfft2(rng.standard_normal((size, size))) * keep, s=(size, size))
+    return (out / out.std()).astype(np.float32)
+
+
+def sample(a, x, y):
+    """`a` read at other places, between texels; wraps."""
+    size = a.shape[0]
+    i, j = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - i, y - j
+    i, j = i % size, j % size
+    k, m = (i + 1) % size, (j + 1) % size
+    return ((a[j, i] * (1 - fx) + a[j, k] * fx) * (1 - fy)
+            + (a[m, i] * (1 - fx) + a[m, k] * fx) * fy).astype(np.float32)
+
+
+def facets(size, cells, x, y, rng):
+    """Broken-face cells on a jittered grid, read at (x, y); wraps.
+
+    Gives the cell of each texel, its distance to the border with the next one, and the
+    texel's offset from the cell's middle in cells.
+    """
+    step = size / cells
+    sites = rng.random((cells, cells, 2)) * 0.9 + 0.05
+    gx, gy = x / step, y / step
+    bx, by = np.floor(gx).astype(int), np.floor(gy).astype(int)
+    best = np.full(x.shape, 1e9, np.float32)
+    second = best.copy()
+    ident = np.zeros(x.shape, np.int32)
+    off = np.zeros(x.shape + (2,), np.float32)
+    for dj in range(-2, 3):
+        for di in range(-2, 3):
+            i, j = (bx + di) % cells, (by + dj) % cells
+            ox = gx - (bx + di + sites[j, i, 0])
+            oy = gy - (by + dj + sites[j, i, 1])
+            d = np.hypot(ox, oy).astype(np.float32)
+            near = d < best
+            second = np.where(near, best, np.minimum(second, d))
+            ident = np.where(near, j * cells + i, ident)
+            off[near] = np.stack([ox[near], oy[near]], -1)
+            best = np.where(near, d, best)
+    return ident, (second - best) * step / 2, off
