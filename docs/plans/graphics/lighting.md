@@ -22,7 +22,7 @@ written as sRGB; the light's numbers are never applied to sRGB values.
 
 | term | is | stored in (the vertex stays 24 bytes) |
 |---|---|---|
-| `s` | how much sun reaches the vertex, 0 to 1 | `weights2.w`, a byte the shader does not read |
+| `s` | how much sun reaches the vertex, 0 to 1 | half of `weights2.w` (moss, which the shader works out from the others); the other half is torch light |
 | `a` | sky light × ambient occlusion, with a floor | `normal.w`, where sky light is (its sign stays the flat flag) |
 
 Start with a warm sun `(1.15, 0.95, 0.55)` and a blue shade `(0.55, 0.62, 0.80)`: flat ground
@@ -44,11 +44,26 @@ add light there.** The torches the game already has (Q) are such sources.
 - **Daylight fades into cave mouths** (the user's choice), as Minecraft's does: a level less a
   sample through open air, 15 in all, which `sky.rs` already does inside a chunk. So only the
   chunks next to one can light it.
-- **Open, not designed or tried:** today's sky light (`mesh/src/sky.rs`) comes in through a chunk's
-  top face only, so light from a neighbour is lost and a floor of 0 would show black squares at
-  chunk borders. It has to cross borders without rebuilding meshes, as the relight below does.
-- **Open:** where `t` is kept (the 24-byte vertex has no byte planned for it; 4 bits of sky and 4
-  of torch in one byte, as Minecraft does, would fit) and stopping torch light at walls.
+
+### Light across chunk borders, and torches (proposed, not tried)
+
+One compute pass on the card does both, the same one that [relights after an edit](#relighting-after-an-edit-on-the-graphics-card).
+**No mesh is rebuilt for light**; only light bytes are written.
+
+- **In:** the solid bits of the chunk and of 15 samples round it, from the neighbours' bits already
+  kept on the card, and the torches in reach. A chunk not loaded counts by the generator's height:
+  open above the ground, solid below.
+- **Spread:** 15 steps over rows of bits, as `sky.rs` does, once for sky and once for torches. A
+  level is lost a sample, and rock stops it, so torch light goes round corners and not through walls.
+- **Out, per vertex:** the sky level into `normal.w` (with occlusion; the sign stays the flat
+  flag), and `weights2.w` split into 4 bits of sun `s` and 4 of torch `t`, unpacked in the vertex
+  shader before blending. The vertex stays 24 bytes.
+- **When:** for a new chunk before its first frame, and for the chunks within 15 samples of a dig,
+  build or torch. Chunks in open daylight with no torch near are skipped.
+- **Changes:** a torch reaches 15 units, not the 22 of today's point light, and the cap of 24 lit
+  torches goes. Levels 2 and up keep their in-chunk light, so a far cave mouth may look boxy.
+- **Cost** (*estimated*): under 1 ms of card time a chunk, about 100 KB of scratch video memory.
+  Measure it in phase 0 with the relight.
 
 ## Two tests a vertex: `s` is the product
 
