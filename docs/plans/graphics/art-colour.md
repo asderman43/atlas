@@ -38,8 +38,8 @@ What these sums mean for textures:
 - **Ceiling.** No clipping anywhere needs every texel, after its tint, at or under R `#ca`, G `#d1`,
   B `#df` (1 ÷ 1.70, 1.57, 1.35). Ground and plant colours obey it, brightest dots included.
 - **To get a texture from a wanted on-screen colour** (flat, sunlit), multiply sRGB by (0.92, 0.94, 0.95).
-- **Caves can go black.** At `s` = 0 and `a` = 0.45, a mid `#4a4a62` shows about `#202237`. A darker texel
-  `#202030` at `a` = 0.35 shows `#080915`. So: `a` never under 0.45, deep rock never under `#34344a`.
+- **Caves are black** away from the sky and torches ([lighting](lighting.md#dark-places-and-light-sources)):
+  `a` has no floor, so texture colours need not be lifted to keep caves readable.
 - **Warm colours dull in blue shade** (sand `#c79e5b` shows about `#977e52`). If pictures look khaki,
   raise shade's red to 0.62.
 

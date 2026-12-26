@@ -10,7 +10,7 @@ Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../
 ## Aim and idea
 
 Soft, readable, colourful light as in *Ocarina of Time 3D*: a fixed sun, a plain blue sky. No
-day or night, torch or character; grass stays as it is; overhangs and builds may be rough.
+day or night or character; grass stays as it is; overhangs and builds may be rough.
 
 Light is stored in the vertices, the old way: worked out when a chunk is meshed, and after an
 edit worked out again and written over, without meshing. No shadow map, height map or texture,
@@ -28,11 +28,24 @@ written as sRGB; the light's numbers are never applied to sRGB values.
 Start with a warm sun `(1.15, 0.95, 0.55)` and a blue shade `(0.55, 0.62, 0.80)`: flat ground
 comes out about `(1.21, 1.17, 1.12)` times its texture, a slope facing the sun `(1.70, 1.57,
 1.35)`. Anything over 1 clips, so textures stay at or under `#cad1df`
-([art guide](art-guide.md#light-and-haze)) and trial 2 checks snow and sand. The floor of `a` starts at
-0.45: with deep rock no darker than `#34344a` a cave stays dim, not black; raise it if pictures say so.
+([art guide](art-guide.md#light-and-haze)) and trial 2 checks snow and sand.
+`a` has no floor: see the next section.
 
 The sun moves 3 degrees down, to `(-1, 1, 1)` (35 degrees up), so that a ray toward it goes from
 sample to sample exactly. The constant moves from `src/app.rs` to `atlas-world`.
+
+## Dark places and light sources
+
+The user's rule (2026-12-27): **what has no connection to the sky is black, and only light sources
+add light there.** The torches the game already has (Q) are such sources.
+
+- `colour = texel x (shade colour x a + sun colour x s x facing + torch colour x t)`. `a` is sky
+  light times occlusion with **no floor**; outdoor shadows keep `a`, so they stay soft.
+- **Open, not designed or tried:** today's sky light (`mesh/src/sky.rs`) comes in through a chunk's
+  top face only, so light from a neighbour is lost and a floor of 0 would show black squares at
+  chunk borders. It has to cross borders without rebuilding meshes, as the relight below does.
+- **Open:** where `t` is kept (the 24-byte vertex has no byte planned for it; 4 bits of sky and 4
+  of torch in one byte, as Minecraft does, would fit) and stopping torch light at walls.
 
 ## Two tests a vertex: `s` is the product
 
