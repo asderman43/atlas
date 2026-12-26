@@ -118,9 +118,9 @@ impl Plugin for AtlasPlugin {
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
-        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere))
+        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere, crate::render::light::no_light_pass))
         // The player's keys as the game's own (`settings/keys.rs`).
-        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystem))
+        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystems))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
@@ -161,7 +161,7 @@ impl Plugin for AtlasPlugin {
         }
         if let Some(script) = scripted_keys() {
             app.insert_resource(script)
-                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(playing.clone()));
+                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystems).run_if(playing.clone()));
         }
         if config().chunk_log.is_some() {
             use crate::terrain::stream::log::log_chunks;
@@ -177,7 +177,7 @@ impl Plugin for AtlasPlugin {
                 app.insert_resource(log);
             }
             app.insert_resource(Recorder::from_config())
-                .add_systems(First, record_frames.after(bevy::time::TimeSystem))
+                .add_systems(First, record_frames.after(bevy::time::TimeSystems))
                 .add_systems(Update, toggle_recording)
                 .add_systems(Last, stop_on_exit);
         }

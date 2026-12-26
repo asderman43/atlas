@@ -4,7 +4,7 @@
 //! glows and fades inward and an overhang is dim beneath. Rock is dark.
 //!
 //! It is baked per vertex with each node's mesh (`stream.rs`), from the
-//! node's own buffer, so it follows edits; `terrain.wgsl` dims ambient
+//! node's own buffer, so it follows edits; `terrain.wesl` dims ambient
 //! light and the sky fill by it. Light does not cross node edges: a cave
 //! mouth within [`FULL`] samples of an edge lights only its own side.
 

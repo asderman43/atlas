@@ -5,7 +5,7 @@
 //! ([`HIDDEN_LAYER`]), so the sun may still see it. Whatever puts objects into the world adds its
 //! groups here, and keeps their numbers; how they are drawn, only it knows.
 
-use bevy::{platform::collections::HashMap, prelude::*, render::view::RenderLayers};
+use bevy::{camera::visibility::RenderLayers, platform::collections::HashMap, prelude::*};
 
 use atlas_visibility::objects::{Group, Lists};
 use atlas_world::lod::NodeKey;

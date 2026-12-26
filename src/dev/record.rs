@@ -254,7 +254,7 @@ fn tracy_plots(frame: u64, stats: &crate::terrain::stream::StreamStats, w: &Fram
     client.plot(plot_name!("builds queued"), stats.queue as f64);
     client.plot(plot_name!("installed k triangles"), stats.installed_triangles as f64 / 1000.0);
     client.plot(plot_name!("despawned"), stats.despawned as f64);
-    client.plot(plot_name!("entities"), w.entities.len() as f64);
+    client.plot(plot_name!("entities"), w.entities.count_spawned() as f64);
     client.plot(plot_name!("edit remesh"), w.lod.as_ref().is_some_and(|l| l.remeshing()) as u8 as f64);
     client.plot(plot_name!("window moving"), w.moving.0.is_some() as u8 as f64);
     if frame.is_multiple_of(MEMORY_EVERY) {
@@ -444,7 +444,7 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
         eye.x,
         eye.y,
         eye.z,
-        w.entities.len(),
+        w.entities.count_spawned(),
         w.meshes.len(),
         w.images.len(),
         cull.triangles / 1000,
@@ -575,7 +575,7 @@ pub(crate) fn toggle_recording(keys: Res<ButtonInput<KeyCode>>, mut recorder: Re
 }
 
 /// Ends the recording on the way out, so its files are complete.
-pub(crate) fn stop_on_exit(mut exits: EventReader<AppExit>, mut recorder: ResMut<Recorder>) {
+pub(crate) fn stop_on_exit(mut exits: MessageReader<AppExit>, mut recorder: ResMut<Recorder>) {
     if exits.read().next().is_none() {
         return;
     }

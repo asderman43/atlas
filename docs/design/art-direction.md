@@ -77,7 +77,7 @@ are gone; they are in git history). How each was settled:
 - **Normals:** flying edges takes each vertex's normal from the sample gradient.
   Stone and deep stone are flat-shaded (`Material::flat_shaded`), grass is smooth.
 - **Material borders:** per-vertex material weights (one-hot from the mesher),
-  height-blended in `terrain.wgsl` by each texture's height map, rather than hard
+  height-blended in `terrain.wesl` by each texture's height map, rather than hard
   borders.
 - **Textures:** 32×32 procedural pixel-art textures per material, 4 variants each
   (`render/terrain/textures.rs`), sampled linearly with the texels kept hard-edged

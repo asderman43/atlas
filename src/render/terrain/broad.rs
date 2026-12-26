@@ -1,5 +1,5 @@
 //! What changes slowly over the land, in one small picture that wraps round:
-//! `terrain.wgsl` reads it once a pixel instead of working noise out there.
+//! `terrain.wesl` reads it once a pixel instead of working noise out there.
 //!
 //! `SIDE`² texels over `UNITS` world units, plain 8-bit channels with mips:
 //! - red: patches lighter and darker, some 30 units wide: `0.75 + 0.5 · red` times the colour;

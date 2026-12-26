@@ -10,9 +10,9 @@ pub(crate) mod probe;
 pub(crate) mod sight;
 
 use bevy::{
+    camera::visibility::RenderLayers,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::view::RenderLayers,
 };
 
 use atlas_visibility::objects::lists::{over_line, EVERYTHING};

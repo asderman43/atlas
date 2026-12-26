@@ -116,7 +116,7 @@ fn caps_and_walls_are_there_where_needed_and_go() {
     // What a frame's streaming does, with `change` for its middle.
     let step = |world: &mut World, what: &str, change: &mut dyn FnMut(&mut TerrainLod, &mut Commands, &mut Assets<Mesh>, &Query<&Mesh3d>, &mut Culling, &Time)| {
         let mut state: Streaming = SystemState::new(world);
-        let (mut commands, mut lod, mut meshes, handles, mut culling, time) = state.get_mut(world);
+        let (mut commands, mut lod, mut meshes, handles, mut culling, time) = state.get_mut(world).unwrap();
         change(&mut lod, &mut commands, &mut meshes, &handles, &mut culling, &time);
         lod.update_caps(&mut commands, &mut meshes, &handles, &culling);
         state.apply(world);

@@ -63,6 +63,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
 - [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
+- [2026-12-26 Bevy 0.20](decisions/2026-12-26-bevy-0-20.md): what acts differently, before and after, why the slowest frames are slower
 
 ## Design
 

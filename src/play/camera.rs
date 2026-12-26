@@ -7,7 +7,7 @@ use crate::dev::config::config;
 use crate::render::MainCamera;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, PrimaryWindow};
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 /// The wheel keeps the speed in this range.
 const SPEED_RANGE: (f32, f32) = (2.0, 400.0);
@@ -48,15 +48,15 @@ impl Plugin for NoclipPlugin {
 }
 
 /// Whether the mouse is locked to the window (look mode).
-pub fn mouse_locked(window: &Window) -> bool {
-    window.cursor_options.grab_mode != CursorGrabMode::None
+pub fn mouse_locked(cursor: &CursorOptions) -> bool {
+    cursor.grab_mode != CursorGrabMode::None
 }
 
 fn spawn_crosshair(mut commands: Commands) {
     commands.spawn((
         Crosshair,
         Text::new("+"),
-        TextFont { font_size: 22.0, ..default() },
+        TextFont { font_size: FontSize::Px(22.0), ..default() },
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
         Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), margin: UiRect { left: Val::Px(-6.0), top: Val::Px(-14.0), ..default() }, ..default() },
         Visibility::Hidden,
@@ -66,21 +66,21 @@ fn spawn_crosshair(mut commands: Commands) {
 fn grab_mouse(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut crosshair: Query<&mut Visibility, With<Crosshair>>,
 ) {
-    let Ok(mut window) = windows.single_mut() else { return };
+    let Ok((window, mut cursor)) = windows.single_mut() else { return };
     let lock = if keys.just_pressed(KeyCode::Escape) || !window.focused {
         false
-    } else if mouse.just_pressed(MouseButton::Left) && !mouse_locked(&window) {
+    } else if mouse.just_pressed(MouseButton::Left) && !mouse_locked(&cursor) {
         true
     } else {
-        mouse_locked(&window)
+        mouse_locked(&cursor)
     };
-    if lock != mouse_locked(&window) {
+    if lock != mouse_locked(&cursor) {
         // Locked where the platform can; confined (X11) otherwise.
-        window.cursor_options.grab_mode = if lock { CursorGrabMode::Locked } else { CursorGrabMode::None };
-        window.cursor_options.visible = !lock;
+        cursor.grab_mode = if lock { CursorGrabMode::Locked } else { CursorGrabMode::None };
+        cursor.visible = !lock;
     }
     if let Ok(mut v) = crosshair.single_mut() {
         v.set_if_neq(if lock { Visibility::Inherited } else { Visibility::Hidden });
@@ -92,11 +92,11 @@ fn fly_noclip(
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut camera: Query<(&mut Transform, &mut NoclipCamera), MainCamera>,
 ) {
     let Ok((mut t, mut cam)) = camera.single_mut() else { return };
-    let locked = windows.single().is_ok_and(mouse_locked);
+    let locked = cursors.single().is_ok_and(mouse_locked);
     if locked {
         let look = LOOK * config().controls.sensitivity;
         cam.yaw -= motion.delta.x * look;

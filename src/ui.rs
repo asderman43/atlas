@@ -58,7 +58,7 @@ pub(crate) fn facing(yaw: f32) -> &'static str {
 pub(crate) type HudExtras<'w, 's> = (
     Res<'w, Menus>,
     Res<'w, bevy::diagnostic::DiagnosticsStore>,
-    Query<'w, 's, &'static bevy::render::view::VisibleEntities, MainCamera>,
+    Query<'w, 's, &'static bevy::camera::visibility::VisibleEntities, MainCamera>,
     Res<'w, BuildMaterial>,
     Res<'w, crate::dev::record::Recorder>,
     Res<'w, crate::render::draw::DrawMode>,
@@ -141,7 +141,7 @@ pub(crate) fn debug_page(
     culling: &crate::visibility::Culling,
     camera: &Query<&GlobalTransform, MainCamera>,
     diagnostics: &bevy::diagnostic::DiagnosticsStore,
-    seen: &Query<&bevy::render::view::VisibleEntities, MainCamera>,
+    seen: &Query<&bevy::camera::visibility::VisibleEntities, MainCamera>,
 ) -> String {
     use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
     use std::fmt::Write;

@@ -3,46 +3,50 @@
 // atlas views nearest the camera's azimuth round the tree, blended, and is
 // lit from the baked normals with Bevy's PBR, as the tree meshes are.
 //
-// The level-change crossfade is the trees' (`trees.wgsl`): a node's
+// The level-change crossfade is the trees' (`trees.wesl`): a node's
 // `MeshTag` says when it began, the two sides dither on complementary
 // patterns, in every pass.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
-}
+};
 
-#ifdef PREPASS_PIPELINE
-#ifdef PREPASS_FRAGMENT
-#import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
-#else
-#import bevy_pbr::prepass_io::VertexOutput
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-#import bevy_pbr::prepass_bindings
-#endif
-#import bevy_render::globals::Globals
-// The prepass view layout has the globals at binding 1.
-@group(0) @binding(1) var<uniform> globals: Globals;
-#else
-#import bevy_pbr::{
+@if(PREPASS_PIPELINE)
+import bevy_pbr::prepass::io::VertexOutput;
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
+import bevy_pbr::prepass::io::FragmentOutput;
+@if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+import bevy_pbr::prepass::bindings as prepass_bindings;
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-}
+};
 // Debug draw modes (`render/draw.rs`, F7).
-#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
-#endif
+@if(!PREPASS_PIPELINE)
+import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
 
-@group(2) @binding(100) var albedo_atlas: texture_2d_array<f32>;
-@group(2) @binding(101) var albedo_sampler: sampler;
-@group(2) @binding(102) var normal_atlas: texture_2d_array<f32>;
-@group(2) @binding(103) var normal_sampler: sampler;
+@if(FACE_PRIMITIVE_INDEX)
+enable primitive_index;
+
+// The prepass view layout has the globals at binding 1.
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var albedo_atlas: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var albedo_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var normal_atlas: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var normal_sampler: sampler;
 // x: seconds a crossfade takes.
-@group(2) @binding(104) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> params: vec4<f32>;
 
 // `impostors.rs` `VIEWS`.
 const VIEWS: f32 = 8.0;
@@ -83,7 +87,7 @@ fn leaves(c0: vec3<f32>, tint: f32, dry: f32, autumn: f32) -> vec3<f32> {
     return mix(c, unit_lum(hue) * l * 1.3, autumn);
 }
 
-// The crossfade from a node's tag, as `trees.wgsl` `fade`.
+// The crossfade from a node's tag, as `trees.wesl` `fade`.
 fn fade(tag: u32) -> f32 {
     if tag == 0u {
         return 2.0;
@@ -127,13 +131,12 @@ fn vertex(v: CardVertex) -> VertexOutput {
     let world = vec4(root + right * cx * v.card.x + vec3(0.0, cy * v.card.y, 0.0), 1.0);
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z, 1.0);
-#endif
-#ifdef MOTION_VECTOR_PREPASS
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z, 1.0);
+    }
+    @if(MOTION_VECTOR_PREPASS)
     out.previous_world_position = world;
-#endif
     // The camera's azimuth round the tree, in its own frame: the views.
     let a = atan2(t.x, t.z) - v.card.z;
     let f = fract(a / TAU) * VIEWS;
@@ -151,12 +154,10 @@ fn vertex(v: CardVertex) -> VertexOutput {
         autumn = 0u;
     }
     out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), tint, f32((code / 101u) % 101u + 101u * autumn));
-#ifndef PREPASS_PIPELINE
+    @if(!PREPASS_PIPELINE)
     out.world_normal = t;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = v.instance_index;
-#endif
     return out;
 }
 
@@ -178,50 +179,46 @@ fn discarded(in: VertexOutput, a: f32) -> bool {
     return faded(in.uv_b.x, bayer(in.position.xy)) || a < 0.5;
 }
 
-#ifdef PREPASS_PIPELINE
-#ifdef PREPASS_FRAGMENT
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     if discarded(in, albedo(in).a) {
         discard;
     }
     var out: FragmentOutput;
-#ifdef NORMAL_PREPASS
+    @if(NORMAL_PREPASS)
     out.normal = vec4(0.5, 1.0, 0.5, 1.0);
-#endif
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     out.frag_depth = in.unclipped_depth;
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
-    let clip_position = clip_position_t.xy / clip_position_t.w;
-    let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.world_position;
-    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
-    out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
-#endif
+    @if(MOTION_VECTOR_PREPASS) {
+        let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+        let clip_position = clip_position_t.xy / clip_position_t.w;
+        let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.world_position;
+        let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+        out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
+    }
     return out;
 }
-#else
+
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) {
     if discarded(in, albedo(in).a) {
         discard;
     }
 }
-#endif
-#else
-#ifdef DRAW_FACES
+
 // Face colours (`render/draw.rs`): each triangle flat in a colour of its
 // own, from its index in the node's mesh and the node's place, inside the
 // tree's outline.
-#ifdef FACE_PRIMITIVE_INDEX
+@if(!PREPASS_PIPELINE && DRAW_FACES)
 @fragment
-fn fragment(in: VertexOutput, @builtin(primitive_index) primitive: u32) -> FragmentOutput {
-#else
-@fragment
-fn fragment(in: VertexOutput) -> FragmentOutput {
+fn fragment(
+    in: VertexOutput,
+    @if(FACE_PRIMITIVE_INDEX) @builtin(primitive_index) primitive: u32,
+) -> FragmentOutput {
+    @if(!FACE_PRIMITIVE_INDEX)
     let primitive = 0u;
-#endif
     if discarded(in, albedo(in).a) {
         discard;
     }
@@ -230,20 +227,22 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     out.color = face_colour(face_id(position_hash(node), primitive), in.world_position.xyz);
     return out;
 }
-#else ifdef DRAW_WIRE
+
 // Wireframe (`render/draw.rs`): each card's two triangles as lines (the
 // whole quad, not the tree's outline), dark green, in the fog; the level
 // crossfade still hides what it hides.
+@if(!PREPASS_PIPELINE && DRAW_WIRE)
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     if faded(in.uv_b.x, bayer(in.position.xy)) {
         discard;
     }
     var out: FragmentOutput;
-    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz);
+    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz, in.position.xy);
     return out;
 }
-#else
+
+@if(!PREPASS_PIPELINE && !DRAW_FACES && !DRAW_WIRE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let c = albedo(in);
@@ -278,5 +277,3 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }
-#endif
-#endif
