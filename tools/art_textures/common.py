@@ -102,3 +102,60 @@ def stroke(colour, height, rng, points, width, paint, lift, halo=1.0):
         inside = d < 1
         colour[rows, cols] = np.where(inside[..., None], paint, under)
         height[rows, cols] = np.where(inside, height[rows, cols] * 0.7 + lift, height[rows, cols])
+
+
+LUMA = np.array([0.3, 0.59, 0.11], dtype=np.float32)
+
+
+def noise2(size, cell_x, cell_y, rng):
+    """`noise` with features longer one way than the other; wraps."""
+    out = None
+    axes = []
+    for cell in (cell_y, cell_x):
+        n = max(1, round(size / cell))
+        pos = (np.arange(size) + 0.5) * n / size
+        i = pos.astype(int)
+        f = pos - i
+        axes.append((n, i % n, (i + 1) % n, f * f * (3 - 2 * f)))
+    (ny, a, b, fy), (nx, c, d, fx) = axes
+    grid = rng.random((ny, nx), dtype=np.float32) * 2 - 1
+    top = grid[a][:, c] * (1 - fx) + grid[a][:, d] * fx
+    low = grid[b][:, c] * (1 - fx) + grid[b][:, d] * fx
+    out = top * (1 - fy)[:, None] + low * fy[:, None]
+    return out.astype(np.float32)
+
+
+def flatten_hue(colour, sigma, keep):
+    """Takes out changes of hue larger than `sigma` texels: a warm patch is a landmark too."""
+    tint = colour - (colour @ LUMA)[..., None]
+    for k in range(3):
+        broad = blur(tint[..., k], sigma)
+        colour[..., k] -= (broad - broad.mean()) * (1 - keep)
+    return colour
+
+
+def stamp(colour, height, rng, x, y, r, paint_of, lift, foot=0.9, long=1.5, rough=0.4, angle=None):
+    """One lump: darker on the ground all round it, domed, coloured by `paint_of`."""
+    angle = rng.uniform(0, 3.2) if angle is None else angle
+    rows, cols, d = blob(colour.shape[0], x, y, r * rng.uniform(1, long), r, angle, rng, rough)
+    under = colour[rows, cols]
+    ring = np.clip((1.6 - d) / 0.6, 0, 1) * (d >= 1)
+    under *= (1 - (1 - foot) * ring)[..., None]
+    dome = np.sqrt(np.clip(1 - d * d, 0, 1))
+    inside = d < 1
+    colour[rows, cols] = np.where(inside[..., None], paint_of(under, dome, rows, cols), under)
+    height[rows, cols] = np.where(inside, height[rows, cols] + lift * dome, height[rows, cols])
+
+
+def grit(colour, rng, grain=0.15, dark=0.52, light=-0.62):
+    """Fine grain, with pits and pale specks two or three texels wide."""
+    size = colour.shape[0]
+    colour *= (1 + grain * noise(size, 2, rng))[..., None]
+    pit = noise(size, 3, rng)
+    colour[pit > dark] *= 1 - grain * 1.6
+    colour[pit < light] *= 1 + grain * 1.2
+
+
+def cavity(colour, height, sigma, gain, low=-0.25, high=0.14):
+    """Darkens what lies below its surroundings, from all sides alike."""
+    colour *= (1 + np.clip((height - blur(height, sigma)) * gain, low, high))[..., None]

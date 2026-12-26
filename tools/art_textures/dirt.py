@@ -2,25 +2,14 @@
 
 import numpy as np
 
-from common import blob, blur, flatten, noise, quantise, ramp, rgb, stroke, to_height, walk
+from common import (blur, flatten, flatten_hue, noise, quantise, ramp, rgb, stamp, stroke,
+                    to_height, walk)
 
 SIZE = 512
 EARTH = ["4a2e1a", "7a5030", "a87848"]
 STONES = ["887460", "726254", "9a7e58", "785a3a", "90846f", "5e524a", "a49076"]
-STRAW = ["b19339", "cabc68", "8c7c30", "687028"]
+STRAW = ["8e7630", "a08c44", "74682a", "586424"]
 LEAVES = ["8a4a1c", "a2711e", "6a3a18", "a88c48"]
-
-
-def stamp(colour, height, rng, x, y, r, paint_of, lift, foot=0.9, long=1.5, rough=0.4):
-    """One lump: darker on the ground all round it, domed, coloured by `paint_of`."""
-    rows, cols, d = blob(SIZE, x, y, r * rng.uniform(1, long), r, rng.uniform(0, 3.2), rng, rough)
-    under = colour[rows, cols]
-    ring = np.clip((1.6 - d) / 0.6, 0, 1) * (d >= 1)
-    under *= (1 - (1 - foot) * ring)[..., None]
-    dome = np.sqrt(np.clip(1 - d * d, 0, 1))
-    inside = d < 1
-    colour[rows, cols] = np.where(inside[..., None], paint_of(under, dome, rows, cols), under)
-    height[rows, cols] = np.where(inside, height[rows, cols] + lift * dome, height[rows, cols])
 
 
 def crumbs(colour, height, rng, trod, count, radius, spread):
@@ -75,14 +64,18 @@ def cracks(colour, height, rng):
 
 
 def roots(colour, height, rng):
-    for _ in range(24):
-        heading = rng.uniform(0, 6.3)
-        path = walk(rng, int(rng.integers(26, 62)), 0.2, heading=heading)
-        paint = rgb("b4946a") * rng.uniform(0.82, 1.02)
-        stroke(colour, height, rng, path, rng.uniform(1.7, 2.4), paint, 2.5, 0.42)
-        for at in rng.integers(5, len(path) - 4, int(rng.integers(1, 4))):
-            side = walk(rng, int(rng.integers(8, 20)), 0.28, path[at], heading + rng.choice([-1, 1]))
-            stroke(colour, height, rng, side, 1.0, paint * 0.92, 1.8, 0.55)
+    """Thin dark roots that dive into the earth and come up again."""
+    for _ in range(16):
+        path = walk(rng, int(rng.integers(24, 56)), 0.24)
+        paint = rgb("76522e") * rng.uniform(0.85, 1.12)
+        start = 0
+        while start < len(path) - 6:
+            end = start + int(rng.integers(7, 18))
+            stroke(colour, height, rng, path[start:end], rng.uniform(0.9, 1.4), paint, 1.5, 0.66)
+            start = end + int(rng.integers(2, 7))
+        at = int(rng.integers(4, len(path) - 4))
+        side = walk(rng, int(rng.integers(5, 12)), 0.3, path[at])
+        stroke(colour, height, rng, side, 0.72, paint * 0.85, 0.8, 0.8)
 
 
 def dead_leaves(colour, height, rng):
@@ -99,7 +92,7 @@ def dead_leaves(colour, height, rng):
 
 
 def grass_wisps(colour, height, rng):
-    for _ in range(120):
+    for _ in range(80):
         x, y = rng.uniform(0, SIZE, 2)
         tint = rgb(STRAW[rng.integers(len(STRAW))])
         stamp(colour, height, rng, x, y, rng.uniform(2, 3.5), lambda u, d, r, c: u * 0.7, 0.5)
@@ -139,5 +132,5 @@ def make(seed=31):
     colour[pit < -0.62] *= 1.27
     cavity = height - blur(height, 4)
     colour *= (1 + np.clip(cavity * 0.08, -0.28, 0.14))[..., None]
-    colour = flatten(colour, 20, 0.2)
+    colour = flatten_hue(flatten(colour, 20, 0.2), 24, 0.25)
     return quantise(colour, 32), to_height(height)

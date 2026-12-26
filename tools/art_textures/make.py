@@ -1,4 +1,4 @@
-"""Draws the three test textures and their preview sheets.
+"""Draws every test texture and the preview sheets.
 
 From the repository's root: uv run --project tools python tools/art_textures/make.py
 """
@@ -6,103 +6,110 @@ From the repository's root: uv run --project tools python tools/art_textures/mak
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
+import bark
+import clumps
 import dirt
-import leaf
+import grass
+import gravel
+import moss
+import sand
+import sheets
+import snow
+import sprays
 import stone
 
 OUT = Path(__file__).resolve().parents[2] / "data" / "textures-test"
-CELL = 768
-SKY, DARK = (0x9E, 0xC4, 0xF0), (0x14, 0x1C, 0x16)
+
+GROUNDS = {
+    "grass": grass.make,
+    "dirt": dirt.make,
+    "sand": sand.make,
+    "stone": stone.make,
+    "deep_stone": lambda: stone.make(37, stone.DEEP),
+    "snow": snow.make,
+    "gravel": gravel.make,
+    "moss": moss.make,
+}
+# name, maker, share of the card that should be covered
+LEAVES = [
+    ("leaf_conifer_bough", sprays.conifer_bough, (55, 65)),
+    ("leaf_conifer_tuft", sprays.conifer_tuft, (35, 60)),
+    ("leaf_birch", clumps.birch, (40, 50)),
+    ("leaf", clumps.broadleaf, (55, 70)),
+    ("leaf_broadleaf_edge", clumps.broadleaf_edge, (35, 55)),
+    ("leaf_bush_round", clumps.bush_round, (60, 75)),
+    ("leaf_bush_spiky", clumps.bush_spiky, (60, 75)),
+    ("leaf_bush_berries", clumps.bush_berries, (60, 75)),
+    ("leaf_jungle_rosette", sprays.jungle_rosette, (50, 65)),
+    ("leaf_jungle_vine", sprays.jungle_vine, (25, 45)),
+    ("leaf_acacia", sprays.acacia, (40, 55)),
+]
 
 
-def label(img, text):
-    d = ImageDraw.Draw(img)
-    d.rectangle((0, 0, 8 + 6 * len(text), 16), fill=(0, 0, 0))
-    d.text((4, 2), text, fill=(255, 255, 255))
-    return img
-
-
-def row(cells):
-    out = Image.new("RGB", (CELL * len(cells) + 8 * (len(cells) - 1), CELL), (255, 255, 255))
-    for i, cell in enumerate(cells):
-        out.paste(cell, (i * (CELL + 8), 0))
-    return out
-
-
-def ground_row(name, colour):
-    tiled = Image.fromarray(np.tile(colour, (3, 3, 1)))
-    # The crop crosses a corner of the tile, where a seam would show.
-    crop = tiled.crop((416, 416, 608, 608))
-    return row([
-        label(tiled.resize((CELL, CELL), Image.Resampling.BOX), f"{name} 3x3, 48 m"),
-        label(crop.resize((CELL, CELL), Image.Resampling.NEAREST), f"{name} 6 m, hard texels"),
-        label(crop.resize((CELL, CELL), Image.Resampling.BILINEAR), f"{name} 6 m, smoothed"),
-    ])
-
-
-def cut_out(card, back, mode):
-    """The card 3x3 on a background, filtered first and then cut at half alpha."""
-    tiled = Image.fromarray(np.tile(np.asarray(card), (3, 3, 1)), "RGBA")
-    big = [band.resize((CELL, CELL), mode) for band in tiled.split()]
-    mask = big[3].point(lambda a: 255 if a >= 128 else 0)
-    out = Image.new("RGB", (CELL, CELL), back)
-    out.paste(Image.merge("RGB", big[:3]), (0, 0), mask)
-    return out
-
-
-def leaf_row(card, back, name):
-    far = cut_out(card, back, Image.Resampling.NEAREST).resize((192, 192), Image.Resampling.BOX)
-    small = Image.new("RGB", (CELL, CELL), back)
-    small.paste(far, (288, 288))
-    return row([
-        label(cut_out(card, back, Image.Resampling.NEAREST), f"leaf {name}, hard texels"),
-        label(cut_out(card, back, Image.Resampling.BILINEAR), f"leaf {name}, smoothed"),
-        label(small, f"leaf {name}, far"),
-    ])
-
-
-def save_ground(name, module):
-    colour, height = module.make()
+def save(name, colour, height):
     folder = OUT / name
     folder.mkdir(parents=True, exist_ok=True)
     Image.fromarray(colour).save(folder / "colour.png")
     Image.fromarray(height).save(folder / "height.png")
+
+
+def report(name, colour):
+    """Colours, the ceiling, evenness and the step over the wrap."""
+    size = colour.shape[0]
     luma = colour.astype(np.float32) @ np.array([0.3, 0.59, 0.11], np.float32)
-    squares = luma.reshape(8, 64, 8, 64).mean((1, 3)) / luma.mean() - 1
+    squares = luma.reshape(8, size // 8, 8, size // 8).mean((1, 3)) / luma.mean() - 1
     used = len(np.unique(colour.reshape(-1, 3), axis=0))
-    # The step over the wrap against the usual step between neighbours.
-    seam = [np.abs(np.roll(luma, 1, a) - luma).mean((1 - a,))[0] / np.abs(np.diff(luma, axis=a)).mean()
+    seam = [np.abs(np.roll(luma, 1, a) - luma).mean(1 - a)[0] / np.abs(np.diff(luma, axis=a)).mean()
             for a in (0, 1)]
-    print(f"{name}: {used} colours, 64 px squares within {np.abs(squares).max():.1%}, "
-          f"seam step {seam[0]:.2f} down, {seam[1]:.2f} across (1 is usual)")
-    return colour
+    over = "" if (colour.max((0, 1)) <= (0xCA, 0xD1, 0xDF)).all() else " OVER THE CEILING"
+    print(f"{name}: {used} colours, eighths within {np.abs(squares).max():.1%}, "
+          f"seam {seam[0]:.2f} {seam[1]:.2f}{over}")
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = {}
-    for name, module in (("dirt", dirt), ("stone", stone)):
-        rows[name] = ground_row(name, save_ground(name, module))
+    ground = {}
+    for name, maker in GROUNDS.items():
+        colour, height = maker()
+        save(name, colour, height)
+        report(name, colour)
+        ground[name] = colour
 
-    card = leaf.make()
-    folder = OUT / "leaf"
-    folder.mkdir(exist_ok=True)
-    card.save(folder / "colour.png")
-    card.resize((512, 512), Image.Resampling.NEAREST).save(folder / "colour_4x.png")
-    a = np.asarray(card)
-    used = len(np.unique(a[a[..., 3] == 255][:, :3], axis=0))
-    print(f"leaf: {used} colours, covered {(a[..., 3] == 255).mean():.0%}, alpha {np.unique(a[..., 3])}")
-    sky, dark = leaf_row(card, SKY, "on sky"), leaf_row(card, DARK, "on dark")
-    rows["leaf"] = Image.new("RGB", (sky.width, CELL * 2 + 8), (255, 255, 255))
-    rows["leaf"].paste(sky, (0, 0))
-    rows["leaf"].paste(dark, (0, CELL + 8))
+    cards = {}
+    for name, maker, (low, high) in LEAVES:
+        card = maker()
+        folder = OUT / name
+        folder.mkdir(exist_ok=True)
+        card.save(folder / "colour.png")
+        card.resize((512, 512), Image.Resampling.NEAREST).save(folder / "colour_4x.png")
+        a = np.asarray(card)
+        used = len(np.unique(a[a[..., 3] == 255][:, :3], axis=0))
+        cover = 100 * (a[..., 3] == 255).mean()
+        note = "" if low <= cover <= high else f" OUTSIDE {low} to {high}"
+        print(f"{name}: {used} colours, covered {cover:.0f}%{note}")
+        cards[name] = card
 
-    sheet = Image.new("RGB", (sky.width, sum(r.height for r in rows.values()) + 16), (255, 255, 255))
+    barks = {}
+    for name, maker in bark.ALL.items():
+        colour, height = maker()
+        save(name, colour, height)
+        report(name, colour)
+        barks[name] = colour
+
+    cells = [c for name, colour in ground.items() for c in sheets.ground_cells(name, colour, 512)]
+    sheets.grid(cells, 4).save(OUT / "all-ground.png")
+    cells = [sheets.leaf_cell(name, card) for name, card in cards.items()]
+    cells += [sheets.bark_cell(name, colour) for name, colour in barks.items()]
+    sheets.grid(cells, 4).save(OUT / "all-leaves-bark.png")
+
+    rows = [sheets.ground_row(name, ground[name]) for name in ("dirt", "stone")]
+    rows += [sheets.leaf_row(cards["leaf"], sheets.SKY, "on sky"),
+             sheets.leaf_row(cards["leaf"], sheets.DARK, "on dark")]
+    sheet = Image.new("RGB", (rows[0].width, sum(r.height + 8 for r in rows) - 8), sheets.WHITE)
     top = 0
-    for name, image in rows.items():
-        image.save(OUT / f"preview_{name}.png")
+    for image in rows:
         sheet.paste(image, (0, top))
         top += image.height + 8
     sheet.save(OUT / "preview.png")
