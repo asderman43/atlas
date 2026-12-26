@@ -46,8 +46,9 @@ Read at every start.
 
 ## Example: the stone the game has now
 
-The game's `marble` and `marble_deep` were made with the settings as they are, from the picture
-"marble_cliff_05" (4096×4096, not in the repository):
+The game's `marble` and `marble_deep` are changed copies of parts of "Marble Cliff 05" by Amal Kumar, from
+[Poly Haven](https://polyhaven.com/a/marble_cliff_05), [CC0](https://polyhaven.com/license). They were made with
+the settings as they are, from its 4096×4096 picture (not in the repository):
 
     uv run --project tools texture_maker marble_cliff_05_diff_4k.jpg
 

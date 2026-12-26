@@ -32,7 +32,9 @@ that copies don't line up. Any texture that tiles will do.
 
 ## Where the pictures here are from
 
-- `marble`, `marble_deep`: cut from "marble_cliff_05" with the texture maker. `stone` and `deep_stone` use them now.
+- `marble`, `marble_deep`: changed copies of parts of "Marble Cliff 05" by Amal Kumar, from
+  [Poly Haven](https://polyhaven.com/a/marble_cliff_05), [CC0](https://polyhaven.com/license), made with the
+  texture maker. `stone` and `deep_stone` use them now.
 - The others are drawn by the game's own code: `cargo run --release --example make_textures`
   **writes over them**, yours too, but not over a folder with a name of its own. `stone` and
   `deep_stone`, the cracked slabs, are still there: set `stone: stone, 32` in `materials.yaml` for them.
