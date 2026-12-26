@@ -5,7 +5,7 @@ updated: 2026-12-26
 
 # Graphics: look, textures, sky
 
-Part of the [graphics plan](../graphics.md). Sources:
+Part of the [graphics plan](../graphics.md); the style in short is the [art guide](art-guide.md). Sources:
 [ps2-look](../../research/ps2-look.md), [graphics-baseline](../../research/graphics-baseline.md).
 Numbers are **estimated** unless marked *now*. Hex colours are sRGB, judged by eye. Nothing is built.
 
@@ -20,7 +20,7 @@ The [art direction](../../design/art-direction.md) stays: near as *Ocarina of Ti
 | 7, Ocarina 3D cover (the target) | meadows, violet mountains, landmarks, the colour |
 | 2, conifers and birches | the trees, small bright flower spots |
 | 5, Gothic 2 | how textures are made: grit and crumbs, not its dull colour |
-| 6, Witcher 3 | content: giant mushrooms, boulders |
+| 6, Witcher 3 | content: giant mushrooms, layered plants; boulders are later work |
 
 ## Image settings
 
@@ -47,24 +47,13 @@ and no night. Haze must stay thin enough to show mountains kilometres away.
 
 ## Ground colours
 
-By biome, on screen in sunlight before haze. A starting point, picked again from pictures.
-
-| Biome | Ground: dark / mid / light | Accent |
-|---|---|---|
-| mixed forest | `#2c4a1c` / `#4c7a28` / `#8ab844` | leaf litter `#8a6a28` |
-| lush | `#14441a` / `#24782c` / `#5cb840` | fern `#6ac828` |
-| plains | `#4a6a20` / `#78a834` / `#b8d060` | flowers `#f4f0e0`, `#6a4ae0` |
-| autumn woods | `#5a3814` / `#b07820` / `#e8b830` | rust `#c8501c` |
-| savanna | `#7a5c20` / `#c09c3c` / `#e0cc70` | dry bush `#d8c890` |
-| desert | `#a0703c` / `#d8a860` / `#f0d490` | cactus `#4f8a40` |
-| badlands | `#6a2410` / `#b85428` / `#e89850` | pale band `#e8c088` |
-| tundra | `#4a6478` / `#90a8b8` / `#e4eef8` | snow shade `#90a8e0` |
-| rock (all) | `#403c40` / `#807a78` / `#c0b8a8` | moss `#60802c` |
-| deep rock, caves | `#202030` / `#44445c` / `#706c7c` | gravel `#706050` |
+The palettes are **texture colours**, not colours on screen: the [art guide](art-guide.md#palettes),
+with value rules in [colour](art-colour.md). All stay at or under `#cad1df`, so nothing clips on
+sun-facing slopes.
 
 The grass texture is painted a neutral green; the biome tints in
-`src/render/terrain/climate.rs` get new targets from the mid column. Leaves take the same family,
-one step darker than their ground. Grass tufts are left as they are.
+`src/render/terrain/climate.rs` get new targets from the ground mids. Badlands rock is a tint on
+stone. Grass tufts are left as they are; their colour does not follow the biome.
 
 ## Texture sizes and density
 
@@ -107,7 +96,7 @@ Fixed views for every check: meadow, forest and vista of graphics-baseline, plus
 |---|---|---|
 | 1 | One trial material (dirt) at 512² and 256², RGBA8 against BC7, hard and smooth texels | pictures to you (sets A, B) |
 | 2 | Contrast, shade and palette steps in the texture maker | its unit tests; same input gives the same bytes |
-| 3 | Remake the eight terrain materials and rock at one density | `cargo test -p atlas`; four views; memory as said |
+| 3 | Remake the eight terrain materials at one density | `cargo test -p atlas`; four views; memory as said |
 | 4 | Sky and haze colour, haze shape (with renderer stage 3) | vista: the far ridge still reads; no edge at the horizon |
 | 5 | Biome tints | one picture a biome against the colour table |
 | 6 | `docs/memory/rendering.md`, art-direction note, textures README | `python scripts/check_docs.py` |

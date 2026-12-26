@@ -7,7 +7,8 @@ updated: 2026-12-26
 
 Read this first. The details are in four parts: [light](graphics/lighting.md),
 [renderer](graphics/renderer.md), [trees and bushes](graphics/vegetation.md),
-[look](graphics/look.md). The brief and your decisions: [checklist](graphics-checklist.md).
+[look](graphics/look.md). How it should look, on one page: the [art guide](graphics/art-guide.md).
+The brief and your decisions: [checklist](graphics-checklist.md).
 Nothing is built. Unless it says *measured*, every number here is **estimated**.
 
 ## The goal
@@ -185,6 +186,7 @@ Nothing here changes now; today's grass and mushrooms stay as they are.
 
 - **Grass**, as dense and far as the card allows ([research](../research/grass.md)).
 - **Ferns, flowers and ground mushrooms.**
+- **Boulders**, as in the reference pictures. No task yet.
 
 ## Risks
 

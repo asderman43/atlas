@@ -73,8 +73,10 @@ phase 2, before the new trees.
 | Tree card | 180 to the end of the view | merged | 2 | as far as the forest goes |
 | Bush | 0 to 55 / 55 to 150 / to 250 | instance / instance / card | 300 / 100 / 2 | 40 k |
 | Giant mushroom | as trees | instance, card | 600 / 150 / 2 | few |
+| Acacia | as trees | instance, card | 2,000 / 500 / 2 | savanna only |
+| Snag, cactus | as trees | instance, card | 600 or less / 150 / 2 | few |
 
-Switches: dither bands 50 to 60 and 170 to 190, by distance to the root, complementary on the two
+Outlines, colours and the 12 variants: [plants](art-plants.md). Switches: dither bands 50 to 60 and 170 to 190, by distance to the root, complementary on the two
 sides. Card meshes hold every tree of their node and hide the near ones in the shader. If cards look
 flat at 180: push to 300, or add merged crossed quads (6 to 8 triangles) from 180 to 400.
 
@@ -114,7 +116,7 @@ The card bake grows to about a second: run it on a worker and cache it in `data/
 
 ## Left out
 
-Grass, ferns, flowers and ground mushrooms (future). Water, weather and animals. Shadow maps, a
+Grass, ferns, flowers, ground mushrooms and boulders (future). Water, weather and animals. Shadow maps, a
 falling-tree animation, light through single leaves.
 
 ## Experiments (`experiment/...`, never merged)

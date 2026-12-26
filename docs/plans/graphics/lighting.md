@@ -17,7 +17,8 @@ edit worked out again and written over, without meshing. No shadow map, height m
 no Bevy light.
 
 `colour = texel × (shade colour × a + sun colour × s × facing)`, then haze. `facing` is N·L from
-the smooth normal.
+the smooth normal. **The multiply is in linear light:** textures are read as sRGB and the screen
+written as sRGB; the light's numbers are never applied to sRGB values.
 
 | term | is | stored in (the vertex stays 24 bytes) |
 |---|---|---|
@@ -26,7 +27,9 @@ the smooth normal.
 
 Start with a warm sun `(1.15, 0.95, 0.55)` and a blue shade `(0.55, 0.62, 0.80)`: flat ground
 comes out about `(1.21, 1.17, 1.12)` times its texture, a slope facing the sun `(1.70, 1.57,
-1.35)`. Anything over 1 clips, so trial 2 checks snow and sand.
+1.35)`. Anything over 1 clips, so textures stay at or under `#cad1df`
+([art guide](art-guide.md#light-and-haze)) and trial 2 checks snow and sand. The floor of `a` starts at
+0.45: with deep rock no darker than `#34344a` a cave stays dim, not black; raise it if pictures say so.
 
 The sun moves 3 degrees down, to `(-1, 1, 1)` (35 degrees up), so that a ray toward it goes from
 sample to sample exactly. The constant moves from `src/app.rs` to `atlas-world`.
@@ -194,7 +197,7 @@ chunk against under 0.05 ms.
 | # | what | pass |
 |---|---|---|
 | 1 | land test against a 1-unit march, 100k surface points at 5 mountain places | 97% within 0.25 of the march; under 2 ms a footprint |
-| 2 | pictures: flat land, slopes, a cliff, an arch, a forest, snow and sand facing the sun | no blotches; no burnt-out patches; you call it soft and readable; under 0.3 ms GPU added |
+| 2 | pictures: flat land, slopes, a cliff, an arch, a forest, a deep cave, snow and sand facing the sun | no blotches; no burnt-out patches; you call it soft and readable; under 0.3 ms GPU added |
 | 3 | in phase 0: shared-face vertices of neighbour chunks on cliffs, caves and an arch built across a border | under 1% differ in `s` by more than 0.25; no step seen; else the fed-in dark bits, timed |
 | 4 | `chunk_speed` with shadows and occlusion | under 1.2 ms added a chunk on average |
 | 5 | a 40-high tower, saved, loaded, dug away | shadow 57 ± 8 long across chunk borders; same after loading; on screen within 0.1 s; while digging on and on, no more late chunks than today |
