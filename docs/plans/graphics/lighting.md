@@ -77,30 +77,73 @@ sampled steps `k` toward the sun.
   bricks lie within 120 sunward, the near sweep runs over their bits first and hands the result to
   the chunk's edge.
 
-## Relighting after an edit, without meshing
+## Relighting after an edit, on the graphics card
 
 Chunks whose ground the edit changed are remeshed, as today. Chunks down-sun of it (down, `+x`,
-`−z`, to 120) keep their ground, sky light and occlusion: only `s` can differ.
+`−z`, to 120) keep their ground, sky light and occlusion: only `s` can differ. A compute pass of
+our own writes it, straight into the vertex. **No copy of any vertex is kept.** Levels 0 and 1.
 
-1. In the background, run the two tests again at their vertex positions.
-2. If a byte changed, write `s` into the kept copy of the vertices (and the cap marks).
-3. A render-world system writes that copy over the chunk's place in Bevy's shared vertex buffer
-   (`MeshAllocator::mesh_vertex_slice`, `write_buffer`; read in Bevy 0.20.1, *not tried*). No
-   mesher, no indices. A chunk not yet uploaded is tried next frame.
+**The CPU, after a dig or build:**
 
-**Kept in main memory, levels 0 and 1 only** (*estimated*, about 10,000 vertices a chunk): the 24
-bytes of each vertex, as `s` sits between other data and the chunk's range is written whole (240 KB
-a chunk), and the solid bits (32 KB). A few hundred chunks: **50 to 100 MB**; no more video memory.
+1. Once an edit: the new tops of the dug columns, and the solid bits of each changed 16³ brick
+   (512 bytes), sent to the card.
+2. Once a footprint: `C` again, only on the diagonals through a dug column, from kept heights.
+3. **Skip** every chunk whose `C` values came out the same and has no changed brick sunward.
+4. For the rest: send the changed `C` values and one job (which mesh, footprint, bits).
 
-- About 0.3 ms of a worker and a 240 KB upload a chunk (*estimated*). One relight a chunk at a
-  time; further edits gather for the next.
-- **Order:** each chunk notes the edit count (`EditStore::stamp`) its light saw. A newer edit in
-  its sunward box queues a relight, also for a build finishing after it. A remesh drops a relight
-  under way. A chunk built later reads the edit bits itself.
-- **Trees:** the chunk's tree mesh is remade from its tree list.
-- **If the copy is too dear:** keep positions only (6 bytes a vertex), a compute shader putting in
-  `s`. **If writing Bevy's buffer fails:** `s` in a list beside each mesh
-  ([light updates](../../research/light-updates.md), a). Placed lamps (not asked for) fit this path.
+**The card, one dispatch a job:** read each vertex's position, land test from `C`, near test by
+marching each open corner of its cell toward the sun in the chunk's solid bits, then on through
+edited bricks to 120 units (a march, not the sweep: the same rays). Rewrite the word holding `s`
+(word 5 of 6, byte 3). A word belongs to one vertex, so no atomics and no racing threads. All
+vertices of the chunk are done: picking ranges would cost more than it saves.
+
+| kept for it, levels 0 and 1 | where | size (*estimated*, 300 chunks) |
+|---|---|---|
+| solid bits, 32 KB a chunk | video | 10 MB |
+| `C`, one u16 a column, by diagonal: 8 KB a footprint | video | 1 MB |
+| heights toward the sun, 13 KB a footprint | main | 2 MB |
+| bits of edited bricks, found by a small hash | both | grows with edits, 512 bytes a brick |
+
+**In Bevy 0.20.1** (read, *not tried*):
+
+- `MeshAllocatorSettings::extra_buffer_usages` adds `STORAGE` to every vertex and index slab. Set
+  it in our plugin's `build`: the allocator reads it once, in `finish`.
+- `MeshAllocator::mesh_vertex_slice(id)` gives the slab's buffer and a range **in vertices**. Stride
+  24: position at byte 0, the byte with `s` at 23.
+- The pass runs after `allocate_and_free_meshes`, before the camera. It looks the slice up each
+  time, as a growing slab gets a new buffer. No slice yet: next frame.
+- The whole slab (up to 512 MiB) is one binding. Bevy takes the card's own limits: a GTX 1060
+  should allow that and compute on Vulkan and DX12.
+
+**Order:** each chunk notes the edit count (`EditStore::stamp`) its light saw. A newer edit in its
+sunward box queues a relight, also for a build finishing after it. A remeshed chunk drops its
+job. A chunk built later reads the edit bits itself.
+
+**First build stays on the CPU,** as above. The pass could light new chunks too and so relight
+levels 2+, but they would need bits and `C` on the card, far chunks on disk need baked light
+anyway, and an edit's 120 units rarely reach them. The CPU and shader tests must agree (task 5b).
+
+- **Caps:** same vertex layout; a cap shown or made for a relit chunk gets a job.
+- **Trees:** each keeps its near value; a relight redoes the land test (and edited bricks). The
+  tree mesh is remade, as today, only if a value changed. Not part of the figures below.
+- **If the march is too slow:** sweep on the CPU and send 32 KB of dark bits (about 7 times less
+  upload than a vertex copy, not 100). **If Bevy's buffer cannot be written:** `s` in a list beside
+  each mesh ([light updates](../../research/light-updates.md), a).
+
+### Against a CPU copy of the vertices (all *estimated*, nothing measured)
+
+| one relit chunk, 10,000 vertices | CPU copy | compute pass | gain |
+|---|---|---|---|
+| CPU | 0.3 ms | 2 to 5 µs (job and dispatch) | 60 to 150 times |
+| upload | 240 KB | 32 bytes and about 2 KB of `C`; all of `C`: 8 KB | about 100 times; worst 30 |
+| GPU | 0 | 0.1 to 0.5 ms | **worse**: new work |
+| main memory, all chunks | 50 to 100 MB | 2 MB | 25 to 50 times |
+| with video memory | 50 to 100 MB | 13 MB | 4 to 8 times, **not 100** |
+
+A typical dig (say 4 relit chunks on 2 footprints, 1 brick): CPU 1.2 ms becomes about 25 µs (with
+under 5 µs a footprint), upload 960 KB about 5 KB, GPU up to 2 ms spread over frames. **Not
+faster:** the time until it shows (a frame or so either way) and the remeshing of the dug chunks
+(5 to 8 ms each), which is most of a dig's work.
 
 ## Far chunks on disk and trees
 
@@ -109,15 +152,16 @@ a chunk), and the solid bits (32 KB). A few hundred chunks: **50 to 100 MB**; no
   ([saves](../../memory/saves.md)). `src/app.rs` is not in it: hence the move of the sun.
 - A far chunk with edits within that 120 sunward is neither read from nor written to the cache
   (`TerrainLod::source`; today only edits inside the chunk count).
-- **Trees:** one light value a tree, both tests at two thirds of its height, stored with the tree.
-  It tints mesh and card. A tree without its chunk gets the land test. No tree shade on ground.
+- **Trees:** one light value a tree, both tests at two thirds of its height, stored with the tree
+  (the near part apart). It tints mesh and card. A tree without its chunk gets the land test. No tree shade on ground.
 
 ## What it costs (*estimated*)
 
 A chunk build (5.4 to 7.8 ms, *measured*, [baseline](../../research/graphics-baseline.md)) takes
 about 1 ms more: land sweep, near sweep and vertex reads under 0.3, occlusion 0.2 to 0.6, and the
-land test's columns about 1.5 once a footprint and level. A relight is about 0.3 ms a chunk. The
-GPU pays two more vertex outputs, about 0.2 ms a frame.
+land test's columns about 1.5 once a footprint and level. A relit chunk is a few µs of CPU
+([above](#against-a-cpu-copy-of-the-vertices-all-estimated-nothing-measured)). The GPU pays two more
+vertex outputs, about 0.2 ms a frame.
 
 **Alternative for test 2:** march each vertex to the sun, which stays at 38.6 degrees: 2 to 4 ms a
 chunk against under 0.05 ms.
@@ -141,7 +185,7 @@ chunk against under 0.05 ms.
 | 3 | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
 | 4 | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
-| 5b | Relight: kept vertices and solid bits, edit stamps, write into the vertex buffer | a relit chunk's bytes equal a fresh build's after the same edits, in any order; trials 5 and 7 |
+| 5b | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 2 of 255; trials 5 and 7 |
 | 6 | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 
@@ -155,4 +199,4 @@ chunk against under 0.05 ms.
 | 4 | `chunk_speed` with shadows and occlusion | under 1.2 ms added a chunk on average |
 | 5 | a 40-high tower, saved, loaded, dug away | shadow 57 ± 8 long across chunk borders; same after loading; on screen within 0.1 s; while digging on and on, no more late chunks than today |
 | 6 | shadow of a mountain out of sight against everything built | `image_diff`: no difference in the shadow |
-| 7 | in phase 0: relight by writing into the vertex buffer, Vulkan and DX12 | under 1 ms a chunk; the mesher runs only for chunks whose samples changed (counted); picture equals a fresh start; kept memory under 100 MB |
+| 7 | in phase 0: the compute relight on a built chunk, Vulkan and DX12 | CPU at most 5 µs a relit chunk and 10 µs a footprint; at most 8 KB sent a chunk; GPU at most 0.5 ms a chunk; no CPU vertex copy; under 15 MB video and 5 MB main memory; mesher only for changed samples (counted); drawing no slower; picture equals a fresh start |

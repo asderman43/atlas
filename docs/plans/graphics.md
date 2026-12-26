@@ -38,7 +38,7 @@ Every part obeys this.
 
 **Light.** Vertex lighting and vertex shadows, the old way: kept in the corners of the triangles.
 Worked out when a chunk is built; after a dig or build, the chunks that only get a new shadow have
-their corner values written over, without meshing again. No shadow map, no shadow height map, no
+their corner values rewritten by the graphics card, without meshing again. No shadow map, no shadow height map, no
 Bevy light.
 
 `colour = texel × (shade colour × a + sun colour × s × facing)`, then haze.
@@ -102,11 +102,11 @@ GPU time on the GTX 1060 at 1080p. Memory is graphics memory.
 | part | GPU ms | memory MB |
 |---|---|---|
 | today's game, seeing 5 km (*measured*, depth and solid passes) | about 4.3 | 13 (ground textures) |
-| vertex light | about 0.2 | 0 (bytes that are free now; 50 to 100 MB of main memory to relight) |
+| vertex light | about 0.2 | about 11, to relight (the light itself uses free bytes) |
 | new textures, sky, haze | about 0 | 0 |
 | trees, bushes, giant mushrooms | 1.0 to 2.5 | 50 (38 of it far cards) |
 | leaf and bark textures | in the above | 3 |
-| **sum** | **5.5 to 7.0** | **66 added or replaced** |
+| **sum** | **5.5 to 7.0** | **77 added or replaced** |
 
 - The 4.3 is from three still views, two runs each, with a card whose clock varies. It counts
   today's trees and grass; the trees get replaced. Measure again before trusting the sum.
@@ -142,7 +142,7 @@ On `experiment/...` branches, never merged. GTX 1060, 1080p, one game at a time.
 | light 3 | 0 | seams: an arch across a chunk border | no step seen; else feed shade in from the sunward faces, timed |
 | light 4 | 2 | cost of shadows and occlusion | under 1.2 ms added a chunk |
 | light 5, 6 | 2 | digging and building, unseen mountains | shadows update within 0.1 s; no more late chunks while digging; see [light](graphics/lighting.md) |
-| light 7 | 0 | new light into a built chunk, without meshing | under 1 ms a chunk; under 100 MB kept |
+| light 7 | 0 | new light into a built chunk, on the graphics card | at most 5 µs of CPU a chunk, no vertex copy; see [light](graphics/lighting.md) |
 | plants E1 | 0 | Blender script or our own generator | Blender, unless it misses budgets or you like the other better |
 | plants E2 | 0 | thousands of separate trees | 6,000 trees and their bushes: under 1 ms processor, under 200 draws |
 | plants E3 | 0 | cost of leaf cards, also with 4x edge smoothing | trees and bushes at most 2.5 ms; the 4x cost written down |

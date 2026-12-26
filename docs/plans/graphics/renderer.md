@@ -47,8 +47,8 @@ per-tree data where we want them, a fog that ends exactly in the sky's colour, a
 - **Light arrives in the vertex.** Sun and shade are numbers worked out when a chunk is built (vertex
   lighting and soft, readable vertex shadows). The renderer only reads them. How they are worked out
   belongs to the [light plan](lighting.md); its shadow-height map is dropped, on the user's word.
-  After an edit, light alone is written over a chunk's place in Bevy's vertex buffer by a small
-  render-world system; the own passes draw it as before.
+  After an edit, a compute pass of ours rewrites the light byte in Bevy's vertex buffer (its slabs get
+  `STORAGE` usage); the own passes draw it as before.
 - **One sky colour** for the clear colour and the fog's end, with no tone mapping. No day or night.
 - **A switch.** `--experiment atlasdraw` turns the new path on; the old one stays until the last stage.
 
@@ -107,8 +107,8 @@ colour pass can: the depth then covers points the leaf never paints, and they sh
 fringes. Our two passes must use the same sample mask, from one shared function. If that cannot be
 made to hold, leaves are left out of the depth pass under 4x.
 
-Stage 4 also carries the light plan's relight (its task 5b): the mesher is not run for a chunk
-whose light alone changed.
+Stage 4 also carries the light plan's relight (its task 5b): a compute step ahead of the draw passes;
+the mesher is not run for a chunk whose light alone changed.
 
 Order with other parts: 1 to 3b need nothing else. 4 needs the light values. 6 needs the tree shapes from
 the [plants plan](vegetation.md). Far chunks on disk are not touched: a stage that changes the vertex
