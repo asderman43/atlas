@@ -67,8 +67,8 @@ work didn't touch took 0 to 50% longer than in the baseline), so the gains are i
 
 | | columns | samples | trees | faces' samples | seams' polygons | whole | whole, before |
 |---|---|---|---|---|---|---|---|
-| L0 | 1.0 | 3.8 | 0.05 | 0.7 | 3.0 | 27.1 (22.0 in quiet) | 60.7 |
-| L1 | 1.0 | 4.1 | 0.1 | 0.9 | 5.5 | 37.9 (29.8) | 72.6 |
+| L0 | 1.0 | 3.8 | 0.05 | 0.7 | 3.0 | 27.1 (20.1 in quiet) | 60.7 |
+| L1 | 1.0 | 4.1 | 0.1 | 0.9 | 5.5 | 37.9 (29.3) | 72.6 |
 | L2 | 1.0 | 4.6 | 0.5 | 0.7 | 5.5 | 32.8 (27.5) | 63.2 |
 | L3 | 1.0 | 4.7 | 0.5 | 0.8 | 5.4 | 29.4 | 58.5 |
 | L4 | 1.1 | 6.7 | 0.5 | 0.9 | 6.7 | 31.0 | 46.5 |
@@ -106,6 +106,23 @@ processes; hitches of up to 0.6 s in old and new alike):
 
 The new one's third fast flight was worse than any: 4 s of frames of 120 to 500 ms. The old one's third
 flight had such hitches too, so other work on the machine is the likely cause, but that isn't proven.
+
+That it was other work is borne out by three more fast flights each, by turns, the next morning, with no
+other build or game running in the last three (at most three processes in the others):
+
+| | old | new |
+|---|---|---|
+| nothing there, picture-seconds | 0.171, 0.095, 0.076 | 0.0016, 0.0028, 0.0004 |
+| worst moment | 36, 23, 17% | 1.2, 1.2, 0.1% |
+| another level there, picture-seconds | 7.5, 7.4, 6.8 | 0.53, 0.50, 0.50 |
+| the same, needed to drawn, middle | 247, 229, 294 ms | 94, 100, 78 ms |
+| the same, worst | 5313, 5671, 5429 ms | 375, 295, 262 ms |
+| frame, middle | 12.5, 12.2, 12.4 ms | 14.0, 12.1, 12.0 ms |
+| frame, 99% | 67, 67, 64 ms | 43, 47, 48 ms |
+| most memory in use (peak working set) | 756, 793, 795 MB | 801, 790, 792 MB |
+| memory of its own at the end | 1509, 1425, 1395 MB | 1460, 1495, 1460 MB |
+
+So memory is the same.
 
 (The middle frame rose in some runs and not in others: the frame cap is 12.5 ms and the screen 60 Hz, so
 it jumps between the two.)
@@ -160,7 +177,7 @@ get to is the storage plan's business.
 
 | | gain | cost |
 |---|---|---|
-| `experiment/mesh-speed` brought together with this | L0 whole from 22 to 8 or 9 ms | a merge in `stream.rs` |
+| `experiment/mesh-speed` brought together with this | L0 whole from 20 to 8 or 9 ms | a merge in `stream.rs` |
 | cave noise at every fourth sample, blended between | samples 3 times or more | **another world**: thin caves change, saved edits meet other ground. Not tried |
 | columns of a coarse chunk from its finer ones | up to a quarter of columns | they are kept without what is needed |
 | the two sides of a chunk of cone work at coarse levels | a third of L4 to L6 samples | days |
