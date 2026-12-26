@@ -78,6 +78,35 @@ work didn't touch took 0 to 50% longer than in the baseline), so the gains are i
 What is left is mostly meshing, light and packing: `experiment/mesh-speed` takes those from 14 to about 1.5 ms
 (its numbers). At L0 columns and samples were 40.0 ms and are 4.0 in quiet.
 
+## Together with the other branches
+
+On `feature/fast-world`: this, the mesher and caps ([mesh-speed](mesh-speed.md),
+[seam-alternative](seam-alternative.md)), trees by the chunks they touch and the new textures. ms, best of
+three as above, two runs alike to 1 %; one other game was open:
+
+| | columns | samples | sky light | mesh | trees | outlines | grass, foliage | whole | whole, at first |
+|---|---|---|---|---|---|---|---|---|---|
+| L0 | 0.9 | 3.1 | 0.07 | 1.1 | 0.03 | 0.13 | 0.47 | **5.7** | 60.7 |
+| L1 | 0.9 | 3.7 | 0.07 | 1.7 | 0.1 | 0.19 | 0.34 | 6.9 | 72.6 |
+| L2 | 0.9 | 4.2 | 0.07 | 1.7 | 0.4 | 0.21 | 0.37 | 7.8 | 63.2 |
+| L3 | 1.0 | 4.3 | 0.08 | 1.3 | 0.4 | 0.20 | 0.35 | 7.5 | 58.5 |
+| L4 | 1.0 | 5.1 | 0.06 | 0.8 | 0.4 | 0.20 | 0.03 | 7.6 | 46.5 |
+| L5 | 1.0 | 4.5 | 0.05 | 0.5 | 0.4 | 0.18 | 0.03 | 6.8 | 37.4 |
+| L6 | 1.0 | 3.3 | 0.04 | 0.3 | 0.4 | 0.18 | 0.02 | 5.4 | 21.4 |
+
+The samples are the same to the bit at every level (`chunk_speed -- digest`). The fast flight, against
+`feature/culling-metadata` (`9a089d1`), by turns:
+
+| | before | together |
+|---|---|---|
+| frame, middle / 99% / worst, ms, 80 a second at most | 12.5 / 36 / 66; 12.5 / 37 / 65 | 12.5 / 18 / 23; 12.5 / 18 / 25 |
+| the same, no limit | 5.5 / 35 / 71 | 2.4 / 6.4 / 19 |
+| frames over 33 ms | 32, 37; 43 | 0, 0; 0 |
+| most memory in use (peak working set) | 829, 780, 822 MB | 737, 700, 704 MB |
+| more on the graphics card (all programs) | 584, 584, 598 MB | 464, 555, 552 MB |
+| nothing there, picture-seconds (worst moment) | not logged | 0.0008, 0.0006 (0.4%) |
+| another level there, picture-seconds | not logged | 0.12, 0.14 |
+
 ## What made chunks pop in
 
 Runs with nothing else on the machine, of the last steps but the review's fixes (one run a cell where
@@ -182,7 +211,6 @@ get to is the storage plan's business.
 
 | | gain | cost |
 |---|---|---|
-| `experiment/mesh-speed` brought together with this | L0 whole from 20 to 8 or 9 ms | a merge in `stream.rs` |
 | cave noise at every fourth sample, blended between | samples 3 times or more | **another world**: thin caves change, saved edits meet other ground. Not tried |
 | columns of a coarse chunk from its finer ones | up to a quarter of columns | they are kept without what is needed |
 | the two sides of a chunk of cone work at coarse levels | a third of L4 to L6 samples | days |

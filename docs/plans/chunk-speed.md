@@ -13,11 +13,9 @@ branch: experiment/chunk-speed
 - Done: the generator written once and run eight columns at a time, the same world bit for bit; build
   order; nothing under the ground made in a split chunk's place unless a line gets there; a moved
   window copies what it held. Numbers, and what was dropped: `docs/research/chunk-speed.md`.
-- Not reached: a hundred times for a build. The meshing of `experiment/mesh-speed` isn't in here;
-  together they should make a finest-level chunk in 8 to 9 ms (added up, not run).
-- Next: the user says whether this goes on. To bring together: `src/terrain/stream.rs` was also
-  changed on `feature/object-visibility` and `experiment/mesh-speed`; here in `queue_builds`,
-  `out_of_sight`, `coarser_samples` and `IN_FLIGHT` alone.
+- Together with `experiment/mesh-speed` and the rest on `feature/fast-world`: 5.7 ms for a finest-level
+  chunk, 60.7 at first (measured). Not reached: a hundred times.
+- Next: the user says whether this goes on.
 
 ## The question
 
