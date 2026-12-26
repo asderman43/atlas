@@ -146,13 +146,18 @@ most of a build. The streaming's last step takes 0.10 ms a frame, 0.07 before.
 | view | pixels that differ by over 8 | holes after | with seams left open |
 |---|---|---|---|
 | hills, from near | 1 | 0 | 1 hole |
-| mountains | 34, the gap below | 0 | 48 holes |
+| mountains | 34, the gap below | 0 | 11 holes |
 | a mountainside over the window | 1: a hole before | 0 | 30 holes |
-| far, from high up | 1 | 0 | 40 holes |
+| far, from high up | 1 | 0 | 40, 40 and 59 holes |
 | four pits dug across borders | 5 | 0 | |
-| a deep cave, the start | 0 | 0 | 0 (no border in the cave's view) |
+| a deep cave | 0 | 0 | 0 (no border in its view) |
+| the start | 0 | 0 | 11 holes |
 | hills, mountains, with the old light | 1, 1 | 0 | |
-| an eye inside rock | 7165 | 0 | |
+| an eye inside rock | 7165 | 0 | 211 (sky through the ground, as before) |
+
+"Left open" is `ATLAS_EXP=nopatches`. At first it left the walls of all-rock chunks standing; the
+column was made again without them. They had hidden nothing: hills and mountainside are the same, and
+the 48 first counted in the mountains had the gap below in them.
 
 In the mountains there is **a gap of 34 pixels**, in a cave mouth far off: in the picture before, and
 in one of two after. With every chunk built (`ATLAS_ALL=1`) neither way has it: a chunk the culling's
@@ -162,6 +167,17 @@ lines hadn't met, not a seam.
 sky through the ground in 59 and 6 frames before (77 and 6 pixels; 55 and 6 when run again), in
 **none** after, both times. Likely
 patches' corners on the middle of an edge; caps have none there.
+
+**Digging at a border of levels**, 137 and 208 units off, 200 frames each, the eye still or moving
+along the border, digging or building all the while: below the horizon sky through the ground in
+**no** frame of 800 after. Before, in 2 frames of the 200 of one run and 4 of another, a pixel each.
+
+**Chunks that are all rock.** Does another level's chunk have air on a face of theirs? From 20 eyes,
+all levels: 9,988 such pairs, **none** has. So only digging can, and only there do they get walls.
+
+**A load** (F9) makes every chunk stale at once. While stale chunks never fitted, all got caps in one
+frame: 22 ms of streaming in it, a frame of 42 ms. Now chunks of the world before fit each other:
+1.0 and 0.9 ms, a frame of 13 ms.
 
 ## What looks different
 
@@ -173,6 +189,8 @@ patches' corners on the middle of an edge; caps have none there.
 
 - A chunk come into sight and not built yet is a gap, as before; its neighbours show no cap to it.
 - Caps are made in the frame that needs them, without a budget: held back, they would be holes.
+- A chunk built in the background beside a dug one that waits for its remesh gets caps till nothing
+  waits (a test shows it; it was never met on screen).
 - With the old light on, caps of chunks under the ground cast shadows, which nobody sees.
 
 ## Not tested
