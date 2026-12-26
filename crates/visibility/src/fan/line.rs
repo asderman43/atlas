@@ -5,6 +5,8 @@
 
 use bevy_math::prelude::*;
 
+use atlas_world::lod::NodeKey;
+
 use crate::{grid::Found, Pass, CELLS};
 
 use super::{Fan, For, Here, Met, HOLD, LEADS};
@@ -79,12 +81,39 @@ impl Fan {
             },
         };
         self.met.insert(key, met);
+        if key.level > 0 {
+            self.mark_parts(key, point, d, now);
+        }
         if old.is_none_or(|m| now - m.near.max(m.at) > HOLD || (what == For::Sight && now - m.at > HOLD)) {
             if self.leads.len() < LEADS {
                 self.leads.push(d);
             } else {
                 let i = (self.random() * LEADS as f32) as usize % LEADS;
                 self.leads[i] = d;
+            }
+        }
+    }
+
+    /// A line along `d` met chunk `key`, somewhere on its way through it (`point` is on that
+    /// way, not where it stopped): every eighth the way goes through counts as got to.
+    fn mark_parts(&mut self, key: NodeKey, point: Vec3, d: Vec3, now: f32) {
+        // A little over to the next ones: a mesh goes on to its chunk's face, and the lines
+        // go by samples.
+        let (half, near) = (key.size() as f32 * 0.5, 2.0 * key.step() as f32);
+        let from = point - (key.min().as_vec3() + half);
+        // Where the line is in the chunk's box, before `point` and after it.
+        let ways = [-1.0f32, 1.0].map(|way| {
+            let leaves = |a: usize| if d[a] == 0.0 { f32::INFINITY } else { ((half * (way * d[a]).signum() - from[a]) / (way * d[a])).max(0.0) };
+            way * leaves(0).min(leaves(1)).min(leaves(2)).min(4.0 * half)
+        });
+        let parts = self.parts.entry(key).or_insert([f32::NEG_INFINITY; 8]);
+        // Closer together than `near` is wide.
+        for i in 0..=32 {
+            let p = from + d * (ways[0] + (ways[1] - ways[0]) * i as f32 / 32.0);
+            for (part, at) in parts.iter_mut().enumerate() {
+                if (0..3).all(|a| if part >> a & 1 != 0 { p[a] >= -near } else { p[a] <= near }) {
+                    *at = now;
+                }
             }
         }
     }

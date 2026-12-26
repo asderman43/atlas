@@ -9,14 +9,14 @@
 //! `ATLAS_EXP=sightlog` logs each pass, and what is wanted and not built yet.
 
 use bevy::{
-    platform::collections::HashSet,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     tasks::{block_on, ComputeTaskPool, Task},
 };
 
 use atlas_mesh::Masks;
 use atlas_visibility::{fan::{Eyes, Fan, Known}};
-use atlas_world::lod::NodeKey;
+use atlas_world::lod::{ancestor, NodeKey};
 
 use crate::dev::{exp, span};
 
@@ -45,6 +45,8 @@ struct Answer {
     /// Worth a mesh, and chunks not known that a line got to.
     keeps: HashSet<NodeKey>,
     asked: HashSet<NodeKey>,
+    /// The eighths of the chunks met that lines got to.
+    parts: HashMap<NodeKey, u8>,
     bytes: usize,
     lines: usize,
     micros: u128,
@@ -109,14 +111,26 @@ impl Sight {
         to.dot(ahead) > to.length() * 0.64 - half * 1.74
     }
 
-    /// Which to build first: what is in sight or stops lines before the camera, then such
-    /// elsewhere, then what may be in sight soon.
-    pub(crate) fn rank(&self, key: NodeKey) -> u8 {
-        if self.answer.draws.contains(&key) || self.answer.asked.contains(&key) {
-            !self.in_view(key) as u8
-        } else {
-            2
+    /// Which to build first, by what is lacking on the screen. `instead`: another level of it
+    /// is drawn until it is there. First what lines before the camera get to and nothing is
+    /// there; then what is there but coarser or finer than it should be; then the same out of
+    /// view, and last what may be in sight soon.
+    pub(crate) fn rank(&self, key: NodeKey, instead: bool) -> u8 {
+        let met = self.answer.draws.contains(&key) || self.answer.asked.contains(&key);
+        match (self.in_view(key), met && !instead, instead) {
+            (true, true, _) => 0,
+            (true, _, true) => 1,
+            (false, true, _) => 2,
+            (false, _, true) => 3,
+            _ => 4,
         }
+    }
+
+    /// Whether a line got to the part of `old` that finer `key` is to take the place of; `None`
+    /// if none got to `old` at all, or it hasn't been looked at.
+    pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> Option<bool> {
+        let part = ancestor(key, old.level - 1).index - old.index * 2;
+        self.answer.parts.get(&old).map(|p| p >> (part.x + 2 * part.y + 4 * part.z) & 1 != 0)
     }
 
     pub(crate) fn draws(&self, key: NodeKey) -> bool {
@@ -184,6 +198,7 @@ impl Sight {
                 draws: fan.met.keys().filter(|k| fan.draws(**k, now)).copied().collect(),
                 keeps: fan.met.keys().filter(|k| fan.near_within(**k, now, KEEP)).copied().collect(),
                 asked: fan.asked.iter().filter(|a| now - *a.1 <= 0.5).map(|a| *a.0).collect(),
+                parts: fan.parts(now, KEEP),
                 bytes: fan.bytes(),
                 lines: fan.lines,
                 micros: started.elapsed().as_micros(),
@@ -191,5 +206,46 @@ impl Sight {
             (fan, answer)
         }));
         came
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: NodeKey = NodeKey { level: 2, index: IVec3::new(-3, 0, 4) };
+
+    #[test]
+    fn what_the_screen_lacks_is_built_first() {
+        let key = |z| NodeKey { level: 0, index: IVec3::new(0, 0, z) };
+        let (ahead, behind) = (key(20), key(-20));
+        let mut sight = Sight { view: (Vec3::ZERO, Some(Vec3::Z)), ..default() };
+        // Not met: before the camera or not, unless another level of it is drawn.
+        assert_eq!([sight.rank(ahead, true), sight.rank(behind, true), sight.rank(ahead, false), sight.rank(behind, false)], [1, 3, 4, 4]);
+        sight.answer.draws.extend([ahead, behind]);
+        assert_eq!([sight.rank(ahead, false), sight.rank(ahead, true), sight.rank(behind, false), sight.rank(behind, true)], [0, 1, 2, 3]);
+        sight.answer.draws.clear();
+        sight.answer.asked.insert(ahead);
+        assert_eq!(sight.rank(ahead, false), 0);
+        // Looking nowhere in particular, all is in view.
+        sight.view.1 = None;
+        assert_eq!(sight.rank(behind, true), 1);
+    }
+
+    #[test]
+    fn a_part_is_got_to_by_its_eighth() {
+        let mut sight = Sight::default();
+        let kids = OLD.children();
+        assert!(kids.iter().all(|k| sight.gets_to(OLD, *k).is_none()));
+        for (i, _) in kids.iter().enumerate() {
+            let place = |k: &NodeKey| k.index - OLD.index * 2;
+            let bit = place(&kids[i]).dot(IVec3::new(1, 2, 4));
+            sight.answer.parts.insert(OLD, 1 << bit);
+            for (j, k) in kids.iter().enumerate() {
+                assert_eq!(sight.gets_to(OLD, *k), Some(i == j));
+                // And what is finer still, by the eighth it lies in.
+                assert!(k.children().iter().all(|g| sight.gets_to(OLD, *g) == Some(i == j)));
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ pub mod edits;
 pub mod foliage;
 pub mod light;
 pub mod generator;
+mod lanes;
 pub mod lod;
 pub mod noise;
 pub mod regions;

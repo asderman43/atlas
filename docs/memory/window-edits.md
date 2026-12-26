@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-26
 code: [crates/world/src/terrain.rs, crates/world/src/edits.rs, src/terrain/window.rs, crates/world/src/lod.rs, src/play/tools.rs, src/play/cursor.rs]
 ---
 
@@ -16,6 +16,7 @@ Saving: `saves.md`. Coordinate and sample conventions: `voxel.md`.
 - Chunk buffers are `CHUNK = 64` samples a side, laid out at a stride of `STRIDE = 60`, and own the cells based at `APRON..size-APRON`, with `APRON = 2`. So world chunk `c` owns samples from `c * 60 + 2`, not from `c * 60`.
 - `lod::Window` (`crates/world/src/lod.rs`) says where the window is. `TerrainLod::window` and the `Terrain` resource are swapped together and must agree.
 - The samples are shared copy-on-write (`Arc`): a clone is free until one copy is written.
+- A move copies what the old window held, edits and all, and makes only the rest (`WorldGen::generate_moved`). The old one is shared with the task meanwhile, so the first edit during a move copies it (14 MB, 2.7 ms on the main thread, once a move: `the_first_edit_of_a_move_timed`).
 
 ## Coordinates
 

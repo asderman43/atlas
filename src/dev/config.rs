@@ -92,6 +92,9 @@ pub struct Config {
     /// `ATLAS_FRAME_LOG=path`: every frame's real duration to a CSV
     /// (`dev::record::record_frames`).
     pub frame_log: Option<PathBuf>,
+    /// `ATLAS_CHUNK_LOG=path`: what happens to every chunk, and when
+    /// (`terrain::stream::log`).
+    pub chunk_log: Option<PathBuf>,
     /// `ATLAS_RECORD=dir`: record the whole run into `dir` (`dev::record`;
     /// F8 records in any run).
     pub record: Option<PathBuf>,
@@ -179,6 +182,7 @@ impl Config {
             all: set("ATLAS_ALL"),
             tree_fade: parse("ATLAS_TREE_FADE").unwrap_or(0.4).max(0.01),
             frame_log: get("ATLAS_FRAME_LOG").map(PathBuf::from),
+            chunk_log: get("ATLAS_CHUNK_LOG").map(PathBuf::from),
             record: get("ATLAS_RECORD").map(PathBuf::from),
             record_hitch_ms: parse("ATLAS_RECORD_HITCH_MS").unwrap_or(33.0),
             default_pools: set("ATLAS_DEFAULT_POOLS"),

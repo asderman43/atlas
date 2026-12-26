@@ -224,6 +224,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "record", old: Old::Is("ATLAS_RECORD"), group: Group::Measuring, takes: "DIR", check: text, default: "", help: "Record the whole run into this folder." },
     Opt { name: "hitch-ms", old: Old::Is("ATLAS_RECORD_HITCH_MS"), group: Group::Measuring, takes: "MS", check: |v| within(v, 0.0, f32::MAX), default: "", help: "Frames slower than this are a recording's hitches (33)." },
     Opt { name: "frame-log", old: Old::Is("ATLAS_FRAME_LOG"), group: Group::Measuring, takes: "FILE", check: text, default: "", help: "Every frame's time, as CSV." },
+    Opt { name: "chunk-log", old: Old::Is("ATLAS_CHUNK_LOG"), group: Group::Measuring, takes: "FILE", check: text, default: "", help: "What happens to every chunk, and when, to a file." },
     Opt { name: "gpu-times", old: Old::Is("ATLAS_GPU_TIMES"), group: Group::Measuring, takes: "", check: is_on_off, default: "", help: "Time every render pass on the graphics card." },
     Opt { name: "profile-ms", old: Old::Is("ATLAS_PROFILE_MS"), group: Group::Measuring, takes: "MS", check: |v| within(v, 0.0, f32::MAX), default: "", help: "Log updates slower than this (25); needs --features profile." },
     Opt { name: "tree-cards", old: Old::Off("ATLAS_NO_CARDS"), group: Group::Measuring, takes: ON_OFF, check: is_on_off, default: "", help: "Far trees as flat cards (on), or as meshes (off)." },

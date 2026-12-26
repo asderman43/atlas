@@ -41,6 +41,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 
 - [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
+- [chunk-speed](plans/chunk-speed.md): chunks made and shown sooner, the same world (agreed, an experiment)
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
@@ -76,11 +77,15 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [frame-pacing](research/frame-pacing.md): hitches and GPU time, measured
 - [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
 - [culling-metadata](research/culling-metadata.md): one small metadata per chunk for terrain out of sight: candidates and their numbers
+- [chunk-speed](research/chunk-speed.md): how fast a chunk is made and shown: what was tried, what made chunks pop in, why not a hundred times
 - [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
 - [seam-alternative](research/seam-alternative.md): closing seams between levels: the ways, timed, and why chunks close themselves off
 - [mesh-speed](research/mesh-speed.md): how fast a chunk can be meshed: what was tried, what it took, and why not a hundred times
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
+- [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
+- [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
+- [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
 
 ## Culling, not sorted yet
 

@@ -237,6 +237,26 @@ mod tests {
     use super::*;
     use atlas_voxel::S_MAX;
 
+    /// What the first edit costs while the window moves: the samples are shared with the move,
+    /// so it copies them. `cargo test --release -p atlas-world first_edit -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_first_edit_of_a_move_timed() {
+        let mut terrain = Terrain::new(crate::generator::WINDOW_CHUNKS);
+        let mut times: Vec<f32> = (0..20)
+            .map(|_| {
+                let shared = terrain.clone();
+                let started = std::time::Instant::now();
+                terrain.set(5, 5, 5, Sample::AIR);
+                let took = started.elapsed().as_secs_f32() * 1000.0;
+                drop(shared);
+                took
+            })
+            .collect();
+        times.sort_by(f32::total_cmp);
+        println!("{} MB copied in {:.2} ms (middle of 20), worst {:.2}", size_of_val(terrain.samples()) >> 20, times[10], times[19]);
+    }
+
     #[test]
     fn a_brush_over_the_edge_does_not_fit() {
         let terrain = Terrain::new(UVec3::new(1, 1, 1));

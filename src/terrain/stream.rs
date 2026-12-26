@@ -6,6 +6,9 @@
 //! everything else comes and goes as the camera moves.
 
 mod caps;
+pub(crate) mod log;
+pub mod measure;
+mod order;
 
 use caps::{Caps, Faces};
 
@@ -23,8 +26,9 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{caps::Outline, chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{sight::{self, Learned}, Culling};
+use order::{build_order, is_buried, swap_risen};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
@@ -32,8 +36,8 @@ use crate::render::{
     };
 
 /// Nodes being built at once: few, so that what comes into sight doesn't wait behind what
-/// may.
-const IN_FLIGHT: usize = 6;
+/// may; enough that no thread runs out of them within a frame (4 threads, 5 to 15 ms each).
+const IN_FLIGHT: usize = 12;
 
 /// The same with everything built (`ATLAS_ALL`).
 const ALL_IN_FLIGHT: usize = 16;
@@ -201,6 +205,8 @@ pub struct TerrainLod {
     touched: HashMap<NodeKey, f32>,
     /// What closes chunks off where detail changes.
     caps: Caps,
+    /// Per node wanted in the place of an old one, whether it is under the ground.
+    buried: HashMap<NodeKey, bool>,
     /// Tree meshes crossfading: until when (elapsed seconds), and whether
     /// they go then (an old node's, detached from it) or stay (a new one's).
     fading: Vec<(Entity, f32, bool)>,
@@ -272,6 +278,7 @@ impl TerrainLod {
             beyond: HashSet::default(),
             touched: HashMap::default(),
             caps: Caps::default(),
+            buried: HashMap::default(),
             fading: Vec::new(),
             foliage: true,
             tree_fade: tree_fade(),
@@ -601,27 +608,22 @@ impl TerrainLod {
     #[allow(clippy::too_many_arguments)]
     fn queue_builds(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, terrain: &Terrain, edits: &EditStore, eye: Vec3, unbuilt: &HashSet<NodeKey>) {
         let at_once = if crate::dev::config::config().all { ALL_IN_FLIGHT } else { IN_FLIGHT };
-        if self.pending.len() >= at_once {
-            return;
-        }
         let todo = self.to_build(unbuilt);
         self.stats.queue = todo.len() as u32;
-        // Known sky or bedrock needs no build.
-        let (empty, mut todo): (Vec<NodeKey>, Vec<NodeKey>) =
+        // Known sky or bedrock needs no build, nor a place among them: an old node out of sight
+        // that waits for one is drawn again meanwhile, and then all in its place is built.
+        let (empty, todo): (Vec<NodeKey>, Vec<NodeKey>) =
             todo.into_iter().partition(|k| !self.window.owns(*k) && self.bounds.known_empty(*k) && edits_for(*k, edits).is_empty());
         for key in empty {
             let solid = self.bounds.known_uniform(key).unwrap_or(false);
             self.install(commands, meshes, handles, culling, key, Built::uniform(solid));
         }
-        // Nearest first; the rock row below the surface last, by when its
-        // footprints' bounds are cached (it is mostly known solid).
-        todo.sort_by(|a, b| {
-            let urgent = |k: &NodeKey| !self.urgent.contains(k);
-            let rank = |k: &NodeKey| culling.sight().rank(*k);
-            rank(a).cmp(&rank(b)).then(urgent(a).cmp(&urgent(b)))
-                .then((a.index.y < 0).cmp(&(b.index.y < 0))).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
-        });
-        for key in todo.into_iter().take(at_once - self.pending.len()) {
+        if self.pending.len() >= at_once {
+            return;
+        }
+        let old: Vec<NodeKey> = self.resident.iter().filter(|(k, r)| r.shown && r.entity.is_some() && !self.wanted.contains(*k)).map(|r| *r.0).collect();
+        let order = build_order(todo, &old, &self.urgent, eye, |k, instead| culling.sight().rank(k, instead));
+        for key in order.into_iter().take(at_once - self.pending.len()) {
             self.start_build(key, terrain, edits);
         }
     }
@@ -676,14 +678,16 @@ impl TerrainLod {
     /// The nodes wanted that no line meets nor asks for, of every level: at once
     /// if they aren't built. Those built stay a moment, and so do builds under way.
     /// A new node in the place of one that is drawn is built whatever the lines say:
-    /// they haven't looked at it yet, and the old one waits for it.
+    /// they haven't looked at it yet, and the old one waits for it. But not one wholly under
+    /// the ground where no line got to that part of the old one: it isn't made unless one does.
     fn out_of_sight(&mut self, culling: &Culling, edits: &EditStore, eye: Vec3, now: f32) -> HashSet<NodeKey> {
         if crate::dev::config::config().all {
             return HashSet::default();
         }
         let sight = culling.sight();
-        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, .. } = self;
+        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, gen, buried, .. } = self;
         touched.retain(|k, _| wanted.contains(k));
+        buried.retain(|k, _| wanted.contains(k));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.entity.is_some() && r.shown && !culling.hides(**k)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
@@ -697,7 +701,8 @@ impl TerrainLod {
             }
             // Known sky or bedrock costs nothing to know.
             let known = !resident.contains_key(*k) && bounds.known_empty(**k) && edits_for(**k, edits).is_empty();
-            !known && !pending.contains_key(*k) && !old.iter().any(|o| o.overlaps(**k))
+            let needed = |o: &NodeKey| o.overlaps(**k) && !(o.level > k.level && *buried.entry(**k).or_insert_with(|| is_buried(**k, gen)) && !culling.gets_to(*o, **k));
+            !known && !pending.contains_key(*k) && !old.iter().any(needed)
         };
         wanted.iter().filter(|k| unseen(k)).copied().collect()
     }
@@ -865,7 +870,7 @@ fn faces_of(buffer: &VoxelBuffer, masks: &Masks, light: &Sky, no_surface: bool) 
 }
 
 /// The samples of the node one level coarser across `face` on that face,
-/// for the transition patch ([`coarse_face`]); `None` where the patch is
+/// for the transition patch ([`coarse_face_cached`]); `None` where the patch is
 /// surely empty: that node is known all one side, as is this node's face,
 /// and no edit says otherwise.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -876,7 +881,7 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
             return None;
         }
     }
-    Some(coarse_face(key, face, gen, edits))
+    Some(coarse_face_cached(key, face, gen, edits, cache))
 }
 
 /// A node's transition patches (`mesh/transition.rs`) on `faces`, those
@@ -1007,7 +1012,9 @@ pub fn stream_terrain(
         info!("frame: {} building, {} queued; lacking {}: {}", lod.pending.len(), lod.stats.queue, out.len(), out.join("; "));
         lod.stats.queue = 0;
     }
-    let (retire, shown) = swap(&lod.wanted, &lod.resident);
+    let drawn = |k: &NodeKey| lod.resident.get(k).is_some_and(|r| r.shown && r.entity.is_some()) && !culling.hides(*k);
+    let rising = |k: &NodeKey| lod.beyond.contains(k) && (lod.stale.contains(k) || lod.pending.contains_key(k));
+    let (retire, shown) = swap_risen(&lod.wanted, &lod.resident, drawn, rising);
     lod.stats.retired += retire.len() as u32;
     for key in retire {
         lod.retire(&mut commands, &mut meshes, &handles, &mut culling, &time, key);
@@ -1175,6 +1182,48 @@ mod tests {
         let mut todo = lod.to_build(&HashSet::from_iter([key(away)]));
         todo.sort_by_key(|k| k.index.z);
         assert_eq!(todo, [key(risen), key(missing)]);
+    }
+
+    /// A node split just after it was built hasn't been looked at: its parts under the ground
+    /// are made too, or it would go with nothing in its place. Looked at in vain, they aren't.
+    #[test]
+    fn a_node_split_before_it_was_looked_at_is_not_let_go() {
+        let mut lod = lod();
+        let old = NodeKey { level: 2, index: IVec3::new(3, -1, 3) };
+        assert!(old.children().iter().all(|k| is_buried(*k, &lod.gen)));
+        lod.wanted = old.children().into_iter().collect();
+        lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
+        let mut culling = Culling::default();
+        let away = |lod: &mut TerrainLod, culling: &Culling| lod.out_of_sight(culling, &EditStore::default(), Vec3::new(0.0, 500.0, 0.0), 0.0).len();
+        assert_eq!(away(&mut lod, &culling), 8, "no line got to it, long after it was built");
+        culling.node_built(old, None, Some(Learned::of(Err(false))));
+        assert_eq!(away(&mut lod, &culling), 0);
+    }
+
+    /// Known rock goes in however many builds are under way.
+    #[test]
+    fn known_rock_waits_for_no_build() {
+        use bevy::ecs::system::RunSystemOnce;
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        ComputeTaskPool::get_or_init(Default::default);
+        let mut lod = lod();
+        let rock = NodeKey { level: 0, index: IVec3::new(20, -20, 20) };
+        let ground = NodeKey { level: 0, index: IVec3::new(20, 0, 20) };
+        assert!(lod.bounds.known_empty(rock) && !lod.bounds.known_empty(ground));
+        lod.wanted = [rock, ground].into_iter().collect();
+        for x in 0..IN_FLIGHT as i32 {
+            lod.pending.insert(NodeKey { level: 1, index: IVec3::new(x, 0, 0) }, AsyncComputeTaskPool::get().spawn(std::future::pending()));
+        }
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.insert_resource(lod);
+        world.init_resource::<Culling>();
+        world.run_system_once(|mut commands: Commands, mut lod: ResMut<TerrainLod>, mut meshes: ResMut<Assets<Mesh>>, handles: Query<&Mesh3d>, mut culling: ResMut<Culling>| {
+            let terrain = Terrain::new(atlas_world::generator::WINDOW_CHUNKS);
+            lod.queue_builds(&mut commands, &mut meshes, &handles, &mut culling, &terrain, &EditStore::default(), Vec3::ZERO, &HashSet::default());
+        }).unwrap();
+        let lod = world.resource::<TerrainLod>();
+        assert!(lod.is_resident(rock) && !lod.is_resident(ground) && lod.building() == IN_FLIGHT);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 ---
 
@@ -21,6 +21,7 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 - **Lines know nothing of trees** (the user's order, 2026-12-25). A tree whose ground no line gets to isn't found by its top: if that chunk was never built, the tree isn't there. Don't bring the check back.
 - **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
 - **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
+- **Eighths** (`Fan::parts`): for a chunk that is split, which eighths lines got to; the stream builds what is under the ground only there.
 - **An eye in rock** sees through it from behind: its lines leave the rock first. **Right beside rock** (air, less than a cell from a solid sample) samples don't tell whether it is before the mesh or behind it: all the usual lines go, and half of those from the eye leave the rock first. Only the one or only the other leaves holes.
 - **When a rest ends** (the eye moves, `Fan::changed`), what counted as in sight because of it gets `HOLD - AGAIN` seconds to be met again (`Fan::end_rest`). Never set `at` to now there: what is out of sight would be put off each frame and never go.
 - It is not proven: a sliver few lines hit can be missed for a moment.
@@ -29,7 +30,7 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 
 - The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
 - `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
-- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn is always built: the old one waits for it.
+- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
 - **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
 - A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
 - Few builds at once (`IN_FLIGHT`), what is in sight before the camera first (`Sight::rank`).

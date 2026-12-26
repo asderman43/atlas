@@ -142,6 +142,9 @@ enum Here {
 pub struct Fan {
     pub known: HashMap<NodeKey, Known>,
     pub met: HashMap<NodeKey, Met>,
+    /// Per chunk met, when each of its eighths last was (`x + 2 y + 4 z`): which of the chunks
+    /// that are to take its place something is seen of.
+    parts: HashMap<NodeKey, [f32; 8]>,
     /// Chunks a line got to that aren't known, and when.
     pub asked: HashMap<NodeKey, f32>,
     keys: Vec<NodeKey>,
@@ -174,7 +177,7 @@ pub struct Fan {
 
 impl Default for Fan {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), asked: HashMap::default(), keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
+        Fan { known: HashMap::default(), met: HashMap::default(), parts: HashMap::default(), asked: HashMap::default(), keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
     }
 }
 
@@ -195,6 +198,9 @@ impl Fan {
     fn end_rest(&mut self, now: f32) {
         for m in self.met.values_mut().filter(|m| m.at >= self.still) {
             m.at = m.at.max(now - AGAIN);
+        }
+        for at in self.parts.values_mut().flatten().filter(|at| **at >= self.still) {
+            *at = at.max(now - AGAIN);
         }
         self.still = now;
     }
@@ -221,6 +227,7 @@ impl Fan {
     pub fn forget(&mut self, key: NodeKey) {
         self.known.remove(&key);
         self.met.remove(&key);
+        self.parts.remove(&key);
         self.stale = true;
     }
 
@@ -261,6 +268,11 @@ impl Fan {
     /// Whether a line from the eye met a chunk within `secs`.
     pub fn met_within(&self, key: NodeKey, now: f32, secs: f32) -> bool {
         self.met.get(&key).is_some_and(|m| now - m.at <= secs || m.at >= self.still)
+    }
+
+    /// The eighths of the chunks met that a line got to within `secs`, a bit each.
+    pub fn parts(&self, now: f32, secs: f32) -> HashMap<NodeKey, u8> {
+        self.parts.iter().map(|(k, at)| (*k, (0..8).fold(0, |b, i| b | ((now - at[i] <= secs || at[i] >= self.still) as u8) << i))).collect()
     }
 
     pub fn bytes(&self) -> usize {
