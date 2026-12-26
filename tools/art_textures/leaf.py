@@ -1,4 +1,4 @@
-"""A broadleaf clump: pointed leaves in three depths on a few twigs, hard alpha."""
+"""A broadleaf clump: ragged sprigs on showing twigs, three depths, hard alpha."""
 
 import numpy as np
 from PIL import Image
@@ -8,71 +8,100 @@ from common import noise, quantise, ramp, rgb
 SIZE = 128
 SUPER = 4
 BIG = SIZE * SUPER
-# Dark-to-light stops for the inner, middle and outer leaves.
+# Dark-to-light stops for the inner leaves, the middle ones and the tips.
 DEPTHS = [
-    ["123014", "1c4418", "2c5c1c"],
-    ["1c4418", "3c7c20", "569a28"],
-    ["2e6420", "579a28", "86bc34"],
+    ["0c240e", "143416", "1c4418"],
+    ["1c4418", "31691e", "4c8c22"],
+    ["3c7c20", "68a62c", "a4cc48"],
 ]
+# Where each sprig ends; uneven on purpose, so the outline is ragged.
+TIPS = [(17, 66), (28, 25), (62, 15), (101, 23), (110, 58), (102, 96), (30, 100), (76, 47)]
+# Where on the stem each branch leaves it: not all from one knot.
+ROOTS = [(59, 84), (60, 66), (62, 46), (61, 60), (60, 76), (58, 98), (58, 92), (61, 70)]
 
 
-def grid():
-    y, x = np.mgrid[0:BIG, 0:BIG].astype(np.float32)
-    return (x + 0.5) / SUPER, (y + 0.5) / SUPER
-
-
-def leaf(x, y, base, angle, length, width, rng):
-    """(mask, along 0..1, across -1..1) of one pointed, slightly bent leaf."""
+def leaf(x, y, base, angle, length, width, bend):
+    """(mask, along 0..1, across -1..1) of one pointed, bent leaf."""
     dx, dy = x - base[0], y - base[1]
     c, s = np.cos(angle), np.sin(angle)
     u = (dx * c + dy * s) / length
     v = -dx * s + dy * c
     t = np.clip(u, 0, 1)
-    v = v - rng.uniform(-0.14, 0.14) * length * np.sin(np.pi * t)
-    half = width * 0.5 * np.sin(np.pi * t**0.8) ** 0.8 * (1 - 0.25 * t**3)
-    half *= 1 + 0.09 * (np.abs((t * length / 4.5) % 1 - 0.5) * 2 - 0.5)
+    v = v - bend * length * np.sin(np.pi * t)
+    half = width * 0.5 * np.sin(np.pi * t**0.75) ** 0.85 * (1 - 0.25 * t**3)
+    half *= 1 + 0.16 * (np.abs((t * length / 4.0) % 1 - 0.5) * 2 - 0.5)
     mask = (u > 0) & (u < 1) & (np.abs(v) < half)
     return mask, t, v / np.maximum(half, 0.01)
 
 
-def paint_leaf(canvas, alpha, x, y, base, angle, length, rng, depth):
-    mask, along, across = leaf(x, y, base, angle, length, length * rng.uniform(0.63, 0.77), rng)
-    near, _, _ = leaf(x, y, (base[0], base[1]), angle, length * 1.1, length * 0.84, rng)
-    canvas[near & ~mask & alpha] *= 0.74
-    side = rng.choice([-1, 1])
-    level = rng.uniform(0.36, 0.7) + 0.2 * (along - 0.5) + 0.15 * side * np.sign(across)
-    level = level - 0.16 * (np.abs(across) > 0.72)
-    colour = ramp(level, DEPTHS[depth])
-    rib = (np.abs(across) * length * 0.29 < 0.55) & (along < 0.8)
-    vein = (((along * length - np.abs(across) * 4.2) / 4.6) % 1 < 0.2) & (np.abs(across) < 0.75)
-    colour[vein] *= 1.13
-    colour[rib] = ramp(np.float32(min(1, 0.95)), DEPTHS[depth]) * (1.04 if depth == 2 else 1.1)
-    canvas[mask] = colour[mask]
-    alpha |= mask
+class Card:
+    def __init__(self, rng):
+        self.rng = rng
+        y, x = np.mgrid[0:BIG, 0:BIG].astype(np.float32)
+        self.x, self.y = (x + 0.5) / SUPER, (y + 0.5) / SUPER
+        self.colour = np.zeros((BIG, BIG, 3), np.float32)
+        self.alpha = np.zeros((BIG, BIG), bool)
+
+    def leaf(self, base, angle, length, depth):
+        rng = self.rng
+        width = length * rng.uniform(0.5, 0.76)
+        bend = rng.uniform(-0.2, 0.2)
+        mask, along, across = leaf(self.x, self.y, base, angle, length, width, bend)
+        near = leaf(self.x, self.y, base, angle, length * 1.1, width * 1.3, bend)[0]
+        self.colour[near & ~mask & self.alpha] *= 0.66
+        side = rng.choice([-1, 1])
+        # Some leaves are folded: one half much darker than the other.
+        fold = rng.choice([0.1, 0.16, 0.34])
+        level = rng.uniform(0.2, 0.75) + 0.34 * (along - 0.5) + fold * side * np.sign(across)
+        level = level - 0.2 * (np.abs(across) > 0.7)
+        colour = ramp(level, DEPTHS[depth])
+        vein = (((along * length - np.abs(across) * 4) / 4.4) % 1 < 0.2) & (np.abs(across) < 0.75)
+        colour[vein] *= 1.14
+        rib = (np.abs(across) * width * 0.5 < 0.55) & (along < 0.82)
+        colour[rib] = ramp(np.float32(1), DEPTHS[depth]) * 1.06
+        self.colour[mask] = colour[mask]
+        self.alpha |= mask
+
+    def twig(self, a, b, width):
+        ax, ay = a
+        vx, vy = b[0] - ax, b[1] - ay
+        t = np.clip(((self.x - ax) * vx + (self.y - ay) * vy) / (vx * vx + vy * vy), 0, 1)
+        d = np.hypot(self.x - ax - t * vx, self.y - ay - t * vy)
+        mask = d < width * (1 - 0.45 * t)
+        self.colour[mask] = rgb("3c2a1c")
+        self.colour[mask & (d < width * 0.4)] = rgb("7a5838")
+        self.alpha |= mask
 
 
-def twig(canvas, alpha, x, y, a, b, width):
-    ax, ay = a
-    bx, by = b
-    vx, vy = bx - ax, by - ay
-    t = np.clip(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy), 0, 1)
-    d = np.hypot(x - ax - t * vx, y - ay - t * vy)
-    mask = d < width * (1 - 0.5 * t)
-    canvas[mask] = rgb("3c2a1c") * 1.05
-    canvas[mask & (d < width * 0.35)] = rgb("6c4c30")
-    alpha |= mask
+def along(a, b, t, off=0.0):
+    """A point on the way from a to b, `off` texels to its side."""
+    d = np.subtract(b, a).astype(float)
+    side = np.array([-d[1], d[0]]) / np.hypot(*d)
+    return tuple(np.add(a, d * t) + side * off)
 
 
-def ring(rng, count, radius, centre=(64, 62)):
-    """Points spread round the middle, with a lumpy outline."""
-    start = rng.uniform(0, 6.3)
-    for i in range(count):
-        a = start + i * 6.283 / count + rng.uniform(-0.25, 0.25)
-        r = radius * rng.uniform(0.75, 1.1) * (1 + 0.13 * np.sin(3 * a + 1.3))
-        yield (centre[0] + np.cos(a) * r, centre[1] + np.sin(a) * r * 0.9), a
+def sprig(card, i, depth, spots):
+    """Leaves in pairs up the end of one branch, each at its own slant."""
+    rng = card.rng
+    tip = TIPS[i]
+    knee = along(ROOTS[i], tip, 0.5, rng.uniform(-6, 6))
+    heading = np.arctan2(tip[1] - knee[1], tip[0] - knee[0])
+    for t, side, length in spots:
+        base = along(knee, tip, t)
+        angle = heading + side * rng.uniform(0.5, 1.35) + rng.uniform(-0.2, 0.2)
+        card.leaf(base, angle, length * rng.uniform(0.85, 1.15), depth)
 
 
-def clean(alpha, colour):
+def branches(card, rng):
+    card.twig((57, 114), (59, 84), 2.6)
+    card.twig((59, 84), (62, 46), 1.9)
+    for root, tip in zip(ROOTS, TIPS):
+        knee = along(root, tip, 0.5, rng.uniform(-6, 6))
+        card.twig(root, knee, 1.5)
+        card.twig(knee, along(knee, tip, 0.9), 1.1)
+
+
+def clean(alpha):
     """No one-texel holes and no lone texels."""
     for _ in range(3):
         p = np.pad(alpha.astype(int), 1)
@@ -98,43 +127,33 @@ def bleed(colour, known):
     return colour
 
 
-def make(seed=5):
+def make(seed=9):
     rng = np.random.default_rng(seed)
-    x, y = grid()
-    canvas = np.zeros((BIG, BIG, 3), np.float32)
-    alpha = np.zeros((BIG, BIG), bool)
-
-    for p, a in ring(rng, 13, 28):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.7, 0.7), rng.uniform(28, 34), rng, 0)
-    for p, a in ring(rng, 11, 12):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-1, 1), rng.uniform(26, 32), rng, 0)
-
-    hub = (62, 82)
-    twig(canvas, alpha, x, y, (66, 122), hub, 2.6)
-    for tip in ((24, 44), (60, 18), (104, 38), (112, 82), (16, 80)):
-        twig(canvas, alpha, x, y, hub, tip, 1.5)
-
-    for p, a in ring(rng, 16, 38):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.6, 0.6), rng.uniform(25, 31), rng, 1)
-    for p, a in ring(rng, 9, 17):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.9, 0.9), rng.uniform(23, 29), rng, 1)
-    for p, a in ring(rng, 4, 7, (62, 62)):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.9, 0.9), rng.uniform(24, 28), rng, 1)
-    # Across the middle, so the sky does not show through the heart of the clump.
-    for base, a in (((50, 68), -0.9), ((76, 56), 2.5), ((64, 76), -1.9)):
-        paint_leaf(canvas, alpha, x, y, base, a + rng.uniform(-0.2, 0.2), 28, rng, 1)
-    for p, a in ring(rng, 12, 33, (64, 57)):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.8, 0.8), rng.uniform(20, 26), rng, 2)
-    for p, a in ring(rng, 5, 11, (60, 50)):
-        paint_leaf(canvas, alpha, x, y, p, a + rng.uniform(-0.8, 0.8), rng.uniform(19, 23), rng, 2)
+    card = Card(rng)
+    # Inner leaves: dark, round the middle of each branch.
+    for root, tip in zip(ROOTS, TIPS):
+        for _ in range(4):
+            base = along(root, tip, rng.uniform(0.2, 0.55), rng.uniform(-7, 7))
+            card.leaf(base, rng.uniform(0, 6.3), rng.uniform(19, 26), 0)
+    branches(card, rng)
+    order = rng.permutation(len(TIPS))
+    for i in order:
+        sprig(card, i, 1, [(0.0, -1, 24), (0.15, 1, 23), (0.35, -1, 23), (0.5, 1, 22), (0.65, -1, 20)])
+    for i in rng.permutation(len(TIPS)):
+        # Two or three leaves at each end, never the same trefoil.
+        ends = [(rng.uniform(0.62, 0.8), -1, 19), (rng.uniform(0.7, 0.9), 1, 18), (0.9, rng.uniform(-0.8, 0.8), 18)]
+        sprig(card, i, 2, [ends[k] for k in rng.permutation(3)[: 2 + i % 2]])
+    # Loose leaves over the middle, to break up the spokes of the twigs.
+    for base in ((44, 64), (72, 78), (52, 50), (50, 88), (84, 68), (38, 48), (80, 38), (68, 60)):
+        card.leaf(base, rng.uniform(0, 6.3), rng.uniform(19, 23), 1)
 
     blocks = lambda a: a.reshape(SIZE, SUPER, SIZE, SUPER, -1).sum((1, 3))
-    cover = blocks(alpha.astype(np.float32))[..., 0]
-    colour = blocks(canvas * alpha[..., None]) / np.maximum(cover, 1)[..., None]
-    solid = clean(cover >= SUPER * SUPER / 2, colour)
+    cover = blocks(card.alpha.astype(np.float32))[..., 0]
+    colour = blocks(card.colour * card.alpha[..., None]) / np.maximum(cover, 1)[..., None]
+    solid = clean(cover >= SUPER * SUPER / 2)
     colour = bleed(colour, solid & (cover > 0))
-    colour *= (1 + 0.09 * noise(SIZE, 2, rng) + 0.07 * noise(SIZE, 6, rng))[..., None]
+    colour *= (1 + 0.1 * noise(SIZE, 2, rng) + 0.08 * noise(SIZE, 6, rng))[..., None]
     final = quantise(colour, 64)
     card = np.dstack([final, np.where(solid, 255, 0).astype(np.uint8)])
     # Centred on the card, so no leaf is cut by its side.
-    return Image.fromarray(np.roll(card, -4, 1), "RGBA")
+    return Image.fromarray(np.roll(card, (4, 2), (0, 1)), "RGBA")

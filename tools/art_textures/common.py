@@ -76,3 +76,29 @@ def flatten(colour, sigma, keep):
 def to_height(h):
     low, high = np.percentile(h, (0.5, 99.5))
     return (np.clip((h - low) / (high - low), 0, 1) * 255).astype(np.uint8)
+
+
+def walk(rng, length, turn, start=None, heading=None):
+    """A wandering line of points, one texel apart."""
+    size = 512
+    x, y = rng.uniform(0, size, 2) if start is None else start
+    a = rng.uniform(0, 6.3) if heading is None else heading
+    out = []
+    for _ in range(length):
+        a += rng.normal(0, turn)
+        x, y = x + np.cos(a), y + np.sin(a)
+        out.append((x, y))
+    return out
+
+
+def stroke(colour, height, rng, points, width, paint, lift, halo=1.0):
+    """Paints a tapering line; `halo` under 1 darkens what is beside it."""
+    for i, (x, y) in enumerate(points):
+        w = max(width * (1 - 0.6 * i / len(points)), 0.72)
+        rows, cols, d = blob(colour.shape[0], x, y, w, w, 0, rng, 0)
+        under = colour[rows, cols]
+        if halo < 1:
+            under[(d >= 1) & (d < 2)] *= halo**0.35
+        inside = d < 1
+        colour[rows, cols] = np.where(inside[..., None], paint, under)
+        height[rows, cols] = np.where(inside, height[rows, cols] * 0.7 + lift, height[rows, cols])
