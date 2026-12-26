@@ -60,7 +60,7 @@ A level-0 chunk owns 60 units. The plan's edit reach is 120 units toward the sun
 | **(a) light buffer per chunk**, read by vertex index | shade bytes only | 2 bytes a vertex, about 10 MB for 5 M vertices (*estimated*); relight under 0.5 ms a chunk (*estimated*) | some plumbing; CPU must keep vertex positions |
 | (b) light volume round the camera | only the changed texels | 256×128×256 at 1 byte is 8 MiB (*calculated*); a sweep toward the sun on each edit and as the camera moves; a sample per vertex or pixel | ends at the volume's edge; light leaks at thin walls unless care; close to the texture the plan rules out |
 | (c) shadow map for near sun shadows | nothing | 2.8 to 3.4 ms GPU for cascades to 450 units (*reported*, RTX 3050 laptop, [vertex-lighting](vertex-lighting.md)) | see below |
-| (d) remesh (today's plan) | the whole chunk | 5.4 to 7.8 ms CPU a chunk build plus upload (*measured*, [baseline](graphics-baseline.md)) | the thing the user dislikes |
+| (d) remesh (today's plan) | the whole chunk | about 2 ms CPU a dug chunk plus upload (*estimated* from [chunk-speed](chunk-speed.md): a whole new build less its generating) | the thing the user dislikes |
 
 **(c), honestly.** A shadow map sees only what is drawn. A mountain whose chunk is out of sight
 has no mesh and casts nothing, and nothing is cast past the shadow distance. It works only beside

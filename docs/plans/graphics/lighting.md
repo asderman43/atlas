@@ -146,7 +146,7 @@ anyway, and an edit's 120 units rarely reach them. The CPU and shader tests must
 A typical dig (say 4 relit chunks on 2 footprints, 1 brick): CPU 1.2 ms becomes about 25 µs (with
 under 5 µs a footprint), upload 960 KB about 5 KB, GPU up to 2 ms spread over frames. **Not
 faster:** the time until it shows (a frame or so either way) and the remeshing of the dug chunks
-(5 to 8 ms each), which is most of a dig's work.
+(about 2 ms each, [below](#what-it-costs-estimated)), which is most of a dig's work.
 
 ## Far chunks on disk and trees
 
@@ -160,8 +160,10 @@ faster:** the time until it shows (a frame or so either way) and the remeshing o
 
 ## What it costs (*estimated*)
 
-A chunk build (5.4 to 7.8 ms, *measured*, [baseline](../../research/graphics-baseline.md)) takes
-about 1 ms more: land sweep, near sweep and vertex reads under 0.3, occlusion 0.2 to 0.6, and the
+A new chunk's whole build is 5.4 to 7.8 ms (*measured*, [chunk-speed](../../research/chunk-speed.md)).
+A dug chunk is cheaper: it copies the window's samples and generates none, so by subtraction from
+the same table it is about 2 ms at level 0 (*estimated*; mesh 1.1, grass 0.5). A build takes
+about 1 ms more with light: land sweep, near sweep and vertex reads under 0.3, occlusion 0.2 to 0.6, and the
 land test's columns about 1.5 once a footprint and level. A relit chunk is a few µs of CPU
 ([above](#against-a-cpu-copy-of-the-vertices-all-estimated-nothing-measured)). The GPU pays two more
 vertex outputs, about 0.2 ms a frame.
