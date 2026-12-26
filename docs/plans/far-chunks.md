@@ -12,11 +12,11 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 
 - **Agreed 2026-12-26** ("Yes, build it"): `VIEW` may change, the disk is left out for now. The code that picks the levels isn't touched, and
   caves aren't cut out of the meshes.
-- Next: task 1.
+- Built: task 1. Next: task 2, then pictures and timings.
 
 ## Tasks
 
-1. [ ] **Far chunks without the fan** (implementer). Nothing in `crates/`.
+1. [x] **Far chunks without the fan** (implementer). Nothing in `crates/`.
    - `src/visibility/far.rs`: `is_far(key)`, level 4 and up, with the why, and what follows from it.
    - `Sight` (`sight.rs`): to the fan every far chunk is **open air**, from the pass its key first is in `chunks` until it leaves them: `turn` sends
      `Learned(key, Air)` and `Forget` for those that came and went. `learned` and `forget` keep `known`, `air` and `rock` true for a far chunk
@@ -28,7 +28,7 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
    - Tests, in the app (`src/visibility/world_tests`): at rest every wanted far chunk with a surface that isn't under the ground is there and not
      hidden; one under the ground is not there; digging down into one makes it be built. And in `sight.rs`: the rank; the fan never asks for a far chunk nor meets one.
    - Check: `cargo test --release --lib visibility`, `cargo test -p atlas`.
-2. [ ] **5 km** (implementer). `VIEW` 5000 and its comment, `FOG`'s end 4800 and every place that repeats 3200, the climate map if it doesn't reach that far.
+2. [ ] **5 km** (implementer). `VIEW` 5000 and its comment, `FOG`'s end 4800 and every place that repeats 3200, and the climate map (`src/render/terrain/climate.rs`): 512 texels of 16 are 4096 to each side, less `REBAKE` 1500, so only 2600 are sure. `TEXEL` 32 gives 6692; the shader must follow.
    - Check: `cargo test -p atlas-world -p atlas-visibility -p atlas`; the coordinator's pictures.
 3. [ ] **Measured** (coordinator): pictures, `pops`, a flight, frame time, memory, against the build before.
 4. [ ] **Docs** (docs-writer): `culling.md`, `lod-streaming.md`, `rendering.md`, a decision page, `ideas.md`.

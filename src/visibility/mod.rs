@@ -1,10 +1,11 @@
 //! What the camera can see of the terrain (`docs/memory/culling.md`).
 //!
-//! Lines go out from the eye in the background ([`sight`]); a chunk none meets is hidden
-//! whole, by moving its parts to [`CULLED_LAYER`], and after a while isn't there at all. The
+//! Lines go out from the eye in the background ([`sight`]); a chunk none meets (but a [`far`]
+//! one) is hidden whole, by moving its parts to [`CULLED_LAYER`], and after a while isn't there at all. The
 //! stream hands each chunk it builds over ([`Culling::node_built`], [`Culling::node_gone`])
 //! and asks what to build ([`Culling::sight`]). Trees go by a rule of their own ([`objects`]).
 
+pub(crate) mod far;
 pub(crate) mod objects;
 pub(crate) mod probe;
 pub(crate) mod sight;
@@ -202,9 +203,10 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     for (key, parts) in lod.shown_parts() {
         let triangles: usize = parts.iter().filter(|p| !p.tree).map(|p| p.triangles).sum();
         stats.triangles += triangles;
-        // Not one being replaced, nor the one the eye is in, nor one not looked at yet.
+        // Not one being replaced, nor the one the eye is in, nor one not looked at yet, nor
+        // a far one.
         let new = culling.is_fresh(key, now);
-        let hide = culling.on && !culling.sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && !new;
+        let hide = culling.on && !culling.sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && !new && !far::is_far(key);
         if hide {
             stats.hidden += 1;
             stats.hidden_triangles += triangles;

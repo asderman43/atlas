@@ -28,7 +28,7 @@ use bevy::{
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{caps::Outline, chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
 use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
-use crate::visibility::{sight::{self, Learned}, Culling};
+use crate::visibility::{far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
 use crate::render::{
@@ -792,7 +792,8 @@ impl TerrainLod {
         self.stale.len()
     }
 
-    /// The nodes wanted that no line meets nor asks for, of every level: at once
+    /// The nodes wanted that no line meets nor asks for (of far ones, those under the ground:
+    /// `visibility::far`): at once
     /// if they aren't built. Those built stay a moment, and so do builds under way.
     /// A new node in the place of one that is drawn is built whatever the lines say:
     /// they haven't looked at it yet, and the old one waits for it. But not one wholly under
@@ -808,6 +809,10 @@ impl TerrainLod {
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
+            // No line says anything of a far one: all are wanted, but those under the ground.
+            if far::is_far(**k) {
+                return far::left_out(**k, bounds) && edits_for(**k, edits).is_empty();
+            }
             let built = resident.contains_key(*k) && !beyond.contains(*k);
             if k.contains(home) || sight.wants(**k) || resident.get(*k).is_some_and(|r| !r.shown) && !beyond.contains(*k) {
                 touched.insert(**k, now);
