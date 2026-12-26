@@ -78,8 +78,14 @@ impl WorldFiles {
 
     /// Writes what the folder is, when the rest of a save is in place.
     pub(crate) fn describe(&self, seed: u32, saved: &str) -> Result<(), String> {
+        let name = self.path().file_name().map_or("world".into(), |n| n.to_string_lossy());
+        self.describe_as(&name, seed, saved)
+    }
+
+    /// The same for a folder that is to get another name.
+    pub(crate) fn describe_as(&self, name: &str, seed: u32, saved: &str) -> Result<(), String> {
         let WorldFiles::Folder(dir) = self else { return Ok(()) };
-        let name = dir.file_name().map_or("world".into(), |n| n.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""));
+        let name = name.replace('\\', "\\\\").replace('"', "\\\"");
         let text = format!("# Written by atlas at every save.\nname: \"{name}\"\n# How this folder is laid out.\nformat: {FORMAT}\nseed: {seed}\n# In UTC.\nsaved: {saved}\n");
         let (path, tmp) = (dir.join("world.yaml"), dir.join("world.yaml.tmp"));
         std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))

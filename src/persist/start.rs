@@ -22,20 +22,35 @@ pub(crate) fn load_at_start(gen: &WorldGen, copying: impl FnMut(&str)) -> (Optio
     let (new, slots) = (config().data.join("saves"), std::array::from_fn(|i| world_files(i as u8 + 1)));
     // Another `--data` is a place of its own, and `--save` names a world itself: neither takes
     // the old saves.
-    let usual = config().data == Path::new(DATA);
+    let usual = same_place(&config().data, Path::new(DATA));
     if !saves_enabled() || !usual || config().save.is_some() {
         let waiting = if usual { old::pending(old::OLD.as_ref(), &new).unwrap_or_default() } else { Vec::new() };
         let mut held = held_uncopied(&slots, &new, &waiting);
         if !saves_enabled() {
-            if config().save.is_none() {
-                hold_unloaded(&slots, &mut held);
-            }
+            // `--save`'s world too: it was named, but not loaded.
+            hold_unloaded(&slots, &mut held);
             return (None, held);
         }
         return load_slot_1(gen, held);
     }
     let held = held_by_copy(old::copy_all(old::OLD.as_ref(), &new, copying), &new);
     load_slot_1(gen, held)
+}
+
+/// Whether two paths are one folder, however they are written (`data`, `./data`, the whole path),
+/// there or not.
+fn same_place(a: &Path, b: &Path) -> bool {
+    let whole = |p: &Path| {
+        p.canonicalize().or_else(|_| {
+            // Not there yet, but what it is in may be.
+            let parent = p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            match (parent.canonicalize(), p.file_name()) {
+                (Ok(parent), Some(name)) => Ok(parent.join(name)),
+                _ => std::path::absolute(p),
+            }
+        })
+    };
+    a == b || matches!((whole(a), whole(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn load_slot_1(gen: &WorldGen, mut held: HeldSlots) -> (Option<(SaveGame, Loaded)>, HeldSlots) {
@@ -178,6 +193,32 @@ mod tests {
         hold_unloaded(&slots, &mut held);
         assert_eq!(held.0.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, true, false]);
         std::fs::remove_dir_all(new).unwrap();
+    }
+
+    /// Else the old worlds are never copied, and once there is a new one of the name they never will be.
+    #[test]
+    fn a_folder_is_the_same_however_it_is_written() {
+        let here = std::env::current_dir().unwrap();
+        // `src` is there, `not-there` isn't.
+        for name in ["src", "not-there"] {
+            for other in [Path::new(".").join(name), here.join(name), here.join("src/..").join(name), format!("{name}/").into()] {
+                assert!(same_place(&other, Path::new(name)), "{}", other.display());
+            }
+            assert!(!same_place(&here.join("docs").join(name), Path::new(name)));
+        }
+        assert!(!same_place(Path::new("src"), Path::new("docs")));
+    }
+
+    /// `--fresh --save PATH`: the world there wasn't loaded either.
+    #[test]
+    fn a_named_world_not_loaded_is_held() {
+        let root = test_dir("start-named");
+        let slots: [WorldFiles; SLOTS as usize] = std::array::from_fn(|i| WorldFiles::slot(&root.join("w.bvs"), i as u8 + 1));
+        std::fs::write(slots[0].state(), "x").unwrap();
+        let mut held = HeldSlots::default();
+        hold_unloaded(&slots, &mut held);
+        assert_eq!(held.0.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, false, false]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

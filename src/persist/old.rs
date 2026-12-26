@@ -1,7 +1,7 @@
 //! Saves from before `data/`: each `saves/<name>.bvs` with `<name>.regions/` is
 //! copied to `data/saves/<name>/` at the first start. The old folder is only read.
 //!
-//! A copy is made as `<name>.copying/`, every file forced to disk, read back and
+//! A copy is made as `<name>.copying-<process>/`, every file forced to disk, read back and
 //! compared, and only then given its name. So a folder under its own name is
 //! whole; one cut off is thrown away and made again. `copied.txt` lists the names
 //! dealt with: without it, a world deleted later would come back.
@@ -38,7 +38,12 @@ pub(crate) fn copy_all(old: &Path, new: &Path, mut progress: impl FnMut(&str)) -
             Outcome::Taken
         } else {
             progress(&name);
-            copy(&save, &to).map_or_else(Outcome::Failed, |bytes| Outcome::Copied { bytes })
+            match copy(&save, &to) {
+                Ok(bytes) => Outcome::Copied { bytes },
+                // Another start of the game was quicker.
+                Err(_) if to.exists() => Outcome::Taken,
+                Err(e) => Outcome::Failed(e),
+            }
         };
         if !matches!(outcome, Outcome::Failed(_)) {
             // Not written: it is looked at again next time, and is then `Taken`.
@@ -95,15 +100,44 @@ fn note(list: &Path, name: &str) -> std::io::Result<()> {
 
 /// Copies one old save to the folder `to`, which isn't there. Its size.
 fn copy(save: &Path, to: &Path) -> Result<u64, String> {
-    let half = with_suffix(to, ".copying");
+    clear_cut_off(to);
+    // One of its own for each running game: two may start at once.
+    let half = with_suffix(to, &format!(".copying-{}", std::process::id()));
+    let copied = copy_through(save, &half, to);
+    if copied.is_err() {
+        let _ = std::fs::remove_dir_all(&half);
+    }
+    copied
+}
+
+/// Throws away what cut-off copies to `to` left. One of another process may still be going on, so
+/// only after a day.
+fn clear_cut_off(to: &Path) {
+    let old = |p: &Path| written(p).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(24 * 3600));
+    // As earlier builds named it.
+    let mut left = vec![with_suffix(to, ".copying")];
+    let ours = with_suffix(to, ".copying-");
+    for path in to.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|e| e.path()) {
+        if path.to_string_lossy().starts_with(&*ours.to_string_lossy()) && old(&path) {
+            left.push(path);
+        }
+    }
+    for path in left {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+/// Copies to `half`, which then gets the name `to`.
+fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     if half.exists() {
-        std::fs::remove_dir_all(&half).map_err(|e| at(&half, e))?;
+        std::fs::remove_dir_all(half).map_err(|e| at(half, e))?;
     }
-    let world = WorldFiles::Folder(half.clone());
+    let world = WorldFiles::Folder(half.to_path_buf());
     let chunks = world.chunks().dir;
     std::fs::create_dir_all(&chunks).map_err(|e| at(&chunks, e))?;
     let mut bytes = copy_file(save, &world.state())?;
+    let mut made = vec![world.state()];
     // A save cut off left its chunks under `.old` (`Regions::write`): read them there, move nothing.
     let regions = Regions::beside(save).dir;
     let aside = with_suffix(&regions, ".old");
@@ -112,18 +146,35 @@ fn copy(save: &Path, to: &Path) -> Result<u64, String> {
         for entry in std::fs::read_dir(&from).map_err(|e| at(&from, e))? {
             let file = entry.map_err(|e| at(&from, e))?.path();
             if file.extension().is_some_and(|e| e == "bvr") {
-                bytes += copy_file(&file, &chunks.join(file.file_name().expect("a listed file has a name")))?;
+                let copy = chunks.join(file.file_name().expect("a listed file has a name"));
+                bytes += copy_file(&file, &copy)?;
+                made.push(copy);
             }
         }
     }
     // An unreadable save is copied as it is: loading says what is wrong with it.
     if let Ok(game) = SaveGame::read(save) {
         let saved = std::fs::metadata(save).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::now());
-        world.describe(game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
+        let name = to.file_name().map_or("world".into(), |n| n.to_string_lossy());
+        world.describe_as(&name, game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
+        made.push(half.join("world.yaml"));
+    }
+    // All that was copied is there, and nothing else.
+    let mut there = Vec::new();
+    for dir in [half, &chunks] {
+        for entry in std::fs::read_dir(dir).map_err(|e| at(dir, e))? {
+            there.push(entry.map_err(|e| at(dir, e))?.path());
+        }
+    }
+    there.retain(|p| *p != chunks);
+    made.sort();
+    there.sort();
+    if made != there {
+        return Err(format!("{}: {} files are there, {} were copied", half.display(), there.len(), made.len()));
     }
     // On Windows a virus scanner may have one of the new files open for a moment.
     let until = Instant::now() + Duration::from_secs(3);
-    while let Err(e) = std::fs::rename(&half, to) {
+    while let Err(e) = std::fs::rename(half, to) {
         if to.exists() || Instant::now() > until {
             return Err(at(to, e));
         }
@@ -219,6 +270,45 @@ mod tests {
         assert!(matches!(out[..], [(_, Outcome::Copied { .. })]), "{out:?}");
         whole(&new, "world");
         assert!(!new.join("world/chunks/r.9.9.bvr").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Two games started at once: neither touches the other's half, and it is no reason to hold the
+    /// slot that the other was quicker.
+    #[test]
+    fn another_start_copying_at_once_is_left_alone() {
+        let root = test_dir("twice");
+        let (old, new) = (old_saves(&root, &["world"]), root.join("data/saves"));
+        let theirs = new.join("world.copying-0");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("world.bvs"), "sta").unwrap();
+        let out = copy_all(&old, &new, |_| {}).unwrap();
+        assert!(matches!(out[..], [(_, Outcome::Copied { .. })]), "{out:?}");
+        assert_eq!(std::fs::read_to_string(theirs.join("world.bvs")).unwrap(), "sta");
+        std::fs::remove_file(new.join(LIST)).unwrap();
+        std::fs::remove_dir_all(new.join("world")).unwrap();
+        // It gets there while ours is being made. (The renaming tries for up to 3 s.)
+        let out = copy_all(&old, &new, |_| {
+            std::fs::create_dir_all(new.join("world")).unwrap();
+            std::fs::write(new.join("world/world.bvs"), "theirs").unwrap();
+        }).unwrap();
+        assert_eq!(out, [("world".into(), Outcome::Taken)]);
+        assert_eq!(std::fs::read_to_string(new.join("world/world.bvs")).unwrap(), "theirs");
+        assert!(!new.join(format!("world.copying-{}", std::process::id())).exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The copy says its own name, not the one it had while it was made.
+    #[test]
+    fn a_copied_world_has_its_name() {
+        let root = test_dir("name");
+        let old = root.join("saves");
+        std::fs::create_dir_all(&old).unwrap();
+        let game = SaveGame::capture(&atlas_world::generator::WorldGen::default(), crate::terrain::window::WORLD_CHUNKS, Default::default(), Default::default(), &Default::default(), &[], 0.0);
+        game.write(&old.join("world.bvs")).unwrap();
+        copy_all(&old, &root.join("new"), |_| {}).unwrap();
+        let text = std::fs::read_to_string(root.join("new/world/world.yaml")).unwrap();
+        assert!(text.contains("name: \"world\"\n"), "{text}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
