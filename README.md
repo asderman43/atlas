@@ -545,9 +545,10 @@ whatever files are used (3 with `--texture-quality low`), kept in
 triangle faces most. Where materials meet near the camera it takes two, and the
 taller texel wins, so pebbles stand over sand instead of the two averaging to
 mud. Grass turns to dirt on steep slopes at a ragged line, and broad patches of
-light, dark and dry come from one small map. Rock is laid in shifted
-patches, so its copies don't line up. On a GTX 1060 at 1080p the terrain's pass takes
-about 0.7 to 1.1 ms where the triplanar blend before it took 5 to 16, in single runs:
+light, dark and dry come from one small map. Where a slope
+turns from one side to another, the two sides' textures are blended the same way. Rock
+is laid in shifted patches, so its copies don't line up. On a GTX 1060 at 1080p the terrain's pass takes
+about 0.9 to 1.3 ms where the triplanar blend before it took 5 to 16, in single runs:
 `docs/research/terrain-texturing.md`.
 
 ### Caves after dark (`world/light.rs`, `render/light/cave.rs`)

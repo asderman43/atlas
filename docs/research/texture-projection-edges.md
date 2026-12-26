@@ -22,6 +22,10 @@ pixel [M]. The mesher already works the gradient out and throws it away for ston
 (`flying_edges.rs` `emit`), and the flat vertex's normal bytes are spare (zero).
 Cost in vertex memory: none. Cost in vertex output: 2 numbers [M].
 
+**Built on 2026-12-26** as option 1, with d = 0.15 (`docs/memory/rendering.md`). Differences: the
+samples stay at three with the rock's patches too, and a side the face hardly shows is left out,
+because near creases the streaks foreseen below did come. Seen and timed: `terrain-texturing.md`.
+
 ## Why it cuts [M]
 
 The face normal is constant over a triangle, so the choice changes only on a mesh

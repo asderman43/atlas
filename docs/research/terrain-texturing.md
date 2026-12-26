@@ -9,7 +9,8 @@ code: [assets/shaders/terrain, src/render/terrain, tools/texture_maker]
 **Question:** can it be 100 times faster, with textures from files and little memory?
 
 **Answer:** in these views it takes some 15 to 40 times less GPU time than the triplanar blend
-before it, and the whole pass 7 to 14 times less. By the estimate below, about 40 to 110 times is
+before it, and the whole pass 7 to 14 times less (before the sides were blended, which
+took back 0.1 to 0.2 ms). By the estimate below, about 40 to 110 times is
 the most there is with this vertex format, for a picture without borders, grass tint or ores.
 
 **How far to trust this.** GTX 1060 6 GB, driver 581.57, Vulkan, 1920×1080, still views, clock
@@ -56,6 +57,27 @@ The picture costs nothing that shows; the patches 0.07 to 0.12 ms. A second run 
 is left out: the card had clocked down to 0.9 GHz.
 
 The two values for V1 and the 0.757 are of slightly different stone pictures (512² and 1024²).
+
+## Two sides blended (2026-12-26)
+
+The cracked slabs (32 units), on which a bad blend shows most. One session, the machine quiet, one
+run each, the least of 120 frames, the same program with the old and the new shader:
+
+| View | Hard edges | Blended, band 0.15 |
+|---|---|---|
+| near rock | 0.763 | 0.887; with marble 0.861 |
+| V1, a mountainside | 1.093 | 1.284 |
+| grass, rock from above | 0.895 | 1.079 |
+| a wall at 45 degrees, close | 0.414 | 0.547 |
+
+- So 0.1 to 0.2 ms. Views with many small triangles pay as much as the near rock, though little there is
+  blended: the two further vertex outputs, by the look of it; not measured apart. The wall's 0.547 was
+  at 1.885 GHz, the 0.414 at 1.949.
+- Near rock, grass and wall ran a test copy of the shader that could switch bands; V1 and marble the real one.
+- A first try without leaving out sides the face hardly shows smeared the top's texture down upright
+  facets near the camera. With it, a few facets at sharp creases keep a hard edge.
+- A band of 0.35 instead of 0.15 fades the cracks over large parts of a wall. No better anywhere.
+- The wall at 45 degrees is mostly band. Slabs stay whole; some cracks end early or run double.
 
 ## Packing (BC7)
 
