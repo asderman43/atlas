@@ -59,9 +59,29 @@ if [[ -n "$all" ]]; then
     for t in "${targets[@]}"; do targets+=("$t.unloaded"*); done
 fi
 
+# Why $1 isn't a world to delete; nothing if it is. A folder is one if it holds world.bvs or
+# chunks/ itself, and no other world: --save may name the folder worlds are kept in, and saves/
+# from before data/ has a world.bvs of its own.
+not_a_world() {
+    local t="$1" other
+    [[ -d "$t" && "$t" != *.regions && "$t" != *.regions.unloaded* ]] || return 0
+    if [[ ! -e "$t/world.bvs" && ! -d "$t/chunks" ]]; then
+        echo "holds no world.bvs or chunks/"
+        return 0
+    fi
+    other=$(find "$t" -mindepth 1 \( -name '*.bvs' -o -name '*.regions' -o -name chunks \) \
+        ! -path "$t/world.bvs" ! -path "$t/chunks" -print -quit)
+    [[ -z "$other" ]] || echo "holds more than one world: $other"
+}
+
 removed=0
 for t in "${targets[@]}"; do
     if [[ -e "$t" ]]; then
+        why=$(not_a_world "$t")
+        if [[ -n "$why" ]]; then
+            echo "left as it is: $t $why" >&2
+            continue
+        fi
         rm -rf -- "$t"
         echo "removed $t"
         removed=$((removed + 1))
