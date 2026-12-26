@@ -10,6 +10,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::Weights;
 
+pub mod caps;
 pub mod chunk;
 pub mod flying_edges;
 pub mod masks;

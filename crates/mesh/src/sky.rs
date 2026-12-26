@@ -59,6 +59,14 @@ impl Sky {
         }
     }
 
+    /// The light in sample `i` of the buffer: none in a solid one, where the light is uneven.
+    pub(crate) fn level(&self, i: usize) -> u8 {
+        match &self.0 {
+            Kind::Even(l) => *l,
+            Kind::Uneven(l) => (0..4).fold(0, |level, k| level | ((l.bits[k][i / l.n] >> (i % l.n) & 1) as u8) << k),
+        }
+    }
+
     /// Per row, as in [`Masks`], the open samples that don't have full light, and those that have
     /// some; `None` if the light is even.
     pub(crate) fn rows(&self, masks: &Masks) -> Option<[Vec<u64>; 2]> {
