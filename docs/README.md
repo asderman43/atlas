@@ -44,6 +44,12 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
 - [chunk-speed](plans/chunk-speed.md): chunks made and shown sooner, the same world (agreed, an experiment)
 - [culling-speed](plans/culling-speed.md): how fast the culling pass can be (agreed, an experiment)
+- [graphics](plans/graphics.md): the graphics plan, read first: look, shared design, budget, order, questions (proposed)
+- [graphics-checklist](plans/graphics-checklist.md): the graphics work: the brief and what is done (open)
+- [graphics/lighting](plans/graphics/lighting.md): vertex light, sun shadows from the generator, ambient occlusion (proposed)
+- [graphics/vegetation](plans/graphics/vegetation.md): trees, bushes, grass, ferns, mushrooms (proposed)
+- [graphics/look](plans/graphics/look.md): textures, palettes, haze, image settings (proposed)
+- [graphics/character](plans/graphics/character.md): the player character, its shadow and the torch (proposed)
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
@@ -104,6 +110,11 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
 - [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
 - [culling-next-datatypes](research/culling-next-datatypes.md): what a chunk could keep next, and a brief to start the search from
+- [vertex-lighting](research/vertex-lighting.md): per-vertex light with sun shadows from mountains that are not built, ambient occlusion, torches
+- [ps2-look](research/ps2-look.md): the PS2-era look: the reference pictures, what the old games did, and numbers for a style guide
+- [trees-and-bushes](research/trees-and-bushes.md): instanced higher-poly trees and bushes in a PS2 look: levels, budgets, leaf cards, 12 variants a species
+- [grass](research/grass.md): how much grass can be drawn how far: rings, a storage-buffer design, estimates and the experiment
+- [graphics-baseline](research/graphics-baseline.md): how things are lit and drawn before the graphics plan, why mountains cast no shadow, and measured numbers
 
 ## Culling, not sorted yet
 
