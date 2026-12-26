@@ -96,7 +96,7 @@ pub fn mesh_chunk_masked(buffer: &VoxelBuffer, masks: &Masks) -> Surface {
 pub const MAX_SIZE: usize = 64;
 
 /// Per table edge: its axis and the offset of its low corner in the cell.
-const EDGES: [(usize, [usize; 3]); 12] = {
+pub(crate) const EDGES: [(usize, [usize; 3]); 12] = {
     let mut out = [(0, [0; 3]); 12];
     let mut e = 0;
     while e < 12 {
@@ -118,11 +118,11 @@ const EDGES: [(usize, [usize; 3]); 12] = {
 
 /// A welded vertex, before emission.
 #[derive(Clone, Copy)]
-struct Vertex {
-    position: Vec3,
-    normal: Vec3,
-    weights: Weights,
-    sharp: bool,
+pub(crate) struct Vertex {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub weights: Weights,
+    pub sharp: bool,
     /// Its index in the output, once a smooth triangle has used it.
     emitted: u32,
 }
@@ -408,7 +408,7 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
 }
 
 /// The vertex on `axis`'s edge from sample `base`.
-fn edge_vertex(buffer: &VoxelBuffer, axis: usize, base: [usize; 3]) -> Vertex {
+pub(crate) fn edge_vertex(buffer: &VoxelBuffer, axis: usize, base: [usize; 3]) -> Vertex {
     let mut far = base;
     far[axis] += 1;
     let (a, b) = (buffer.get(base[0], base[1], base[2]), buffer.get(far[0], far[1], far[2]));

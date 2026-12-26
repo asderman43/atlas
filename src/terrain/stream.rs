@@ -5,6 +5,10 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
+mod caps;
+
+use caps::{Caps, Faces};
+
 use crate::dev::span;
 use crate::render::MainCamera;
 use std::collections::VecDeque;
@@ -18,8 +22,8 @@ use bevy::{
 };
 
 use atlas_voxel::VoxelBuffer;
-use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet, ALL_FACES}, Masks, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_mesh::{caps::Outline, chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{sight::{self, Learned}, Culling};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
@@ -55,7 +59,8 @@ pub struct Resident {
     pub entity: Option<Entity>,
     /// Whether the entity is visible (see [`swap`]).
     pub shown: bool,
-    /// The faces it has transition patches for ([`Built::faces`]).
+    /// The faces the old patches were made for. Read by nobody: a test makes one.
+    #[allow(dead_code)]
     faces: u8,
 }
 
@@ -66,7 +71,7 @@ pub fn node_transform(key: NodeKey) -> Transform {
 
 /// The node a terrain entity draws: a parent (shown or hidden by the swap)
 /// whose children are its mesh's parts: the ground, one mesh for the whole
-/// node; what closes its seams, a part per face; its trees.
+/// node; its caps ([`caps`]), a part per face that has one; its trees.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Chunk(pub NodeKey);
 
@@ -78,18 +83,14 @@ pub(crate) struct Part {
     pub(crate) bytes: usize,
     /// Its trees and grass (`render/foliage/trees.rs`), not ground.
     pub(crate) tree: bool,
-    /// The face whose seam it closes, if it is a transition patch
-    /// (`mesh/transition.rs`): shown only while the node across that face is
-    /// a level coarser ([`TerrainLod::update_seams`]); its visibility is its
-    /// alone (the culling sets it only on parts with a space).
+    /// The face it closes off, if it is a cap ([`caps`]).
     seam: Option<usize>,
-    /// Whether this seam part is shown now.
-    seam_shown: bool,
 }
 
-/// A built part of a node's mesh: the ground, or one face's seam.
+/// A built part of a node's mesh: the ground.
 struct BuiltPart {
-    /// The face whose seam it closes; `None`: the ground.
+    /// The face whose seam it closed, when builds made patches; `None`: the ground. (Tests ask.)
+    #[allow(dead_code)]
     seam: Option<usize>,
     /// GPU only.
     mesh: Mesh,
@@ -106,7 +107,7 @@ fn bytes_of(mesh: &Mesh) -> usize {
 
 /// A built node: its mesh parts, culling data and trees.
 pub struct Built {
-    /// The ground first, then the seams.
+    /// The ground.
     parts: Vec<BuiltPart>,
     /// Its box in the world, its trees' too, if it has a mesh.
     bounds: Option<(Vec3, Vec3)>,
@@ -120,9 +121,8 @@ pub struct Built {
     trees_mesh: Option<(Mesh, Aabb, usize)>,
     /// The trees are cards ([`CardMaterial`]), not meshes.
     cards: bool,
-    /// The faces it has transition patches for: every one, but for an edit's
-    /// remesh in the window ([`TerrainLod::remesh`]).
-    faces: u8,
+    /// What to close it off with, where detail changes.
+    faces: Faces,
     /// The trees themselves, kept for level 0 (felling).
     trees: Vec<Plant>,
 }
@@ -130,12 +130,12 @@ pub struct Built {
 impl Built {
     /// No surface: all rock, or all air.
     fn uniform(solid: bool) -> Built {
-        Built { learned: Some(Learned::of(Err(solid))), ..Built::stand_in() }
+        Built { learned: Some(Learned::of(Err(solid))), faces: if solid { Faces::Rock } else { Faces::Open }, ..Built::stand_in() }
     }
 
     /// Nothing built: out of sight.
     fn stand_in() -> Built {
-        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
+        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, trees_mesh: None, cards: false, faces: Faces::Unknown, trees: Vec::new() }
     }
 }
 
@@ -144,8 +144,7 @@ struct Source {
     /// The window's own chunk: its buffer, copied out (`None`: anywhere
     /// else, from the generator).
     window: Option<VoxelBuffer>,
-    /// The edits in reach: laid over the generated buffer, and over the
-    /// coarser samples the transition patches meet.
+    /// The edits in reach: laid over the generated buffer.
     edits: Overlay,
 }
 
@@ -186,9 +185,7 @@ pub struct TerrainLod {
     /// Builds in flight whose samples were edited after they were copied:
     /// put in place when done, then built again.
     outdated: HashSet<NodeKey>,
-    /// Rebuilt before anything else: edited chunks the window left (remeshed
-    /// without patches on their inner faces, they crack once a neighbour turns
-    /// coarse), and nodes come into sight (a gap until built).
+    /// Rebuilt before anything else: nodes come into sight (a gap until built).
     urgent: HashSet<NodeKey>,
     /// Edit remeshes in flight, oldest first.
     remeshes: VecDeque<EditBatch>,
@@ -202,13 +199,8 @@ pub struct TerrainLod {
     unlearned: Vec<NodeKey>,
     /// Per node wanted, when a line last asked for it, or it was built.
     touched: HashMap<NodeKey, f32>,
-    /// Nodes whose seam parts may have to show or hide: a node across a
-    /// face came, went, showed, hid or changed.
-    seams_dirty: HashSet<NodeKey>,
-    /// Nodes with seam parts to hide, and the frames until they are looked
-    /// at again ([`OVERLAP_FRAMES`]: the neighbour that makes them needless
-    /// may have been shown only this frame).
-    seam_hides: Vec<(NodeKey, u32)>,
+    /// What closes chunks off where detail changes.
+    caps: Caps,
     /// Tree meshes crossfading: until when (elapsed seconds), and whether
     /// they go then (an old node's, detached from it) or stay (a new one's).
     fading: Vec<(Entity, f32, bool)>,
@@ -279,8 +271,7 @@ impl TerrainLod {
             unlearned: Vec::new(),
             beyond: HashSet::default(),
             touched: HashMap::default(),
-            seams_dirty: HashSet::default(),
-            seam_hides: Vec::new(),
+            caps: Caps::default(),
             fading: Vec::new(),
             foliage: true,
             tree_fade: tree_fade(),
@@ -348,16 +339,10 @@ impl TerrainLod {
 
     /// Moves the window. The chunks it owned and now owns have the same
     /// samples either way (the window is the generator plus the edits), so
-    /// they stay drawn as built, and builds in flight stay good: a node has
-    /// patches for all its faces, shown as needed, and its grass wherever it
-    /// is. Only chunks edited in the old window lack some patches
-    /// ([`Self::remesh`]): those now needed are rebuilt in the background.
+    /// they stay drawn as built, and builds in flight stay good.
     pub fn set_window(&mut self, window: Window) {
         self.window = window;
         self.stats.window_moved = true;
-        let lacking: Vec<NodeKey> = self.resident.iter().filter(|(k, r)| lacks_patches(window, **k, r.faces)).map(|(k, _)| *k).collect();
-        self.urgent.extend(lacking.iter().filter(|k| !window.owns(**k)));
-        self.stale.extend(lacking);
     }
 
     /// Marks the coarse nodes whose buffers read the world samples
@@ -370,69 +355,18 @@ impl TerrainLod {
             let hi = lo + (CHUNK as i32 - 1) * k.step();
             k.level > 0 && lo.cmple(max).all() && hi.cmpge(min).all()
         };
-        self.stale.extend(self.resident.keys().filter(reads).copied());
+        let read: Vec<NodeKey> = self.resident.keys().filter(reads).copied().collect();
+        self.make_stale(read);
         self.outdated.extend(self.pending.keys().filter(reads).copied());
         self.unlearned.extend(self.beyond.iter().filter(reads).copied());
     }
 
-    /// The node's patches, and those of the finer nodes across its faces,
-    /// may have to change.
-    fn touch_seams(&mut self, key: NodeKey) {
-        self.seams_dirty.insert(key);
-        if key.level > 0 {
-            self.seams_dirty.extend((0..6).flat_map(|face| finer_across(key, face)));
-        }
-    }
-
-    /// The faces of a node across which the drawn node is a level coarser:
-    /// this node's transition patch there closes the seam. Between nodes of
-    /// one level nothing is needed: they end on the same samples. While
-    /// nodes load, two drawn side by side can be further apart for a moment;
-    /// that seam stays open.
-    fn patched(&self, key: NodeKey) -> u8 {
-        if key.level + 1 >= LEVELS {
-            return 0;
-        }
-        (0..6).fold(0, |mask, face| mask | (self.is_shown(coarser_across(key, face)) as u8) << face)
-    }
-
-    /// Shows the seam parts now needed, and hides the needless ones
-    /// [`OVERLAP_FRAMES`] later if they still are.
-    fn update_seams(&mut self, commands: &mut Commands) {
-        let mut due = Vec::new();
-        self.seam_hides.retain_mut(|(key, frames)| {
-            *frames -= 1;
-            if *frames == 0 {
-                due.push(*key);
-            }
-            *frames > 0
-        });
-        let dirty: Vec<NodeKey> = self.seams_dirty.drain().collect();
-        for (key, hide) in dirty.into_iter().map(|k| (k, false)).chain(due.into_iter().map(|k| (k, true))) {
-            if !self.parts.contains_key(&key) {
-                continue;
-            }
-            let patched = self.patched(key);
-            let parts = self.parts.get_mut(&key).unwrap();
-            let mut later = false;
-            for part in parts.iter_mut() {
-                let Some(face) = part.seam else { continue };
-                let need = patched & 1 << face != 0;
-                if need && !part.seam_shown {
-                    part.seam_shown = true;
-                    commands.entity(part.entity).try_insert(Visibility::Inherited);
-                } else if !need && part.seam_shown {
-                    if hide {
-                        part.seam_shown = false;
-                        commands.entity(part.entity).try_insert(Visibility::Hidden);
-                    } else {
-                        later = true;
-                    }
-                }
-            }
-            if later && !self.seam_hides.iter().any(|(k, _)| *k == key) {
-                self.seam_hides.push((key, OVERLAP_FRAMES));
-            }
+    /// The samples of these nodes changed: to be rebuilt. Two of one level don't fit while only
+    /// one of them is, so they are closed off until then.
+    fn make_stale(&mut self, keys: Vec<NodeKey>) {
+        for key in keys {
+            self.stale.insert(key);
+            self.touch_caps(key);
         }
     }
 
@@ -441,7 +375,8 @@ impl TerrainLod {
     pub fn rebuild_all(&mut self) {
         self.pending.clear();
         self.remeshes.clear();
-        self.stale.extend(self.resident.keys().copied());
+        let all: Vec<NodeKey> = self.resident.keys().copied().collect();
+        self.load_over(all);
         self.unlearned.extend(self.beyond.iter().copied());
     }
 
@@ -492,12 +427,18 @@ impl TerrainLod {
         !self.remeshes.is_empty()
     }
 
+    /// What waits for a remesh now: these, and those being remeshed.
+    pub fn note_remeshes(&mut self, dirty: impl IntoIterator<Item = NodeKey>) {
+        let under_way = self.remeshes.iter().flat_map(|b| b.tasks.iter().map(|t| t.0));
+        let waiting = dirty.into_iter().chain(under_way).collect();
+        self.wait_for_remeshes(waiting);
+    }
+
     /// Starts remeshing level-0 nodes after an edit: their sources are
     /// copied here (the window's chunk buffers, the edits in reach), the
     /// meshes built on the compute pool, all at once, and put in place by
     /// [`Self::finish_remeshes`] when every one is done. The old meshes
-    /// stay drawn until then. Patches only on the window's border faces: the
-    /// others would keep the edit waiting for nothing.
+    /// stay drawn until then.
     pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>) {
         let pool = ComputeTaskPool::get();
         let mut tasks = Vec::new();
@@ -512,14 +453,11 @@ impl TerrainLod {
             // A background build of it read the old samples.
             self.cancel(key);
             let source = self.source(key, terrain, edits);
-            let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.seam_faces(key), self.felled.clone());
+            let (gen, cache, felled) = (self.gen.clone(), self.bounds.clone(), self.felled.clone());
             let cards = self.card_extents;
-            // An edit waits on these: each chunk's slabs meshed on every
-            // compute thread.
-            let bands = pool.thread_num();
             tasks.push((key, pool.spawn(async move {
                 span!("edit remesh");
-                build_mesh(key, &gen, source, &cache, faces, &felled, cards, bands)
+                build_mesh(key, &gen, source, &cache, ALL_FACES, &felled, cards, 1)
             })));
         }
         if !tasks.is_empty() {
@@ -565,11 +503,7 @@ impl TerrainLod {
         }
         self.stale.remove(&key);
         self.urgent.remove(&key);
-        self.touch_seams(key);
-        // An edit's remesh, and the window moved meanwhile.
-        if lacks_patches(self.window, key, faces) {
-            self.stale.insert(key);
-        }
+        self.keep_faces(key, faces);
         let shown = self.resident.get(&key).is_some_and(|r| r.shown);
         let old = self.resident.get(&key).and_then(|r| r.entity);
         // The old parts go (a few frames later, so the new ones are drawn
@@ -607,17 +541,14 @@ impl TerrainLod {
                         .id()
                 });
                 let no_shadow = key.level >= SHADOW_LEVELS || buried;
-                let patched = self.patched(key);
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|BuiltPart { seam, mesh, aabb, triangles, bytes }| {
-                        let seam_shown = seam.is_some_and(|face| patched & 1 << face != 0);
-                        let visibility = if seam.is_none() || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
-                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
+                    .map(|BuiltPart { mesh, aabb, triangles, bytes, .. }| {
+                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), triangles, bytes, tree: false, seam, seam_shown }
+                        Part { entity: child.id(), triangles, bytes, tree: false, seam: None }
                     })
                     .collect();
                 // The trees: drawn whenever the node is (on its surface).
@@ -632,13 +563,13 @@ impl TerrainLod {
                     if key.level >= TREE_SHADOW_LEVELS {
                         child.insert(NotShadowCaster);
                     }
-                    parts.push(Part { entity: child.id(), triangles, bytes, tree: true, seam: None, seam_shown: false });
+                    parts.push(Part { entity: child.id(), triangles, bytes, tree: true, seam: None });
                 }
                 self.parts.insert(key, parts);
                 Some(e)
             }
         };
-        self.resident.insert(key, Resident { entity, shown, faces });
+        self.resident.insert(key, Resident { entity, shown, faces: ALL_FACES });
     }
 
     /// Selects the nodes round `camera`. Nothing is built unasked: [`stream_terrain`] builds
@@ -699,7 +630,7 @@ impl TerrainLod {
     /// parts, which go with it): what is shown in its place this frame is
     /// drawn only from the next. Its trees fade out on their own.
     fn retire(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, time: &Time, key: NodeKey) {
-        self.touch_seams(key);
+        self.forget_faces(key);
         let was_shown = self.is_shown(key);
         let mut doomed_meshes = Vec::new();
         let parts = self.parts.remove(&key).unwrap_or_default();
@@ -824,7 +755,8 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: &mut Source, cache: &Bound
 /// Meshes a chunk buffer with its slabs on the compute pool's threads, in
 /// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
 /// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
-/// bands while it waits.
+/// bands while it waits. (For `isosurface_bench`: builds use [`chunk::mesh`],
+/// faster on one thread.)
 pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_edges::MeshOptions, bands: usize) -> Surface {
     let pool = ComputeTaskPool::get();
     flying_edges::mesh_parallel(buffer, masks, options, bands, |f, k| {
@@ -836,12 +768,11 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_
     })
 }
 
-/// Builds a node: buffer, mesh in `bands` slabs at once (1: on this thread
-/// alone; streaming keeps every core busy with whole nodes and leaves the
-/// compute pool to the frame's systems), seams (transition patches on
-/// `faces`), culling data, foliage.
+/// Builds a node, on this thread alone: buffer, light, mesh, its faces' outlines, culling data,
+/// foliage. (`_faces`: once those to make patches for; `_bands`: how many threads meshed it. Tests
+/// pass them.)
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, _faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, _bands: usize) -> Built {
     // Each phase is a span (Tracy, the profile layer): `docs/guides/perf-tooling.md`.
     span!("build node", level = key.level);
     // No buffer: all one side of the surface, which the bounds now know.
@@ -856,24 +787,32 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: masks");
         Masks::of_buffer(&buffer)
     };
+    // Sky light: a node wholly under its footprint's lowest ground has no
+    // sky over its top face.
+    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
+    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
+    let light = {
+        span!("node: sky light");
+        Sky::of(&masks, open_top)
+    };
     // The whole node, always: what of it can be seen is not asked here.
-    let surface = {
+    let ground = {
         span!("node: mesh");
-        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, &flying_edges::MeshOptions::chunk(buffer.size()), bands) } else { flying_edges::mesh_chunk_masked(&buffer, &masks) }
+        chunk::mesh(&buffer, &masks, &light)
     };
     let trees = {
         span!("node: trees");
-        if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) }
+        if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, felled) }
     };
-    let patches = {
-        span!("node: patches");
-        if crate::dev::exp("nopatches") { Vec::new() } else { patches(key, gen, &source.edits, cache, &buffer, faces) }
+    let faces = {
+        span!("node: outlines");
+        if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(&buffer, &masks, &light, ground.is_none()) }
     };
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
         span!("node: grass");
-        if key.level == 0 && !surface.is_empty() {
+        if key.level == 0 && ground.is_some() {
             let mut tufts = grass(gen, key, &buffer);
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
@@ -891,30 +830,19 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         }
     };
     // Its box, the trees' too.
-    let mut bounds = surface.positions.iter().fold(None, |b: Option<(Vec3, Vec3)>, &p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))).map(|(lo, hi)| (key.to_world(lo), key.to_world(hi)));
+    let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));
     if let Some((_, aabb, _)) = &trees_mesh {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
         bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
-    // Sky light: a node wholly under its footprint's lowest ground has no
-    // sky over its top face.
-    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
-    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
-    let light = {
-        span!("node: sky light");
-        sky_light(&buffer, open_top)
-    };
     let buried = bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = std::iter::once((None, surface))
-        .chain(patches.into_iter().map(|(face, s)| (Some(face), s)))
-        .filter_map(|(seam, s)| {
-            let triangles = s.triangle_count();
-            let lo = s.positions.iter().copied().reduce(Vec3::min)?;
-            let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            let mesh = terrain_mesh(s, |p| light_at(&light, &buffer, p));
-            Some(BuiltPart { seam, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles })
+    let parts = (ground.into_iter())
+        .map(|g| {
+            let (triangles, (lo, hi)) = (g.triangle_count(), g.bounds);
+            let mesh = terrain_mesh(g);
+            BuiltPart { seam: None, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
@@ -925,10 +853,22 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     Built { parts, bounds, learned: Some(learned), buried, trees_mesh, cards: cards.is_some(), faces, trees }
 }
 
+/// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the
+/// aprons hold).
+fn faces_of(buffer: &VoxelBuffer, masks: &Masks, light: &Sky, no_surface: bool) -> Faces {
+    let outlines: [Option<Outline>; 6] = std::array::from_fn(|face| Outline::of(buffer, masks, light, face));
+    match (no_surface, &outlines[0]) {
+        (false, _) => Faces::Outlines(Box::new(outlines)),
+        (true, Some(_)) => Faces::Rock,
+        (true, None) => Faces::Open,
+    }
+}
+
 /// The samples of the node one level coarser across `face` on that face,
 /// for the transition patch ([`coarse_face`]); `None` where the patch is
 /// surely empty: that node is known all one side, as is this node's face,
 /// and no edit says otherwise.
+#[cfg_attr(not(test), allow(dead_code))]
 fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer) -> Option<Sheet> {
     let coarse = coarser_across(key, face);
     if let Some(solid) = cache.known_uniform(coarse).filter(|_| !edits.lays(coarse.step())) {
@@ -940,8 +880,10 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
 }
 
 /// A node's transition patches (`mesh/transition.rs`) on `faces`, those
-/// with triangles: each a surface of its own, so it can be shown alone.
-fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Surface)> {
+/// with triangles: each a mesh of its own, so it can be shown alone; not lit yet. Out of use since
+/// chunks close themselves off ([`caps`]); its test still runs.
+#[cfg_attr(not(test), allow(dead_code))]
+fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Packed)> {
     if key.level + 1 >= LEVELS {
         return Vec::new();
     }
@@ -949,8 +891,7 @@ fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, b
         .filter(|face| faces & 1 << face != 0)
         .filter_map(|face| {
             let coarse = coarser_samples(key, face, gen, edits, cache, buffer)?;
-            let mut patch = Surface::default();
-            (add_patch(&mut patch, buffer, face, &coarse) > 0).then_some((face, patch))
+            Some((face, packed_patch(buffer, face, &coarse)?))
         })
         .collect()
 }
@@ -1045,6 +986,7 @@ pub fn stream_terrain(
         let built = block_on(task);
         let again = lod.outdated.remove(&key);
         lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, built);
+        lod.came_from_behind(key);
         if again {
             lod.stale.insert(key);
         }
@@ -1074,7 +1016,7 @@ pub fn stream_terrain(
         let r = lod.resident.get_mut(&key).unwrap();
         if r.shown != show {
             r.shown = show;
-            lod.touch_seams(key);
+            lod.touch_caps(key);
             let r = lod.resident.get_mut(&key).unwrap();
             if show {
                 for part in lod.parts.get(&key).into_iter().flatten().filter(|p| p.tree) {
@@ -1087,7 +1029,7 @@ pub fn stream_terrain(
             }
         }
     }
-    lod.update_seams(&mut commands);
+    lod.update_caps(&mut commands, &mut meshes, &handles, &culling);
     lod.stats.swap_ms += ms(t_swap);
 }
 
@@ -1124,11 +1066,6 @@ fn finer_across(key: NodeKey, face: usize) -> [NodeKey; 4] {
         index[v] += i >> 1;
         NodeKey { level: key.level - 1, index }
     })
-}
-
-/// Whether a node built with patches on `faces` needs one it lacks.
-fn lacks_patches(window: Window, key: NodeKey, faces: u8) -> bool {
-    window.seam_faces(key) & !faces != 0
 }
 
 /// Whether the ray from `o` along `d` meets the box `lo..hi` within `reach`.

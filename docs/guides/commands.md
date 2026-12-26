@@ -77,6 +77,8 @@ Scripted keys and recordings go by the default keys, whatever is bound.
 
 ```bash
 cargo run --release --example isosurface_bench   # timings (flying-edges mesher on test maps and window chunks, the whole window on every core, generator, LOD, culling); release only, since dev builds this crate at opt-level 1; `-- --json=path` writes every timing; `-- culling` (the culling on 21 scenes against the truth; `scene=hills,mountain method=words lines=256 side=1024 why=1`) / `-- foliage` / `-- bands` (one chunk meshed in bands on a pool) run that part alone
+cargo run --release -p atlas-mesh --example mesh_speed   # meshing real chunks, the way of `c7250e7` against today's: times, and that the meshes are the same; `-- steps`, `-- floor`; without Bevy
+cargo run --release -p atlas-mesh --example seams   # ways to close the seams between levels, timed on real chunks, and how well two levels' samples agree
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a --screenshot-frames run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red

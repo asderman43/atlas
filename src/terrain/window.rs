@@ -174,6 +174,7 @@ pub(crate) fn remesh_dirty_chunks(
     handles: Query<&Mesh3d>,
 ) {
     lod.finish_remeshes(&mut commands, &mut meshes, &handles, &mut culling);
+    lod.note_remeshes(dirty.0.iter().copied());
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }
