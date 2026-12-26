@@ -1,5 +1,5 @@
 // Terrain: each pixel takes one sample of one material's texture, but for the
-// few near a border between materials, which take two.
+// few near a border between materials, or between patches of rock, which take two.
 //
 // - **One projection.** A triangle is textured from the side it faces most, so
 //   its texture coordinates are two of the world's three, and the hardware's
@@ -8,6 +8,7 @@
 //   triangle whose three agree needs no more; near the others' borders, and near
 //   the camera, a second is blended in by height, which is the texture's alpha: the
 //   taller texel wins (pebbles over sand) instead of the two fading into mud.
+// - **Rock in shifted patches** (`sample_at`), so that its copies don't line up.
 // - **What changes slowly is in small maps**, not worked out here: the broad
 //   noise (`render/terrain/broad.rs`), what the biome makes of the grass and
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
@@ -155,7 +156,7 @@ fn vertex(v: TerrainVertex) -> Varying {
 
 // How far apart heights must be for one material to fully cover another.
 const BLEND_DEPTH: f32 = 0.18;
-// How far from the camera materials are blended, in units.
+// How far from the camera materials and patches are blended, in units.
 const BLEND_REACH: f32 = 150.0;
 
 const LUMINANCE: vec3<f32> = vec3(0.3, 0.59, 0.11);
@@ -225,6 +226,44 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
         }
     }
     return c;
+}
+
+// Rock is laid in patches, each the texture shifted elsewhere, so that no copy lies
+// beside its like. The patches are bands of a slow noise, `PATCHES` over its whole
+// range: some 10 to 25 units wide. It is read along the face, not as `slow` is, which
+// would stretch them on walls.
+const PATCHES: f32 = 6.0;
+// How far a patch goes on under its neighbour, in bands (a unit or two).
+const PATCH_EDGE: f32 = 0.12;
+
+fn shift(band: f32) -> vec2<f32> {
+    let h = ihash(bitcast<u32>(i32(band)));
+    return vec2(f32(h & 0xffffu), f32(h >> 16u)) / 65536.0;
+}
+
+// A material's texel. `along` and `down` are `uv`'s derivatives, passed because
+// neighbouring pixels can be of materials of other sizes and of other patches.
+fn sample_at(channel: u32, uv: vec2<f32>, along: vec2<f32>, down: vec2<f32>, near: bool) -> vec4<f32> {
+    let size = repeats[channel >> 2u][channel & 3u];
+    var at = uv * size;
+    var edge = PATCH_EDGE;
+    var beside = 0.0;
+    if (channel == STONE || channel == DEEP_STONE) {
+        let bands = textureSampleGrad(broad, textures_sampler, uv / BROAD_UNITS, along / BROAD_UNITS, down / BROAD_UNITS).w * PATCHES;
+        let band = floor(bands);
+        let over = bands - band;
+        edge = min(over, 1.0 - over);
+        beside = select(band - 1.0, band + 1.0, over > 0.5);
+        at += shift(band);
+    }
+    let texel = textureSampleGrad(textures, textures_sampler, at, channel, along * size, down * size);
+    // Where two patches meet, near the camera, both: the taller texel wins.
+    if (near && edge < PATCH_EDGE) {
+        let other = textureSampleGrad(textures, textures_sampler, uv * size + shift(beside), channel, along * size, down * size);
+        let higher = texel.a - other.a + edge / PATCH_EDGE;
+        return mix(other, texel, clamp(0.5 + 0.5 * higher / BLEND_DEPTH, 0.0, 1.0));
+    }
+    return texel;
 }
 
 // A material as it is here: its texture's colour, and what the place makes of it.
@@ -363,18 +402,16 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     }
 
     let channel = two.channel.x;
-    // The derivatives passed: neighbouring pixels can be of materials of other sizes.
     let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
     let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
-    let size = repeats[channel >> 2u][channel & 3u];
-    let texel = textureSampleGrad(textures, textures_sampler, uv * size, channel, along * size, down * size);
+    let near = dot(offset, offset) < BLEND_REACH * BLEND_REACH;
+    let texel = sample_at(channel, uv, along, down, near);
     var colour = look(channel, texel.rgb, world, slow);
     // Near a border the second one too, blended by height plus weight. Farther than
     // `BLEND_REACH` the line between the two is as sharp either way.
-    if (two.weight.y > 0.01 && dot(offset, offset) < BLEND_REACH * BLEND_REACH) {
+    if (two.weight.y > 0.01 && near) {
         let other = two.channel.y;
-        let repeat = repeats[other >> 2u][other & 3u];
-        let second = textureSampleGrad(textures, textures_sampler, uv * repeat, other, along * repeat, down * repeat);
+        let second = sample_at(other, uv, along, down, near);
         let higher = texel.a + two.weight.x - second.a - two.weight.y;
         // The taller covers the other wholly once it is `BLEND_DEPTH` over it.
         let shares = max(BLEND_DEPTH - max(vec2(-higher, higher), vec2(0.0)), vec2(0.0));
