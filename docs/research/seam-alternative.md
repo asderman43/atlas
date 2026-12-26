@@ -170,7 +170,7 @@ patches' corners on the middle of an edge; caps have none there.
 
 **Digging at a border of levels**, 137 and 208 units off, 200 frames each, the eye still or moving
 along the border, digging or building all the while: below the horizon sky through the ground in
-**no** frame of 800 after. Before, in 2 frames of the 200 of one run and 4 of another, a pixel each.
+**no** frame of 800 after. Before, in 34 of 800 (0, 2, 4 and 28 a run), a pixel or two each.
 
 **Chunks that are all rock.** Does another level's chunk have air on a face of theirs? From 20 eyes,
 all levels: 9,988 such pairs, **none** has. So only digging can, and only there do they get walls.
