@@ -22,6 +22,7 @@ One rule for caves, hills and mountains, up to level 3 (about 1 km; further: "Fa
 - `Sight::learned` and `forget` keep `known`, `air` and `rock` true for a far chunk, but send the fan nothing about it.
 - **All are built, and none is hidden** (`out_of_sight`, `cull_terrain`), those under the ground too. Bevy leaves out what is outside the camera, depth what is behind a hill.
 - **Don't leave far chunks under the ground out by the ground's height:** ravines and cave mouths run down into most of them, and they show as holes.
+- **One that splits** has all its finer parts built, those under the ground too (`Culling::gets_to`): no line can say which are seen.
 - In view, a far chunk is built after the near ones in sight that have nothing drawn (`Sight::rank`: 1).
 - Tests: `src/visibility/world_tests/far.rs` (all there and drawn), `sight.rs` (rank; no line meets or asks for one).
 
@@ -67,6 +68,6 @@ Everything there: `--all-chunks --command "culling off"`. Then `image_diff a.png
 
 ## The harness (`examples/isosurface_bench/culling/`)
 
-`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
+`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs`, the generator or `VIEW` changes; past level 3 it scores the fan, which the game doesn't ask there). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
 
 21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).

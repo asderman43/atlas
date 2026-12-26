@@ -130,9 +130,10 @@ impl Culling {
     }
 
     /// Whether a line got to the part of `old` that finer `key` is to take the place of. One
-    /// built just now may not have been looked at: until it has, any part may be in sight.
+    /// built just now may not have been looked at: until it has, any part may be in sight. So may
+    /// any of a far one: no line says anything of it ([`far`]).
     pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> bool {
-        self.sight.gets_to(old, key).unwrap_or_else(|| self.is_fresh(old, self.now))
+        far::is_far(old) || self.sight.gets_to(old, key).unwrap_or_else(|| self.is_fresh(old, self.now))
     }
 
     fn is_fresh(&self, key: NodeKey, now: f32) -> bool {

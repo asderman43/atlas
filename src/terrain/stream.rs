@@ -1328,6 +1328,19 @@ mod tests {
         assert_eq!(away(&mut lod, &culling), 0);
     }
 
+    /// No line says what of a far node is seen, however long it was there: its parts under the
+    /// ground are made too, or a ravine in it would be a hole when it splits.
+    #[test]
+    fn a_far_node_split_waits_for_its_parts_under_the_ground() {
+        let mut lod = lod();
+        let old = NodeKey { level: 4, index: IVec3::new(3, -1, 3) };
+        assert!(old.children().iter().all(|k| is_buried(*k, &lod.gen)));
+        lod.wanted = old.children().into_iter().collect();
+        lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
+        let away = lod.out_of_sight(&Culling::default(), &EditStore::default(), Vec3::new(0.0, 500.0, 0.0), 0.0);
+        assert!(away.is_empty(), "left out: {away:?}");
+    }
+
     /// Runs `test` with an old node whose ground is hidden and a tree on it drawn.
     fn with_a_tree(old: NodeKey, test: impl Fn(&mut Commands, &mut Culling, Part) + Send + Sync + 'static) {
         use atlas_visibility::objects::Group;
