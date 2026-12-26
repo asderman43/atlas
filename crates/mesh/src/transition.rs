@@ -7,9 +7,9 @@
 //! (`MeshOptions::chunk`). On a face plane shared by a fine node and a
 //! coarse one, the fine mesh ends along the contour of the fine samples in
 //! that plane; the coarse mesh along the contour of the coarse samples,
-//! which sit on every other fine sample (and may differ from them: the
-//! generator drops caves at coarse steps). Between the two contours lies a
-//! gap, all of it in the plane.
+//! which sit on every other fine sample: what is thinner than their spacing
+//! can lie between them. (Caves are carved at every step; none is left out.)
+//! Between the two contours lies a gap, all of it in the plane.
 //!
 //! **The patch** is that gap, filled: the part of the plane where exactly
 //! one side is solid. Where only the fine side is solid, rock ends at the

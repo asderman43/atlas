@@ -7,7 +7,8 @@ now: docs/memory/culling.md
 # Cave LOD: don't build caves nobody can see (proposal)
 
 > **Replaced 2026-12-24:** every chunk out of sight is left out now, caves or not
-> (`docs/memory/culling.md`).
+> (`docs/memory/culling.md`). Caves are carved at every level: where this says that coarse levels
+> have none, it is out of date.
 
 Status: **built (option A, agreed 2026-12-05).** See "As built" at the end: it
 keeps the level-0 tiling and uses solid stand-ins, not coarse nodes.
