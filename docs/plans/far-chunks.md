@@ -12,7 +12,9 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 
 - **Agreed 2026-12-26** ("Yes, build it"): `VIEW` may change, the disk is left out for now. The code that picks the levels isn't touched, and
   caves aren't cut out of the meshes.
-- Built: task 1. Next: task 2, then pictures and timings.
+- **Built, measured and written up** (tasks 1 to 4). The disk copy is left out.
+- Open: the user is asked about the edge at the horizon, older than this: land in full fog and the sky differ in colour
+  ([rendering](../memory/rendering.md)).
 
 ## Tasks
 
@@ -28,12 +30,13 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
    - Tests, in the app (`src/visibility/world_tests`): at rest every wanted far chunk with a surface that isn't under the ground is there and not
      hidden; one under the ground is not there; digging down into one makes it be built. And in `sight.rs`: the rank; the fan never asks for a far chunk nor meets one.
    - Check: `cargo test --release --lib visibility`, `cargo test -p atlas`.
-2. [ ] **5 km** (implementer). `VIEW` 5000 and its comment, `FOG`'s end 4800 and every place that repeats 3200, and the climate map (`src/render/terrain/climate.rs`): 512 texels of 16 are 4096 to each side, less `REBAKE` 1500, so only 2600 are sure. `TEXEL` 32 gives 6692; the shader must follow.
+   - **Departed from, the same day:** the under-the-ground rule in `out_of_sight`, and its tests, were dropped. It left holes.
+2. [x] **5 km** (implementer). `VIEW` 5000 and its comment, `FOG`'s end 4800 and every place that repeats 3200, and the climate map (`src/render/terrain/climate.rs`): 512 texels of 16 are 4096 to each side, less `REBAKE` 1500, so only 2600 are sure. `TEXEL` 32 gives 6692; the shader must follow.
    - Check: `cargo test -p atlas-world -p atlas-visibility -p atlas`; the coordinator's pictures.
-3. [ ] **Measured** (coordinator): pictures, `pops`, a flight, frame time, memory, against the build before.
-4. [ ] **Docs** (docs-writer): `culling.md`, `lod-streaming.md`, `rendering.md`, a decision page, `ideas.md`.
+3. [x] **Measured** (coordinator): pictures, `pops`, a flight, frame time, memory, against the build before.
+4. [x] **Docs** (docs-writer): `culling.md`, `lod-streaming.md`, `rendering.md`, a decision page, `ideas.md`.
 
-## What exists
+## What there was before
 
 - `select` gives level 4 from about 1 km, 5 from 2 km, 6 from 4 km, up to `VIEW` (3400). Fog ends at 3200.
 - The fan's lines decide what is built and drawn at every distance.
@@ -63,39 +66,21 @@ Not measured: the graphics card's time, and dug land.
 
 "Far" is level 4 and coarser. `select` never gives those nearer than 960 units.
 
-1. **One fact a chunk, worked out once when it is built: has it open ground?** One wholly under the ground (`buried`) is never drawn. That is all that
-   is precomputed.
-2. **Each frame: is its box in front of the camera?** Bevy does this already for every mesh.
-3. **Drawn if both.** What a hill hides is drawn too, and thrown away by depth. So are the caves inside a chunk.
-4. **To the fan every far chunk is open air.** Its lines go through, meet nothing and ask for nothing. Every far chunk with open ground is built, in view first.
-5. **Seams:** the rule stays. None between two chunks of one level; caps only at the changes, near 1, 2 and 4 km.
-6. **5 km:** `VIEW` from 3400 to 5000 and the fog's end from 3200 to 4800. `VIEW` is one number in `lod.rs`; how levels are picked stays as it is.
-   The near land gets a little clearer. Pictures for the user first.
-7. **On disk, if wanted:** `data/cache/far/`, a file a chunk: packed ground, outlines, trees, and the fact of point 1. Its key is the seed and a hash of the
-   source that decides the land and the mesh; another key, a bad checksum or no file means it is made again. Dug or felled chunks are
-   never kept there. It sets aside "meshes on disk: no" ([chunk-records](chunk-records.md)) for far chunks.
-
-## What the disk brings
-
-Little: the whole ring is some 0.4 to 0.5 s of one thread's work (*estimated* from level 4), about 0.1 s on four. It is the last step.
-
-## Order
-
-1. Far chunks drawn by the two tests; the fan stopped at them.
-2. `VIEW` and the fog. Pictures.
-3. Measure; the memory files and a decision page.
-4. The disk, if wanted.
+1. **Nothing is precomputed.** The plan first had one fact a chunk, "wholly under the ground, never drawn". It was built and dropped:
+   ravines and cave mouths run down into most of those chunks ([decision](../decisions/2026-12-26-far-chunks.md)).
+2. **Every far chunk is built and none hidden.** Bevy leaves out what is outside the camera, depth what a hill hides.
+3. **To the fan every far chunk is open air.** Its lines go through, meet nothing and ask for nothing. In view it is built after the near ones in sight.
+4. **Seams:** the rule stays. None between two chunks of one level; caps only at the changes, near 1, 2 and 4 km.
+5. **5 km:** `VIEW` 5000, the fog's end 4800, the climate map's texel 32. How levels are picked stays as it is.
+6. **On disk:** left out ([ideas](ideas.md) b).
 
 ## How it is checked
 
-- **Tests:** a far chunk with open ground is always built and drawn; one under the ground never; no line meets or asks for a far one; digging into a
-  far chunk makes the fact anew.
-- **Pictures** from the ground, a hill and a peak against `--all-chunks` with the culling off: no holes.
-- **`pops`** over a flight across 1 km; **`chunk_speed -- late`**: near chunks no later than now.
-- **Frame time and mesh memory** at 1080p before and after. Target: no slower than now.
+- **Tests:** every far chunk with a surface is there and drawn, those under the ground and after a change too; no line meets or asks for a far one.
+- **Pictures, a flight, frame time, memory** against the build before: numbers in the [decision](../decisions/2026-12-26-far-chunks.md).
+  The graphics card is roughly 0.3 to 0.6 ms slower, so the target "no slower" isn't met.
 
 ## Risks
 
-- **More is built than now:** far chunks behind hills too. They must queue behind near ones in sight.
-- **A cave mouth** that leads down into a chunk under the ground shows a hole at its back, 1 km away or more.
-- **Pixels** drawn behind hills. Not measured.
+- **More is built than before:** far chunks behind hills and under the ground too, and more mesh memory.
+- **Pixels** drawn behind hills cost the graphics card time.
