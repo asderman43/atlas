@@ -75,6 +75,9 @@ def main():
             # `docs/plans/<slug>.md` and the like are patterns, not paths.
             if re.search(r"[<*{]", m[0]):
                 continue
+            # A plan's front matter names its branch, which may be `docs/<slug>`.
+            if text[:m.start()].endswith("\nbranch: "):
+                continue
             if (ROOT / m[0]).exists():
                 continue
             if m[0] in WAITING.get(name, ()):

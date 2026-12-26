@@ -1,11 +1,19 @@
 ---
-status: proposed
-updated: 2026-12-26
+status: agreed
+updated: 2026-12-27
+branch: docs/graphics-plan
 ---
 
 # Graphics: vertex light and shadows
 
-Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md). Nothing is built.
+## Now
+
+- **Agreed 2026-12-27** ("implement the lighting.md", no questions). Built on the plan's own branch, with
+  `feature/far-chunks` merged in: the plan needs Bevy 0.20 and the far chunks on disk.
+- Task 5c is added: the design had cross-border light and torches, but no task built them.
+- Next: task 1. After the tasks: a second agent works on speed and memory.
+
+Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
 ## Aim and idea
 
@@ -223,6 +231,7 @@ chunk against under 0.05 ms.
 | 4 | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 2 of 255; trials 5 and 7 |
+| 5c | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
 | 6 | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 
