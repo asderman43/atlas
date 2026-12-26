@@ -173,6 +173,12 @@ fn draw_mode(v: &str) -> Result<(), String> {
     crate::render::draw::DrawMode::parse(v).map(|_| ()).ok_or_else(|| "expected normal, faces, wire or off".into())
 }
 
+/// None (0), or one that leaves a frame's wait at a second or less.
+fn frame_cap(v: &str) -> Result<(), String> {
+    within(v, 0.0, f32::MAX)?;
+    if v.trim().parse::<f32>().is_ok_and(|n| n > 0.0 && n < 1.0) { Err("expected 0, for no limit, or a number from 1 up".into()) } else { Ok(()) }
+}
+
 fn quality(v: &str) -> Result<(), String> {
     if ["high", "low"].contains(&v.trim()) { Ok(()) } else { Err("expected high or low".into()) }
 }
@@ -189,7 +195,7 @@ const fn key(name: &'static str, default: &'static str, help: &'static str) -> O
 pub const OPTIONS: &[Opt] = &[
     // Graphics.
     Opt { name: "vsync", old: Old::Off("ATLAS_NOVSYNC"), group: Group::Graphics, takes: ON_OFF, check: is_on_off, default: "on", help: "Wait for the screen before showing a frame. Off measures a frame's real cost." },
-    Opt { name: "fps-cap", old: Old::Is("ATLAS_FPS_CAP"), group: Group::Graphics, takes: "N", check: |v| within(v, 0.0, f32::MAX), default: "80", help: "Frames a second at most; 0 for no limit. Room to spare for the graphics card avoids stutter." },
+    Opt { name: "fps-cap", old: Old::Is("ATLAS_FPS_CAP"), group: Group::Graphics, takes: "N", check: frame_cap, default: "80", help: "Frames a second at most; 0 for no limit. Room to spare for the graphics card avoids stutter." },
     Opt { name: "frame-latency", old: Old::Is("ATLAS_FRAME_LATENCY"), group: Group::Graphics, takes: "N", check: |v| whole(v, 1, 3), default: "2", help: "Frames the graphics card may have waiting, 1 to 3. Fewer answer quicker, more run smoother." },
     Opt { name: "fov", old: Old::None, group: Group::Graphics, takes: "DEGREES", check: |v| within(v, 30.0, 75.0), default: "45", help: "How wide the view is from bottom to top, 30 to 75 degrees." },
     Opt { name: "tree-fade", old: Old::Is("ATLAS_TREE_FADE"), group: Group::Graphics, takes: "SECONDS", check: |v| within(v, 0.0, 600.0), default: "0.4", help: "Seconds a tree takes to fade from one level of detail to the next." },

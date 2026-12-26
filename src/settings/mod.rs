@@ -131,6 +131,18 @@ pub fn report() {
 mod tests {
     use super::*;
 
+    /// Under one a frame would wait for seconds, or for longer than a wait can be.
+    #[test]
+    fn a_frame_cap_is_none_or_one_and_up() {
+        let check = options::by_name("fps-cap").unwrap().check;
+        for good in ["0", "1", "59.9", "80", "1e9"] {
+            assert_eq!(check(good), Ok(()), "{good}");
+        }
+        for bad in ["0.5", "1e-30", "1e-44", "-1", "inf", "NaN"] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
     fn sources<'a>(launch: &'a [(&'static str, &str)], vars: &'a [(&str, &str)], file: &'a [(&'static str, &str)]) -> Sources<impl Fn(&str) -> Option<String> + 'a> {
         let own = |v: &[(&'static str, &str)]| v.iter().map(|(n, v)| (*n, v.to_string())).collect();
         Sources { launch: own(launch), var: |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()), file: own(file) }

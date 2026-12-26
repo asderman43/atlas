@@ -192,7 +192,7 @@ impl Config {
             record: get("ATLAS_RECORD").map(PathBuf::from),
             record_hitch_ms: parse("ATLAS_RECORD_HITCH_MS").unwrap_or(33.0),
             default_pools: set("ATLAS_DEFAULT_POOLS"),
-            fps_cap: parse("ATLAS_FPS_CAP").map_or(Some(FPS_CAP), |f| (f > 0.0).then_some(f)),
+            fps_cap: parse("ATLAS_FPS_CAP").map_or(Some(FPS_CAP), |f| (f > 0.0).then_some(f.max(1.0))),
             exp: get("ATLAS_EXP").map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
             async_threads: get("ATLAS_ASYNC_THREADS").and_then(|v| v.trim().parse().ok()),
             frame_latency: get("ATLAS_FRAME_LATENCY").and_then(|v| v.trim().parse().ok()),
