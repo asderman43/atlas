@@ -4,7 +4,7 @@
 //! in wet forest: [`Tint`]) and how much of the rock is badlands, exactly where
 //! the generator put the biomes.
 //!
-//! `SIZE`² texels of `TEXEL` world units (8 km across), re-baked on the
+//! `SIZE`² texels of `TEXEL` world units (16 km across), re-baked on the
 //! async pool when the camera has gone `REBAKE` from the map's centre.
 //! Outside the map its edge goes on.
 
@@ -16,16 +16,18 @@ use bevy::{
 };
 
 use crate::render::{terrain::material::TerrainMaterial, MainCamera};
-use atlas_world::generator::WorldGen;
+use atlas_world::{generator::WorldGen, lod::VIEW};
 use crate::terrain::stream::TerrainLod;
 
 /// Texels per side.
 pub const SIZE: usize = 512;
 /// World units per texel.
-pub const TEXEL: f32 = 16.0;
+pub const TEXEL: f32 = 32.0;
 /// How far the camera may go from the map's centre before it is baked
 /// again round it.
 const REBAKE: f32 = 1500.0;
+// All that is drawn lies on the map, however far the camera has strayed since it was baked.
+const _: () = assert!(SIZE as f32 * TEXEL * 0.5 - REBAKE > VIEW);
 
 /// The map's image and where it lies.
 #[derive(Resource)]
@@ -189,7 +191,7 @@ mod tests {
     #[test]
     fn the_map_holds_the_generators_climate() {
         let gen = WorldGen::default();
-        let origin = gen.window_centre() - 4000.0;
+        let origin = gen.window_centre() - SIZE as f32 * TEXEL * 0.5;
         let data = bake(&gen, origin);
         for &(x, z) in &[(0usize, 0usize), (100, 400), (511, 511), (256, 256)] {
             let c = gen.climate(origin + (Vec2::new(x as f32, z as f32) + 0.5) * TEXEL);

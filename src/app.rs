@@ -48,7 +48,7 @@ pub(crate) const SUN: Vec3 = Vec3::new(-0.55, 0.62, 0.55);
 
 /// Distance fog: colour, start, end. It ends inside the LOD view distance (`lod::VIEW`), so nothing pops at the
 /// horizon. The sky is the clear colour, the fog's, so far terrain fades into it without a seam.
-pub(crate) const FOG: (Color, f32, f32) = (Color::srgb(0.62, 0.77, 0.94), 260.0, 3200.0);
+pub(crate) const FOG: (Color, f32, f32) = (Color::srgb(0.62, 0.77, 0.94), 260.0, 4800.0);
 
 /// The camera's far plane: beyond the fog.
 pub(crate) const FAR: f32 = 12_000.0;

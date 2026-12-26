@@ -37,8 +37,8 @@ pub const SPLIT: f32 = 1.0;
 /// camera hovering at the threshold doesn't flip it every frame.
 pub const MERGE: f32 = 1.25;
 
-/// Nodes farther than this from the camera aren't drawn: past the fog.
-pub const VIEW: f32 = 3400.0;
+/// Nodes farther than this from the camera aren't drawn: 5 km, past the fog's end.
+pub const VIEW: f32 = 5000.0;
 
 /// No terrain reaches this high (the great peaks top out near 650), so no
 /// node above it is selected.

@@ -188,12 +188,12 @@ mod tests {
 
     #[test]
     fn fog_runs_from_day_to_cave() {
-        let day = (Color::srgb(0.6, 0.7, 0.9), 260.0, 3200.0);
+        let day = (Color::srgb(0.6, 0.7, 0.9), 260.0, 4800.0);
         let a = fog_at(day, 0.0);
-        assert!((a.1 - 260.0).abs() < 0.01 && (a.2 - 3200.0).abs() < 0.1);
+        assert!((a.1 - 260.0).abs() < 0.01 && (a.2 - 4800.0).abs() < 0.1);
         let b = fog_at(day, 1.0);
         assert!((b.1 - CAVE_FOG.1).abs() < 0.01 && (b.2 - CAVE_FOG.2).abs() < 0.01);
         let mid = fog_at(day, 0.5);
-        assert!(mid.2 < 3200.0 && mid.2 > CAVE_FOG.2);
+        assert!(mid.2 < 4800.0 && mid.2 > CAVE_FOG.2);
     }
 }
