@@ -10,6 +10,8 @@ code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isos
 
 What was tried, and measured: `docs/research/culling-metadata.md`. The ones before it: `docs/culling.md`.
 
+**The goal: nothing in sight is lost, before exactness.** Some over-draw is fine; time comes last. Why, and which special cases mend what: `docs/decisions/2026-12-25-culling-lessons.md`. Not met yet: flying, chunks still come late (why, and what was done: `docs/research/chunk-speed.md`). What to try next: `docs/research/culling-next-datatypes.md`.
+
 One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule), its grass with it. Trees go by a rule of their own ("Objects", below).
 
 ## The lines (`crates/visibility`)

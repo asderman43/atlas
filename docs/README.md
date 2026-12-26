@@ -60,6 +60,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-07 no character or sound](decisions/2026-12-07-no-character-or-sound.md)
 - [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
 - [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
+- [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 
 ## Design
 
@@ -100,6 +101,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [chunk-compression](research/chunk-compression.md): the fastest ways to pack samples and meshes, for memory and disk; raw notes in `research/chunk-compression-notes/`
 - [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
 - [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
+- [culling-next-datatypes](research/culling-next-datatypes.md): what a chunk could keep next, and a brief to start the search from
 
 ## Culling, not sorted yet
 
