@@ -187,6 +187,7 @@ examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
 examples/pops.rs                one-frame pops in a frame sequence (chunks blinking out)
+tools/                          Python tools for making assets, a uv project: texture_maker
 scripts/                        record_report.py, perf.py, tracy_report.py, fps_bench.py, gpu_summary.py, setup_tracy.sh, reset_world.sh
 docs/design/flying-edges.md            design notes: mesher, textures
 docs/design/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
@@ -529,9 +530,11 @@ it).
 
 Files in `assets/textures/terrain/`, a folder a material (grass, dirt, sand,
 stone, deep stone, snow, gravel, moss): a colour, a height and, if wanted, a
-normal map, 1024×1024 over 32 units. **Put your own in as the README there
-says.** Those that ship are drawn by `examples/make_textures`, in the palettes
-the game had when it drew them itself. A missing or broken file is a warning,
+normal map, up to 1024×1024, 32 or 64 units a copy. **Put your own in as the README there
+says.** Stone is cut from a photo
+with the texture maker (`uv run --project tools texture_maker`, `tools/README.md`);
+the others are drawn by `examples/make_textures`, in the palettes the game had when
+it drew them itself. A missing or broken file is a warning,
 and that material drawn by the code as before.
 
 At the first start they are made into one BC7 texture array with mips, 11 MB
@@ -542,8 +545,10 @@ whatever files are used (3 with `--texture-quality low`), kept in
 triangle faces most. Where materials meet near the camera it takes two, and the
 taller texel wins, so pebbles stand over sand instead of the two averaging to
 mud. Grass turns to dirt on steep slopes at a ragged line, and broad patches of
-light, dark and dry come from one small map. This is 12 to 40 times cheaper than
-the triplanar blend before it: `docs/research/terrain-texturing.md`.
+light, dark and dry come from one small map. Rock is laid in shifted
+patches, so its copies don't line up. On a GTX 1060 at 1080p the terrain's pass takes
+about 0.7 to 1.1 ms where the triplanar blend before it took 5 to 16, in single runs:
+`docs/research/terrain-texturing.md`.
 
 ### Caves after dark (`world/light.rs`, `render/light/cave.rs`)
 

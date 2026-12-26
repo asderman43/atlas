@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 ---
 
@@ -19,6 +19,8 @@ A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 - `crates/visibility` (`atlas-visibility`, over world): what can be seen. `fan/` (lines from the eye), `words.rs` (what each chunk keeps of its samples for them), `grid.rs`, `crests.rs`. The game side is `src/visibility/` (`docs/memory/culling.md`).
 - `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), the replay format (`replay`: a recording's frames.csv as a camera path and keys) (`docs/guides/perf-tooling.md`).
+
+Beside them `tools/`: Python tools for making assets, one uv project, a folder for each (`tools/README.md`: `texture_maker`). `scripts/` holds the checks and measurements, plain Python. Tracy's programs go into `tools/bin`, which git leaves out.
 
 The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_math`, all but voxel `bevy_platform` too; perf only `libc`). Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 

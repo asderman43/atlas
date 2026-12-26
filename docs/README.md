@@ -36,6 +36,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
 - [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
 - [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
+- `tools/README.md`: the Python tools (a uv project); the texture maker
 
 ## Plans
 
@@ -79,6 +80,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
+- [terrain-texturing](research/terrain-texturing.md): what the terrain's texturing costs, measured, and the least it can
+- [texture-repetition](research/texture-repetition.md): hiding that a texture repeats, at about one sample a pixel
+- [texture-projection-edges](research/texture-projection-edges.md): the edges where two sides' textures meet
 
 ## Culling, not sorted yet
 

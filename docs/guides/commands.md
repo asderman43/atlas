@@ -83,6 +83,8 @@ cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240] 
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
 cargo run --release --example texture_sheet -- sheet.ppm  # the fallback textures made in code, each layer tiled 3×3
 cargo run --release --example make_textures -- assets/textures/terrain [grass]   # draws the terrain's own textures again, over the files there (all, or those named)
+uv run --project tools texture_maker [picture]   # a terrain texture from a photo, by questions, shown before it is saved (tools/texture_maker/README.md); in tools/: uv run texture_maker
+uv run --project tools python -m unittest discover -s tools   # the Python tools' tests
 ```
 
 ## Scripted runs
