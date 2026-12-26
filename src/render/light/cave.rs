@@ -143,7 +143,7 @@ pub fn cave_light(
 }
 
 /// The daylight fog the cave fog blends from: colour, start, end. Fixed
-/// since the day cycle was removed: [`FOG`](crate::app::FOG).
+/// since the day cycle was removed: [`fog`](crate::app::fog).
 #[derive(Resource)]
 pub struct DayFog(pub (Color, f32, f32));
 

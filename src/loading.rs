@@ -3,7 +3,7 @@
 //! with [`WorldReady`] saying since when.
 
 use crate::app::FAR;
-use crate::app::FOG;
+use crate::app::fog;
 use crate::app::SUN;
 use crate::dev::config::config;
 use crate::dev::dig_override;
@@ -295,6 +295,7 @@ pub(crate) fn finish_loading(
     lod.start_all(eye);
     commands.insert_resource(culling);
     commands.insert_resource(Starting);
+    let (colour, start, end) = fog(crate::dev::config::config().view_distance);
     let mut camera = commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { far: FAR, fov: crate::dev::config::config().fov.to_radians(), ..default() }),
@@ -303,8 +304,8 @@ pub(crate) fn finish_loading(
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),
         NoclipCamera::from_transform(&Transform::from_translation(eye).looking_at(focus, Vec3::Y)),
         DistanceFog {
-            color: FOG.0,
-            falloff: FogFalloff::Linear { start: FOG.1, end: FOG.2 },
+            color: colour,
+            falloff: FogFalloff::Linear { start, end },
             ..default()
         },
     ));

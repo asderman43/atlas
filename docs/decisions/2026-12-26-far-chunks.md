@@ -57,6 +57,19 @@ Windows machine, 1920x1080, release. Before: 629c9d8, 3.4 km. After: 5 km.
   by turns, the least, and the card's clock varies. At 3.4 km without the lines (with the dropped rule) the
   peak was no slower, three runs by turns.
 
+## The view distance, a setting
+
+The same day the user missed mountains 6 to 8 km off, and asked for it to be configurable: `--view-distance`, 2 to 12 km, 8 by
+default. The fog, the climate map and the far plane follow. How levels are picked is the same. Release, 1920x1080, two runs each by turns:
+
+| | 5 km | 8 km | 12 km |
+|---|---|---|---|
+| ground meshes at start, MB: plain (-2433,81,-850) / peak | 131 / 273 | 149 / 286 | 158 / 297 |
+| card, depth prepass and opaque pass, plain, ms | 1.26, 1.02 | 1.58, 1.60 | 1.30, 1.29 |
+| the same, peak | 2.47, 1.82 | 2.06, 2.10 | 1.96, 2.16 |
+
+The card's times differ by no more than they do from run to run. At 8 km the plain's picture is the same as with everything built.
+
 ## Measured: the disk copy
 
 Release, a data folder of its own.

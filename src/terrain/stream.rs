@@ -670,7 +670,7 @@ impl TerrainLod {
     /// Selects the nodes round `camera`. Nothing is built unasked: [`stream_terrain`] builds
     /// what lines get to; [`Self::start_progress`] says when all are in.
     pub fn start_all(&mut self, camera: Vec3) {
-        let selection = select(camera, self.window, &self.split);
+        let selection = select(camera, self.window, crate::dev::config::config().view_distance, &self.split);
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
     }
@@ -1076,7 +1076,7 @@ pub fn stream_terrain(
     for key in std::mem::take(&mut lod.unlearned) {
         culling.unlearn(key);
     }
-    let selection = select(eye, lod.window, &lod.split);
+    let selection = select(eye, lod.window, crate::dev::config::config().view_distance, &lod.split);
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
     // Those out of sight: nothing built.

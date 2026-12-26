@@ -4,7 +4,7 @@
 //! in wet forest: [`Tint`]) and how much of the rock is badlands, exactly where
 //! the generator put the biomes.
 //!
-//! `SIZE`² texels of `TEXEL` world units (16 km across), re-baked on the
+//! `SIZE`² texels, as large as the view distance needs ([`texel`]), re-baked on the
 //! async pool when the camera has gone `REBAKE` from the map's centre.
 //! Outside the map its edge goes on.
 
@@ -15,19 +15,27 @@ use bevy::{
     tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task},
 };
 
+use crate::dev::config::config;
 use crate::render::{terrain::material::TerrainMaterial, MainCamera};
-use atlas_world::{generator::WorldGen, lod::VIEW};
+use atlas_world::generator::WorldGen;
 use crate::terrain::stream::TerrainLod;
 
 /// Texels per side.
 pub const SIZE: usize = 512;
-/// World units per texel.
-pub const TEXEL: f32 = 32.0;
+/// Texels are whole multiples of this many world units, so the map's corner is exact.
+const TEXEL_STEP: f32 = 8.0;
+/// The finest a texel is, world units.
+const FINEST: f32 = 32.0;
 /// How far the camera may go from the map's centre before it is baked
 /// again round it.
 const REBAKE: f32 = 1500.0;
-// All that is drawn lies on the map, however far the camera has strayed since it was baked.
-const _: () = assert!(SIZE as f32 * TEXEL * 0.5 - REBAKE > VIEW);
+
+/// World units per texel for a view distance of `view`: all that is drawn lies on the map,
+/// however far the camera has strayed since it was baked.
+pub fn texel(view: f32) -> f32 {
+    let needed = (view + REBAKE) / (SIZE as f32 * 0.5);
+    (((needed / TEXEL_STEP).floor() + 1.0) * TEXEL_STEP).max(FINEST)
+}
 
 /// The map's image and where it lies.
 #[derive(Resource)]
@@ -107,8 +115,8 @@ impl ClimateMap {
 }
 
 /// Heat and moisture per texel (RGBA8: heat, moisture, 0, 255), texel
-/// centres at `origin + (i + 0.5) · TEXEL`. Rows split over threads.
-pub fn bake(gen: &WorldGen, origin: Vec2) -> Vec<u8> {
+/// centres at `origin + (i + 0.5) · texel`. Rows split over threads.
+pub fn bake(gen: &WorldGen, origin: Vec2, texel: f32) -> Vec<u8> {
     let mut out = vec![0u8; SIZE * SIZE * 4];
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let rows = SIZE.div_ceil(threads);
@@ -117,7 +125,7 @@ pub fn bake(gen: &WorldGen, origin: Vec2) -> Vec<u8> {
             scope.spawn(move || {
                 for (j, px) in chunk.chunks_mut(4).enumerate() {
                     let (x, z) = (j % SIZE, k * rows + j / SIZE);
-                    let c = gen.climate(origin + (Vec2::new(x as f32, z as f32) + 0.5) * TEXEL);
+                    let c = gen.climate(origin + (Vec2::new(x as f32, z as f32) + 0.5) * texel);
                     px.copy_from_slice(&[(c.heat * 255.0).round() as u8, (c.moist * 255.0).round() as u8, 0, 255]);
                 }
             });
@@ -135,6 +143,7 @@ pub fn follow_climate(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
 ) {
+    let texel = texel(config().view_distance);
     if let Some(task) = map.task.as_mut() {
         let Some((origin, made)) = block_on(poll_once(task)) else { return };
         map.task = None;
@@ -144,9 +153,9 @@ pub fn follow_climate(
         images.remove(&std::mem::replace(&mut map.image, tints));
         images.remove(&std::mem::replace(&mut map.badlands, badlands));
         map.origin = Some(origin);
-        info!("climate map baked round {}", origin + SIZE as f32 * TEXEL * 0.5);
+        info!("climate map baked round {}", origin + SIZE as f32 * texel * 0.5);
         if let Some(mut m) = materials.get_mut(&lod.material) {
-            m.extension.params = Vec4::new(m.extension.params.x, origin.x, origin.y, 1.0 / (SIZE as f32 * TEXEL));
+            m.extension.params = Vec4::new(m.extension.params.x, origin.x, origin.y, 1.0 / (SIZE as f32 * texel));
             m.extension.climate = map.image.clone();
             m.extension.badlands = map.badlands.clone();
         }
@@ -154,16 +163,16 @@ pub fn follow_climate(
     }
     let Ok(camera) = cameras.single() else { return };
     let eye = camera.translation().xz();
-    let half = SIZE as f32 * TEXEL * 0.5;
+    let half = SIZE as f32 * texel * 0.5;
     if map.origin.is_some_and(|o| (eye - (o + half)).abs().max_element() < REBAKE) {
         return;
     }
     // Snapped to whole texels, so a re-bake lands on the same lattice.
-    let origin = ((eye - half) / TEXEL).floor() * TEXEL;
+    let origin = ((eye - half) / texel).floor() * texel;
     let gen = lod.gen.clone();
     map.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         let started = std::time::Instant::now();
-        let map = textures(&bake(&gen, origin));
+        let map = textures(&bake(&gen, origin, texel));
         info!("climate map made in {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
         (origin, map)
     }));
@@ -186,15 +195,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_map_reaches_past_the_view_at_every_distance() {
+        use crate::settings::options::VIEW_KM;
+        for tenth in (VIEW_KM.0 * 10.0) as u32..=(VIEW_KM.1 * 10.0) as u32 {
+            let view = tenth as f32 * 100.0;
+            let t = texel(view);
+            assert!(SIZE as f32 * t * 0.5 - REBAKE > view, "{view}: texels of {t} are too small");
+            assert!(t >= FINEST && t % TEXEL_STEP == 0.0, "{view}: {t}");
+        }
+        assert_eq!((texel(2000.0), texel(5000.0), texel(8000.0), texel(12000.0)), (32.0, 32.0, 40.0, 56.0));
+    }
+
     /// The map reads what the generator says, texel by texel, and the
     /// start's climate is neutral (no tint where the tests' world is).
     #[test]
     fn the_map_holds_the_generators_climate() {
         let gen = WorldGen::default();
-        let origin = gen.window_centre() - SIZE as f32 * TEXEL * 0.5;
-        let data = bake(&gen, origin);
+        let texel = texel(atlas_world::lod::VIEW);
+        let origin = gen.window_centre() - SIZE as f32 * texel * 0.5;
+        let data = bake(&gen, origin, texel);
         for &(x, z) in &[(0usize, 0usize), (100, 400), (511, 511), (256, 256)] {
-            let c = gen.climate(origin + (Vec2::new(x as f32, z as f32) + 0.5) * TEXEL);
+            let c = gen.climate(origin + (Vec2::new(x as f32, z as f32) + 0.5) * texel);
             let i = (x + SIZE * z) * 4;
             assert!((data[i] as f32 / 255.0 - c.heat).abs() < 0.003);
             assert!((data[i + 1] as f32 / 255.0 - c.moist).abs() < 0.003);

@@ -160,6 +160,22 @@ mod tests {
     }
 
     #[test]
+    fn the_view_distance_is_2_to_12_km_and_8_unless_said() {
+        let option = options::by_name("view-distance").unwrap();
+        for good in ["2", "4.8", "8", "12"] {
+            assert_eq!((option.check)(good), Ok(()), "{good}");
+        }
+        for bad in ["1.9", "12.1", "0", "-8", "8000", "NaN", "far", ""] {
+            assert!((option.check)(bad).is_err(), "{bad}");
+        }
+        let view = |launch: &[(&'static str, &str)], file: &[(&'static str, &str)]| Config::from_sources(&sources(launch, &[], file)).0.view_distance;
+        assert_eq!(view(&[], &[]), atlas_world::lod::VIEW);
+        assert_eq!(view(&[], &[("view-distance", option.default)]), atlas_world::lod::VIEW);
+        assert_eq!(view(&[], &[("view-distance", "4.5")]), 4500.0);
+        assert_eq!(view(&[("view-distance", "12")], &[("view-distance", "4.5")]), 12_000.0);
+    }
+
+    #[test]
     fn on_and_off_reach_through_the_layers_too() {
         let novsync = |launch: &[(&'static str, &str)], vars: &[(&str, &str)], file: &[(&'static str, &str)]| Config::from_sources(&sources(launch, vars, file)).0.novsync;
         assert!(!novsync(&[], &[], &[]));

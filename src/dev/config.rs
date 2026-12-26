@@ -8,6 +8,7 @@
 
 use std::{path::PathBuf, sync::OnceLock};
 
+use atlas_world::lod::VIEW;
 use bevy::math::Vec3;
 
 use crate::settings::{keys::Bindings, Sources, DATA};
@@ -43,6 +44,8 @@ pub struct Config {
     pub fov: f32,
     /// `--texture-quality`: texels a side of each terrain texture.
     pub texture_side: usize,
+    /// `--view-distance`, in world units, 1000 a kilometre ([`VIEW`]).
+    pub view_distance: f32,
     /// `ATLAS_SCREENSHOT=path`: take a shot (or [`frames`](Self::frames))
     /// after [`screenshot_secs`](Self::screenshot_secs), then exit.
     /// Screenshot runs also hold the wind still, hide the brush, and leave
@@ -159,6 +162,7 @@ impl Config {
             bindings: Bindings::new(&get).0,
             fov: parse("fov").unwrap_or(FOV),
             texture_side: if get("texture-quality").is_some_and(|v| v.trim() == "low") { 512 } else { 1024 },
+            view_distance: parse("view-distance").map_or(VIEW, |km| km * 1000.0),
             screenshot: get("ATLAS_SCREENSHOT"),
             screenshot_secs: parse("ATLAS_SCREENSHOT_SECS").unwrap_or(6.0),
             frames: get("ATLAS_FRAMES").and_then(|s| s.trim().parse().ok()).unwrap_or(1u32).max(1),

@@ -69,7 +69,7 @@ The variables still work, for scripts and for builds from before the options (`s
 | `--default-pools` | `ATLAS_DEFAULT_POOLS=1` |
 | `--experiment NAME,...` | `ATLAS_EXP` |
 
-New, without a variable: `--texture-quality high|low` (11 MB or 3 of video memory), `--window WxH`
+New, without a variable: `--view-distance KM` (2 to 12, 8 by default; `view_distance` in `data/config/graphics.yaml`), `--texture-quality high|low` (11 MB or 3 of video memory), `--window WxH`
 (a frameless window of so many pixels, for pictures and timings that compare), `--data DIR` (where saves and config are, default `data`), `--fov`,
 `--mouse-sensitivity`, `--fly-speed`, `--fast-factor`, and a key for each action (`--key-dig F`).
 Scripted keys and recordings go by the default keys, whatever is bound.

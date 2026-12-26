@@ -14,6 +14,7 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
   caves aren't cut out of the meshes.
 - **All five tasks done.** The disk copy came last (the user, 2026-12-26: "generated once then its saved").
   It doesn't make a start sooner: near chunks take the time.
+- Since then the view distance is a setting, 8 km by default ([decision](../decisions/2026-12-26-far-chunks.md)).
 - The edge at the horizon stays ([rendering](../memory/rendering.md)): asked, the user didn't mind.
 
 ## Tasks
