@@ -10,10 +10,10 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 
 ## Now
 
-- **Agreed 2026-12-26** ("Yes, build it"): `VIEW` may change, the disk is left out for now. The code that picks the levels isn't touched, and
+- **Agreed 2026-12-26** ("Yes, build it"): `VIEW` may change, the disk was left out at first. The code that picks the levels isn't touched, and
   caves aren't cut out of the meshes.
-- **Built, measured and written up** (tasks 1 to 4). The disk copy is left out.
-- **The disk after all** (the user, 2026-12-26: "generated once then its saved"): task 5, being built.
+- **All five tasks done.** The disk copy came last (the user, 2026-12-26: "generated once then its saved").
+  It doesn't make a start sooner: near chunks take the time.
 - The edge at the horizon stays ([rendering](../memory/rendering.md)): asked, the user didn't mind.
 
 ## Tasks
@@ -36,14 +36,14 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 3. [x] **Measured** (coordinator): pictures, `pops`, a flight, frame time, memory, against the build before.
 4. [x] **Docs** (docs-writer): `culling.md`, `lod-streaming.md`, `rendering.md`, a decision page, `ideas.md`.
 
-5. [ ] **Far chunks on disk** (implementer). A far chunk is generated once: samples, flying edges, shown, all else dropped, the finished mesh saved. From then
+5. [x] **Far chunks on disk** (implementer). A far chunk is generated once: samples, flying edges, shown, all else dropped, the finished mesh saved. From then
    on it is read back, and nothing is generated.
    - **What a file holds** (`crates/world/src/far/`, pure, tested there): all air, all rock, or a surface: the ground (`Packed`), the six outlines (`Outline`), and the
      trees as `place` gives them with nothing felled. No samples, no `Words`: the fan never asks for a far chunk's.
    - **Where:** `data/cache/far/<key>/<level>/<x>.<y>.<z>.bin`, zlib at its fastest, a checksum over the content. Written beside and renamed, as `array.rs` does. A
      missing, short, damaged or foreign file means the chunk is made again and written over; never a panic, whatever the bytes.
    - **The key:** the seed, a format version, and a hash made by a `build.rs` of the sources that decide the result (`crates/voxel`, `crates/mesh`,
-     `crates/world`, line ends evened out) and `rust-toolchain.toml`. Folders of other keys are deleted in the background at the start: only folders in `cache/far/`
+     `crates/world`, line ends evened out) `rust-toolchain.toml` and `Cargo.lock`. Folders of other keys are deleted in the background at the start: only folders in `cache/far/`
      named as a key is.
    - **Only untouched land:** a chunk with edits in reach is neither read nor written. Trees are saved unfelled and the felled ones left out after reading.
    - **Not on a frame:** read in the chunk's own build task; written in a task of its own after the chunk is handed over, so that showing it doesn't wait.

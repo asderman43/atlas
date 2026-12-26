@@ -1,7 +1,7 @@
 ---
 status: current
 updated: 2026-12-26
-code: [src/visibility/far.rs, crates/world/src/lod.rs]
+code: [src/visibility/far.rs, crates/world/src/lod.rs, crates/world/src/far, src/terrain/stream/far.rs]
 now: ../memory/culling.md
 ---
 
@@ -18,10 +18,13 @@ There the lines of sight would save only a few cheap draws. Plan: [far-chunks](.
   and depth do the rest. Nothing is precomputed.
 - `VIEW` 3400 to 5000, the fog's end 3200 to 4800, the climate map's texel 16 to 32 units.
 - How levels are picked and how seams close stay as they were.
+- A far chunk is generated once, then read from `data/cache/far/` ([saves](../memory/saves.md)). Only land
+  nobody has changed; the key is the seed and a hash of the sources that decide a chunk.
 
 ## What it replaced
 
-The fan's lines decided what was built and drawn at every distance, and the view ended at 3.4 km.
+The fan's lines decided what was built and drawn at every distance, and the view ended at 3.4 km. For far chunks only, the disk copy sets aside "meshes on disk: no, of no chunk"
+([chunk-records](../plans/chunk-records.md)).
 
 ## Tried and dropped
 
@@ -31,7 +34,8 @@ The fan's lines decided what was built and drawn at every distance, and the view
 - **Tables of what is seen from where** (not built; from a throwaway program). On low ground 14 to 15 of the 25
   columns ahead are seen, in mountains or from 150 up nearly all. A few draws saved, for a table a cell, made
   again after digging.
-- **A cheap copy on disk** (left out, the user agreed). Far chunks don't come late, so it isn't needed.
+- **No copy on disk** (first left out, the user agreed: far chunks don't come late). The user then asked for it:
+  "generated once then its saved". Built.
 
 ## Measured
 
@@ -52,3 +56,12 @@ Windows machine, 1920x1080, release. Before: 629c9d8, 3.4 km. After: 5 km.
 - **The plan's "no slower" isn't met on the graphics card:** roughly 0.3 to 0.6 ms more. Rough: two runs each,
   by turns, the least, and the card's clock varies. At 3.4 km without the lines (with the dropped rule) the
   peak was no slower, three runs by turns.
+
+## Measured: the disk copy
+
+Release, a data folder of its own.
+
+- 112 files, 28 MB at the start view; 118 files, 32 MB at the peak.
+- Second start: no file rewritten, the picture the same to the pixel.
+- Until the terrain is ready, first / second start, two runs each: ground 2.5, 2.4 / 2.5, 2.8 s; peak 8.2,
+  8.2 / 8.1, 8.1 s. **A start isn't sooner:** near chunks take the time.

@@ -20,6 +20,7 @@ One rule for caves, hills and mountains, up to level 3 (about 1 km; further: "Fa
 
 - **To the fan each is open air**, from the pass its key is first in the list of chunks until it leaves it (`Sight::turn` sends `Learned(Air)` and `Forget`). Lines go through to what is behind, and never ask for one. Not left out of the list: a line that finds no chunk ends there.
 - `Sight::learned` and `forget` keep `known`, `air` and `rock` true for a far chunk, but send the fan nothing about it.
+- **A far chunk makes no `Words`** (`Learned::far_surface`): nothing is made of its samples for the fan, and one read from disk has none (`saves.md`).
 - **All are built, and none is hidden** (`out_of_sight`, `cull_terrain`), those under the ground too. Bevy leaves out what is outside the camera, depth what is behind a hill.
 - **Don't leave far chunks under the ground out by the ground's height:** ravines and cave mouths run down into most of them, and they show as holes.
 - **One that splits** has all its finer parts built, those under the ground too (`Culling::gets_to`): no line can say which are seen.
