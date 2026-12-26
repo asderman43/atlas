@@ -98,6 +98,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [objects-visibility-rules](research/objects-visibility-rules.md): which objects other engines draw when visibility is known per cell
 - [objects-unbuilt-chunks](research/objects-unbuilt-chunks.md): knowing the objects of chunks that are not built
 - [bevy-render](research/bevy-render.md): what Bevy 0.20 already does for the game's drawing, and what an own renderer would add
+- [light-updates](research/light-updates.md): how games update light and shadow after digging, and which fits atlas
 - [objects-drawing](research/objects-drawing.md): merged meshes or instances in Bevy 0.16, and what is multi-drawn
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
