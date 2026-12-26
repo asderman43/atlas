@@ -115,7 +115,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
         tufts.extend(mushrooms(gen, key, &buffer));
     }
     lap(&mut start);
-    std::hint::black_box((foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, Some(&EXTENTS).filter(|_| key.level >= CARD_LEVEL))));
+    std::hint::black_box((foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, (key.level >= CARD_LEVEL).then_some(&EXTENTS))));
     lap(&mut start);
     std::hint::black_box(ground.map(terrain_mesh));
     lap(&mut start);
