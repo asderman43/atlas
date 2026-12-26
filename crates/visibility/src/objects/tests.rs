@@ -6,7 +6,7 @@ use super::{lists::{over_line, EVERYTHING}, reach::reaching_into, *};
 
 use bevy_platform::collections::HashSet;
 
-use atlas_world::lod::{select, Window, LEVELS};
+use atlas_world::lod::{select, Window, LEVELS, VIEW};
 
 struct Random(u32);
 
@@ -73,7 +73,7 @@ fn cut(t: [Vec3; 3], lo: Vec3, hi: Vec3) -> bool {
 
 /// The chunks there with the eye at one place, of every level.
 fn chunks(eye: Vec3) -> Vec<NodeKey> {
-    let mut out: Vec<NodeKey> = select(eye, Window::at_origin(UVec3::new(4, 3, 4)), &HashSet::default()).leaves.into_iter().collect();
+    let mut out: Vec<NodeKey> = select(eye, Window::at_origin(UVec3::new(4, 3, 4)), VIEW, &HashSet::default()).leaves.into_iter().collect();
     out.sort_unstable_by_key(|k| (k.level, k.index.to_array()));
     out
 }

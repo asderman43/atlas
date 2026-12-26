@@ -1,6 +1,6 @@
 # atlas
 
-A Bevy 0.16 voxel terrain prototype in Rust, after Enshrouded's look in
+A Bevy 0.20 voxel terrain prototype in Rust, after Enshrouded's look in
 miniature: low-resolution voxels meshed by **marching cubes, walked the
 flying-edges way**, where grass is smooth and stone is flat-shaded into
 facets, for a handheld-era look (Ocarina of Time 3D near, Breath of the
@@ -18,8 +18,8 @@ textures are files, height-blended where materials meet. There is no water yet
 
 ## Requirements
 
-- **Rust** (2021 edition). A recent stable toolchain is fine.
-- **Bevy 0.16** system dependencies. On Linux you'll typically need ALSA, udev,
+- **Rust** (2021 edition): the version in `rust-toolchain.toml`; Bevy 0.20 needs 1.97.1 or later.
+- **Bevy 0.20** system dependencies. On Linux you'll typically need ALSA, udev,
   and the usual graphics/Wayland-or-X11 dev packages; see Bevy's
   [setup guide](https://bevyengine.org/learn/quick-start/getting-started/setup/)
   for your platform.
@@ -29,11 +29,11 @@ Dependencies pinned in `Cargo.toml`:
 
 | Crate | Version | Purpose |
 |---|---|---|
-| `bevy` | `0.16.0` (features: `bevy_dev_tools`) | Engine, rendering, FPS overlay |
+| `bevy` | `0.20.1` (features: `bevy_dev_tools`, `render_dev_tools`) | Engine, rendering, FPS overlay |
 | `mimalloc` | `0.1` | Global allocator (app and benchmark) |
 | `flate2` | `1` | zlib for chunk saves (`atlas-world`) |
 | `libc` | `0.2` | `getrusage` for the recorder's OS counters (`atlas-perf`) |
-| `tracy-client` | `0.18` | optional, `--features tracy` (`docs/guides/perf-tooling.md`) |
+| `tracy-client` | `0.19` | optional, `--features tracy` (`docs/guides/perf-tooling.md`) |
 
 ---
 
@@ -178,10 +178,10 @@ src/                            atlas: the game (Bevy)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     light/                      cave.rs (lantern, cave fog), torches.rs
     draw.rs                     debug draw modes (F7, --draw): per-triangle colours, wireframe only
-assets/shaders/terrain/terrain.wgsl     one sample of a material a pixel, two blended by height at borders
-assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
-assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
-assets/shaders/draw.wgsl                debug draw modes: a triangle's colour from its ID, a wire line's colour
+assets/shaders/terrain/terrain.wesl     one sample of a material a pixel, two blended by height at borders
+assets/shaders/foliage/trees.wesl       trees: flat faces from derivatives, canopies dithered near the camera
+assets/shaders/foliage/cards.wesl       far tree cards: billboards blending two baked views, lit from baked normals
+assets/shaders/draw.wesl                debug draw modes: a triangle's colour from its ID, a wire line's colour
 examples/isosurface_bench/      mesher, generator, LOD and culling timings (`-- culling`: culling alone)
 examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
@@ -317,7 +317,7 @@ window is filled by the same function, and
   - The mesh is built in node cells and placed with a translation and a
     scale of `2^L`.
 - **Selection** (`select`):
-  - 3840-unit roots cover a 3400-unit view radius, in two rows: y index 0
+  - 3840-unit roots cover the view distance (`--view-distance`, 8000 units), in two rows: y index 0
     (y 2 up) and −1 (below y 2, where dug pits, caves and the lowlands
     reach; a node owning nothing above `GROUND_FLOOR` = −124, the bottom of
     the world, is skipped unbuilt).
@@ -439,7 +439,7 @@ the edits are replaced at once, the window is rebuilt at the save's
 origin in the background as a move is, and every terrain node rebuilds
 over the loaded edits.
 
-### Trees (`world/foliage/`, `render/foliage/trees.rs`, `trees.wgsl`)
+### Trees (`world/foliage/`, `render/foliage/trees.rs`, `trees.wesl`)
 
 Where trees grow is a pure function of position, like the generator, so
 every LOD node, rebuild and reload agrees, and nothing is stored but the
@@ -472,7 +472,7 @@ trees felled.
   - Full shapes (icosahedron blobs, 7-sided cones, 6-sided trunks) to
     level 1;
   - octahedra and 5-sided cones to level 3;
-  - impostor cards from level 4 (`render/foliage/impostors.rs`, `cards.wgsl`):
+  - impostor cards from level 4 (`render/foliage/impostors.rs`, `cards.wesl`):
     one upright billboard per tree, turned to the camera, from an atlas
     baked at load on the CPU (about 40 ms: 5 kinds × 8 directions, albedo
     and a card-space normal, mips that keep alpha coverage). The two
@@ -510,7 +510,7 @@ trees felled.
 - **Cost:** per level-0 node, 0.1 ms placing about 47 trees, 0.2 ms
   placing about 1100 tufts, 0.25 ms meshing; per coarse node about 1.5 ms
   (`isosurface_bench -- foliage`).
-- **View:** `trees.wgsl` dithers canopies away within 1.5–4 units of the
+- **View:** `trees.wesl` dithers canopies away within 1.5–4 units of the
   camera, in the main pass
   and the depth prepass alike. The sun's shadow pass, an orthographic
   view, keeps every leaf.
@@ -541,7 +541,7 @@ At the first start they are made into one BC7 texture array with mips, 11 MB
 whatever files are used (3 with `--texture-quality low`), kept in
 `data/cache/` and read back from then on, beside the world's build.
 
-`terrain.wgsl` gives a pixel one sample of one material, from the side its
+`terrain.wesl` gives a pixel one sample of one material, from the side its
 triangle faces most. Where materials meet near the camera it takes two, and the
 taller texel wins, so pebbles stand over sand instead of the two averaging to
 mud. Grass turns to dirt on steep slopes at a ragged line, and broad patches of
@@ -558,7 +558,7 @@ about 0.9 to 1.3 ms where the triplanar blend before it took 5 to 16, in single 
   through open space. A node with ground above it starts dark.
   - Each vertex takes the mix of its cell's open corners, packed into the
     normal's w.
-  - `terrain.wgsl` scales the ambient light and the hemisphere fill by
+  - `terrain.wesl` scales the ambient light and the hemisphere fill by
     `0.8^(15·(1−l))`. A tunnel is dark a few units in, and a cave mouth
     glows.
 - **Lantern and fog.** How enclosed the eye is (the share of a 5×5 grid
@@ -574,8 +574,8 @@ about 0.9 to 1.3 ms where the triplanar blend before it took 5 to 16, in single 
 
 ### Sky
 
-There is no sky dome: the clear colour is the fog's (`app.rs` `FOG`), so far
-terrain fades into it without a seam. The sun is fixed (mid-morning,
+There is no sky dome: the clear colour is the fog's (`app.rs` `SKY`), so far
+terrain nearly fades into it (tone mapping darkens the land a little). The sun is fixed (mid-morning,
 `app.rs` `SUN`). The dome, the day-night cycle, weather, fireflies and
 animals were removed on 2026-12-12 at the user's request; the last version
 is at tag `before-sky-weather-removal`.
@@ -615,7 +615,7 @@ held to 60).
 Culling saves little frame time on this GPU, where terrain triangles
 aren't the bottleneck: at the start, hiding 27% of the triangles takes
 the frame from 12.6 to 12.1 ms (`--vsync off`), in the valley at
-(−400, 500) 5.2 to 5.0 ms. Bevy's experimental GPU occlusion culling
+(−400, 500) 5.2 to 5.0 ms. Bevy's GPU occlusion culling
 (`--gpu-culling`) draws the same picture but made both frames
 slower (12.8, 5.7 ms), so it stays off.
 
@@ -741,11 +741,12 @@ Not done:
 
 ## Notes & gotchas
 
-- **Replacing a mesh needs a new `Aabb`.** Bevy computes an entity's
-  bounds only when it has none, so swapping `Mesh3d` on an entity keeps
-  the old box, and frustum culling drops a mesh that grew past it when the
-  old box leaves the view (whole chunks vanishing at some angles).
-  Give the new mesh's box with it (the stream spawns parts afresh).
+- **A mesh with a box of its own needs `NoAutoAabb`.** Bevy works an entity's
+  bounds out again from its vertices whenever its mesh changes, and at the
+  spawn. For the far trees' cards, whose vertices are only their roots, that
+  box is flat, and frustum culling drops them at some angles. With
+  `NoAutoAabb` the box given stays, so a swapped mesh must bring its own
+  (the stream spawns parts afresh).
 - **The sign convention is load-bearing.** Density `<= ISO` is empty. Faces
   are wound to face the empty side. Get it backwards and the mesh is
   inside-out, which under back-face culling looks like nothing rendering.

@@ -4,7 +4,7 @@
 //!
 //! - **Faces**: every drawn triangle in its own colour, hashed from its ID:
 //!   the primitive index within its mesh (`@builtin(primitive_index)`,
-//!   wgpu's `SHADER_PRIMITIVE_INDEX`) with, for terrain, its provoking
+//!   wgpu's `PRIMITIVE_INDEX`) with, for terrain, its provoking
 //!   vertex's position (a node's parts share a transform, so the mesh's
 //!   instance alone would colour parts alike), for trees and cards the
 //!   node's translation. Stable from frame to frame: no batching order in it.
@@ -30,12 +30,13 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use bevy::{
     asset::UntypedAssetId,
+    camera::visibility::RenderLayers,
     prelude::*,
     render::{
-        render_resource::{ColorWrites, PolygonMode, RenderPipelineDescriptor, ShaderDefVal, WgpuFeatures},
+        render_resource::{ColorWrites, PolygonMode, RenderPipelineDescriptor, WgpuFeatures},
         renderer::RenderDevice,
-        view::RenderLayers,
     },
+    shader::ShaderDefVal,
 };
 
 use crate::{
@@ -134,10 +135,10 @@ pub(crate) fn lines_everywhere(mut store: ResMut<GizmoConfigStore>) {
 /// explicitly would refuse to start on a device without them).
 pub(crate) fn read_features(device: Res<RenderDevice>, mut mode: ResMut<DrawMode>) {
     let features = device.features();
-    PRIMITIVE_INDEX.store(features.contains(WgpuFeatures::SHADER_PRIMITIVE_INDEX), Relaxed);
+    PRIMITIVE_INDEX.store(features.contains(WgpuFeatures::PRIMITIVE_INDEX), Relaxed);
     POLYGON_LINE.store(features.contains(WgpuFeatures::POLYGON_MODE_LINE), Relaxed);
-    if !features.contains(WgpuFeatures::SHADER_PRIMITIVE_INDEX) {
-        warn!("draw modes: no SHADER_PRIMITIVE_INDEX; face colours go by vertex, not by triangle");
+    if !features.contains(WgpuFeatures::PRIMITIVE_INDEX) {
+        warn!("draw modes: no PRIMITIVE_INDEX; face colours go by vertex, not by triangle");
     }
     if *mode == DrawMode::Wire && !POLYGON_LINE.load(Relaxed) {
         warn!("draw modes: no POLYGON_MODE_LINE; no wireframe");
@@ -205,7 +206,7 @@ pub(crate) fn specialize(mode: DrawMode, descriptor: &mut RenderPipelineDescript
         (DrawMode::Normal | DrawMode::Off, _) | (DrawMode::Faces, true) => return,
         (DrawMode::Wire, true) => {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
-                depth.depth_write_enabled = false;
+                depth.depth_write_enabled = Some(false);
             }
             if let Some(f) = descriptor.fragment.as_mut() {
                 for target in f.targets.iter_mut().flatten() {

@@ -1,5 +1,5 @@
 //! The terrain material: a texture per material (`array.rs`), one sample a
-//! pixel but where materials meet (`terrain.wgsl`).
+//! pixel but where materials meet (`terrain.wesl`).
 //!
 //! Meshes come packed for the GPU (`atlas_mesh::packed`): 24 bytes a vertex
 //! (position, normal in 4 bytes, weights in 2 × 4) instead of 56, flat-shaded
@@ -8,12 +8,11 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::{
-        mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology},
-        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderDefVal, ShaderRef, SpecializedMeshPipelineError, VertexFormat},
-    },
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, VertexFormat},
+    shader::{ShaderDefVal, ShaderRef},
 };
 
 use atlas_mesh::{packed::Indexes, Packed};
@@ -41,9 +40,9 @@ pub fn terrain_mesh(packed: Packed) -> Mesh {
     };
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(ATTRIBUTE_TERRAIN_NORMAL, bevy::render::mesh::VertexAttributeValues::Snorm8x4(normals))
-        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS, bevy::render::mesh::VertexAttributeValues::Unorm8x4(weights))
-        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS2, bevy::render::mesh::VertexAttributeValues::Unorm8x4(weights2))
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_NORMAL, VertexAttributeValues::Snorm8x4(normals))
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS, VertexAttributeValues::Unorm8x4(weights))
+        .with_inserted_attribute(ATTRIBUTE_TERRAIN_WEIGHTS2, VertexAttributeValues::Unorm8x4(weights2))
         .with_inserted_indices(indices)
 }
 
@@ -84,11 +83,11 @@ impl From<&TerrainExtension> for DrawMode {
 
 impl MaterialExtension for TerrainExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/terrain/terrain.wgsl".into()
+        "shaders/terrain/terrain.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/terrain/terrain.wgsl".into()
+        "shaders/terrain/terrain.wesl".into()
     }
 
     /// The main pass reads the packed attributes ([`terrain_mesh`]); the

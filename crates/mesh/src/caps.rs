@@ -22,6 +22,7 @@
 //! mesher has it). Cells wholly rock go by runs, with a corner wherever a cut cell has one, so no
 //! edge ends on the middle of another. (But for the chunk's own twelve edges, where two caps meet.)
 
+mod bytes;
 mod lines;
 
 use bevy_math::Vec3;

@@ -46,12 +46,19 @@ use crate::{
 /// Direction towards the sun.
 pub(crate) const SUN: Vec3 = Vec3::new(-0.55, 0.62, 0.55);
 
-/// Distance fog: colour, start, end. It ends inside the LOD view distance (`lod::VIEW`), so nothing pops at the
-/// horizon. The sky is the clear colour, the fog's, so far terrain fades into it without a seam.
-pub(crate) const FOG: (Color, f32, f32) = (Color::srgb(0.62, 0.77, 0.94), 260.0, 3200.0);
+/// The sky: the clear colour, and the distance fog's.
+pub(crate) const SKY: Color = Color::srgb(0.62, 0.77, 0.94);
 
-/// The camera's far plane: beyond the fog.
-pub(crate) const FAR: f32 = 12_000.0;
+/// The daylight's distance fog for a view distance of `view` world units: colour, start, end. It ends
+/// inside the view, so nothing pops at the horizon. Fogged land and sky don't match exactly on screen:
+/// tone mapping is applied to the land only (`docs/memory/rendering.md`).
+pub(crate) fn fog(view: f32) -> (Color, f32, f32) {
+    (SKY, 260.0, view - 200.0)
+}
+
+/// The camera's far plane: past the farthest corner of any chunk in view, at the longest
+/// view distance.
+pub(crate) const FAR: f32 = 20_000.0;
 
 /// Where the game is: building the world, or in it.
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -101,8 +108,8 @@ impl Plugin for AtlasPlugin {
         .configure_sets(Update, (Step::Load, Step::Window, Step::Act, Step::Terrain, Step::Show).chain())
         .configure_sets(Update, (Step::Window, Step::Act, Step::Show).run_if(playing.clone()))
         // Resources.
-        .insert_resource(ClearColor(FOG.0))
-        .insert_resource(cave::DayFog(FOG))
+        .insert_resource(ClearColor(SKY))
+        .insert_resource(cave::DayFog(fog(config().view_distance)))
         .insert_resource(draw::DrawMode::from_config())
         // ATLAS_DEBUG: start with the F1 page open (screenshot runs).
         .insert_resource(Menus { open: config().debug.then_some(KeyCode::F1) })
@@ -118,9 +125,9 @@ impl Plugin for AtlasPlugin {
         .init_resource::<BuildMaterial>()
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
-        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere))
+        .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere, crate::render::light::no_light_pass))
         // The player's keys as the game's own (`settings/keys.rs`).
-        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystem))
+        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystems))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
@@ -161,7 +168,7 @@ impl Plugin for AtlasPlugin {
         }
         if let Some(script) = scripted_keys() {
             app.insert_resource(script)
-                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(playing.clone()));
+                .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystems).run_if(playing.clone()));
         }
         if config().chunk_log.is_some() {
             use crate::terrain::stream::log::log_chunks;
@@ -177,13 +184,33 @@ impl Plugin for AtlasPlugin {
                 app.insert_resource(log);
             }
             app.insert_resource(Recorder::from_config())
-                .add_systems(First, record_frames.after(bevy::time::TimeSystem))
+                .add_systems(First, record_frames.after(bevy::time::TimeSystems))
                 .add_systems(Update, toggle_recording)
                 .add_systems(Last, stop_on_exit);
         }
         if let Some(path) = config().screenshot.clone() {
             app.insert_resource(ScreenshotAfter { path, frames: 0, taken: None, saved: Default::default() })
                 .add_systems(Update, screenshot_and_exit.in_set(Step::Show));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_world::lod::{NodeKey, LEVELS};
+    use crate::settings::options::VIEW_KM;
+
+    #[test]
+    fn the_fog_ends_inside_the_view_and_the_far_plane_takes_in_all_of_it() {
+        let top = NodeKey { level: LEVELS - 1, index: IVec3::ZERO };
+        let diagonal = top.size() as f32 * 3f32.sqrt();
+        for tenth in (VIEW_KM.0 * 10.0) as u32..=(VIEW_KM.1 * 10.0) as u32 {
+            let view = tenth as f32 * 100.0;
+            let (_, start, end) = fog(view);
+            assert!(start == 260.0 && end == view - 200.0 && end > start, "{view}: fog {start} to {end}");
+            // A chunk is in view if its nearest point is: its farthest is a diagonal more.
+            assert!(FAR > view + diagonal, "{view}: the far plane {FAR} is within {}", view + diagonal);
         }
     }
 }

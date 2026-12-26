@@ -14,25 +14,27 @@
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
 //   many vertices as pixels, and a sample costs less than either.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::{fog, view},
     pbr_functions::apply_fog,
     view_transformations::position_world_to_clip,
-}
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither}
-#import bevy_render::maths::powsafe
-#endif
-#ifdef TERRAIN_LIT
-#import bevy_pbr::{
+};
+@if(TONEMAP_IN_SHADER)
+import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
+@if(TONEMAP_IN_SHADER)
+import bevy_render::maths::powsafe;
+@if(TERRAIN_LIT)
+import bevy_pbr::render::{
     forward_io::VertexOutput,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::apply_pbr_lighting,
-}
-#endif
+};
 // Debug draw modes (`render/draw.rs`, F7).
-#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
+import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
+
+@if(FACE_PRIMITIVE_INDEX)
+enable primitive_index;
 
 // The packed vertex (`render/terrain/material.rs`, `terrain_mesh`).
 struct TerrainVertex {
@@ -52,7 +54,7 @@ const STONE: u32 = 3u;
 const DEEP_STONE: u32 = 4u;
 const SNOW: u32 = 5u;
 
-#ifdef DRAW_FACES
+@if(DRAW_FACES) {
 // Face colours (`render/draw.rs`): each triangle flat in a colour of its
 // own, from its index in the mesh and its provoking vertex's position (a
 // node's parts share their transform). Nothing else is worked out.
@@ -75,17 +77,18 @@ fn vertex(v: TerrainVertex) -> FaceOutput {
     return out;
 }
 
-#ifdef FACE_PRIMITIVE_INDEX
 @fragment
-fn fragment(in: FaceOutput, @builtin(primitive_index) primitive: u32) -> @location(0) vec4<f32> {
-#else
-@fragment
-fn fragment(in: FaceOutput) -> @location(0) vec4<f32> {
+fn fragment(
+    in: FaceOutput,
+    @if(FACE_PRIMITIVE_INDEX) @builtin(primitive_index) primitive: u32,
+) -> @location(0) vec4<f32> {
+    @if(!FACE_PRIMITIVE_INDEX)
     let primitive = 0u;
-#endif
     return face_colour(face_id(in.vertex, primitive), in.world_position);
 }
-#else
+}
+
+@if(!DRAW_FACES) {
 struct Varying {
     @builtin(position) position: vec4<f32>,
     // 13 numbers, and no more: each costs, on a GTX 1060
@@ -100,28 +103,29 @@ struct Varying {
     @location(2) rest: vec4<f32>,
     // The smooth normal's x and z: the side a texture is seen from.
     @location(6) slope: vec2<f32>,
-#ifdef TERRAIN_LIT
     // xyz: normal, w: 1 if flat.
+    @if(TERRAIN_LIT)
     @location(3) normal: vec4<f32>,
+    @if(TERRAIN_LIT)
     @location(4) sky: f32,
+    @if(TERRAIN_LIT)
     @location(5) @interpolate(flat) instance_index: u32,
-#endif
 };
 
-@group(2) @binding(100) var textures: texture_2d_array<f32>;
-@group(2) @binding(101) var textures_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var textures: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var textures_sampler: sampler;
 // yz: the climate map's world origin, w: one over its extent.
-@group(2) @binding(102) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> params: vec4<f32>;
 // The biome's tint of the grass round the camera (`render/terrain/climate.rs`:
 // `Tint`), at (world.xz - params.yz) * params.w; its edge goes on outside.
-@group(2) @binding(103) var climate: texture_2d<f32>;
-@group(2) @binding(104) var climate_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var climate: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var climate_sampler: sampler;
 // Copies of each material's texture per world unit.
-@group(2) @binding(105) var<uniform> repeats: array<vec4<f32>, 2>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> repeats: array<vec4<f32>, 2>;
 // How much of the rock is badlands, as `climate` lies.
-@group(2) @binding(106) var badlands: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var badlands: texture_2d<f32>;
 // The broad noise (`render/terrain/broad.rs`).
-@group(2) @binding(107) var broad: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var broad: texture_2d<f32>;
 
 // `broad::UNITS`, `climate::TINT_MAX` (a test compares them).
 const BROAD_UNITS: f32 = 512.0;
@@ -147,13 +151,13 @@ fn vertex(v: TerrainVertex) -> Varying {
     out.weights = v.weights;
     out.slope = v.normal.xz;
     out.rest = vec4(v.weights2.xyz, v.normal.y);
-#ifdef TERRAIN_LIT
-    // Nodes are only moved and scaled evenly: normals keep their direction.
-    // Not normalised: a flat vertex's is zero.
-    out.normal = select(vec4(v.normal.xyz, 0.0), vec4(0.0, 0.0, 0.0, 1.0), v.normal.w < 0.0);
-    out.sky = (abs(v.normal.w) * 127.0 - 1.0) / 126.0;
-    out.instance_index = v.instance_index;
-#endif
+    @if(TERRAIN_LIT) {
+        // Nodes are only moved and scaled evenly: normals keep their direction.
+        // Not normalised: a flat vertex's is zero.
+        out.normal = select(vec4(v.normal.xyz, 0.0), vec4(0.0, 0.0, 0.0, 1.0), v.normal.w < 0.0);
+        out.sky = (abs(v.normal.w) * 127.0 - 1.0) / 126.0;
+        out.instance_index = v.instance_index;
+    }
     return out;
 }
 
@@ -203,7 +207,7 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
     let far2 = dot(offset, offset);
     if (world.y < 160.0 && far2 < 110.0 * 110.0) {
         let cell = vec3<i32>(floor(world / 2.0));
-        let h = f32(ihash(bitcast<u32>(cell.x) * 1597334673u ^ bitcast<u32>(cell.y) * 3812015801u ^ bitcast<u32>(cell.z) * 2798796415u) & 0xffffu) / 65535.0;
+        let h = f32(ihash((bitcast<u32>(cell.x) * 1597334673u) ^ (bitcast<u32>(cell.y) * 3812015801u) ^ (bitcast<u32>(cell.z) * 2798796415u)) & 0xffffu) / 65535.0;
         if (h < 0.158) {
             var ore = vec3(-1.0);
             if (h < 0.1) {
@@ -220,7 +224,7 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
                 // cluster reads as one; the rock's own light and dark on them.
                 let q = world / 0.4;
                 let fine = vec3<i32>(floor(q));
-                let s = f32(ihash(bitcast<u32>(fine.x) * 2246822519u ^ bitcast<u32>(fine.y) * 3266489917u ^ bitcast<u32>(fine.z) * 668265263u) & 0xffffu) / 65535.0;
+                let s = f32(ihash((bitcast<u32>(fine.x) * 2246822519u) ^ (bitcast<u32>(fine.y) * 3266489917u) ^ (bitcast<u32>(fine.z) * 668265263u)) & 0xffffu) / 65535.0;
                 let inner = 1.0 - smoothstep(0.7, 1.4, length(fract(world / 2.0) - 0.5) * 2.0);
                 let size = (0.2 + 0.42 * s) * inner;
                 let nugget = 1.0 - smoothstep(size - 0.08, size, length(fract(q) - 0.5));
@@ -347,19 +351,16 @@ fn put(two: ptr<function, Two>, weight: f32, channel: u32) {
 // A colour in the fog, on the screen (Bevy's `main_pass_post_lighting_processing`).
 fn finish(colour: vec3<f32>, world: vec3<f32>, position: vec4<f32>) -> vec4<f32> {
     var out = vec4(colour, 1.0);
-#ifdef DISTANCE_FOG
-    out = apply_fog(fog, out, world, view.world_position);
-#endif
-#ifdef TONEMAP_IN_SHADER
+    @if(DISTANCE_FOG)
+    out = apply_fog(fog, out, world, view.world_position, position.xy);
+    @if(TONEMAP_IN_SHADER)
     out = tone_mapping(out, view.color_grading);
-#ifdef DEBAND_DITHER
+    @if(TONEMAP_IN_SHADER && DEBAND_DITHER)
     out = vec4(powsafe(powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(position.xy), 2.2), out.a);
-#endif
-#endif
     return out;
 }
 
-#ifdef TERRAIN_LIT
+@if(TERRAIN_LIT) {
 // The old light (`--experiment lit`, `render/light/mod.rs`).
 
 // Hemisphere fill, in the same units as `AmbientLight::brightness`: sky
@@ -374,12 +375,10 @@ fn lit(in: Varying, world: vec3<f32>, face: vec3<f32>, colour: vec3<f32>) -> vec
     v.position = in.position;
     v.world_position = vec4(world, 1.0);
     v.world_normal = n;
-#ifdef VERTEX_COLORS
+    @if(VERTEX_COLORS)
     v.color = vec4(1.0);
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     v.instance_index = in.instance_index;
-#endif
     var pbr_input = pbr_input_from_standard_material(v, true);
     pbr_input.world_normal = n;
     pbr_input.N = n;
@@ -392,47 +391,72 @@ fn lit(in: Varying, world: vec3<f32>, face: vec3<f32>, colour: vec3<f32>) -> vec
     let hemi = mix(GROUND_FILL, SKY_FILL, n.y * 0.5 + 0.5);
     return apply_pbr_lighting(pbr_input).rgb + colour * hemi * HEMI * view.exposure * sky;
 }
-#endif
+}
+
+// The channel of a triangle whose vertices are all of one material: its weight is 1
+// (moss: all others' are 0), so it is 7 less what each is under it.
+fn own_channel(a: vec4<f32>, r: vec3<f32>) -> u32 {
+    return u32(7.5 - dot(a, vec4(7.0, 6.0, 5.0, 4.0)) - dot(r, vec3(3.0, 2.0, 1.0)));
+}
 
 // Wireframe lines' colour (`render/draw.rs`).
 const WIRE: vec3<f32> = vec3(0.015, 0.02, 0.035);
 
+// The pipeline draws the triangles' edges as lines.
+@if(DRAW_WIRE)
+@fragment
+fn fragment(in: Varying) -> @location(0) vec4<f32> {
+    return wire_colour(WIRE, in.offset + view.world_position, in.position.xy);
+}
+
+// The least a pixel can do, to measure against.
+@if(!DRAW_WIRE && EXP_BARE)
+@fragment
+fn fragment(in: Varying) -> @location(0) vec4<f32> {
+    return vec4(0.13, 0.22, 0.07, 1.0);
+}
+
+// All but the texturing, to measure what that costs.
+@if(!DRAW_WIRE && !EXP_BARE && EXP_FLAT)
+@fragment
+fn fragment(in: Varying) -> @location(0) vec4<f32> {
+    return finish(vec3(0.13, 0.22, 0.07), in.offset + view.world_position, in.position);
+}
+
+// As above with one sample and nothing else.
+@if(!DRAW_WIRE && !EXP_BARE && !EXP_FLAT && EXP_ONETAP)
+@fragment
+fn fragment(in: Varying) -> @location(0) vec4<f32> {
+    let world = in.offset + view.world_position;
+    return finish(textureSample(textures, textures_sampler, world.xz * 0.03125, 0).rgb, world, in.position);
+}
+
+// The least that is still each triangle's own material on its own side.
+@if(!DRAW_WIRE && !EXP_BARE && !EXP_FLAT && !EXP_ONETAP && EXP_LEAST)
+@fragment
+fn fragment(in: Varying) -> @location(0) vec4<f32> {
+    let world = in.offset + view.world_position;
+    let side = sides(in.slope, cross(dpdx(in.offset), dpdy(in.offset)));
+    let channel = own_channel(in.weights, in.rest.xyz);
+    return finish(textureSample(textures, textures_sampler, seen(world, side.first) * repeats[channel >> 2u][channel & 3u], channel).rgb, world, in.position);
+}
+
+@if(!DRAW_WIRE && !EXP_BARE && !EXP_FLAT && !EXP_ONETAP && !EXP_LEAST)
 @fragment
 fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let offset = in.offset;
     let world = offset + view.world_position;
-#ifdef DRAW_WIRE
-    // The pipeline draws the triangles' edges as lines.
-    return wire_colour(WIRE, world);
-#else
-#ifdef EXP_BARE
-    // The least a pixel can do, to measure against.
-    return vec4(0.13, 0.22, 0.07, 1.0);
-#else
-#ifdef EXP_FLAT
-    // All but the texturing, to measure what that costs.
-    return finish(vec3(0.13, 0.22, 0.07), world, in.position);
-#else
-#ifdef EXP_ONETAP
-    // As above with one sample and nothing else.
-    return finish(textureSample(textures, textures_sampler, world.xz * 0.03125, 0).rgb, world, in.position);
-#else
     let dx = dpdx(offset);
     let dy = dpdy(offset);
     let face = cross(dx, dy);
     let side = sides(in.slope, face);
 
-    // Each vertex is of one material: where all three are of the same, its weight is
-    // 1 (moss: all others' are 0), and the channel is 7 less what each is under it.
+    // Each vertex is of one material: where all three are of the same, that is all.
     var a = in.weights;
     let r = in.rest.xyz;
-    var two = Two(vec2(1.0, 0.0), vec2(u32(7.5 - dot(a, vec4(7.0, 6.0, 5.0, 4.0)) - dot(r, vec3(3.0, 2.0, 1.0)))));
+    var two = Two(vec2(1.0, 0.0), vec2(own_channel(a, r)));
     let squares = dot(a, a) + dot(r, r);
     let one = squares > 0.99 || squares < 1e-4;
-#ifdef EXP_LEAST
-    // The least that is still each triangle's own material on its own side.
-    return finish(textureSample(textures, textures_sampler, seen(world, side.first) * repeats[two.channel.x >> 2u][two.channel.x & 3u], two.channel.x).rgb, world, in.position);
-#else
     let slow = textureSample(broad, textures_sampler, (world.xz + world.y * 0.37) / BROAD_UNITS);
     // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
     // little steeper, and higher up steeper still, then shows the rock.
@@ -469,19 +493,11 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     }
     // Patches a little lighter or darker.
     colour *= 0.75 + 0.5 * slow.x;
-#ifdef EXP_BAND
     // Where two sides are blended: red, the more the nearer to halves.
+    @if(EXP_BAND)
     colour = mix(colour, vec3(0.9, 0.05, 0.05), select(0.0, 0.3 + side.share, near && side.share > 0.004));
-#endif
-#ifdef TERRAIN_LIT
-    let toward_eye = select(face, -face, dot(face, offset) > 0.0);
-    colour = lit(in, world, normalize(toward_eye), colour);
-#endif
+    @if(TERRAIN_LIT)
+    colour = lit(in, world, normalize(select(face, -face, dot(face, offset) > 0.0)), colour);
     return finish(colour, world, in.position);
-#endif
-#endif
-#endif
-#endif
-#endif
 }
-#endif
+}

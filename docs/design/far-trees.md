@@ -54,7 +54,7 @@ of `docs/design/foliage.md`.
   - the old nodes' trees retire `FADE` later;
   - the terrain itself still swaps at once.
 - **Shadows.** In shadow passes, use the dither too, or the shadow pops
-  instead. Shadow views are orthographic, and today `trees.wgsl` skips the
+  instead. Shadow views are orthographic, and today `trees.wesl` skips the
   dither there. The fade test would run in every pass; the canopy fade near
   the camera stays main-pass only.
 - Cost: one integer per entity, one compare in the shader.
@@ -135,7 +135,7 @@ starting step 2.
 
 - **Tag.** `terrain/stream.rs` `fade_tag`: a `MeshTag` holding the fade's start in
   ms of `globals.time` (which wraps at 3600 s) plus 1, with bit 31 set when
-  fading out. Tag 0 means no fade. Both `trees.wgsl` and `cards.wgsl` read
+  fading out. Tag 0 means no fade. Both `trees.wesl` and `cards.wesl` read
   it with `get_tag`. `fade()` gives how far along the fade is, and `faded()`
   hides a pixel on the 4×4 bayer pattern: below `f` fading in, at or above
   `f` fading out. Every pass runs it, shadows included.
@@ -169,7 +169,7 @@ starting step 2.
   - `ATTRIBUTE_CARD_CORNER` holds the corner and the kind.
 
   Its `Aabb` grows by each card's radius, and so do the culling bounds.
-- **Shader** (`cards.wgsl`).
+- **Shader** (`cards.wesl`).
   - The vertex stage turns the card about its upright axis toward the
     camera. It picks the two nearest views by `atan2` of the view
     direction less the tree's yaw, and passes the blend.

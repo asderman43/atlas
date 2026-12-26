@@ -63,7 +63,7 @@ pub(crate) fn keys() -> Vec<(KeyCode, f32, Option<f32>)> {
 }
 
 /// Puts the camera where the recording had it; ends the run after the path.
-pub(crate) fn replay_camera(time: Res<Time>, ready: Res<WorldReady>, mut camera: Query<&mut Transform, MainCamera>, mut exit: EventWriter<AppExit>, mut done: Local<bool>) {
+pub(crate) fn replay_camera(time: Res<Time>, ready: Res<WorldReady>, mut camera: Query<&mut Transform, MainCamera>, mut exit: MessageWriter<AppExit>, mut done: Local<bool>) {
     let Some(track) = track() else { return };
     let now = (time.elapsed_secs() - ready.at) as f64;
     match track.pose_at(now) {

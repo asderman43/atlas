@@ -10,13 +10,12 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::primitives::Aabb,
+    mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::{
-        mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexAttributeValues},
-        primitives::Aabb,
-        render_resource::{AsBindGroup, PrimitiveTopology, RenderPipelineDescriptor, ShaderDefVal, ShaderRef, SpecializedMeshPipelineError, VertexFormat},
-    },
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, VertexFormat},
+    shader::{ShaderDefVal, ShaderRef},
 };
 
 use atlas_world::{
@@ -211,7 +210,7 @@ fn unit_lum(c: Vec3) -> Vec3 {
 
 /// A canopy colour `c` (linear) tinted (-1..1: yellower to bluer), dried
 /// toward straw and turned to autumn's orange, red or gold (picked by the
-/// tint), keeping its brightness so the faces' shading stays. `cards.wgsl`
+/// tint), keeping its brightness so the faces' shading stays. `cards.wesl`
 /// `leaves` is the same, for the impostors.
 pub fn leaves(c: Vec3, tint: f32, dry: f32, autumn: f32) -> Vec3 {
     let c = c * Vec3::new(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
@@ -429,7 +428,7 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
 }
 
 /// The tree material: Bevy's PBR over the vertex colours, matte, with
-/// canopies dithered away right in front of the camera (`trees.wgsl`).
+/// canopies dithered away right in front of the camera (`trees.wesl`).
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 /// The extension half of [`TreeMaterial`].
@@ -453,19 +452,19 @@ impl From<&TreeExtension> for DrawMode {
 
 impl MaterialExtension for TreeExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/foliage/trees.wgsl".into()
+        "shaders/foliage/trees.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/foliage/trees.wgsl".into()
+        "shaders/foliage/trees.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/foliage/trees.wgsl".into()
+        "shaders/foliage/trees.wesl".into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
-        "shaders/foliage/trees.wgsl".into()
+        "shaders/foliage/trees.wesl".into()
     }
 
     /// Every pass reads the packed vertex with the shader's own vertex

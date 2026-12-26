@@ -17,38 +17,42 @@
 //   complementary patterns, so each pixel shows one of them. In every pass,
 //   shadows included, or the shadow would pop instead.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
-}
+};
 
-#ifdef PREPASS_PIPELINE
-#ifdef PREPASS_FRAGMENT
-#import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
-#else
-#import bevy_pbr::prepass_io::VertexOutput
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-#import bevy_pbr::prepass_bindings
-#endif
-#import bevy_render::globals::Globals
-// The prepass view layout has the globals at binding 1.
-@group(0) @binding(1) var<uniform> globals: Globals;
-#else
-#import bevy_pbr::{
+@if(PREPASS_PIPELINE)
+import bevy_pbr::prepass::io::VertexOutput;
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
+import bevy_pbr::prepass::io::FragmentOutput;
+@if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+import bevy_pbr::prepass::bindings as prepass_bindings;
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-}
+};
 // Debug draw modes (`render/draw.rs`, F7).
-#import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
-#endif
+@if(!PREPASS_PIPELINE)
+import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
+
+@if(FACE_PRIMITIVE_INDEX)
+enable primitive_index;
+
+// The prepass view layout has the globals at binding 1.
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 // x: the wind's strength; y: seconds a crossfade takes; zw unused.
-@group(2) @binding(101) var<uniform> wind: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> wind: vec4<f32>;
 
 // `globals.time` wraps after this many seconds.
 const TIME_WRAP: f32 = 3600.0;
@@ -89,22 +93,20 @@ fn vertex(v: TreeVertex) -> VertexOutput {
     world = vec4(world.xyz + sway(world.xyz, w, grass), 1.0);
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z, 1.0);
-#endif
-#ifdef MOTION_VECTOR_PREPASS
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z, 1.0);
+    }
+    @if(MOTION_VECTOR_PREPASS)
     out.previous_world_position = world;
-#endif
     // uv.x: 1 for grass, 2 glowing; uv.y: the crossfade (`fade`).
     out.uv = vec2(select(select(0.0, 1.0, grass), 2.0, glow), fade(mesh_functions::get_tag(v.instance_index)));
-#ifndef PREPASS_PIPELINE
-    out.world_normal = vec3(0.0, 1.0, 0.0);
-    out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    @if(!PREPASS_PIPELINE) {
+        out.world_normal = vec3(0.0, 1.0, 0.0);
+        out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
+    }
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = v.instance_index;
-#endif
     return out;
 }
 
@@ -162,51 +164,47 @@ fn discarded(in: VertexOutput) -> bool {
     return faded(in.uv.y, b) || keep(in.world_position.xyz, in.uv.x > 0.5) <= b;
 }
 
-#ifdef PREPASS_PIPELINE
-#ifdef PREPASS_FRAGMENT
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     if discarded(in) {
         discard;
     }
     var out: FragmentOutput;
-#ifdef NORMAL_PREPASS
+    @if(NORMAL_PREPASS)
     out.normal = vec4(0.5, 1.0, 0.5, 1.0);
-#endif
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     out.frag_depth = in.unclipped_depth;
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
-    let clip_position = clip_position_t.xy / clip_position_t.w;
-    let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.previous_world_position;
-    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
-    out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
-#endif
+    @if(MOTION_VECTOR_PREPASS) {
+        let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+        let clip_position = clip_position_t.xy / clip_position_t.w;
+        let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.previous_world_position;
+        let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+        out.motion_vector = (clip_position - previous_clip_position) * vec2(0.5, -0.5);
+    }
     return out;
 }
-#else
+
 // Depth only: no outputs, just the discard.
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) {
     if discarded(in) {
         discard;
     }
 }
-#endif
-#else
-#ifdef DRAW_FACES
+
 // Face colours (`render/draw.rs`): each triangle flat in a colour of its
 // own, from its index in the node's mesh and the node's place. What the
 // dithers hide stays hidden.
-#ifdef FACE_PRIMITIVE_INDEX
+@if(!PREPASS_PIPELINE && DRAW_FACES)
 @fragment
-fn fragment(in: VertexOutput, @builtin(primitive_index) primitive: u32) -> FragmentOutput {
-#else
-@fragment
-fn fragment(in: VertexOutput) -> FragmentOutput {
+fn fragment(
+    in: VertexOutput,
+    @if(FACE_PRIMITIVE_INDEX) @builtin(primitive_index) primitive: u32,
+) -> FragmentOutput {
+    @if(!FACE_PRIMITIVE_INDEX)
     let primitive = 0u;
-#endif
     if discarded(in) {
         discard;
     }
@@ -215,20 +213,22 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     out.color = face_colour(face_id(position_hash(node), primitive), in.world_position.xyz);
     return out;
 }
-#else ifdef DRAW_WIRE
+
 // Wireframe (`render/draw.rs`): the triangles' edges as lines, dark green,
 // in the fog; the dithers (grass's distance, canopies by the camera, level
 // crossfades) still hide what they hide.
+@if(!PREPASS_PIPELINE && DRAW_WIRE)
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     if discarded(in) {
         discard;
     }
     var out: FragmentOutput;
-    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz);
+    out.color = wire_colour(vec3(0.0, 0.1, 0.02), in.world_position.xyz, in.position.xy);
     return out;
 }
-#else
+
+@if(!PREPASS_PIPELINE && !DRAW_FACES && !DRAW_WIRE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     if discarded(in) {
@@ -244,7 +244,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5 && in.uv.x < 1.5);
     pbr_input.world_normal = n;
     pbr_input.N = n;
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     var out: FragmentOutput;
     if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
         // Lighting off (`render/light/mod.rs`).
@@ -259,5 +259,3 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }
-#endif
-#endif

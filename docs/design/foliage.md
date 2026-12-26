@@ -127,7 +127,7 @@ level, every chunk and every reload agrees without storing anything.
 - **Felling:** E on a tree, nearer than the ground; saved (v11).
 - **Collision:** trunk prisms in the level-0 colliders (removed with the
   character on 2026-12-07).
-- **Canopy fade:** `trees.wgsl` dithers canopies within a few units of the
+- **Canopy fade:** `trees.wesl` dithers canopies within a few units of the
   camera (flying through them). It also faded them on the line of sight to
   the character, until the user found that annoying and it was removed.
   This was not in the plan.
@@ -153,5 +153,5 @@ top), flat enough that the +x and +z neighbours are floors at the same sample,
 not grass, snow or sand. A cluster is one to three mushrooms: a dim stem
 (unswayed tree vertices) under a cap that glows teal, violet or amber by a
 61-unit hue field. Glowing vertices have alpha 255 (`trees::GLOW`; sway now
-packs into 0..=254): `trees.wgsl` doesn't sway them, fades them like grass, and
+packs into 0..=254): `trees.wesl` doesn't sway them, fades them like grass, and
 adds their colour × 0.9 after lighting. They light nothing round them.
