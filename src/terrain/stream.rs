@@ -6,7 +6,9 @@
 //! everything else comes and goes as the camera moves.
 
 mod caps;
+pub(crate) mod far;
 pub(crate) mod log;
+mod make;
 pub mod measure;
 mod order;
 
@@ -14,7 +16,7 @@ use caps::{Caps, Faces};
 
 use crate::dev::span;
 use crate::render::MainCamera;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
     camera::{primitives::Aabb, visibility::NoAutoAabb},
@@ -26,8 +28,8 @@ use bevy::{
 };
 
 use atlas_voxel::VoxelBuffer;
-use atlas_mesh::{caps::Outline, chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -158,6 +160,8 @@ struct Source {
     window: Option<VoxelBuffer>,
     /// The edits in reach: laid over the generated buffer.
     edits: Overlay,
+    /// Where it is read from and saved to: of a far node with no edits in reach.
+    disk: Option<Arc<FarCache>>,
 }
 
 /// Edit remeshes started together: put in place together, once all are
@@ -181,6 +185,8 @@ pub struct TerrainLod {
     /// tree, as before).
     pub card_material: Handle<CardMaterial>,
     pub card_extents: Option<[Vec2; KINDS.len()]>,
+    /// Far chunks on disk ([`far`]); `None`: all is made, and nothing written.
+    pub far_cache: Option<Arc<FarCache>>,
     /// Trees felled: gone for good (saved). Change it through
     /// [`Self::fell`].
     pub felled: Felled,
@@ -271,6 +277,7 @@ impl TerrainLod {
             tree_material: Handle::default(),
             card_material: Handle::default(),
             card_extents: None,
+            far_cache: None,
             felled: Felled::default(),
             trees: HashMap::default(),
             split: HashSet::default(),
@@ -371,7 +378,9 @@ impl TerrainLod {
 
     fn source(&self, key: NodeKey, terrain: &Terrain, edits: &EditStore) -> Source {
         let window = self.window.owns(key).then(|| terrain.chunk_buffer(self.window.local(key)));
-        Source { window, edits: edits_for(key, edits) }
+        let edits = edits_for(key, edits);
+        let disk = self.far_cache.clone().filter(|_| is_far(key) && edits.is_empty());
+        Source { window, edits, disk }
     }
 
     /// Moves the window. The chunks it owned and now owns have the same
@@ -902,13 +911,19 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_
     })
 }
 
-/// Builds a node, on this thread alone: buffer, light, mesh, its faces' outlines, culling data,
-/// foliage. (`_faces`: once those to make patches for; `_bands`: how many threads meshed it. Tests
-/// pass them.)
+/// Builds a node, on this thread alone: its contents (from the samples, or a far one's from disk:
+/// [`far`]), then what is drawn of them. (`_faces`: once those to make patches for; `_bands`: how
+/// many threads meshed it. Tests pass them.)
 #[allow(clippy::too_many_arguments)]
 fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, _faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, _bands: usize) -> Built {
     // Each phase is a span (Tracy, the profile layer): `docs/guides/perf-tooling.md`.
     span!("build node", level = key.level);
+    if let Some(disk) = source.disk.take() {
+        return match far::contents(key, gen, &source, disk, cache, felled) {
+            Ok(far::Far { ground, trees, faces }) => assemble(key, cache, cards, Contents { ground: Some(ground), trees, tufts: Vec::new(), faces, learned: Learned::far_surface() }),
+            Err(solid) => Built::uniform(solid),
+        };
+    }
     // No buffer: all one side of the surface, which the bounds now know.
     let Some(buffer) = ({
         span!("node: buffer");
@@ -916,32 +931,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     }) else {
         return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
-    // Its solid samples as bits, once: the mesher and the culling read them.
-    let masks = {
-        span!("node: masks");
-        Masks::of_buffer(&buffer)
-    };
-    // Sky light: a node wholly under its footprint's lowest ground has no
-    // sky over its top face.
-    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
-    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
-    let light = {
-        span!("node: sky light");
-        Sky::of(&masks, open_top)
-    };
-    // The whole node, always: what of it can be seen is not asked here.
-    let ground = {
-        span!("node: mesh");
-        chunk::mesh(&buffer, &masks, &light)
-    };
-    let trees = {
-        span!("node: trees");
-        if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, felled) }
-    };
-    let faces = {
-        span!("node: outlines");
-        if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(&buffer, &masks, &light, ground.is_none()) }
-    };
+    let make::Made { masks, ground, trees, faces } = make::make(key, gen, &buffer, cache, felled);
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
@@ -954,6 +944,26 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
             Vec::new()
         }
     };
+    let learned = {
+        span!("node: sight");
+        // The fan never asks what a far chunk's surface is like.
+        if is_far(key) && ground.is_some() { Learned::far_surface() } else { Learned::of(Ok(&masks)) }
+    };
+    assemble(key, cache, cards, Contents { ground, trees, tufts, faces, learned })
+}
+
+/// What a node with samples holds, however it was come by.
+struct Contents {
+    ground: Option<Packed>,
+    trees: Vec<Plant>,
+    tufts: Vec<Tuft>,
+    faces: Faces,
+    learned: Learned,
+}
+
+/// The meshes, boxes and groups of a node's contents.
+fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]>, contents: Contents) -> Built {
+    let Contents { ground, trees, tufts, faces, learned } = contents;
     // Far out, cards once the atlas is baked.
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
     let (grass, groups) = {
@@ -967,6 +977,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
         bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
+    // (Not known of a node read from disk: a far one, which casts no shadow whatever this says.)
     let buried = bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
     let parts = (ground.into_iter())
@@ -977,22 +988,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    let learned = {
-        span!("node: sight");
-        Learned::of(Ok(&masks))
-    };
     Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
-}
-
-/// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the
-/// aprons hold).
-fn faces_of(buffer: &VoxelBuffer, masks: &Masks, light: &Sky, no_surface: bool) -> Faces {
-    let outlines: [Option<Outline>; 6] = std::array::from_fn(|face| Outline::of(buffer, masks, light, face));
-    match (no_surface, &outlines[0]) {
-        (false, _) => Faces::Outlines(Box::new(outlines)),
-        (true, Some(_)) => Faces::Rock,
-        (true, None) => Faces::Open,
-    }
 }
 
 /// The samples of the node one level coarser across `face` on that face,
@@ -1262,7 +1258,7 @@ mod tests {
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
         let cache = BoundsCache::default();
         let buffer = node_buffer(key, &gen, &Overlay::default(), &cache).expect("a node with a surface");
-        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default() }, &cache, ALL_FACES, &Felled::default(), None, 1);
+        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), disk: None }, &cache, ALL_FACES, &Felled::default(), None, 1);
         let ground: Vec<&BuiltPart> = built.parts.iter().filter(|p| p.seam.is_none()).collect();
         assert_eq!(ground.len(), 1);
         assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());

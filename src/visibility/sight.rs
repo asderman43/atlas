@@ -24,18 +24,24 @@ use crate::dev::{exp, span};
 
 /// What a build found out about its chunk, for the fan.
 pub(crate) struct Learned {
-    known: Known,
+    /// `None`: a far chunk's surface, which nobody asks about.
+    known: Option<Known>,
 }
 
 impl Learned {
     /// (In the build's task.)
     pub(crate) fn of(masks: Result<&Masks, bool>) -> Learned {
-        Learned { known: Known::of(masks) }
+        Learned { known: Some(Known::of(masks)) }
+    }
+
+    /// Of a far chunk with a surface: neither air nor rock, and nothing is made of its samples.
+    pub(crate) fn far_surface() -> Learned {
+        Learned { known: None }
     }
 }
 
 enum Event {
-    Learned(NodeKey, Box<Learned>),
+    Learned(NodeKey, Box<Known>),
     Forget(NodeKey),
     Chunks(Vec<NodeKey>),
 }
@@ -93,13 +99,13 @@ impl Sight {
         self.air.remove(&key);
         self.rock.remove(&key);
         match learned.known {
-            Known::Air => self.air.insert(key),
-            Known::Rock => self.rock.insert(key),
-            Known::Surface(..) => false,
+            Some(Known::Air) => self.air.insert(key),
+            Some(Known::Rock) => self.rock.insert(key),
+            Some(Known::Surface(..)) | None => false,
         };
         // A far one is open air to the fan, whatever it is (`far`).
-        if !is_far(key) {
-            self.events.push(Event::Learned(key, Box::new(learned)));
+        if let Some(known) = learned.known.filter(|_| !is_far(key)) {
+            self.events.push(Event::Learned(key, Box::new(known)));
         }
     }
 
@@ -209,7 +215,7 @@ impl Sight {
         if chunks != self.chunks {
             // Far ones are open air to the fan for as long as they are in its list: before it
             // has them, so that no line finds one unknown.
-            let air = |key| Event::Learned(key, Box::new(Learned { known: Known::Air }));
+            let air = |key| Event::Learned(key, Box::new(Known::Air));
             self.events.extend(far_only_in(&chunks, &self.chunks).map(air));
             self.events.extend(far_only_in(&self.chunks, &chunks).map(Event::Forget));
             self.events.push(Event::Chunks(chunks.clone()));
@@ -226,11 +232,11 @@ impl Sight {
                     Event::Learned(key, learned) => {
                         // Built again as it was: nothing is new but its samples.
                         let known = fan.known.get(&key);
-                        if known != Some(&learned.known) {
+                        if known != Some(&*learned) {
                             if known.is_some() {
                                 fan.changed(now);
                             }
-                            fan.learned(key, learned.known);
+                            fan.learned(key, *learned);
                         }
                         fan.asked.remove(&key);
                     }
