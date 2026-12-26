@@ -13,7 +13,7 @@ updated: 2026-12-25
 - The user's wish (2026-12-25): the storage holds the metadata, and the culling marks chunks as hot, possible and so on,
   so that they don't fully disappear.
 - Numbers are *estimated* unless marked. The culling's lessons and its brief are `2026-12-25-culling-lessons.md` and
-  `culling-next-datatypes.md`, not merged yet (commit `82c1c6b`).
+  `culling-next-datatypes.md`.
 
 **Today** the two hardly talk. The culling keeps its own list of what it knows, and so does the stream. When a chunk leaves
 the selection, its metadata is thrown away with its mesh (`Culling::node_gone`). Coming back, it stops every line until it
@@ -103,6 +103,9 @@ chunks remain.
 | **metadata** of visited land | **yes** | yes |
 | untouched samples | no | packed, within the memory limit |
 | meshes | no, of no chunk | on the graphics card, within their own cap |
+
+The user has since proposed an exception (2026-12-26, not agreed): finished meshes of *far* chunks, level 4 and coarser,
+from 1 km on. See [ideas](ideas.md), "Far chunks on disk".
 
 So turning round is quick, and a new start makes the land again. It rests on a fast generator.
 
