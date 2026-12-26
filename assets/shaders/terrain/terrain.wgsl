@@ -95,8 +95,8 @@ struct Varying {
     @location(0) offset: vec3<f32>,
     // Channels 0-3.
     @location(1) weights: vec4<f32>,
-    // xyz: channels 4-6; the last is what they leave of 1. w: the smooth normal's
-    // y, or 2 at a flat vertex (the triangle's own is right there).
+    // xyz: channels 4-6; the last is what they leave of 1. w: the smooth normal's y,
+    // a flat vertex's too: a triangle may have both kinds, and this is blended over it.
     @location(2) rest: vec4<f32>,
     // The smooth normal's x and z: the side a texture is seen from.
     @location(6) slope: vec2<f32>,
@@ -146,7 +146,7 @@ fn vertex(v: TerrainVertex) -> Varying {
     out.offset = world - view.world_position;
     out.weights = v.weights;
     out.slope = v.normal.xz;
-    out.rest = vec4(v.weights2.xyz, select(v.normal.y, 2.0, v.normal.w < 0.0));
+    out.rest = vec4(v.weights2.xyz, v.normal.y);
 #ifdef TERRAIN_LIT
     // Nodes are only moved and scaled evenly: normals keep their direction.
     // Not normalised: a flat vertex's is zero.
@@ -437,7 +437,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
     // little steeper, and higher up steeper still, then shows the rock.
     if (!one || two.channel.x == GRASS || two.channel.x == SNOW) {
-        let up = select(in.rest.w, -sign(dot(face, offset)) * face.y * inverseSqrt(dot(face, face)), in.rest.w > 1.0) + 0.22 * (slow.y - 0.5);
+        let up = in.rest.w + 0.22 * (slow.y - 0.5);
         if (!one || up < 0.72) {
             let grassy = smoothstep(0.5, 0.72, up);
             let alpine = smoothstep(380.0, 560.0, world.y);
