@@ -87,12 +87,16 @@ fn fragment(in: FaceOutput) -> @location(0) vec4<f32> {
 #else
 struct Varying {
     @builtin(position) position: vec4<f32>,
+    // 11 numbers, and no more: a twelfth takes a tenth of a millisecond here
+    // (GTX 1060, `docs/research/terrain-texturing.md`).
+    //
     // From the camera, so its derivatives stay exact near it.
     @location(0) offset: vec3<f32>,
-    // Two values here are all the materials cost: far off, where triangles are as
-    // small as pixels, every further one from the vertices is felt.
+    // Channels 0-3.
     @location(1) weights: vec4<f32>,
-    @location(2) weights2: vec4<f32>,
+    // xyz: channels 4-6; the last is what they leave of 1. w: the smooth normal's
+    // y, or 2 at a flat vertex (the triangle's own is right there).
+    @location(2) rest: vec4<f32>,
 #ifdef TERRAIN_LIT
     // xyz: normal, w: 1 if flat.
     @location(3) normal: vec4<f32>,
@@ -138,7 +142,7 @@ fn vertex(v: TerrainVertex) -> Varying {
 
     out.offset = world - view.world_position;
     out.weights = v.weights;
-    out.weights2 = v.weights2;
+    out.rest = vec4(v.weights2.xyz, select(v.normal.y, 2.0, v.normal.w < 0.0));
 #ifdef TERRAIN_LIT
     // Nodes are only moved and scaled evenly: normals keep their direction.
     // Not normalised: a flat vertex's is zero.
@@ -329,21 +333,27 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let sideways = steep.x * 1.05 > steep.z;
     let uv = select(vec2(select(world.x, world.z, sideways), -world.y), world.xz, level);
 
-    let slow = textureSample(broad, textures_sampler, (world.xz + world.y * 0.37) / BROAD_UNITS);
     // Each vertex is of one material: where all three are of the same, its weight is
-    // 1, and here the sum of the channels is that channel.
+    // 1 (moss: all others' are 0), and the channel is 7 less what each is under it.
     var a = in.weights;
-    var b = in.weights2;
-    var two = Two(vec2(1.0, 0.0), vec2(u32(dot(a, vec4(0.0, 1.0, 2.0, 3.0)) + dot(b, vec4(4.0, 5.0, 6.0, 7.0)) + 0.5)));
-    let one = dot(a, a) + dot(b, b) > 0.99;
+    let r = in.rest.xyz;
+    var two = Two(vec2(1.0, 0.0), vec2(u32(7.5 - dot(a, vec4(7.0, 6.0, 5.0, 4.0)) - dot(r, vec3(3.0, 2.0, 1.0)))));
+    let squares = dot(a, a) + dot(r, r);
+    let one = squares > 0.99 || squares < 1e-4;
+#ifdef EXP_LEAST
+    // The least that is still each triangle's own material on its own side.
+    return finish(textureSample(textures, textures_sampler, uv * repeats[two.channel.x >> 2u][two.channel.x & 3u], two.channel.x).rgb, world, in.position);
+#else
+    let slow = textureSample(broad, textures_sampler, (world.xz + world.y * 0.37) / BROAD_UNITS);
     // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
     // little steeper, and higher up steeper still, then shows the rock.
     if (!one || two.channel.x == GRASS || two.channel.x == SNOW) {
-        let up = steep.y * inverseSqrt(dot(face, face)) + 0.22 * (slow.y - 0.5);
+        let up = select(in.rest.w, steep.y * inverseSqrt(dot(face, face)), in.rest.w > 1.0) + 0.22 * (slow.y - 0.5);
         if (!one || up < 0.72) {
             let grassy = smoothstep(0.5, 0.72, up);
             let alpine = smoothstep(380.0, 560.0, world.y);
             let snowy = smoothstep(0.3 - 0.14 * alpine, 0.55 - 0.18 * alpine, up);
+            var b = vec4(r, 1.0 - dot(a, vec4(1.0)) - dot(r, vec3(1.0)));
             a = vec4(a.x * grassy, a.y + a.x * (1.0 - grassy), a.z, a.w + b.y * (1.0 - snowy));
             b.y *= snowy;
             two = Two(vec2(0.0), vec2(0u));
@@ -361,8 +371,8 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
         let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
         let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
         let other = two.channel.y;
-        let r = repeats[other >> 2u][other & 3u];
-        let second = textureSampleGrad(textures, textures_sampler, uv * r, other, along * r, down * r);
+        let repeat = repeats[other >> 2u][other & 3u];
+        let second = textureSampleGrad(textures, textures_sampler, uv * repeat, other, along * repeat, down * repeat);
         let higher = texel.a + two.weight.x - second.a - two.weight.y;
         // The taller covers the other wholly once it is `BLEND_DEPTH` over it.
         let shares = max(BLEND_DEPTH - max(vec2(-higher, higher), vec2(0.0)), vec2(0.0));
@@ -375,6 +385,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     colour = lit(in, world, normalize(toward_eye), colour);
 #endif
     return finish(colour, world, in.position);
+#endif
 #endif
 #endif
 #endif
