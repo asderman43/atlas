@@ -4,7 +4,7 @@
 //! This is how *trees* are drawn. Another kind may make instances of its groups; which of them show
 //! is decided elsewhere (`src/visibility/objects.rs`).
 
-use bevy::{prelude::*, render::primitives::Aabb};
+use bevy::{camera::primitives::Aabb, prelude::*};
 
 use atlas_visibility::objects::{groups, Group, Kind, Object};
 use atlas_world::{foliage::Tree, lod::NodeKey};

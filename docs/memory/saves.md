@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [crates/world/src/regions, crates/world/src/save.rs, src/persist.rs, src/persist]
 ---
 

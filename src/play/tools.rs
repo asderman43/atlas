@@ -12,7 +12,7 @@ use crate::terrain::window::DirtyChunks;
 use crate::terrain::window::WindowMove;
 use crate::render::MainCamera;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, window::CursorOptions};
 
 use atlas_voxel::{Material, CHANNELS};
 use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, brush_fits, Terrain}};
@@ -62,8 +62,8 @@ pub(crate) fn spawn_brush(mut commands: Commands, mut meshes: ResMut<Assets<Mesh
         })),
         Transform::default(),
         Visibility::Hidden,
-        bevy::pbr::NotShadowCaster,
-        bevy::pbr::NotShadowReceiver,
+        bevy::light::NotShadowCaster,
+        bevy::light::NotShadowReceiver,
     ));
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn spawn_brush(mut commands: Commands, mut meshes: ResMut<Assets<Mesh
 /// main thread just for hovering.
 pub(crate) fn show_brush(
     keys: Res<ButtonInput<KeyCode>>,
-    windows: Query<&Window>,
+    windows: Query<(&Window, &CursorOptions)>,
     cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
     terrain: Res<Terrain>,
     mut brush: Query<(&mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), With<Brush>>,
@@ -101,7 +101,7 @@ pub(crate) fn show_brush(
         Color::srgba(1.0, 1.0, 1.0, 0.12)
     };
     if materials.get(&material.0).is_some_and(|m| m.base_color != colour) {
-        if let Some(m) = materials.get_mut(&material.0) {
+        if let Some(mut m) = materials.get_mut(&material.0) {
             m.base_color = colour;
         }
     }
@@ -117,7 +117,7 @@ pub(crate) fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut build: ResMut<B
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_torch(
     keys: Res<ButtonInput<KeyCode>>,
-    windows: Query<&Window>,
+    windows: Query<(&Window, &CursorOptions)>,
     cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
     terrain: Res<Terrain>,
     lod: Res<TerrainLod>,
@@ -145,7 +145,7 @@ pub(crate) type EditExtras<'w> = (ResMut<'w, Torches>, Res<'w, BuildMaterial>);
 pub(crate) fn edit(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    windows: Query<&Window>,
+    windows: Query<(&Window, &CursorOptions)>,
     cameras: Query<(&Camera, &GlobalTransform), MainCamera>,
     mut terrain: ResMut<Terrain>,
     mut edits: ResMut<EditStore>,

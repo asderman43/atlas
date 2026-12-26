@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [crates/perf, scripts/perf.py, scripts/tracy_report.py, scripts/record_report.py, src/dev/record.rs, src/dev/replay.rs]
 ---
 
@@ -20,12 +20,16 @@ are separate Cargo features.
 | Report | `scripts/record_report.py` | Python, stdlib | Percentiles, bursts, memory trend, what hitch frames share (lift), worst frames with events, an HTML chart page. |
 | Tracy | `--features tracy` | Bevy's `trace_tracy` + `tracy-client` | *Where the time went*: a timeline of every thread, every system, render pass and GPU pass, the game's own task spans, frame marks, the recorder's events as messages, its counters as plots. |
 | Tracy memory | `--features tracy_memory` | the above, mimalloc wrapped in `ProfiledAllocator` | Every allocation and free, by zone. Slower. |
-| Tracy tools | `scripts/setup_tracy.sh` → `tools/bin/` | the official Linux release of Tracy 0.14.0, downloaded and checked against GitHub's digest (nothing compiled) | `tracy-capture` records without a GUI; `tracy-csvexport` turns a capture into CSV (zones, `-u` each zone, `-m` messages, `-p` plots, `-g` GPU zones), which scripts read; `tracy` is the GUI for the user. |
+| Tracy tools | `scripts/setup_tracy.sh` → `tools/bin/` | the official Linux release of Tracy 0.15.0, downloaded and checked against GitHub's digest (nothing compiled) | `tracy-capture` records without a GUI; `tracy-csvexport` turns a capture into CSV (zones, `-u` each zone, `-m` messages, `-p` plots, `-g` GPU zones), which scripts read; `tracy` is the GUI for the user. |
 | OS and GPU counters | `crates/perf` (pure) | read by the recorder | Context switches (involuntary: the CPU was contended), page faults (major: swapping), CPU time per thread, allocations per frame (`--features perf`), and from an `nvidia-smi` sidecar GPU use, VRAM, clocks, temperature, throttle reasons. |
 | Replay | `crates/perf` format, `src/dev/` hooks | every build | A recording's camera path and key presses played back, so a real session becomes a repeatable scenario. |
 | Runner | `scripts/perf.py` | Python | Scenarios (a flight, or a replay) run under fixed conditions; setups and builds compared with statistics; JSON for Claude, text for the user. |
 | Tracy analyser | `scripts/tracy_report.py` | Python | A capture frame by frame: which thread waited for which, what ran in each hitch frame, GPU passes. |
 | Microbenchmarks | `examples/isosurface_bench.rs --json=path`, `perf.py bench` | release | Mesher, generator, LOD, culling without the GPU's noise; builds and commits compared. |
+
+Two columns of a recording mean something else since Bevy 0.20, so don't compare them with
+older ones: `entities` counts Bevy's own too (resources are entities), and `meshes` counts every
+mesh in use (one on the GPU only used to leave the list once it was uploaded; now it stays, emptied).
 
 ## Spans
 
@@ -160,12 +164,15 @@ timings vary a few percent (up to ~9% on node generation).
 
 ## Tracy versions
 
-The tools must speak the game's protocol exactly. Bevy 0.16 (also 0.17–0.19)
-links `tracy-client` 0.18 → `tracy-client-sys` 0.29 → Tracy **0.14.0**
-(protocol 82); Bevy 0.20 moves to `tracy-client` 0.19 → Tracy 0.15 (protocol
-83). A newer GUI opens older capture files, but can't connect live to an older
+The tools must speak the game's protocol exactly. Bevy 0.20
+links `tracy-client` 0.19 → `tracy-client-sys` 0.31 → Tracy **0.15.0**
+(protocol 83); tools set up for Bevy 0.16 (Tracy 0.14.0) can't connect, so run
+`scripts/setup_tracy.sh` again. A newer GUI opens older capture files, but can't connect live to an older
 client. After a Bevy upgrade, change `VERSION` and `SHA256` in
-`scripts/setup_tracy.sh`.
+`scripts/setup_tracy.sh`, and `tracy-client` in `Cargo.toml`.
+
+Systems have names in a trace only with Bevy's `debug` feature. `trace_tracy` brings
+it; plain `trace` doesn't, so our `profile` feature asks for both.
 
 ## Using it
 

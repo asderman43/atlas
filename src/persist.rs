@@ -276,7 +276,7 @@ pub(crate) fn save_on_key(
 }
 
 /// Saves to the slot on the way out, unless scripted.
-pub(crate) fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSources, slot: Res<SaveSlot>, mut saving: ResMut<Saving>) {
+pub(crate) fn save_on_exit(mut exits: MessageReader<AppExit>, mut sources: SaveSources, slot: Res<SaveSlot>, mut saving: ResMut<Saving>) {
     if exits.read().next().is_none() {
         return;
     }

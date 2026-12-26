@@ -253,7 +253,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "tree-cards", old: Old::Off("ATLAS_NO_CARDS"), group: Group::Measuring, takes: ON_OFF, check: is_on_off, default: "", help: "Far trees as flat cards (on), or as meshes (off)." },
     Opt { name: "all-chunks", old: Old::Is("ATLAS_ALL"), group: Group::Measuring, takes: "", check: is_on_off, default: "", help: "Build and keep every chunk, in sight or not." },
     Opt { name: "gpu-culling", old: Old::Is("ATLAS_GPU_CULL"), group: Group::Measuring, takes: "", check: is_on_off, default: "", help: "Bevy's own culling on the graphics card too." },
-    Opt { name: "default-pools", old: Old::Is("ATLAS_DEFAULT_POOLS"), group: Group::Measuring, takes: "", check: is_on_off, default: "", help: "Bevy's thread pools instead of ours." },
+    Opt { name: "default-pools", old: Old::Is("ATLAS_DEFAULT_POOLS"), group: Group::Measuring, takes: "", check: is_on_off, default: "", help: "Bevy's thread pools and way of running systems instead of ours." },
     // The names it knows are spread over the code that asks (`dev::exp`), so any will do.
     Opt { name: "experiment", old: Old::Is("ATLAS_EXP"), group: Group::Measuring, takes: "NAME,...", check: anything, default: "", help: "Experiments, such as lit, noshadows, sightlog (docs/guides/commands.md)." },
 ];

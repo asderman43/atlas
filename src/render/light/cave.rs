@@ -78,7 +78,7 @@ pub struct Lantern;
 pub fn spawn_lantern(mut commands: Commands) {
     commands.spawn((
         Lantern,
-        PointLight { intensity: 0.0, range: LANTERN.1, color: LANTERN.2, shadows_enabled: false, ..default() },
+        PointLight { intensity: 0.0, range: LANTERN.1, color: LANTERN.2, shadow_maps_enabled: false, ..default() },
         Transform::default(),
     ));
 }

@@ -3,7 +3,7 @@
 //! (`sources.rs`); now a material is drawn so when its file is missing.
 //!
 //! Alpha is a **height map** (grass blades and pebbles high, stone joints
-//! low). `terrain.wgsl` blends materials by it: where two meet, the taller
+//! low). `terrain.wesl` blends materials by it: where two meet, the taller
 //! texel wins, so grass tufts poke through dirt instead of the two averaging
 //! into mud.
 

@@ -29,9 +29,10 @@ Reasoning: `docs/design/world-and-lod.md`, `docs/research/lod-seams.md`. What is
 
 ## Memory
 
-- **Memory.** Terrain meshes are GPU-only (`render::terrain::material::terrain_mesh`: `RENDER_WORLD`, 24-byte packed vertices, flat-shaded copies welded, 16-bit indices where they fit; the entity gets its `Aabb` at spawn, since Bevy can't compute one later). Grass is built for every level-0 node. A window move rebuilds nothing. Start-up installs nodes as they land (`TerrainLod::start_all`), so meshes never pile up in RAM. Run experiments in a cage (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 ...`): an OOM once took the machine down.
+- **Memory.** Terrain meshes are GPU-only (`render::terrain::material::terrain_mesh`: `RENDER_WORLD`, 24-byte packed vertices, flat-shaded copies welded, 16-bit indices where they fit; the entity gets its `Aabb` at spawn, with `NoAutoAabb`: below). After the upload `Assets<Mesh>` still holds each such mesh, emptied: `count_vertices`, `attribute` and the like panic on it, so read what you need before `meshes.add`). Grass is built for every level-0 node. A window move rebuilds nothing. Start-up installs nodes as they land (`TerrainLod::start_all`), so meshes never pile up in RAM. Run experiments in a cage (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 ...`): an OOM once took the machine down.
 
 ## Replacing what is drawn
 
 - **Replacing drawn entities:** a newly spawned or newly shown entity is drawn by Bevy only from the next frame. Replaced terrain stays drawn `OVERLAP_FRAMES` (3) beside its replacement (`TerrainLod::doomed`), or chunks blink out for a frame when moving fast.
-- **Replacing a mesh:** insert the new mesh's `Aabb` with it (the stream spawns a rebuilt node's parts afresh, each with its box). Bevy only computes an `Aabb` for entities without one, so a swapped `Mesh3d` keeps the old box and gets frustum-culled wrongly.
+- **A mesh's box is ours:** whatever has an `Aabb` of its own has `NoAutoAabb` too. Without it Bevy makes the box anew from the vertices whenever `Mesh3d` or its mesh changes, a spawn included. A far tree's card has only its root for vertices (the shader spreads the corners), so it would get a box without height and go at the screen's edge. `every_mesh_keeps_the_box_it_was_given` checks it.
+- **Replacing a mesh:** insert the new mesh's `Aabb` with it, since `NoAutoAabb` keeps the old one (the stream spawns a rebuilt node's parts afresh, each with its box).

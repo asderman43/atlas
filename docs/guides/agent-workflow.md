@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [.claude, CLAUDE.md]
 ---
 

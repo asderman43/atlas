@@ -143,7 +143,7 @@ pub fn follow_climate(
         images.remove(&std::mem::replace(&mut map.badlands, badlands));
         map.origin = Some(origin);
         info!("climate map baked round {}", origin + SIZE as f32 * TEXEL * 0.5);
-        if let Some(m) = materials.get_mut(&lod.material) {
+        if let Some(mut m) = materials.get_mut(&lod.material) {
             m.extension.params = Vec4::new(m.extension.params.x, origin.x, origin.y, 1.0 / (SIZE as f32 * TEXEL));
             m.extension.climate = map.image.clone();
             m.extension.badlands = map.badlands.clone();

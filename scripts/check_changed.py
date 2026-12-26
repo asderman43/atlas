@@ -3,7 +3,7 @@
 
 - a change in `crates/x`: the tests of that crate and of every crate over it, then
   `cargo check` of the whole workspace, the game included;
-- a change in the game or an example: `cargo check` of the workspace;
+- a change in the game, an example or `third_party/`: `cargo check` of the workspace;
 - a change to the workspace itself (Cargo.toml, Cargo.lock): all of that;
 - a change in `tools/`: the Python tools' tests, by uv;
 - any change: `scripts/check_docs.py`.
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GAME = "atlas"
 # At the root: a change here can change how every crate builds.
 WORKSPACE = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
-GAME_DIRS = ("src/", "examples/")
+GAME_DIRS = ("src/", "examples/", "third_party/")
 
 
 def git(*args):

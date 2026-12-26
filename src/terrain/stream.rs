@@ -17,10 +17,11 @@ use crate::render::MainCamera;
 use std::collections::VecDeque;
 
 use bevy::{
-    pbr::NotShadowCaster,
+    camera::{primitives::Aabb, visibility::NoAutoAabb},
+    light::NotShadowCaster,
+    mesh::MeshTag,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{mesh::MeshTag, primitives::Aabb},
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
@@ -56,7 +57,7 @@ const TREE_SHADOW_LEVELS: u8 = 2;
 /// the shaders' (wrapped) time plus 1, bit 31 set when fading out.
 fn fade_tag(time: &Time, out: bool) -> MeshTag {
     let start = (time.elapsed_secs_wrapped() * 1000.0) as u32 + 1;
-    MeshTag(start | if out { 1 << 31 } else { 0 })
+    MeshTag::new(start | if out { 1 << 31 } else { 0 })
 }
 
 /// What is drawn for a node: built nodes have a mesh entity unless empty.
@@ -113,7 +114,7 @@ struct BuiltPart {
 /// What a mesh takes on the GPU.
 fn bytes_of(mesh: &Mesh) -> usize {
     let each = mesh.attributes().map(|(a, _)| a.format.size() as usize).sum::<usize>();
-    mesh.count_vertices() * each + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 })
+    mesh.count_vertices() * each + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::mesh::Indices::U16(_)) { 2 } else { 4 })
 }
 
 /// A built node: its mesh parts, culling data and trees.
@@ -592,7 +593,7 @@ impl TerrainLod {
                 let mut parts: Vec<Part> = parts
                     .into_iter()
                     .map(|BuiltPart { mesh, aabb, triangles, bytes, .. }| {
-                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
@@ -602,7 +603,7 @@ impl TerrainLod {
                 let foliage = !crate::dev::exp("notrees");
                 if let Some((mesh, aabb, triangles)) = grass.filter(|_| foliage) {
                     let bytes = bytes_of(&mesh);
-                    let child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, self.foliage_visibility(true), MeshMaterial3d(self.tree_material.clone()), ChildOf(e)));
+                    let child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, Transform::IDENTITY, self.foliage_visibility(true), MeshMaterial3d(self.tree_material.clone()), ChildOf(e)));
                     parts.push(Part { entity: child.id(), triangles, bytes, tree: false, grass: true, object: None, seam: None });
                 }
                 if foliage {
@@ -626,7 +627,7 @@ impl TerrainLod {
         let mut spawn = |TreeGroup { group, mesh, aabb, triangles }: TreeGroup| {
             let bytes = bytes_of(&mesh);
             let cards = mesh.attribute(ATTRIBUTE_CARD).is_some();
-            let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, self.foliage_visibility(shown)));
+            let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, self.foliage_visibility(shown)));
             match node {
                 Some(e) => child.insert((Transform::IDENTITY, ChildOf(e))),
                 None => child.insert(node_transform(key)),
@@ -1065,7 +1066,7 @@ pub fn stream_terrain(
             despawned += 1;
             despawn(&mut commands, &mut meshes, &handles, e);
         } else {
-            commands.entity(e).try_insert(MeshTag(0));
+            commands.entity(e).try_insert(MeshTag::new(0));
         }
         false
     });

@@ -685,8 +685,9 @@ mod tests {
     fn hysteresis_keeps_a_split_just_past_the_threshold() {
         let camera = Vec3::new(-2000.0, 50.0, 300.0);
         let first = select(camera, WINDOW, &HashSet::default());
-        // A node split by distance (not by the window).
-        let key = *first.split.iter().find(|k| k.level == 3 && !WINDOW.touches(**k)).unwrap();
+        // A node split by distance (not by the window, nor by `balance`, which has no hysteresis).
+        let by_distance = |k: &&NodeKey| k.distance(camera) < SPLIT * k.size() as f32;
+        let key = *first.split.iter().filter(by_distance).find(|k| k.level == 3 && !WINDOW.touches(**k)).unwrap();
         // Move the camera to just past where it would merge without hysteresis.
         let c = (key.min() + key.max()).as_vec3() * 0.5;
         let reach = SPLIT * key.size() as f32;

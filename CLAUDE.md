@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-atlas: a Bevy 0.16 voxel-terrain prototype in Rust. Marching-cubes terrain meshed
+atlas: a Bevy 0.20 voxel-terrain prototype in Rust. Marching-cubes terrain meshed
 the flying-edges way, in a generated world streamed around the camera at LOD,
 with edits that persist. No water, sky, weather, character or sound: they were
 removed at the user's request, so don't bring them back unasked.
@@ -76,7 +76,7 @@ cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then 
 - **Always use rust-analyzer for Rust symbols**: the `LSP` tool, for definitions, references,
   callers and implementations. Listed but not loaded? `ToolSearch` `select:LSP` first.
   It misses calls through Bevy's `ResMut<T>` parameters, and all of them while indexing: before
-  changing or removing a function, also Grep `.name(`. Grep alone is for text: WGSL, docs,
+  changing or removing a function, also Grep `.name(`. Grep alone is for text: shaders (WESL), docs,
   option names, code behind a feature. No `LSP` tool at all: Grep, and say so.
 - **Write code as `docs/guides/writing-code.md` says.** Read it before writing Rust.
 - **Small files.** One idea per file; aim for under 300 lines, look for a split at
@@ -97,7 +97,10 @@ cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then 
 - Every terrain change must be `record`ed in `EditStore`, or it is lost when the
   window moves.
 - `Terrain` is window-local; `NodeKey`, `EditStore` and everything drawn are world.
-- A swapped mesh needs its new `Aabb` inserted with it, or it is culled wrongly.
+- A mesh spawned with its `Aabb` needs `NoAutoAabb`, and a swapped one its new `Aabb`, or it is
+  culled wrongly.
+- A shader that doesn't compile stops nothing: the game runs, exits 0 and draws nothing with it.
+  Look for `ERROR` in the log.
 - Keep `bevy` out of the pure crates, and never block the frame on a mesh.
 - Runs can exhaust the machine's memory: put experiments in a cage
   (`docs/memory/lod-streaming.md`, "Memory").

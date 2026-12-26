@@ -8,7 +8,7 @@
 //! lighting copes with a few dozen point lights, not with hundreds.
 
 use crate::render::MainCamera;
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 
 /// Every torch, by the world point at its foot.
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -97,7 +97,7 @@ fn spawn_torches(mut commands: Commands, torches: Res<Torches>, assets: Option<R
                 t.spawn((Mesh3d(assets.flame.clone()), MeshMaterial3d(assets.fire.clone()), Transform::from_xyz(0.0, 0.92, 0.0).with_rotation(tilt), NotShadowCaster));
                 t.spawn((
                     TorchLight,
-                    PointLight { intensity: LIGHT.0, range: LIGHT.1, color: LIGHT.2, shadows_enabled: false, ..default() },
+                    PointLight { intensity: LIGHT.0, range: LIGHT.1, color: LIGHT.2, shadow_maps_enabled: false, ..default() },
                     Transform::from_xyz(0.0, 1.1, 0.0),
                     Visibility::Hidden,
                 ));

@@ -50,7 +50,7 @@ fn main() {
             eprintln!("nearest {name}: {} {} (height {:.0})", p.x, p.y, gen.shape(p.x as f32, p.y as f32).height);
         }
     }
-    // Badlands: hot, dry rock (terracotta bands in `terrain.wgsl`).
+    // Badlands: hot, dry rock (terracotta bands in `terrain.wesl`).
     let bad = (0..size * size)
         .filter(|&i| {
             let (s, b) = (&shapes[i], &shapes[i].biome);
