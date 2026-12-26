@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 ---
 
@@ -30,7 +30,7 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 
 - The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
 - `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
-- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn is always built: the old one waits for it.
+- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
 - **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
 - A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
 - Few builds at once (`IN_FLIGHT`), what is in sight before the camera first (`Sight::rank`).
