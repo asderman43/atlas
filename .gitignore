@@ -1,7 +1,15 @@
 /target
+/data
 /saves
 /bench
 /recordings
-/tools
+# Tracy, by scripts/setup_tracy.sh; the rest of tools/ is ours.
+/tools/bin
+/tools/dl
+/tools/tracy-gui
+/tools/squashfs-root
+.venv
+__pycache__
+*.egg-info
 /.claude/worktrees/
 /.claude/settings.local.json

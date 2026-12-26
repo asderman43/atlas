@@ -7,7 +7,7 @@
 //! its regions and roofs. Nothing else reads the samples to ask which
 //! are solid.
 
-use atlas_voxel::VoxelBuffer;
+use atlas_voxel::{Sample, VoxelBuffer};
 
 use crate::flying_edges::MAX_SIZE;
 
@@ -18,6 +18,8 @@ pub struct Masks {
     n: usize,
     /// Per row (`y + n z`), bit `x` set when sample (x, y, z) is solid.
     rows: Box<[u64]>,
+    /// The same of those whose material is [flat-shaded](atlas_voxel::Material::flat_shaded).
+    faceted: Box<[u64]>,
     /// The bits of the cells a row holds: bases `0..n - 1`.
     cells: u64,
 }
@@ -28,14 +30,37 @@ impl Masks {
     pub fn of_buffer(buffer: &VoxelBuffer) -> Masks {
         let n = buffer.size();
         assert!(n <= MAX_SIZE, "buffer of {n} samples: at most {MAX_SIZE}");
-        let rows = buffer.samples().chunks_exact(n.max(1)).map(|line| line.iter().enumerate().fold(0u64, |b, (i, s)| b | (s.is_solid() as u64) << i)).collect();
+        let (mut rows, mut faceted) = (vec![0; n * n].into_boxed_slice(), vec![0; n * n].into_boxed_slice());
+        #[cfg(target_arch = "x86_64")]
+        let done = n == MAX_SIZE && is_x86_feature_detected!("avx2") && {
+            // SAFETY: the processor has AVX2.
+            unsafe { rows_of_64(buffer.samples(), &mut rows, &mut faceted) };
+            true
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let done = false;
+        if !done {
+            for (i, line) in buffer.samples().chunks_exact(n.max(1)).enumerate() {
+                (rows[i], faceted[i]) = row_of(line);
+            }
+        }
         let cells = if n < 2 { 0 } else { u64::MAX >> (65 - n) };
-        Masks { n, rows, cells }
+        Masks { n, rows, faceted, cells }
     }
 
     /// Samples a side.
     pub fn size(&self) -> usize {
         self.n
+    }
+
+    /// All rows, (y, z) at `y + size z`.
+    pub(crate) fn rows(&self) -> &[u64] {
+        &self.rows
+    }
+
+    /// The solid samples of a flat-shaded material, as [`Masks::rows`].
+    pub(crate) fn faceted(&self) -> &[u64] {
+        &self.faceted
     }
 
     /// The solid samples of row (y, z), a bit per x.
@@ -88,10 +113,46 @@ impl Masks {
     }
 }
 
+/// The solid samples of a line, and those of them that are flat-shaded.
+fn row_of(line: &[Sample]) -> (u64, u64) {
+    line.iter().enumerate().fold((0, 0), |(rows, faceted), (i, s)| {
+        let solid = s.is_solid();
+        (rows | (solid as u64) << i, faceted | ((solid && s.material().flat_shaded()) as u64) << i)
+    })
+}
+
+/// [`row_of`] of every 64 samples, 32 at a time.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn rows_of_64(samples: &[Sample], rows: &mut [u64], faceted: &mut [u64]) {
+    use atlas_voxel::Material;
+    use std::arch::x86_64::*;
+    // Bit 7 of a density says solid.
+    const { assert!(atlas_voxel::ISO == 127) };
+    // Stone, deep stone, and ids unknown, which read as stone.
+    const { assert!(Material::Stone as i16 == 4 && Material::DeepStone as i16 == 5 && Material::Moss as i16 == 8) };
+    let bits = |a: __m256i, b: __m256i| _mm256_movemask_epi8(_mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packs_epi16(a, b))) as u32 as u64;
+    for ((line, solid), faceted) in samples.as_chunks::<64>().0.iter().zip(rows).zip(faceted) {
+        (*solid, *faceted) = (0, 0);
+        for half in 0..2 {
+            // SAFETY: 32 samples from 32 `half` on are in the line.
+            let v = unsafe { [_mm256_loadu_si256(line.as_ptr().add(32 * half).cast()), _mm256_loadu_si256(line.as_ptr().add(32 * half + 16).cast())] };
+            let rock = |v: __m256i| {
+                let id = _mm256_srli_epi16::<8>(v);
+                let stone = _mm256_cmpeq_epi16(_mm256_or_si256(id, _mm256_set1_epi16(1)), _mm256_set1_epi16(5));
+                _mm256_or_si256(stone, _mm256_cmpgt_epi16(id, _mm256_set1_epi16(8)))
+            };
+            let s = bits(_mm256_slli_epi16::<8>(v[0]), _mm256_slli_epi16::<8>(v[1]));
+            *solid |= s << (32 * half);
+            *faceted |= (s & bits(rock(v[0]), rock(v[1]))) << (32 * half);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::{density_from_distance, Material, Sample};
+    use atlas_voxel::{density_from_distance, Material};
 
     /// Each set of cells against its definition, corner by corner.
     #[test]
@@ -131,6 +192,16 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Any sample there is, all 65536, in rows of 64.
+    #[test]
+    fn rows_are_their_samples() {
+        let buffer = VoxelBuffer::from_fn(64, |x, y, z| Sample((x + 64 * y + 4096 * z) as u16 ^ (z as u16) << 9));
+        let masks = Masks::of_buffer(&buffer);
+        for (i, line) in buffer.samples().chunks(64).enumerate() {
+            assert_eq!((masks.rows[i], masks.faceted[i]), row_of(line), "row {i}");
         }
     }
 }

@@ -1,0 +1,26 @@
+# What the texture maker makes. It reads this file at every start: change a number, save
+# the file and start it again.
+
+# How large a square is cut from your picture, in pixels a side. A larger square shows
+# more of the rock, but smaller in the game. A fifth more is cut beside it, for the edges.
+square: 1536
+
+# How large the finished texture is, in pixels a side (64 to 2048). The game uses 1024 at
+# most: more gains nothing, less looks softer near the camera.
+resolution: 1024
+
+# How many units of the world one copy of it covers (a tree is about 8 tall). Larger means
+# fewer repeats, but blurrier near the camera.
+units: 64
+
+# How strongly cracks and stains are softened when you say yes to it: 0.1 only the
+# darkest, 0.5 clear cracks, 1 nearly all that stands out.
+soften: 0.5
+
+# How much darker and cooler it gets when you say yes to that, 0 to 1 each.
+darker: 0.48
+cooler: 0.7
+
+# If you use one picture often, take the # away and put its path here: then Enter is enough.
+# picture: C:\Users\me\Downloads\rock_diff.jpg
+# height: C:\Users\me\Downloads\rock_disp.png

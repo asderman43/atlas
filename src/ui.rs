@@ -82,13 +82,30 @@ pub(crate) fn hud(
         return;
     }
     *next = time.elapsed_secs() + 0.25;
+    let key = |option: &str| crate::dev::config::config().bindings.label(option);
+    let fly = ["key-forward", "key-left", "key-back", "key-right"].map(key);
+    let fly = fly.join(if fly.iter().all(|k| k.len() == 1) { "" } else { "/" });
     let mut controls = format!(
-        "WASD fly  Space up  Ctrl down  Shift fast  wheel speed  click look (Esc frees)   E dig   R build ({:?}, 1-8)   Q torch   C culling ({})   F5 save / F9 load slot {} (F6)   F8 record{}   F7 draw ({})   F1 debug   F4 freeze culling{}   ` console",
+        "{fly} fly  {} up  {} down  {} fast  wheel speed  click look (Esc frees)   {} dig   {} build ({:?}, 1-8)   {} torch   {} culling ({})   {} save / {} load slot {} ({})   {} record{}   {} draw ({})   {} debug   {} freeze culling{}   ` console",
+        key("key-up"),
+        key("key-down"),
+        key("key-fast"),
+        key("key-dig"),
+        key("key-build"),
         build.0,
+        key("key-torch"),
+        key("key-culling"),
         if culling.on { "on" } else { "off" },
+        key("key-save"),
+        key("key-load"),
         slot.0,
+        key("key-slot"),
+        key("key-record"),
         if recorder.on.is_some() { " (REC)" } else { "" },
+        key("key-draw"),
         draw.name(),
+        key("key-debug"),
+        key("key-freeze"),
         if culling.frozen().is_some() { " (FROZEN)" } else { "" },
     );
     if time.elapsed_secs() < status.shown_until {
@@ -117,7 +134,7 @@ pub(crate) fn hud(
     }
 }
 
-/// The F1 page: where the camera is and looks (as `ATLAS_VIEW` takes
+/// The F1 page: where the camera is and looks (as `--view` takes
 /// it, so a view can be taken again), frame times, and the world's counts.
 pub(crate) fn debug_page(
     lod: &TerrainLod,
@@ -141,7 +158,7 @@ pub(crate) fn debug_page(
         let _ = writeln!(out, "facing {} (yaw {:.0}, pitch {:.0})", facing(yaw), yaw, pitch);
         let _ = writeln!(
             out,
-            "ATLAS_VIEW={:.0},{:.0},{:.0},{:.0},{:.0},{:.0}",
+            "--view={:.0},{:.0},{:.0},{:.0},{:.0},{:.0}",
             eye.x, eye.y, eye.z, focus.x, focus.y, focus.z
         );
     }
@@ -158,21 +175,21 @@ pub(crate) fn debug_page(
     }
     let _ = writeln!(
         out,
-        "terrain {} chunks, {} building, {} caves unbuilt, {} far ones not in memory; {} hidden ({} by caves, {} out of sight)",
+        "terrain {} chunks, {} building, {} out of sight and not in memory; {} hidden",
         lod.counts().0,
         lod.counts().1,
-        lod.stand_in_count(),
         lod.beyond_count(),
         culling.stats.hidden,
-        culling.stats.by_caves,
-        culling.stats.by_sight,
     );
     let _ = writeln!(
         out,
-        "triangles {} k, {} k of them hidden; culling took {} us",
+        "triangles {} k, {} k of them hidden; culling took {} us, a pass of {} lines {} us in the background; {} KB kept of the chunks",
         culling.stats.triangles / 1000,
         culling.stats.hidden_triangles / 1000,
         culling.stats.micros,
+        culling.stats.lines,
+        culling.stats.pass,
+        culling.stats.meta / 1024,
     );
     // Triangles per level: resident, and in view (what the camera draws:
     // in its frustum and not culled, its `VisibleEntities`); trees apart.
@@ -210,7 +227,7 @@ pub(crate) fn debug_page(
         .filter(|(_, ms)| *ms > 0.05)
         .collect();
     if passes.is_empty() {
-        out.push_str("GPU pass times: run with ATLAS_GPU_TIMES=1");
+        out.push_str("GPU pass times: run with --gpu-times");
     } else {
         passes.sort_by(|a, b| b.1.total_cmp(&a.1));
         let total: f64 = passes.iter().map(|p| p.1).sum();

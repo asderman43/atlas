@@ -406,13 +406,6 @@ impl BoundsCache {
         self.get(key)?.uniform(key.sample_origin().y, CHUNK)
     }
 
-    /// Whether a level-0 node is known, from its footprint's bounds, to lie
-    /// under all but the deep caves ([`Bounds::buried`]): only a cave walk
-    /// can reach into it.
-    pub fn buried(&self, key: NodeKey) -> bool {
-        key.level == 0 && self.get(key).is_some_and(|b| b.buried((key.sample_origin().y + CHUNK as i32 - 1) as f32))
-    }
-
     /// Whether a node beyond the window is known, from its footprint's
     /// bounds, to have no surface.
     pub fn known_empty(&self, key: NodeKey) -> bool {
@@ -450,6 +443,11 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
 /// faces), so they are that node's buffer's samples there
 /// (`coarse_faces_are_the_coarse_nodes_samples`).
 pub fn coarse_face(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay) -> Sheet {
+    coarse_face_cached(key, face, gen, edits, &BoundsCache::default())
+}
+
+/// [`coarse_face`], its columns among those `cache` holds of `key` or makes for it.
+pub fn coarse_face_cached(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache) -> Sheet {
     let (axis, [u, v]) = (face / 2, plane_axes(face / 2));
     let n = STRIDE / 2 + 1;
     let (step, coarse) = (key.step(), key.step() * 2);
@@ -460,7 +458,7 @@ pub fn coarse_face(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay) -
     let origin = key.sample_origin() + first * step;
     let mut dims = [n; 3];
     dims[axis] = 1;
-    let columns = gen.columns(origin.xz(), coarse, [dims[0], dims[2]]);
+    let columns = cache.columns.columns(gen, key.sample_origin().xz(), step, [CHUNK, CHUNK]).on_face(face).expect("a node's columns have its faces'");
     let mut block = gen.fill(&columns, origin.y, dims[1]);
     if edits.lays(coarse) {
         edits.lay_over_block(&mut block, origin, dims, coarse);

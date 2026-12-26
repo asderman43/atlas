@@ -3,8 +3,11 @@
 //! nothing on screen.
 //!
 //! ```bash
-//! cargo run --release --example image_diff -- a.png b.png [threshold] [y0-y1]
+//! cargo run --release --example image_diff -- a.png b.png [threshold] [y0-y1] [r,g,b]
 //! ```
+//!
+//! With a sky colour, also the holes: pixels of `b` that are sky where `a` has ground. While
+//! moving, detail levels swap a frame sooner or later, which differs and is no hole.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -27,6 +30,8 @@ fn main() {
     assert_eq!((w, h), (b.width() as usize, b.height() as usize), "sizes differ");
     let (da, db) = (a.data.as_ref().unwrap(), b.data.as_ref().unwrap());
     let channels = da.len() / (w * h);
+    let sky: Option<Vec<u8>> = args.get(5).map(|s| s.split(',').map(|v| v.parse().expect("r,g,b")).collect());
+    let mut holes = 0usize;
     let (mut count, mut worst) = (0usize, 0u8);
     let (mut lo, mut hi) = ((usize::MAX, usize::MAX), (0, 0));
     for y in rows.0..rows.1 {
@@ -35,6 +40,8 @@ fn main() {
             let d = (0..3.min(channels)).map(|c| da[i + c].abs_diff(db[i + c])).max().unwrap();
             worst = worst.max(d);
             if d > threshold {
+                let is_sky = |d: &[u8]| sky.as_ref().is_some_and(|s| s.iter().zip(&d[i..]).all(|(a, b)| a.abs_diff(*b) <= 1));
+                holes += (is_sky(db) && !is_sky(da)) as usize;
                 count += 1;
                 lo = (lo.0.min(x), lo.1.min(y));
                 hi = (hi.0.max(x), hi.1.max(y));
@@ -42,6 +49,9 @@ fn main() {
         }
     }
     println!("{count} of {} pixels differ by more than {threshold} (worst {worst})", w * h);
+    if sky.is_some() {
+        println!("{holes} holes: sky in the second, ground in the first");
+    }
     if count > 0 {
         println!("within x {}..={}, y {}..={}", lo.0, hi.0, lo.1, hi.1);
     }

@@ -5,11 +5,13 @@
 use crate::app::FAR;
 use crate::app::FOG;
 use crate::app::SUN;
+use crate::dev::config::config;
 use crate::dev::dig_override;
 use crate::dev::view_override;
 use crate::persist::SLOTS;
-use crate::persist::save_path;
-use crate::persist::saves_enabled;
+use crate::persist::HeldSlots;
+use crate::persist::load_at_start;
+use crate::persist::world_files;
 use crate::terrain::window::WORLD_CHUNKS;
 use crate::terrain::window::build_window;
 use crate::ui::Hud;
@@ -22,18 +24,20 @@ use bevy::{
     prelude::*,
     render::{
         experimental::occlusion_culling::OcclusionCulling,
+        render_resource::WgpuFeatures,
+        renderer::RenderDevice,
         view::{Msaa, RenderLayers},
     },
 };
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::{ChunkSaves, Regions}, save::{Loaded, SaveGame}, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
-        terrain::textures::terrain_textures,
+        terrain::array::{self, Layers, Shape},
         light::torches::Torches,
-    }, play::camera::NoclipCamera, terrain::stream::TerrainLod, visibility::CULLED_LAYER};
+    }, play::camera::NoclipCamera, terrain::stream::TerrainLod, visibility::{objects::HIDDEN_LAYER, CULLED_LAYER}};
 
 /// The world being built at startup, on the async pool, so the window
 /// opens and draws at once (a progress line) instead of a black screen
@@ -51,7 +55,7 @@ pub(crate) struct StartProgress {
     pub(crate) stage: std::sync::atomic::AtomicUsize,
 }
 
-pub(crate) const STAGES: [&str; 3] = ["reading the save", "generating the window", "making the terrain's textures"];
+pub(crate) const STAGES: [&str; 4] = ["reading the save", "generating the window", "making the terrain's textures", "copying the old saves to their new place"];
 
 /// The world is in place but its terrain is still being built round the
 /// camera ([`TerrainLod::start_all`]): the progress line stays up, and the
@@ -63,12 +67,13 @@ pub(crate) struct Starting;
 /// place: everything [`setup`] used to build on the main thread.
 pub(crate) struct World0 {
     pub(crate) terrain: Terrain,
-    pub(crate) textures: Image,
+    pub(crate) textures: Layers,
     pub(crate) lod: TerrainLod,
     pub(crate) culling: crate::visibility::Culling,
     pub(crate) chunk_saves: ChunkSaves,
     pub(crate) edits: EditStore,
     pub(crate) torches: Vec<Vec3>,
+    pub(crate) held: HeldSlots,
     pub(crate) eye: Vec3,
     pub(crate) focus: Vec3,
 }
@@ -85,11 +90,15 @@ pub(crate) struct LoadingScreen;
 
 /// Starts the world's build on the async pool, and shows a progress line
 /// meanwhile.
-pub(crate) fn setup(mut commands: Commands) {
+pub(crate) fn setup(mut commands: Commands, device: Res<RenderDevice>) {
     let progress = Arc::new(StartProgress::default());
     let task = {
         let progress = progress.clone();
-        AsyncComputeTaskPool::get().spawn(async move { Box::new(build_world(&progress)) })
+        // Beside the world: only the first start, which makes them from the files, is
+        // longer than the world's build.
+        let shape = Shape::new(config().texture_side, device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC) && !crate::dev::exp("nobc"));
+        let textures = AsyncComputeTaskPool::get().spawn(async move { load_textures(shape) });
+        AsyncComputeTaskPool::get().spawn(async move { Box::new(build_world(&progress, textures).await) })
     };
     commands.insert_resource(Loading { task, progress });
     commands.spawn((LoadingScreen, Camera2d));
@@ -101,47 +110,26 @@ pub(crate) fn setup(mut commands: Commands) {
     ));
 }
 
-/// Names to keep a save and its regions under when they won't load, with
-/// `.unloaded` after them: neither taken yet (`.unloaded-2`, ... then).
-fn free_aside(save: &std::path::Path, regions: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let named = |p: &std::path::Path, n: u32| {
-        let mut name = p.to_path_buf().into_os_string();
-        name.push(if n == 1 { ".unloaded".into() } else { format!(".unloaded-{n}") });
-        std::path::PathBuf::from(name)
-    };
-    (1..).map(|n| (named(save, n), named(regions, n))).find(|(a, b)| !a.exists() && !b.exists()).expect("a free name")
+/// The terrain's textures, from the cache or the files.
+fn load_textures(shape: Shape) -> Layers {
+    let started = std::time::Instant::now();
+    let layers = array::load(&crate::asset_dir().join("textures/terrain"), &config().data.join("cache/terrain.bin"), shape);
+    info!("terrain textures loaded in {:.3} ms: {} of {}², {:.1} MB", started.elapsed().as_secs_f64() * 1e3, layers.repeats.len(), shape.side, shape.bytes() as f64 / 1e6);
+    layers
 }
 
 /// The startup build, off the main thread: the save, the window, and every
 /// terrain node around the camera.
-pub(crate) fn build_world(progress: &StartProgress) -> World0 {
+pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();
     // The last save, if there is one to load.
-    let save = saves_enabled().then(|| save_path(1)).filter(|p| p.exists()).and_then(|path| {
-        match SaveGame::read(&path).and_then(|s| s.load(&generator, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l))) {
-            Ok((save, loaded)) => {
-                let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
-                info!("loaded {}: {} chunks, {edited} with edits{}", path.display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
-                Some((save, loaded))
-            }
-            Err(e) => {
-                // Kept aside, so the next save doesn't overwrite it.
-                // Its chunks too: the next save to a slot not loaded this
-                // session wipes the slot's regions.
-                let regions = Regions::beside(&path).dir;
-                let (aside, to) = free_aside(&path, &regions);
-                let mut kept = std::fs::rename(&path, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("moved to {}", aside.display()));
-                if regions.exists() {
-                    if let Err(e) = std::fs::rename(&regions, &to) {
-                        kept += &format!("; could not move its regions aside: {e}");
-                    }
-                }
-                warn!("not loading the save: {e}; {kept}");
-                None
-            }
-        }
-    });
+    let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
+    progress.stage.store(0, Relaxed);
+    if let Some((_, loaded)) = &save {
+        let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
+        info!("loaded {}: {} chunks, {edited} with edits{}", world_files(1).path().display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
+    }
     // The save's time of day is left: there is no day cycle now.
     let (mut origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
@@ -185,12 +173,13 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     // Terrain: built round the camera once this is in place. The material
     // is set then.
     progress.stage.store(2, Relaxed);
-    let textures = terrain_textures();
+    let waited = std::time::Instant::now();
+    let textures = textures.await;
+    info!("waited {:.3} ms for the terrain textures", waited.elapsed().as_secs_f64() * 1e3);
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    let mut culling = crate::visibility::Culling::default();
-    culling.look_far(&generator, eye);
-    World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, eye, focus }
+    let culling = crate::visibility::Culling::default();
+    World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, held, eye, focus }
 }
 
 /// Shows the startup build's progress; when it lands, puts the world in
@@ -203,7 +192,7 @@ pub(crate) fn finish_loading(
     time: Res<Time>,
     mut screen: Query<(Entity, Option<&mut Text>), With<LoadingScreen>>,
     starting: Option<Res<Starting>>,
-    lod: Option<Res<TerrainLod>>,
+    (lod, culling): (Option<Res<TerrainLod>>, Option<Res<crate::visibility::Culling>>),
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut tree_materials: ResMut<Assets<crate::render::foliage::trees::TreeMaterial>>,
@@ -222,11 +211,12 @@ pub(crate) fn finish_loading(
     if starting.is_some() {
         let Some(lod) = lod else { return };
         let (done, total) = lod.start_progress();
-        if done < total {
+        if done < total || lod.building() > 0 || culling.is_some_and(|c| !c.sight().settled()) {
             show(format!("Generating the world: building the terrain round the camera ({done} of {total} pieces){dots}"));
             return;
         }
-        info!("terrain: {done} pieces, in {:.1}s", time.elapsed_secs());
+        let [ground, trees] = lod.mesh_bytes();
+        info!("terrain: {done} pieces, in {:.1}s; ground {} k triangles {:.0} MB, trees {:.0} MB, {} out of sight", time.elapsed_secs(), ground.1 / 1000, ground.2 as f32 / 1e6, trees.2 as f32 / 1e6, lod.beyond_count());
         commands.remove_resource::<Starting>();
         for (e, _) in &screen {
             commands.entity(e).despawn();
@@ -248,34 +238,45 @@ pub(crate) fn finish_loading(
             commands.entity(e).despawn();
         }
     }
-    let World0 { terrain, textures, mut lod, culling, chunk_saves, edits, torches, eye, focus } = world;
+    let World0 { terrain, textures, mut lod, culling, chunk_saves, edits, torches, held, eye, focus } = world;
     commands.insert_resource(chunk_saves);
+    // A slot held is one this session isn't kept in: say so where the player looks.
+    if let Some(why) = held.0[0].as_ref().filter(|_| crate::persist::saves_enabled()) {
+        commands.insert_resource(crate::persist::SaveStatus { message: format!("slot 1 will not be saved to: {why}"), shown_until: f32::INFINITY });
+    }
+    commands.insert_resource(held);
     commands.insert_resource(Torches(torches));
 
-    // Light, camera, HUD.
+    // Light (off unless `ATLAS_EXP=lit`: `render/light/mod.rs`), camera, HUD.
     let full_shadows = crate::dev::exp("fullshadows");
-    if !full_shadows {
-        commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+    if crate::render::light::lit() {
+        if !full_shadows {
+            commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+        }
+        commands.spawn((
+            DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
+            // Culled terrain and trees still cast shadows: the sun sees their layers.
+            RenderLayers::from_layers(&[0, CULLED_LAYER, HIDDEN_LAYER]),
+            // Sharp near the camera, out to a few hundred units; farther terrain
+            // casts none (`stream.rs`), and fog takes over.
+            // Two cascades to 450 (the second holds every level-0 node in
+            // reach): three cost ~1.5 ms more GPU a frame on the laptop
+            // (`docs/research/frame-pacing.md`); fog has taken over by then anyway.
+            // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
+            CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
+            Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
+        commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
+    } else {
+        commands.insert_resource(AmbientLight { brightness: 0.0, ..default() });
     }
-    commands.spawn((
-        DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
-        // Culled terrain still casts shadows: the sun sees its layer.
-        RenderLayers::from_layers(&[0, CULLED_LAYER]),
-        // Sharp near the camera, out to a few hundred units; farther terrain
-        // casts none (`stream.rs`), and fog takes over.
-        // Two cascades to 450 (the second holds every level-0 node in
-        // reach): three cost ~1.5 ms more GPU a frame on the laptop
-        // (`docs/research/frame-pacing.md`); fog has taken over by then anyway.
-        // ATLAS_EXP=fullshadows: three cascades, 2048 maps, Gaussian filter.
-        CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
-        Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
-    commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
 
-    let climate = images.add(crate::render::terrain::climate::neutral_image());
-    commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate.clone()));
-    lod.material = terrain_materials.add(terrain_material(images.add(textures), climate));
+    let climate = crate::render::terrain::climate::neutral_images().map(|image| images.add(image));
+    commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate[0].clone(), climate[1].clone()));
+    let repeats = textures.repeats;
+    let [textures, broad] = textures.images().map(|image| images.add(image));
+    lod.material = terrain_materials.add(terrain_material(textures, repeats, climate, broad));
     lod.tree_material = tree_materials.add(crate::render::foliage::trees::tree_material());
     // Far trees as cards (`docs/design/far-trees.md`); ATLAS_NO_CARDS keeps
     // one shape per tree, to compare.
@@ -288,12 +289,12 @@ pub(crate) fn finish_loading(
         lod.card_extents = Some(atlas.extents);
         info!("tree cards baked in {:.1?}", started.elapsed());
     }
-    lod.start_all(&terrain, &edits, &culling, eye);
+    lod.start_all(eye);
     commands.insert_resource(culling);
     commands.insert_resource(Starting);
     let mut camera = commands.spawn((
         Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
+        Projection::Perspective(PerspectiveProjection { far: FAR, fov: crate::dev::config::config().fov.to_radians(), ..default() }),
         Msaa::Off,
         DepthPrepass,
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),

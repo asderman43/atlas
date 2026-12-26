@@ -1,20 +1,48 @@
-//! Every `ATLAS_*` environment variable, read once into [`Config`].
+//! Every setting of this run, read once into [`Config`].
 //!
-//! Nothing else reads the environment: systems and builders ask
-//! [`config()`]. The table of variables is in `CLAUDE.md` ("Commands").
+//! Where they come from (launch options, `ATLAS_*` variables, the files in
+//! `data/config/`) is `src/settings/`'s to know; its table (`options.rs`) names
+//! and checks them. Nothing else reads the environment: systems and builders
+//! ask [`config()`]. The fields name the variable; `docs/guides/commands.md`
+//! has the launch option for each.
 
 use std::{path::PathBuf, sync::OnceLock};
 
 use bevy::math::Vec3;
 
+use crate::settings::{keys::Bindings, Sources, DATA};
+
 /// The frame-rate cap unless `ATLAS_FPS_CAP` says otherwise (the user's
 /// choice, 2026-12-12): headroom for the GPU in heavy views.
 pub const FPS_CAP: f32 = 80.0;
+
+/// The camera's view from bottom to top, degrees, unless `--fov` says otherwise (Bevy's default).
+const FOV: f32 = 45.0;
+
+/// How the camera answers the player (`data/config/controls.yaml`).
+#[derive(Clone, Debug, Default)]
+pub struct Controls {
+    /// `--mouse-sensitivity`: the view turns this many times as far (1).
+    pub sensitivity: f32,
+    /// `--fly-speed`: units per second at the start (20).
+    pub fly_speed: f32,
+    /// `--fast-factor`: the fast key multiplies the speed (5).
+    pub fast: f32,
+}
 
 /// How this run was asked to behave. All `None`/`false` (but the cap): a
 /// normal game.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
+    /// `--data`: where saves and config are (`data`).
+    pub data: PathBuf,
+    pub controls: Controls,
+    /// `--key-...`: what the player's keys stand for.
+    pub bindings: Bindings,
+    /// `--fov`: the view from bottom to top, degrees (45).
+    pub fov: f32,
+    /// `--texture-quality`: texels a side of each terrain texture.
+    pub texture_side: usize,
     /// `ATLAS_SCREENSHOT=path`: take a shot (or [`frames`](Self::frames))
     /// after [`screenshot_secs`](Self::screenshot_secs), then exit.
     /// Screenshot runs also hold the wind still, hide the brush, and leave
@@ -28,6 +56,8 @@ pub struct Config {
     pub move_per_frame: Option<(Vec3, Vec3)>,
     /// `ATLAS_VIEW=x,y,z,fx,fy,fz`: the camera and its focus; input is off.
     pub view: Option<(Vec3, Vec3)>,
+    /// `--window`: a frameless window of this many pixels.
+    pub window: Option<[u32; 2]>,
     /// `ATLAS_FLY=vx,vz[,vy]`: a glide, units per second.
     pub fly: Option<Vec3>,
     /// `ATLAS_PRESS`: scripted keys, as written (`dev::scripted_keys`
@@ -35,7 +65,8 @@ pub struct Config {
     pub press: Option<String>,
     /// `ATLAS_DIG=x,y,z,r;...`: spheres dug before the start.
     pub dig: Vec<(Vec3, f32)>,
-    /// `ATLAS_SAVE=path`: slot 1's file (default `saves/world.bvs`).
+    /// `ATLAS_SAVE=path`: slot 1's world folder, or its file in the old layout
+    /// (default `data/saves/world`; `persist/files.rs`).
     pub save: Option<PathBuf>,
     /// `ATLAS_FRESH`: neither load nor save. Set by `ATLAS_REPLAY` too.
     pub fresh: bool,
@@ -58,15 +89,16 @@ pub struct Config {
     pub gpu_cull: bool,
     /// `ATLAS_NO_CARDS`: far trees as meshes, not impostor cards.
     pub no_cards: bool,
-    /// `ATLAS_ALL_CAVES`: build every cave node (no cave LOD).
-    pub all_caves: bool,
-    /// `ATLAS_ALL_FAR`: build and keep every far node, in sight or not.
-    pub all_far: bool,
+    /// `ATLAS_ALL`: build and keep every node, in sight or not, to compare.
+    pub all: bool,
     /// `ATLAS_TREE_FADE`: seconds of a level change's tree crossfade (0.4).
     pub tree_fade: f32,
     /// `ATLAS_FRAME_LOG=path`: every frame's real duration to a CSV
     /// (`dev::record::record_frames`).
     pub frame_log: Option<PathBuf>,
+    /// `ATLAS_CHUNK_LOG=path`: what happens to every chunk, and when
+    /// (`terrain::stream::log`).
+    pub chunk_log: Option<PathBuf>,
     /// `ATLAS_RECORD=dir`: record the whole run into `dir` (`dev::record`;
     /// F8 records in any run).
     pub record: Option<PathBuf>,
@@ -81,8 +113,8 @@ pub struct Config {
     /// (`docs/research/frame-pacing.md`).
     pub fps_cap: Option<f32>,
     /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): fullshadows,
-    /// noshadows, notrees, noprepass, nopatches (no LOD transition patches: open seams); the
-    /// terrain shader's flatterrain, nonoise, stone1, tri1, plaintap.
+    /// noshadows, notrees, noprepass, nopatches (chunks not closed off where detail changes: open seams); the
+    /// terrain shader's flatterrain, leastterrain, oneterrain, bareterrain, bandterrain; nobc.
     pub exp: Vec<String>,
     /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the
     /// threads); IO keeps 2, compute takes the rest.
@@ -99,23 +131,40 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the environment.
+    /// Reads the environment alone.
     pub fn from_env() -> Self {
-        Self::from_vars(|name| std::env::var(name).ok())
+        Self::from_sources(&Sources { launch: Vec::new(), var: |name: &str| std::env::var(name).ok(), file: Vec::new() }).0
     }
 
-    /// Reads the variables from `get` (the environment, or a test's map).
+    /// The settings as the sources together say, and what to warn about.
+    pub fn from_sources(sources: &Sources<impl Fn(&str) -> Option<String>>) -> (Self, Vec<String>) {
+        let (bindings, warnings) = Bindings::new(|name| sources.get(name));
+        (Config { bindings, ..Self::from_vars(|name| sources.get(name)) }, warnings)
+    }
+
+    /// Reads the settings from `get` (the sources together, or a test's map): by the variable's
+    /// name, or the launch option's where there never was a variable.
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Self {
         let set = |name: &str| get(name).is_some();
         let parse = |name: &str| get(name).and_then(|v| v.trim().parse::<f32>().ok());
         let floats = |name: &str| -> Option<Vec<f32>> { Some(get(name)?.split(',').filter_map(|s| s.trim().parse().ok()).collect()) };
         let pair = |v: Vec<f32>| (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])));
         Config {
+            data: get("data").map_or_else(|| DATA.into(), PathBuf::from),
+            controls: Controls {
+                sensitivity: parse("mouse-sensitivity").unwrap_or(1.0),
+                fly_speed: parse("fly-speed").unwrap_or(20.0),
+                fast: parse("fast-factor").unwrap_or(5.0),
+            },
+            bindings: Bindings::new(&get).0,
+            fov: parse("fov").unwrap_or(FOV),
+            texture_side: if get("texture-quality").is_some_and(|v| v.trim() == "low") { 512 } else { 1024 },
             screenshot: get("ATLAS_SCREENSHOT"),
             screenshot_secs: parse("ATLAS_SCREENSHOT_SECS").unwrap_or(6.0),
             frames: get("ATLAS_FRAMES").and_then(|s| s.trim().parse().ok()).unwrap_or(1u32).max(1),
             move_per_frame: floats("ATLAS_MOVE").and_then(pair),
             view: floats("ATLAS_VIEW").and_then(pair),
+            window: get("window").and_then(|v| crate::settings::options::size(&v)),
             fly: floats("ATLAS_FLY").and_then(|v| (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))),
             press: get("ATLAS_PRESS"),
             dig: get("ATLAS_DIG").map_or_else(Vec::new, |spec| {
@@ -126,7 +175,7 @@ impl Config {
                     })
                     .collect()
             }),
-            save: get("ATLAS_SAVE").map(PathBuf::from),
+            save: get("ATLAS_SAVE").filter(|p| !p.is_empty()).map(PathBuf::from),
             fresh: set("ATLAS_FRESH") || set("ATLAS_REPLAY"),
             replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),
@@ -136,14 +185,14 @@ impl Config {
             gpu_times: set("ATLAS_GPU_TIMES"),
             gpu_cull: set("ATLAS_GPU_CULL"),
             no_cards: set("ATLAS_NO_CARDS"),
-            all_caves: set("ATLAS_ALL_CAVES"),
-            all_far: set("ATLAS_ALL_FAR"),
+            all: set("ATLAS_ALL"),
             tree_fade: parse("ATLAS_TREE_FADE").unwrap_or(0.4).max(0.01),
             frame_log: get("ATLAS_FRAME_LOG").map(PathBuf::from),
+            chunk_log: get("ATLAS_CHUNK_LOG").map(PathBuf::from),
             record: get("ATLAS_RECORD").map(PathBuf::from),
             record_hitch_ms: parse("ATLAS_RECORD_HITCH_MS").unwrap_or(33.0),
             default_pools: set("ATLAS_DEFAULT_POOLS"),
-            fps_cap: parse("ATLAS_FPS_CAP").map_or(Some(FPS_CAP), |f| (f > 0.0).then_some(f)),
+            fps_cap: parse("ATLAS_FPS_CAP").map_or(Some(FPS_CAP), |f| (f > 0.0).then_some(f.max(1.0))),
             exp: get("ATLAS_EXP").map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
             async_threads: get("ATLAS_ASYNC_THREADS").and_then(|v| v.trim().parse().ok()),
             frame_latency: get("ATLAS_FRAME_LATENCY").and_then(|v| v.trim().parse().ok()),
@@ -157,10 +206,19 @@ impl Config {
     }
 }
 
-/// This run's configuration, read from the environment on first use.
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// This run's configuration: what `settings::launch` read, or in tests and examples, which
+/// don't call it, the environment.
 pub fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(Config::from_env)
+}
+
+/// Sets this run's configuration, before anything asks for it.
+pub(crate) fn set(config: Config) {
+    if CONFIG.set(config).is_err() {
+        panic!("config() was asked before settings::launch had read the settings");
+    }
 }
 
 #[cfg(test)]

@@ -59,7 +59,7 @@ use crate::{
 const FRAME_COLUMNS: &str = "frame,t_s,frame_ms,building,playing,installed,installed_tris,retired,despawned,window_moved,queue,cull_changes,select_ms,install_ms,queue_ms,swap_ms,window_ms,top_systems,gpu_passes";
 
 /// What a recording adds after them.
-const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_cold,nodes_warm,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys,allocs,frees,alloc_mb,heap_mb,os_ms,cpu_ms,sys_ms,vol_cs,invol_cs,minor_faults,major_faults,gpu_util,vram_mb,gpu_c,gpu_mhz,gpu_mem_mhz,gpu_w,gpu_pstate,gpu_reasons,cam_yaw,cam_pitch,held";
+const RECORD_COLUMNS: &str = "rss_mb,peak_rss_mb,cam_x,cam_y,cam_z,speed,entities,meshes,images,nodes_drawn,nodes_away,triangles_k,hidden_k,cull_us,remeshing,saving,window_moving,edit_bricks,ready_mb,keys,allocs,frees,alloc_mb,heap_mb,os_ms,cpu_ms,sys_ms,vol_cs,invol_cs,minor_faults,major_faults,gpu_util,vram_mb,gpu_c,gpu_mhz,gpu_mem_mhz,gpu_w,gpu_pstate,gpu_reasons,cam_yaw,cam_pitch,held";
 
 /// Threads are sampled this often (`threads.csv`).
 const THREAD_PERIOD_MS: u64 = 250;
@@ -431,14 +431,14 @@ pub(crate) fn record_frames(time: Res<Time<Real>>, mut recorder: ResMut<Recorder
         format!("{},{},{},{},{},{},{},{:#x}", g.util, g.vram_mb, g.temp_c, g.sm_mhz, g.mem_mhz, g.power_w, g.pstate, g.reasons)
     });
     let eye = eye.unwrap_or(Vec3::NAN);
-    let (drawn, cold) = w.lod.as_ref().map_or((0, 0), |l| (l.counts().0, l.stand_in_count()));
-    let (warm, cull) = (w.culling.warm_count(), w.culling.stats);
+    let (drawn, away) = w.lod.as_ref().map_or((0, 0), |l| (l.counts().0, l.beyond_count()));
+    let cull = w.culling.stats;
     let remeshing = w.lod.as_ref().is_some_and(|l| l.remeshing());
     let bricks = w.edits.as_ref().map_or(0, |e| e.brick_count());
     let ready_mb = w.chunk_saves.as_ref().map_or(0.0, |c| c.ready_bytes() as f32 / (1 << 20) as f32);
     let _ = writeln!(
         rec.frames,
-        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{cold},{warm},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\",{},{os_columns},{gpu_columns},{yaw:.4},{pitch:.4},\"{}\"",
+        "{line},{:.1},{:.1},{:.2},{:.2},{:.2},{speed:.2},{},{},{},{drawn},{away},{},{},{},{},{},{},{bricks},{ready_mb:.1},\"{}\",{},{os_columns},{gpu_columns},{yaw:.4},{pitch:.4},\"{}\"",
         rec.memory.0,
         rec.memory.1,
         eye.x,
@@ -591,7 +591,12 @@ fn memory_mb() -> Option<(f32, f32)> {
 
 /// The current UTC date and time, `2026-12-12{between}14{colon}03{colon}09`.
 fn utc_stamp(between: &str, colon: &str) -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    utc(std::time::SystemTime::now(), between, colon)
+}
+
+/// A UTC date and time, written as `utc_stamp` does.
+pub(crate) fn utc(at: std::time::SystemTime, between: &str, colon: &str) -> String {
+    let secs = at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (y, m, d) = civil_from_days((secs / 86_400) as i64);
     let s = secs % 86_400;
     format!("{y:04}-{m:02}-{d:02}{between}{:02}{colon}{:02}{colon}{:02}", s / 3600, s / 60 % 60, s % 60)

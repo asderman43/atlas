@@ -5,7 +5,12 @@
 //! in place a frame or two later, so the frame never waits for a mesh);
 //! everything else comes and goes as the camera moves.
 
-use std::sync::Arc;
+mod caps;
+pub(crate) mod log;
+pub mod measure;
+mod order;
+
+use caps::{Caps, Faces};
 
 use crate::dev::span;
 use crate::render::MainCamera;
@@ -20,22 +25,24 @@ use bevy::{
 };
 
 use atlas_voxel::VoxelBuffer;
-use atlas_mesh::{flying_edges, transition::{add_patch, plane_axes, Sheet, ALL_FACES}, Masks, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, light::{light_at, sky_light}, lod::{ancestor, coarse_face, node_buffer, select, swap, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
-use atlas_visibility::{
-    far::FAR_LEVEL,
-    occlusion::{CullData, NO_SPACE},
-    pieces::ALL_PIECES,
-};
-use crate::visibility::Culling;
+use atlas_mesh::{caps::Outline, chunk, flying_edges, sky::Sky, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, foliage::{grass, mushrooms, place, Felled, Tree as Plant}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use crate::visibility::{sight::{self, Learned}, Culling};
+use super::standing::Standing;
+use order::{build_order, is_buried, swap_risen};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
-        foliage::trees::{foliage_mesh, tree_fade, widening, TreeMaterial},
-        foliage::impostors::{cards_mesh, CardMaterial, CARD_LEVEL, KINDS},
+        foliage::groups::{tree_groups, TreeGroup},
+        foliage::trees::{foliage_mesh, tree_fade, TreeMaterial},
+        foliage::impostors::{CardMaterial, ATTRIBUTE_CARD, CARD_LEVEL, KINDS},
     };
 
-/// Nodes being built at once.
-const IN_FLIGHT: usize = 16;
+/// Nodes being built at once: few, so that what comes into sight doesn't wait behind what
+/// may; enough that no thread runs out of them within a frame (4 threads, 5 to 15 ms each).
+const IN_FLIGHT: usize = 12;
+
+/// The same with everything built (`ATLAS_ALL`).
+const ALL_IN_FLIGHT: usize = 16;
 
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
@@ -58,7 +65,8 @@ pub struct Resident {
     pub entity: Option<Entity>,
     /// Whether the entity is visible (see [`swap`]).
     pub shown: bool,
-    /// The faces it has transition patches for ([`Built::faces`]).
+    /// The faces the old patches were made for. Read by nobody: a test makes one.
+    #[allow(dead_code)]
     faces: u8,
 }
 
@@ -69,64 +77,63 @@ pub fn node_transform(key: NodeKey) -> Transform {
 
 /// The node a terrain entity draws: a parent (shown or hidden by the swap)
 /// whose children are its mesh's parts: the ground, one mesh for the whole
-/// node; what closes its seams, a part per face; its trees.
+/// node; its caps ([`caps`]), a part per face that has one; its grass; its trees, in
+/// groups shown and hidden on their own (`src/visibility/objects.rs`).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Chunk(pub NodeKey);
 
 /// A drawn part of a node's mesh (a child of its entity).
 pub(crate) struct Part {
     pub(crate) entity: Entity,
-    /// The open spaces its triangles lie in, sorted (`NO_SPACE`: in none,
-    /// a sealed pocket). Seams and trees are `[NO_SPACE]`: seen whenever
-    /// their node is.
-    pub(crate) spaces: Arc<[u16]>,
     pub(crate) triangles: usize,
-    /// Its trees and grass (`render/foliage/trees.rs`), not ground.
+    /// What its mesh takes: 24 a vertex, and its indices.
+    pub(crate) bytes: usize,
+    /// Some of its trees (`render/foliage/groups.rs`), not ground.
     pub(crate) tree: bool,
-    /// The face whose seam it closes, if it is a transition patch
-    /// (`mesh/transition.rs`): shown only while the node across that face is
-    /// a level coarser ([`TerrainLod::update_seams`]); its visibility is its
-    /// alone (the culling sets it only on parts with a space).
+    /// Its grass and mushrooms: hidden with the ground they stand on.
+    pub(crate) grass: bool,
+    /// The number the culling knows the trees by.
+    pub(super) object: Option<u32>,
+    /// The face it closes off, if it is a cap ([`caps`]).
     seam: Option<usize>,
-    /// Whether this seam part is shown now.
-    seam_shown: bool,
 }
 
-impl Part {
-    /// Whether it is its node's ground (not a seam, not trees).
-    pub(crate) fn is_ground(&self) -> bool {
-        !self.tree && self.seam.is_none()
-    }
-}
-
-/// A built part of a node's mesh: the ground, or one face's seam.
+/// A built part of a node's mesh: the ground.
 struct BuiltPart {
-    /// The open spaces its triangles lie in ([`Part::spaces`]).
-    spaces: Arc<[u16]>,
-    /// The face whose seam it closes; `None`: the ground.
+    /// The face whose seam it closed, when builds made patches; `None`: the ground. (Tests ask.)
+    #[allow(dead_code)]
     seam: Option<usize>,
     /// GPU only.
     mesh: Mesh,
     aabb: Aabb,
     triangles: usize,
+    bytes: usize,
+}
+
+/// What a mesh takes on the GPU.
+fn bytes_of(mesh: &Mesh) -> usize {
+    let each = mesh.attributes().map(|(a, _)| a.format.size() as usize).sum::<usize>();
+    mesh.count_vertices() * each + mesh.indices().map_or(0, |i| i.len() * if matches!(i, bevy::render::mesh::Indices::U16(_)) { 2 } else { 4 })
 }
 
 /// A built node: its mesh parts, culling data and trees.
 pub struct Built {
-    /// The ground first, then the seams.
+    /// The ground.
     parts: Vec<BuiltPart>,
-    /// What the culling needs: open spaces, occluders, the mesh's box.
-    cull: CullData,
+    /// Its box in the world, its trees' too, if it has a mesh.
+    bounds: Option<(Vec3, Vec3)>,
+    /// What lines find there ([`crate::visibility::sight`]); `None` for a stand-in, which
+    /// says nothing of its chunk.
+    learned: Option<Learned>,
     /// All of it under the ground: it casts no shadow (the ground above it
     /// already keeps the sun off anything it could shade).
     buried: bool,
-    /// Its trees as one mesh (`render/foliage/trees.rs`): mesh, box, triangles.
-    trees_mesh: Option<(Mesh, Aabb, usize)>,
-    /// The trees are cards ([`CardMaterial`]), not meshes.
-    cards: bool,
-    /// The faces it has transition patches for: every one, but for an edit's
-    /// remesh in the window ([`TerrainLod::remesh`]).
-    faces: u8,
+    /// Its grass and mushrooms as one mesh (`render/foliage/trees.rs`): mesh, box, triangles.
+    grass: Option<(Mesh, Aabb, usize)>,
+    /// Its trees, a mesh a group (cards from [`CARD_LEVEL`] on).
+    groups: Vec<TreeGroup>,
+    /// What to close it off with, where detail changes.
+    faces: Faces,
     /// The trees themselves, kept for level 0 (felling).
     trees: Vec<Plant>,
 }
@@ -134,7 +141,12 @@ pub struct Built {
 impl Built {
     /// No surface: all rock, or all air.
     fn uniform(solid: bool) -> Built {
-        Built { parts: Vec::new(), cull: CullData::uniform(solid), buried: false, trees_mesh: None, cards: false, faces: ALL_FACES, trees: Vec::new() }
+        Built { learned: Some(Learned::of(Err(solid))), faces: if solid { Faces::Rock } else { Faces::Open }, ..Built::stand_in() }
+    }
+
+    /// Nothing built: out of sight.
+    fn stand_in() -> Built {
+        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, grass: None, groups: Vec::new(), faces: Faces::Unknown, trees: Vec::new() }
     }
 }
 
@@ -143,8 +155,7 @@ struct Source {
     /// The window's own chunk: its buffer, copied out (`None`: anywhere
     /// else, from the generator).
     window: Option<VoxelBuffer>,
-    /// The edits in reach: laid over the generated buffer, and over the
-    /// coarser samples the transition patches meet.
+    /// The edits in reach: laid over the generated buffer.
     edits: Overlay,
 }
 
@@ -173,44 +184,37 @@ pub struct TerrainLod {
     /// [`Self::fell`].
     pub felled: Felled,
     /// Level-0 nodes' trees, for felling.
-    trees: HashMap<NodeKey, Vec<Plant>>,
+    pub(super) trees: HashMap<NodeKey, Vec<Plant>>,
     split: HashSet<NodeKey>,
-    wanted: HashSet<NodeKey>,
+    pub(super) wanted: HashSet<NodeKey>,
     resident: HashMap<NodeKey, Resident>,
     pending: HashMap<NodeKey, Task<Built>>,
-    bounds: BoundsCache,
+    pub(super) bounds: BoundsCache,
     /// Built from data that changed since (edits far out, a window move, a
     /// load): rebuilt, then replaced in place.
     stale: HashSet<NodeKey>,
     /// Builds in flight whose samples were edited after they were copied:
     /// put in place when done, then built again.
     outdated: HashSet<NodeKey>,
-    /// Rebuilt before anything else: edited chunks the window left (remeshed
-    /// without patches on their inner faces, they crack once a neighbour turns
-    /// coarse), and far nodes come over the horizon (a gap until built).
+    /// Rebuilt before anything else: nodes come into sight (a gap until built).
     urgent: HashSet<NodeKey>,
     /// Edit remeshes in flight, oldest first.
     remeshes: VecDeque<EditBatch>,
     /// Per built node, its mesh's parts.
     parts: HashMap<NodeKey, Vec<Part>>,
-    /// Buried nodes built only once seen into (`docs/design/cave-lod.md`); off
-    /// (`ATLAS_ALL_CAVES`), every node is built.
-    pub caves_on_demand: bool,
-    /// Resident nodes that are solid stand-ins for buried nodes nothing
-    /// has looked into ([`TerrainLod::is_cold`]): nothing built.
-    stand_ins: HashSet<NodeKey>,
-    /// Resident far nodes behind the horizon ([`Culling::wants`]): nothing
-    /// built, nothing kept.
-    beyond: HashSet<NodeKey>,
-    /// Per far node wanted, when the horizon walk last touched it.
+    /// Resident nodes out of sight ([`Self::out_of_sight`]): nothing built, nothing kept
+    /// but what lines find there, and trees that may be in sight all the same.
+    pub(super) beyond: HashSet<NodeKey>,
+    pub(super) standing: Standing,
+    /// Nodes whose samples changed while a stand-in was there: what the fan knew of them
+    /// is wrong.
+    unlearned: Vec<NodeKey>,
+    /// Per node wanted, when a line last asked for it, or it was built.
     touched: HashMap<NodeKey, f32>,
-    /// Nodes whose seam parts may have to show or hide: a node across a
-    /// face came, went, showed, hid or changed.
-    seams_dirty: HashSet<NodeKey>,
-    /// Nodes with seam parts to hide, and the frames until they are looked
-    /// at again ([`OVERLAP_FRAMES`]: the neighbour that makes them needless
-    /// may have been shown only this frame).
-    seam_hides: Vec<(NodeKey, u32)>,
+    /// What closes chunks off where detail changes.
+    caps: Caps,
+    /// Per node wanted in the place of an old one, whether it is under the ground.
+    buried: HashMap<NodeKey, bool>,
     /// Tree meshes crossfading: until when (elapsed seconds), and whether
     /// they go then (an old node's, detached from it) or stay (a new one's).
     fading: Vec<(Entity, f32, bool)>,
@@ -278,12 +282,12 @@ impl TerrainLod {
             urgent: HashSet::default(),
             remeshes: VecDeque::new(),
             parts: HashMap::default(),
-            caves_on_demand: !crate::dev::config::config().all_caves,
-            stand_ins: HashSet::default(),
+            unlearned: Vec::new(),
             beyond: HashSet::default(),
+            standing: Standing::default(),
             touched: HashMap::default(),
-            seams_dirty: HashSet::default(),
-            seam_hides: Vec::new(),
+            caps: Caps::default(),
+            buried: HashMap::default(),
             fading: Vec::new(),
             foliage: true,
             tree_fade: tree_fade(),
@@ -292,11 +296,7 @@ impl TerrainLod {
         }
     }
 
-    /// The selection's inner (split) nodes, and its leaves: the nodes wanted.
-    pub(crate) fn split(&self) -> &HashSet<NodeKey> {
-        &self.split
-    }
-
+    /// The selection's leaves: the nodes wanted.
     pub(crate) fn wanted(&self) -> &HashSet<NodeKey> {
         &self.wanted
     }
@@ -306,14 +306,15 @@ impl TerrainLod {
         self.resident.get(&key).is_some_and(|r| r.shown)
     }
 
-    /// The resident stand-ins.
-    pub(crate) fn stand_ins(&self) -> impl Iterator<Item = NodeKey> + '_ {
-        self.stand_ins.iter().copied()
-    }
-
     /// Every built node's parts.
+    #[cfg(test)]
     pub(crate) fn parts(&self) -> &HashMap<NodeKey, Vec<Part>> {
         &self.parts
+    }
+
+    /// Every node shown, whether it has a mesh.
+    pub(crate) fn shown_nodes(&self) -> impl Iterator<Item = (NodeKey, bool)> + '_ {
+        self.resident.iter().filter(|r| r.1.shown).map(|(k, r)| (*k, r.entity.is_some()))
     }
 
     /// The parts of every shown node with a mesh.
@@ -326,10 +327,11 @@ impl TerrainLod {
         (self.drawn_keys().count(), self.pending.len())
     }
 
-    /// Every drawn part of a shown node: its level, entity, triangles and
-    /// whether it is trees (for the debug page's counts).
+    /// Every drawn part of a shown node, and the trees of those that aren't there: its level,
+    /// entity, triangles and whether it is trees or grass (for the debug page's counts).
     pub fn drawn_parts(&self) -> impl Iterator<Item = (u8, Entity, usize, bool)> + '_ {
-        self.shown_parts().flat_map(|(key, parts)| parts.iter().map(move |p| (key.level, p.entity, p.triangles, p.tree)))
+        let shown = self.shown_parts().flat_map(|(key, parts)| parts.iter().map(move |p| (key, p)));
+        shown.chain(self.standing.parts()).map(|(key, p)| (key.level, p.entity, p.triangles, p.tree || p.grass))
     }
 
     /// The shown nodes with a mesh.
@@ -337,10 +339,24 @@ impl TerrainLod {
         self.resident.iter().filter(|(_, r)| r.entity.is_some() && r.shown).map(|(&k, _)| k)
     }
 
-    /// Nodes with trees drawn, and their triangles.
-    pub fn tree_counts(&self) -> (usize, usize) {
-        let trees = self.parts.values().flatten().filter(|p| p.tree);
-        trees.fold((0, 0), |(n, t), p| (n + 1, t + p.triangles))
+    /// The meshes of trees that are there, of chunks that aren't too; and of these, those the
+    /// culling hides: how many, their triangles and bytes.
+    pub fn tree_counts(&self, culling: &Culling) -> [(usize, usize, usize); 2] {
+        let trees = || self.parts.values().flatten().filter(|p| p.tree).chain(self.standing.parts().map(|p| p.1));
+        let sum = |parts: &mut dyn Iterator<Item = &Part>| parts.fold((0, 0, 0), |(n, t, b), p| (n + 1, t + p.triangles, b + p.bytes));
+        [sum(&mut trees()), sum(&mut trees().filter(|p| p.object.is_some_and(|id| !culling.objects.draws(id))))]
+    }
+
+    /// The entities of a node's trees that the culling draws.
+    #[cfg(test)]
+    pub(crate) fn trees_drawn<'a>(&'a self, key: NodeKey, culling: &'a Culling) -> impl Iterator<Item = Entity> + 'a {
+        let parts = self.parts.get(&key).into_iter().flatten().chain(self.standing.of(key));
+        parts.filter(|p| p.object.is_some_and(|id| culling.objects.draws(id))).map(|p| p.entity)
+    }
+
+    /// Trees of chunks that aren't there, in the place of ones still drawn: hidden till those go.
+    pub(crate) fn waiting_trees(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.standing.waiting(|k| self.is_shown(k))
     }
 
     /// Node builds in flight.
@@ -359,16 +375,10 @@ impl TerrainLod {
 
     /// Moves the window. The chunks it owned and now owns have the same
     /// samples either way (the window is the generator plus the edits), so
-    /// they stay drawn as built, and builds in flight stay good: a node has
-    /// patches for all its faces, shown as needed, and its grass wherever it
-    /// is. Only chunks edited in the old window lack some patches
-    /// ([`Self::remesh`]): those now needed are rebuilt in the background.
+    /// they stay drawn as built, and builds in flight stay good.
     pub fn set_window(&mut self, window: Window) {
         self.window = window;
         self.stats.window_moved = true;
-        let lacking: Vec<NodeKey> = self.resident.iter().filter(|(k, r)| lacks_patches(window, **k, r.faces)).map(|(k, _)| *k).collect();
-        self.urgent.extend(lacking.iter().filter(|k| !window.owns(**k)));
-        self.stale.extend(lacking);
     }
 
     /// Marks the coarse nodes whose buffers read the world samples
@@ -381,68 +391,19 @@ impl TerrainLod {
             let hi = lo + (CHUNK as i32 - 1) * k.step();
             k.level > 0 && lo.cmple(max).all() && hi.cmpge(min).all()
         };
-        self.stale.extend(self.resident.keys().filter(reads).copied());
+        let read: Vec<NodeKey> = self.resident.keys().filter(reads).copied().collect();
+        self.make_stale(read);
         self.outdated.extend(self.pending.keys().filter(reads).copied());
+        self.unlearned.extend(self.beyond.iter().filter(reads).copied());
+        self.standing.changed(|k| reads(&k));
     }
 
-    /// The node's patches, and those of the finer nodes across its faces,
-    /// may have to change.
-    fn touch_seams(&mut self, key: NodeKey) {
-        self.seams_dirty.insert(key);
-        if key.level > 0 {
-            self.seams_dirty.extend((0..6).flat_map(|face| finer_across(key, face)));
-        }
-    }
-
-    /// The faces of a node across which the drawn node is a level coarser:
-    /// this node's transition patch there closes the seam. Between nodes of
-    /// one level nothing is needed: they end on the same samples. While
-    /// nodes load, two drawn side by side can be further apart for a moment;
-    /// that seam stays open.
-    fn patched(&self, key: NodeKey) -> u8 {
-        if key.level + 1 >= LEVELS {
-            return 0;
-        }
-        (0..6).fold(0, |mask, face| mask | (self.is_shown(coarser_across(key, face)) as u8) << face)
-    }
-
-    /// Shows the seam parts now needed, and hides the needless ones
-    /// [`OVERLAP_FRAMES`] later if they still are.
-    fn update_seams(&mut self, commands: &mut Commands) {
-        let mut due = Vec::new();
-        self.seam_hides.retain_mut(|(key, frames)| {
-            *frames -= 1;
-            if *frames == 0 {
-                due.push(*key);
-            }
-            *frames > 0
-        });
-        let dirty: Vec<NodeKey> = self.seams_dirty.drain().collect();
-        for (key, hide) in dirty.into_iter().map(|k| (k, false)).chain(due.into_iter().map(|k| (k, true))) {
-            if !self.parts.contains_key(&key) {
-                continue;
-            }
-            let patched = self.patched(key);
-            let parts = self.parts.get_mut(&key).unwrap();
-            let mut later = false;
-            for part in parts.iter_mut() {
-                let Some(face) = part.seam else { continue };
-                let need = patched & 1 << face != 0;
-                if need && !part.seam_shown {
-                    part.seam_shown = true;
-                    commands.entity(part.entity).try_insert(Visibility::Inherited);
-                } else if !need && part.seam_shown {
-                    if hide {
-                        part.seam_shown = false;
-                        commands.entity(part.entity).try_insert(Visibility::Hidden);
-                    } else {
-                        later = true;
-                    }
-                }
-            }
-            if later && !self.seam_hides.iter().any(|(k, _)| *k == key) {
-                self.seam_hides.push((key, OVERLAP_FRAMES));
-            }
+    /// The samples of these nodes changed: to be rebuilt. Two of one level don't fit while only
+    /// one of them is, so they are closed off until then.
+    fn make_stale(&mut self, keys: Vec<NodeKey>) {
+        for key in keys {
+            self.stale.insert(key);
+            self.touch_caps(key);
         }
     }
 
@@ -451,7 +412,10 @@ impl TerrainLod {
     pub fn rebuild_all(&mut self) {
         self.pending.clear();
         self.remeshes.clear();
-        self.stale.extend(self.resident.keys().copied());
+        let all: Vec<NodeKey> = self.resident.keys().copied().collect();
+        self.load_over(all);
+        self.unlearned.extend(self.beyond.iter().copied());
+        self.standing.changed(|_| true);
     }
 
     /// The nearest standing tree the ray from `origin` along `dir` (unit)
@@ -501,12 +465,18 @@ impl TerrainLod {
         !self.remeshes.is_empty()
     }
 
+    /// What waits for a remesh now: these, and those being remeshed.
+    pub fn note_remeshes(&mut self, dirty: impl IntoIterator<Item = NodeKey>) {
+        let under_way = self.remeshes.iter().flat_map(|b| b.tasks.iter().map(|t| t.0));
+        let waiting = dirty.into_iter().chain(under_way).collect();
+        self.wait_for_remeshes(waiting);
+    }
+
     /// Starts remeshing level-0 nodes after an edit: their sources are
     /// copied here (the window's chunk buffers, the edits in reach), the
     /// meshes built on the compute pool, all at once, and put in place by
     /// [`Self::finish_remeshes`] when every one is done. The old meshes
-    /// stay drawn until then. Patches only on the window's border faces: the
-    /// others would keep the edit waiting for nothing.
+    /// stay drawn until then.
     pub fn remesh(&mut self, terrain: &Terrain, edits: &EditStore, keys: impl IntoIterator<Item = NodeKey>) {
         let pool = ComputeTaskPool::get();
         let mut tasks = Vec::new();
@@ -521,14 +491,11 @@ impl TerrainLod {
             // A background build of it read the old samples.
             self.cancel(key);
             let source = self.source(key, terrain, edits);
-            let (gen, cache, faces, felled) = (self.gen.clone(), self.bounds.clone(), self.window.seam_faces(key), self.felled.clone());
+            let (gen, cache, felled) = (self.gen.clone(), self.bounds.clone(), self.felled.clone());
             let cards = self.card_extents;
-            // An edit waits on these: each chunk's slabs meshed on every
-            // compute thread.
-            let bands = pool.thread_num();
             tasks.push((key, pool.spawn(async move {
                 span!("edit remesh");
-                build_mesh(key, &gen, source, &cache, faces, &felled, cards, bands)
+                build_mesh(key, &gen, source, &cache, ALL_FACES, &felled, cards, 1)
             })));
         }
         if !tasks.is_empty() {
@@ -563,30 +530,35 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
-        let Built { parts, cull, buried, trees_mesh, cards, faces, trees } = built;
+        let Built { parts, bounds, learned, buried, grass, groups, faces, trees } = built;
+        // A stand-in: the ground goes, the trees may stay.
+        let leaves = learned.is_none();
+        let was_built = self.resident.contains_key(&key) && !self.beyond.contains(&key);
         self.stats.installed += 1;
         self.stats.installed_triangles += parts.iter().map(|p| p.triangles as u32).sum::<u32>();
-        self.stand_ins.remove(&key);
         self.beyond.remove(&key);
-        if trees.is_empty() {
+        if !leaves {
             self.trees.remove(&key);
-        } else {
+        }
+        if !trees.is_empty() {
             self.trees.insert(key, trees);
         }
-        self.stale.remove(&key);
+        let was_stale = self.stale.remove(&key);
         self.urgent.remove(&key);
-        self.touch_seams(key);
-        // An edit's remesh, and the window moved meanwhile.
-        if lacks_patches(self.window, key, faces) {
-            self.stale.insert(key);
-        }
+        self.keep_faces(key, faces);
         let shown = self.resident.get(&key).is_some_and(|r| r.shown);
         let old = self.resident.get(&key).and_then(|r| r.entity);
         // The old parts go (a few frames later, so the new ones are drawn
         // by then); the new ones are spawned fresh (so each gets its mesh's
         // bounds) and drawn until the next culling pass says otherwise.
-        let old_parts = self.parts.remove(&key).unwrap_or_default();
-        culling.node_built(key, cull, old_parts.iter().map(|p| p.entity));
+        let (mut old_trees, old_parts): (Vec<Part>, Vec<Part>) = self.parts.remove(&key).unwrap_or_default().into_iter().partition(|p| p.tree);
+        if !leaves {
+            old_trees.extend(self.standing.take(key));
+            self.replace_trees(handles, culling, old_trees);
+        } else if was_built {
+            self.standing.keep(commands, key, old_trees, was_stale, culling.now());
+        }
+        culling.node_built(key, bounds, learned);
         for part in old_parts {
             if shown {
                 let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
@@ -617,54 +589,78 @@ impl TerrainLod {
                         .id()
                 });
                 let no_shadow = key.level >= SHADOW_LEVELS || buried;
-                let patched = self.patched(key);
                 let mut parts: Vec<Part> = parts
                     .into_iter()
-                    .map(|BuiltPart { spaces, seam, mesh, aabb, triangles }| {
-                        let seam_shown = seam.is_some_and(|face| patched & 1 << face != 0);
-                        let visibility = if seam.is_none() || seam_shown { Visibility::Inherited } else { Visibility::Hidden };
-                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, visibility, ChildOf(e)));
+                    .map(|BuiltPart { mesh, aabb, triangles, bytes, .. }| {
+                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
-                        Part { entity: child.id(), spaces, triangles, tree: false, seam, seam_shown }
+                        Part { entity: child.id(), triangles, bytes, tree: false, grass: false, object: None, seam: None }
                     })
                     .collect();
-                // The trees: drawn whenever the node is (on its surface).
-                if let Some((mesh, aabb, triangles)) = trees_mesh.filter(|_| !crate::dev::exp("notrees")) {
-                    let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, if self.foliage { Visibility::Inherited } else { Visibility::Hidden }, ChildOf(e)));
-                    if cards {
-                        child.insert(MeshMaterial3d(self.card_material.clone()));
-                    } else {
-                        child.insert(MeshMaterial3d(self.tree_material.clone()));
-                    }
-                    if key.level >= TREE_SHADOW_LEVELS {
-                        child.insert(NotShadowCaster);
-                    }
-                    parts.push(Part { entity: child.id(), spaces: Arc::new([NO_SPACE]), triangles, tree: true, seam: None, seam_shown: false });
+                let foliage = !crate::dev::exp("notrees");
+                if let Some((mesh, aabb, triangles)) = grass.filter(|_| foliage) {
+                    let bytes = bytes_of(&mesh);
+                    let child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, self.foliage_visibility(true), MeshMaterial3d(self.tree_material.clone()), ChildOf(e)));
+                    parts.push(Part { entity: child.id(), triangles, bytes, tree: false, grass: true, object: None, seam: None });
+                }
+                if foliage {
+                    parts.extend(self.spawn_trees(commands, meshes, culling, key, groups, Some(e), true));
                 }
                 self.parts.insert(key, parts);
                 Some(e)
             }
         };
-        self.resident.insert(key, Resident { entity, shown, faces });
+        self.resident.insert(key, Resident { entity, shown, faces: ALL_FACES });
     }
 
-    /// Starts building the whole selection around `camera` at once (not
-    /// [`IN_FLIGHT`] at a time): the start-up build. [`stream_terrain`]
-    /// installs the nodes as they land, so each mesh goes to the GPU and
-    /// leaves main memory as soon as it is built; [`Self::start_progress`]
-    /// says when all are in. Far nodes behind the horizon are left out.
-    pub fn start_all(&mut self, terrain: &Terrain, edits: &EditStore, culling: &Culling, camera: Vec3) {
-        let selection = select(camera, self.window, &self.split);
-        // The surface's row first, bottom-up, so the sky over a column and
-        // the rock under it (the row below) find its bounds cached and are
-        // known uniform without generating it again.
-        let mut keys: Vec<NodeKey> = selection.leaves.iter().filter(|k| culling.wants(**k)).copied().collect();
-        keys.sort_by_key(|k| (k.index.y < 0, k.index.y));
-        for key in keys {
-            self.start_build(key, terrain, edits);
+    fn foliage_visibility(&self, shown: bool) -> Visibility {
+        if self.foliage && shown { Visibility::Inherited } else { Visibility::Hidden }
+    }
+
+    /// Spawns a node's trees, a part a group, each hidden or not as the culling knows: children of
+    /// the node's entity, or on their own (the node isn't there).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_trees(&self, commands: &mut Commands, meshes: &mut Assets<Mesh>, culling: &mut Culling, key: NodeKey, groups: Vec<TreeGroup>, node: Option<Entity>, shown: bool) -> Vec<Part> {
+        let mut spawn = |TreeGroup { group, mesh, aabb, triangles }: TreeGroup| {
+            let bytes = bytes_of(&mesh);
+            let cards = mesh.attribute(ATTRIBUTE_CARD).is_some();
+            let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, self.foliage_visibility(shown)));
+            match node {
+                Some(e) => child.insert((Transform::IDENTITY, ChildOf(e))),
+                None => child.insert(node_transform(key)),
+            };
+            if cards {
+                child.insert(MeshMaterial3d(self.card_material.clone()));
+            } else {
+                child.insert(MeshMaterial3d(self.tree_material.clone()));
+            }
+            if key.level >= TREE_SHADOW_LEVELS {
+                child.insert(NotShadowCaster);
+            }
+            let entity = child.id();
+            let object = Some(culling.objects.add(commands, group, entity));
+            Part { entity, triangles, bytes, tree: true, grass: false, object, seam: None }
+        };
+        groups.into_iter().map(&mut spawn).collect()
+    }
+
+    /// A node's trees are made anew: the old ones stay as they are until the new are drawn.
+    pub(super) fn replace_trees(&mut self, handles: &Query<&Mesh3d>, culling: &mut Culling, old: Vec<Part>) {
+        for part in old {
+            if let Some(id) = part.object {
+                culling.objects.remove(id);
+            }
+            let mesh = handles.get(part.entity).map(|h| h.id()).into_iter().collect();
+            self.doomed.push((part.entity, mesh, OVERLAP_FRAMES));
         }
+    }
+
+    /// Selects the nodes round `camera`. Nothing is built unasked: [`stream_terrain`] builds
+    /// what lines get to; [`Self::start_progress`] says when all are in.
+    pub fn start_all(&mut self, camera: Vec3) {
+        let selection = select(camera, self.window, &self.split);
         self.split = selection.split;
         self.wanted = selection.leaves.into_iter().collect();
     }
@@ -678,35 +674,8 @@ impl TerrainLod {
         self.pending.insert(key, AsyncComputeTaskPool::get().spawn(async move { build_mesh(key, &gen, source, &cache, ALL_FACES, &felled, cards, 1) }));
     }
 
-    /// Whether a node is built, shown, and not known to be out of sight.
-    fn in_sight(&self, key: NodeKey, culling: &Culling) -> bool {
-        self.is_shown(key) && self.parts.get(&key).is_some_and(|parts| parts.iter().any(|p| p.is_ground() && !culling.hides(p.entity)))
-    }
-
-    /// Whether a wanted node can go unbuilt, a solid stand-in: level 0,
-    /// outside the window and the ring round it, under all but deep caves,
-    /// unedited, and not warmed: no space the walk reached meets it where
-    /// the eye could look in (`docs/visibility.md`). One built already (the
-    /// ring moved on) stays while it is in sight.
-    fn is_cold(&self, key: NodeKey, edits: &EditStore, culling: &Culling) -> bool {
-        let lo = key.sample_origin();
-        self.caves_on_demand
-            && key.level == 0
-            && !near(self.window, key)
-            && !culling.is_warm(key)
-            && self.bounds.buried(key)
-            && !edits.any_in(lo, lo + CHUNK as i32)
-            && !self.in_sight(key, culling)
-    }
-
-    /// Puts a solid stand-in in place of a cold node.
-    fn install_stand_in(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey) {
-        self.install(commands, meshes, handles, culling, key, Built::uniform(true));
-        self.stand_ins.insert(key);
-    }
-
     /// The wanted nodes to build: missing or stale, and not being built. One
-    /// that goes `unbuilt` (a cold cave, a far node behind the horizon) has
+    /// that goes `unbuilt` (out of sight) has
     /// nothing to build, whatever marked it stale: queued, it took a build's
     /// place, and was dropped and queued again every frame.
     fn to_build(&self, unbuilt: &HashSet<NodeKey>) -> Vec<NodeKey> {
@@ -716,41 +685,76 @@ impl TerrainLod {
     /// Fills the build queue ([`IN_FLIGHT`]), nearest first.
     #[allow(clippy::too_many_arguments)]
     fn queue_builds(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, terrain: &Terrain, edits: &EditStore, eye: Vec3, unbuilt: &HashSet<NodeKey>) {
-        if self.pending.len() >= IN_FLIGHT {
-            return;
-        }
+        let at_once = if crate::dev::config::config().all { ALL_IN_FLIGHT } else { IN_FLIGHT };
         let todo = self.to_build(unbuilt);
         self.stats.queue = todo.len() as u32;
-        // Known sky or bedrock needs no build.
-        let (empty, mut todo): (Vec<NodeKey>, Vec<NodeKey>) =
+        // Known sky or bedrock needs no build, nor a place among them: an old node out of sight
+        // that waits for one is drawn again meanwhile, and then all in its place is built.
+        let (empty, todo): (Vec<NodeKey>, Vec<NodeKey>) =
             todo.into_iter().partition(|k| !self.window.owns(*k) && self.bounds.known_empty(*k) && edits_for(*k, edits).is_empty());
         for key in empty {
             let solid = self.bounds.known_uniform(key).unwrap_or(false);
             self.install(commands, meshes, handles, culling, key, Built::uniform(solid));
         }
-        // Nearest first; the rock row below the surface last, by when its
-        // footprints' bounds are cached (it is mostly known solid).
-        todo.sort_by(|a, b| {
-            let urgent = |k: &NodeKey| !self.urgent.contains(k);
-            urgent(a).cmp(&urgent(b))
-                .then((a.index.y < 0).cmp(&(b.index.y < 0))).then(a.distance(eye).total_cmp(&b.distance(eye))).then(a.index.y.cmp(&b.index.y))
-        });
-        for key in todo.into_iter().take(IN_FLIGHT - self.pending.len()) {
+        if self.pending.len() >= at_once {
+            return;
+        }
+        for key in self.in_order(todo, culling, eye).into_iter().take(at_once - self.pending.len()) {
             self.start_build(key, terrain, edits);
+        }
+    }
+
+    /// `todo` in the order to build it, by what the screen lacks.
+    fn in_order(&self, todo: Vec<NodeKey>, culling: &Culling, eye: Vec3) -> Vec<NodeKey> {
+        let old = || self.resident.iter().filter(|(k, r)| !self.wanted.contains(*k) && is_drawn(**k, r, &self.parts, &self.standing, culling));
+        // Of some only trees are drawn, on no ground: a line that gets there finds nothing.
+        let ground: Vec<NodeKey> = old().filter(|o| o.1.entity.is_some()).map(|o| *o.0).collect();
+        let old: Vec<NodeKey> = old().map(|o| *o.0).collect();
+        build_order(todo, &old, &self.urgent, eye, |k, instead| {
+            let rank = culling.sight().rank(k, instead);
+            if instead && !ground.iter().any(|o| o.overlaps(k)) { rank.min(culling.sight().rank(k, false)) } else { rank }
+        })
+    }
+
+    /// The old nodes that go, and which new ones show ([`swap_risen`]).
+    fn swaps(&self, culling: &Culling) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
+        // Its ground, or trees on it, though its ground is out of sight. (Not trees that stand
+        // without it: the ground in their place matters more.)
+        let drawn = |k: &NodeKey| self.resident.get(k).is_some_and(|r| r.entity.is_some() && is_drawn(*k, r, &self.parts, &self.standing, culling));
+        let rising = |k: &NodeKey| self.beyond.contains(k) && (self.stale.contains(k) || self.pending.contains_key(k));
+        swap_risen(&self.wanted, &self.resident, drawn, rising)
+    }
+
+    /// Stand-ins in sight are to be built (`risen`), those out of it (`unbuilt`) aren't, whatever
+    /// marked them.
+    fn mark_rising(&mut self, risen: Vec<NodeKey>, unbuilt: &HashSet<NodeKey>) {
+        let calm: Vec<NodeKey> = self.stale.iter().filter(|k| unbuilt.contains(*k)).copied().collect();
+        let risen = risen.into_iter().filter(|k| !self.stale.contains(k)).collect::<Vec<_>>();
+        for key in calm {
+            self.stale.remove(&key);
+            self.stand_in_marked(key);
+        }
+        for key in risen {
+            self.stale.insert(key);
+            self.stand_in_marked(key);
         }
     }
 
     /// Takes a node away. A shown one stays drawn a few frames (with its
     /// parts, which go with it): what is shown in its place this frame is
-    /// drawn only from the next. Its trees fade out on their own.
+    /// drawn only from the next. Its trees in sight fade out on their own.
     fn retire(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, time: &Time, key: NodeKey) {
-        self.touch_seams(key);
+        self.forget_faces(key);
         let was_shown = self.is_shown(key);
         let mut doomed_meshes = Vec::new();
-        let parts = self.parts.remove(&key).unwrap_or_default();
-        culling.node_gone(key, parts.iter().map(|p| p.entity));
+        let mut parts = self.parts.remove(&key).unwrap_or_default();
+        parts.extend(self.standing.take(key));
+        culling.node_gone(key);
         for part in parts {
-            if part.tree && was_shown {
+            let drawn = part.object.is_some_and(|id| culling.objects.remove(id).0);
+            if part.tree && !(was_shown && drawn) {
+                despawn(commands, meshes, handles, part.entity);
+            } else if part.tree {
                 // Its trees stay a moment on their own, fading out while the
                 // new node's fade in.
                 commands.entity(part.entity).remove::<ChildOf>().insert((node_transform(key), fade_tag(time, true)));
@@ -774,11 +778,9 @@ impl TerrainLod {
         self.trees.remove(&key);
         self.stale.remove(&key);
         self.urgent.remove(&key);
-        self.stand_ins.remove(&key);
         self.beyond.remove(&key);
     }
 
-    #[cfg(test)]
     pub(crate) fn is_beyond(&self, key: NodeKey) -> bool {
         self.beyond.contains(&key)
     }
@@ -789,37 +791,61 @@ impl TerrainLod {
         self.stale.len()
     }
 
-    /// The far nodes wanted that are behind the horizon: at once if they
-    /// aren't built, after [`KEEP_SECS`] if they are, so a hill walked over and
-    /// back doesn't build its valley again.
-    fn beyond_horizon(&mut self, culling: &Culling, now: f32) -> HashSet<NodeKey> {
-        let TerrainLod { wanted, touched, resident, beyond, .. } = self;
+    /// The nodes wanted that no line meets nor asks for, of every level: at once
+    /// if they aren't built. Those built stay a moment, and so do builds under way.
+    /// A new node in the place of one that is drawn is built whatever the lines say:
+    /// they haven't looked at it yet, and the old one waits for it. But not one wholly under
+    /// the ground where no line got to that part of the old one: it isn't made unless one does.
+    fn out_of_sight(&mut self, culling: &Culling, edits: &EditStore, eye: Vec3, now: f32) -> HashSet<NodeKey> {
+        if crate::dev::config::config().all {
+            return HashSet::default();
+        }
+        let sight = culling.sight();
+        let TerrainLod { wanted, touched, resident, beyond, pending, bounds, gen, buried, parts, standing, .. } = self;
         touched.retain(|k, _| wanted.contains(k));
-        let far = wanted.iter().filter(|k| k.level >= FAR_LEVEL);
-        far.filter(|k| {
-            if culling.wants(**k) {
+        buried.retain(|k, _| wanted.contains(k));
+        let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
+        let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
+        let mut unseen = |k: &&NodeKey| {
+            let built = resident.contains_key(*k) && !beyond.contains(*k);
+            if k.contains(home) || sight.wants(**k) || resident.get(*k).is_some_and(|r| !r.shown) && !beyond.contains(*k) {
                 touched.insert(**k, now);
                 return false;
             }
-            let built = resident.contains_key(*k) && !beyond.contains(*k);
-            !built || touched.get(*k).is_none_or(|t| now - t > KEEP_SECS)
-        })
-        .copied()
-        .collect()
+            if built {
+                return now - *touched.entry(**k).or_insert(now) > BUILT_SECS;
+            }
+            // Known sky or bedrock costs nothing to know.
+            let known = !resident.contains_key(*k) && bounds.known_empty(**k) && edits_for(**k, edits).is_empty();
+            let needed = |o: &NodeKey| o.overlaps(**k) && !(o.level > k.level && *buried.entry(**k).or_insert_with(|| is_buried(**k, gen)) && !culling.gets_to(*o, **k));
+            !known && !pending.contains_key(*k) && !old.iter().any(needed)
+        };
+        wanted.iter().filter(|k| unseen(k)).copied().collect()
     }
 
-    pub(crate) fn beyond(&self) -> impl Iterator<Item = NodeKey> + '_ {
-        self.beyond.iter().copied()
+    /// Whether a node is built and not shown yet: an old one is still in its place.
+    pub(crate) fn waits(&self, key: NodeKey) -> bool {
+        self.resident.get(&key).is_some_and(|r| !r.shown)
     }
 
-    /// Far nodes behind the horizon: not in memory.
+    /// The chunks lines go through: those wanted, and while one isn't known, the old one
+    /// in its place that is.
+    pub(crate) fn looked_through(&self, sight: &sight::Sight) -> Vec<NodeKey> {
+        let old: Vec<NodeKey> = self.resident.keys().filter(|k| !self.wanted.contains(*k) && sight.knows(**k)).copied().collect();
+        let mut out: Vec<NodeKey> = self.wanted.iter().filter(|w| sight.knows(**w) || !old.iter().any(|o| o.overlaps(**w))).copied().collect();
+        out.extend(old.iter().filter(|o| self.wanted.iter().any(|w| w.overlaps(**o) && !sight.knows(*w))));
+        out
+    }
+
+    /// Meshes there now: parts, triangles and bytes, of the ground, and of trees and grass.
+    pub fn mesh_bytes(&self) -> [(usize, usize, usize); 2] {
+        let parts = || self.parts.values().flatten().chain(self.standing.parts().map(|p| p.1));
+        [false, true].map(|foliage| parts().filter(|p| (p.tree || p.grass) == foliage).fold((0, 0, 0), |s, p| (s.0 + 1, s.1 + p.triangles, s.2 + p.bytes)))
+    }
+
+    /// Nodes out of sight: not in memory.
     pub fn beyond_count(&self) -> usize {
         self.beyond.len()
-    }
-
-    /// Stand-ins resident.
-    pub fn stand_in_count(&self) -> usize {
-        self.stand_ins.len()
     }
 
     /// Wanted nodes built, out of all wanted.
@@ -828,7 +854,14 @@ impl TerrainLod {
     }
 }
 
-fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, e: Entity) {
+/// Whether anything of a node is drawn: its ground, or trees of it, with their ground or without.
+fn is_drawn(key: NodeKey, node: &Resident, parts: &HashMap<NodeKey, Vec<Part>>, standing: &Standing, culling: &Culling) -> bool {
+    let ground = node.entity.is_some() && !culling.hides(key);
+    let mut trees = parts.get(&key).into_iter().flatten().chain(standing.of(key));
+    node.shown && (ground || trees.any(|p| p.object.is_some_and(|id| culling.objects.draws(id))))
+}
+
+pub(super) fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, e: Entity) {
     if let Ok(Mesh3d(h)) = handles.get(e) {
         meshes.remove(h.id());
     }
@@ -836,7 +869,7 @@ fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&
 }
 
 /// The edit bricks a node's buffer reads: its samples span `CHUNK` steps.
-fn edits_for(key: NodeKey, edits: &EditStore) -> Overlay {
+pub(super) fn edits_for(key: NodeKey, edits: &EditStore) -> Overlay {
     let lo = key.sample_origin();
     edits.overlay(lo, lo + CHUNK as i32 * key.step())
 }
@@ -851,7 +884,8 @@ fn build_buffer(key: NodeKey, gen: &WorldGen, source: &mut Source, cache: &Bound
 /// Meshes a chunk buffer with its slabs on the compute pool's threads, in
 /// up to `bands` bands ([`flying_edges::mesh_parallel`]): the same mesh as
 /// [`flying_edges::mesh_chunk`], sooner. The calling thread helps run the
-/// bands while it waits.
+/// bands while it waits. (For `isosurface_bench`: builds use [`chunk::mesh`],
+/// faster on one thread.)
 pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_edges::MeshOptions, bands: usize) -> Surface {
     let pool = ComputeTaskPool::get();
     flying_edges::mesh_parallel(buffer, masks, options, bands, |f, k| {
@@ -863,12 +897,11 @@ pub fn mesh_chunk_on_pool(buffer: &VoxelBuffer, masks: &Masks, options: &flying_
     })
 }
 
-/// Builds a node: buffer, mesh in `bands` slabs at once (1: on this thread
-/// alone; streaming keeps every core busy with whole nodes and leaves the
-/// compute pool to the frame's systems), seams (transition patches on
-/// `faces`), culling data, foliage.
+/// Builds a node, on this thread alone: buffer, light, mesh, its faces' outlines, culling data,
+/// foliage. (`_faces`: once those to make patches for; `_bands`: how many threads meshed it. Tests
+/// pass them.)
 #[allow(clippy::too_many_arguments)]
-fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, bands: usize) -> Built {
+fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCache, _faces: u8, felled: &Felled, cards: Option<[Vec2; KINDS.len()]>, _bands: usize) -> Built {
     // Each phase is a span (Tracy, the profile layer): `docs/guides/perf-tooling.md`.
     span!("build node", level = key.level);
     // No buffer: all one side of the surface, which the bounds now know.
@@ -883,34 +916,32 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: masks");
         Masks::of_buffer(&buffer)
     };
+    // Sky light: a node wholly under its footprint's lowest ground has no
+    // sky over its top face.
+    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
+    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
+    let light = {
+        span!("node: sky light");
+        Sky::of(&masks, open_top)
+    };
     // The whole node, always: what of it can be seen is not asked here.
-    let surface = {
+    let ground = {
         span!("node: mesh");
-        if bands > 1 { mesh_chunk_on_pool(&buffer, &masks, &flying_edges::MeshOptions::chunk(buffer.size()), bands) } else { flying_edges::mesh_chunk_masked(&buffer, &masks) }
+        chunk::mesh(&buffer, &masks, &light)
     };
     let trees = {
         span!("node: trees");
-        if surface.is_empty() { Vec::new() } else { place(gen, key, &buffer, felled) }
+        if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, felled) }
     };
-    let patches = {
-        span!("node: patches");
-        if crate::dev::exp("nopatches") { Vec::new() } else { patches(key, gen, &source.edits, cache, &buffer, faces) }
-    };
-    let (mut cull, ground_spaces) = {
-        span!("node: occlusion");
-        if key.level >= FAR_LEVEL {
-            // Not in the graph of spaces: open air, its ground in it.
-            (CullData::far(key, &surface), Arc::new([0u16]) as Arc<[u16]>)
-        } else {
-        let (cull, spaces) = CullData::of_masks(key, &masks, &surface, ALL_PIECES);
-        (cull, Arc::<[u16]>::from(spaces))
-        }
+    let faces = {
+        span!("node: outlines");
+        if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(&buffer, &masks, &light, ground.is_none()) }
     };
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
         span!("node: grass");
-        if key.level == 0 && !surface.is_empty() {
+        if key.level == 0 && ground.is_some() {
             let mut tufts = grass(gen, key, &buffer);
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
@@ -920,47 +951,50 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     };
     // Far out, cards once the atlas is baked.
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
-    let trees_mesh = {
+    let (grass, groups) = {
         span!("node: foliage mesh");
-        match &cards {
-            Some(extents) => cards_mesh(&trees, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents),
-            None => foliage_mesh(key, &trees, &tufts),
-        }
+        (foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, cards.as_ref()))
     };
-    // The culling tests the node by its box: the trees' too.
-    if let Some((_, aabb, _)) = &trees_mesh {
+    // Its box, the trees' too.
+    let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));
+    for aabb in grass.iter().map(|g| &g.1).chain(groups.iter().map(|g| &g.aabb)) {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
-        cull.bounds = Some(cull.bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
-    // Sky light: a node wholly under its footprint's lowest ground has no
-    // sky over its top face.
-    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
-    let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
-    let light = {
-        span!("node: sky light");
-        sky_light(&buffer, open_top)
-    };
-    let buried = cull.bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
+    let buried = bounds.zip(cache.lowest_ground(key)).is_some_and(|((_, hi), ground)| hi.y < ground - 4.0);
     span!("node: pack");
-    let parts = std::iter::once((None, surface))
-        .chain(patches.into_iter().map(|(face, s)| (Some(face), s)))
-        .filter_map(|(seam, s)| {
-            let triangles = s.triangle_count();
-            let lo = s.positions.iter().copied().reduce(Vec3::min)?;
-            let hi = s.positions.iter().copied().reduce(Vec3::max)?;
-            let spaces = if seam.is_none() { ground_spaces.clone() } else { Arc::new([NO_SPACE]) as Arc<[u16]> };
-            Some(BuiltPart { spaces, seam, mesh: terrain_mesh(s, |p| light_at(&light, &buffer, p)), aabb: Aabb::from_min_max(lo, hi), triangles })
+    let parts = (ground.into_iter())
+        .map(|g| {
+            let (triangles, (lo, hi)) = (g.triangle_count(), g.bounds);
+            let mesh = terrain_mesh(g);
+            BuiltPart { seam: None, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    Built { parts, cull, buried, trees_mesh, cards: cards.is_some(), faces, trees }
+    let learned = {
+        span!("node: sight");
+        Learned::of(Ok(&masks))
+    };
+    Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
+}
+
+/// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the
+/// aprons hold).
+fn faces_of(buffer: &VoxelBuffer, masks: &Masks, light: &Sky, no_surface: bool) -> Faces {
+    let outlines: [Option<Outline>; 6] = std::array::from_fn(|face| Outline::of(buffer, masks, light, face));
+    match (no_surface, &outlines[0]) {
+        (false, _) => Faces::Outlines(Box::new(outlines)),
+        (true, Some(_)) => Faces::Rock,
+        (true, None) => Faces::Open,
+    }
 }
 
 /// The samples of the node one level coarser across `face` on that face,
-/// for the transition patch ([`coarse_face`]); `None` where the patch is
+/// for the transition patch ([`coarse_face_cached`]); `None` where the patch is
 /// surely empty: that node is known all one side, as is this node's face,
 /// and no edit says otherwise.
+#[cfg_attr(not(test), allow(dead_code))]
 fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer) -> Option<Sheet> {
     let coarse = coarser_across(key, face);
     if let Some(solid) = cache.known_uniform(coarse).filter(|_| !edits.lays(coarse.step())) {
@@ -968,12 +1002,14 @@ fn coarser_samples(key: NodeKey, face: usize, gen: &WorldGen, edits: &Overlay, c
             return None;
         }
     }
-    Some(coarse_face(key, face, gen, edits))
+    Some(coarse_face_cached(key, face, gen, edits, cache))
 }
 
 /// A node's transition patches (`mesh/transition.rs`) on `faces`, those
-/// with triangles: each a surface of its own, so it can be shown alone.
-fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Surface)> {
+/// with triangles: each a mesh of its own, so it can be shown alone; not lit yet. Out of use since
+/// chunks close themselves off ([`caps`]); its test still runs.
+#[cfg_attr(not(test), allow(dead_code))]
+fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, buffer: &VoxelBuffer, faces: u8) -> Vec<(usize, Packed)> {
     if key.level + 1 >= LEVELS {
         return Vec::new();
     }
@@ -981,8 +1017,7 @@ fn patches(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, b
         .filter(|face| faces & 1 << face != 0)
         .filter_map(|face| {
             let coarse = coarser_samples(key, face, gen, edits, cache, buffer)?;
-            let mut patch = Surface::default();
-            (add_patch(&mut patch, buffer, face, &coarse) > 0).then_some((face, patch))
+            Some((face, packed_patch(buffer, face, &coarse)?))
         })
         .collect()
 }
@@ -1037,35 +1072,30 @@ pub fn stream_terrain(
     lod.fading = fading;
     lod.stats.despawned += despawned;
 
+    for key in std::mem::take(&mut lod.unlearned) {
+        culling.unlearn(key);
+    }
     let selection = select(eye, lod.window, &lod.split);
     lod.split = selection.split;
     lod.wanted = selection.leaves.into_iter().collect();
-    // Buried nodes the eye can't look into: stand-ins, nothing built.
-    let cold: HashSet<NodeKey> = lod.wanted.iter().filter(|k| lod.is_cold(**k, &edits, &culling)).copied().collect();
-    // Far ones behind the horizon: open air, nothing built.
-    let beyond = lod.beyond_horizon(&culling, secs);
-    let unbuilt: HashSet<NodeKey> = cold.union(&beyond).copied().collect();
+    // Those out of sight: nothing built.
+    let unbuilt = lod.out_of_sight(&culling, &edits, eye, secs);
+    // One going away before it was built again: what is known of it is of its old samples.
+    for key in unbuilt.iter().filter(|k| !lod.beyond.contains(*k) && (lod.stale.contains(*k) || lod.pending.contains_key(*k))) {
+        culling.unlearn(*key);
+    }
     let wanted = &lod.wanted;
     lod.pending.retain(|k, _| wanted.contains(k) && !unbuilt.contains(k));
-    // Cold nodes (new, or built and gone cold) become stand-ins; stand-ins
-    // grown hot get built.
-    let to_stand_in: Vec<NodeKey> = cold.iter().filter(|k| !lod.stand_ins.contains(*k)).copied().collect();
-    for key in to_stand_in {
-        lod.install_stand_in(&mut commands, &mut meshes, &handles, &mut culling, key);
-    }
-    let gone: Vec<NodeKey> = beyond.iter().filter(|k| !lod.beyond.contains(*k)).copied().collect();
+    let gone: Vec<NodeKey> = unbuilt.iter().filter(|k| !lod.beyond.contains(*k)).copied().collect();
     for key in gone {
-        lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, Built::uniform(false));
+        lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, Built::stand_in());
         lod.beyond.insert(key);
     }
-    let warmed: Vec<NodeKey> = lod.stand_ins.iter().filter(|k| !cold.contains(*k)).copied().collect();
-    lod.stale.extend(warmed);
-    // Over the horizon now: before anything else, since nothing is drawn in
+    // Come into sight: before anything else, since nothing is drawn in
     // their place meanwhile.
-    let risen: Vec<NodeKey> = lod.beyond.iter().filter(|k| !beyond.contains(*k)).copied().collect();
+    let risen: Vec<NodeKey> = lod.beyond.iter().filter(|k| !unbuilt.contains(*k)).copied().collect();
     lod.urgent.extend(risen.iter().filter(|k| lod.wanted.contains(*k)));
-    lod.stale.extend(risen);
-    lod.stale.retain(|k| !unbuilt.contains(k));
+    lod.mark_rising(risen, &unbuilt);
 
     lod.stats.select_ms += ms(t_select);
     // Finished builds go in, up to a budget a frame: installing makes the
@@ -1081,19 +1111,29 @@ pub fn stream_terrain(
         let built = block_on(task);
         let again = lod.outdated.remove(&key);
         lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, built);
+        lod.came_from_behind(key);
         if again {
             lod.stale.insert(key);
         }
     }
     let pending = &lod.pending;
     lod.outdated.retain(|k| pending.contains_key(k));
+    lod.tend_standing(&mut commands, &mut meshes, &handles, &mut culling, &edits, eye, secs, started + INSTALL_BUDGET);
     lod.stats.install_ms += ms(started);
 
     let t_queue = std::time::Instant::now();
     lod.queue_builds(&mut commands, &mut meshes, &handles, &mut culling, &terrain, &edits, eye, &unbuilt);
     lod.stats.queue_ms += ms(t_queue);
     let t_swap = std::time::Instant::now();
-    let (retire, shown) = swap(&lod.wanted, &lod.resident);
+    if crate::dev::exp("sightlog") {
+        let sight = culling.sight();
+        let mut out: Vec<String> = lod.wanted.iter().filter(|k| sight.wants(**k) && (lod.beyond.contains(*k) || !lod.resident.contains_key(*k)))
+            .map(|k| format!("L{} {}{}{}{}", k.level, k.index, if lod.pending.contains_key(k) { " pending" } else { "" }, if lod.stale.contains(k) { " stale" } else { "" }, if sight.draws(*k) { " DRAWS" } else { "" })).collect();
+        out.sort();
+        info!("frame: {} building, {} queued; lacking {}: {}", lod.pending.len(), lod.stats.queue, out.len(), out.join("; "));
+        lod.stats.queue = 0;
+    }
+    let (retire, shown) = lod.swaps(&culling);
     lod.stats.retired += retire.len() as u32;
     for key in retire {
         lod.retire(&mut commands, &mut meshes, &handles, &mut culling, &time, key);
@@ -1102,10 +1142,14 @@ pub fn stream_terrain(
         let r = lod.resident.get_mut(&key).unwrap();
         if r.shown != show {
             r.shown = show;
-            lod.touch_seams(key);
+            lod.touch_caps(key);
             let r = lod.resident.get_mut(&key).unwrap();
+            let standing = lod.standing.of(key);
+            // No node's children: they are shown and hidden by themselves.
+            let visibility = if show && lod.foliage { Visibility::Inherited } else { Visibility::Hidden };
+            standing.iter().for_each(|p| { commands.entity(p.entity).insert(visibility); });
             if show {
-                for part in lod.parts.get(&key).into_iter().flatten().filter(|p| p.tree) {
+                for part in lod.parts.get(&key).into_iter().flatten().chain(standing).filter(|p| p.tree) {
                     commands.entity(part.entity).insert(fade_tag(&time, false));
                     lod.fading.push((part.entity, secs + lod.tree_fade, false));
                 }
@@ -1115,12 +1159,12 @@ pub fn stream_terrain(
             }
         }
     }
-    lod.update_seams(&mut commands);
+    lod.update_caps(&mut commands, &mut meshes, &handles, &culling);
     lod.stats.swap_ms += ms(t_swap);
 }
 
-/// Seconds a built far node is kept behind the horizon.
-const KEEP_SECS: f32 = 3.0;
+/// How long a node just built stays though no line met it.
+const BUILT_SECS: f32 = 1.5;
 
 /// Main-thread time a frame for putting finished builds in place.
 const INSTALL_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
@@ -1152,18 +1196,6 @@ fn finer_across(key: NodeKey, face: usize) -> [NodeKey; 4] {
         index[v] += i >> 1;
         NodeKey { level: key.level - 1, index }
     })
-}
-
-/// Whether a node is near: level 0, in the window or the ring of nodes
-/// round it. Near nodes are built however deep they lie.
-fn near(window: Window, key: NodeKey) -> bool {
-    let l = key.index - window.origin;
-    key.level == 0 && l.cmpge(IVec3::NEG_ONE).all() && l.cmple(window.chunks.as_ivec3()).all()
-}
-
-/// Whether a node built with patches on `faces` needs one it lacks.
-fn lacks_patches(window: Window, key: NodeKey, faces: u8) -> bool {
-    window.seam_faces(key) & !faces != 0
 }
 
 /// Whether the ray from `o` along `d` meets the box `lo..hi` within `reach`.
@@ -1217,22 +1249,21 @@ fn ray_cylinder(o: Vec3, d: Vec3, axis: Vec2, r: f32, y0: f32, y1: f32) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_visibility::occlusion::CullData;
 
+    /// However many caves it has, a node's ground is one part, all of it.
     #[test]
-    fn the_ground_is_one_part_as_meshed() {
-        // A node with caves under a slope: many open spaces, one mesh.
+    fn the_ground_is_one_part() {
         let gen = WorldGen::default();
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
-        let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("a node with a surface");
-        let masks = Masks::of_buffer(&buffer);
-        let surface = flying_edges::mesh_chunk_masked(&buffer, &masks);
-        assert_eq!(surface, flying_edges::mesh_chunk(&buffer));
-        // It lists its spaces: several here.
-        let (_, spaces) = CullData::of_masks(key, &masks, &surface, ALL_PIECES);
-        assert!(spaces.len() > 3, "{} spaces", spaces.len());
+        let cache = BoundsCache::default();
+        let buffer = node_buffer(key, &gen, &Overlay::default(), &cache).expect("a node with a surface");
+        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default() }, &cache, ALL_FACES, &Felled::default(), None, 1);
+        let ground: Vec<&BuiltPart> = built.parts.iter().filter(|p| p.seam.is_none()).collect();
+        assert_eq!(ground.len(), 1);
+        assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());
+        let (lo, hi) = built.bounds.unwrap();
+        assert!(lo.cmpge(key.min().as_vec3() - 1.0).all() && hi.cmpge(lo).all());
     }
-
     fn lod() -> TerrainLod {
         TerrainLod::new(WorldGen::default(), Window::at_origin(atlas_world::generator::WINDOW_CHUNKS), Handle::default())
     }
@@ -1261,37 +1292,116 @@ mod tests {
 
     /// A stand-in that stays one isn't queued, however stale.
     #[test]
-    fn a_cold_stand_in_takes_no_build() {
+    fn a_node_out_of_sight_takes_no_build() {
         let mut lod = lod();
-        let (cold, warmed, missing) = (IVec3::X, IVec3::Y, IVec3::Z);
+        let (away, risen, missing) = (IVec3::X, IVec3::Y, IVec3::Z);
         let key = |index| NodeKey { level: 0, index };
-        lod.wanted = [cold, warmed, missing].map(key).into_iter().collect();
-        for k in [cold, warmed].map(key) {
+        lod.wanted = [away, risen, missing].map(key).into_iter().collect();
+        for k in [away, risen].map(key) {
             lod.resident.insert(k, Resident { entity: None, shown: true, faces: ALL_FACES });
-            lod.stand_ins.insert(k);
+            lod.beyond.insert(k);
             lod.stale.insert(k);
         }
-        let mut todo = lod.to_build(&HashSet::from_iter([key(cold)]));
+        let mut todo = lod.to_build(&HashSet::from_iter([key(away)]));
         todo.sort_by_key(|k| k.index.z);
-        assert_eq!(todo, [key(warmed), key(missing)]);
+        assert_eq!(todo, [key(risen), key(missing)]);
     }
 
-    /// A buried cave built while it was near is not swapped for rock when
-    /// the ring moves on, so long as it is in sight.
+    /// A node split just after it was built hasn't been looked at: its parts under the ground
+    /// are made too, or it would go with nothing in its place. Looked at in vain, they aren't.
     #[test]
-    fn a_cave_in_sight_stays_built() {
+    fn a_node_split_before_it_was_looked_at_is_not_let_go() {
         let mut lod = lod();
-        lod.caves_on_demand = true;
-        let (edits, mut culling) = (EditStore::default(), Culling::default());
-        let key = NodeKey { level: 0, index: IVec3::new(12, -1, 12) };
-        node_buffer(key, &lod.gen, &Overlay::default(), &lod.bounds);
-        assert!(lod.bounds.buried(key) && lod.is_cold(key, &edits, &culling), "the node is wrong for this");
-        let part = Entity::from_raw(7);
-        lod.resident.insert(key, Resident { entity: Some(Entity::from_raw(6)), shown: true, faces: ALL_FACES });
-        lod.parts.insert(key, vec![Part { entity: part, spaces: Arc::new([0]), triangles: 1, tree: false, seam: None, seam_shown: false }]);
-        assert!(!lod.is_cold(key, &edits, &culling), "in sight");
-        culling.hide(part);
-        assert!(lod.is_cold(key, &edits, &culling), "out of sight");
+        let old = NodeKey { level: 2, index: IVec3::new(3, -1, 3) };
+        assert!(old.children().iter().all(|k| is_buried(*k, &lod.gen)));
+        lod.wanted = old.children().into_iter().collect();
+        lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
+        let mut culling = Culling::default();
+        let away = |lod: &mut TerrainLod, culling: &Culling| lod.out_of_sight(culling, &EditStore::default(), Vec3::new(0.0, 500.0, 0.0), 0.0).len();
+        assert_eq!(away(&mut lod, &culling), 8, "no line got to it, long after it was built");
+        culling.node_built(old, None, Some(Learned::of(Err(false))));
+        assert_eq!(away(&mut lod, &culling), 0);
+    }
+
+    /// Runs `test` with an old node whose ground is hidden and a tree on it drawn.
+    fn with_a_tree(old: NodeKey, test: impl Fn(&mut Commands, &mut Culling, Part) + Send + Sync + 'static) {
+        use atlas_visibility::objects::Group;
+        use bevy::ecs::system::RunSystemOnce;
+        World::new().run_system_once(move |mut commands: Commands| {
+            let mut culling = Culling::default();
+            let entity = commands.spawn_empty().id();
+            let id = culling.objects.add(&mut commands, Group { chunks: vec![old], top: 0.0 }, entity);
+            culling.stage(&mut commands, old, old);
+            assert!(culling.hides(old) && culling.objects.draws(id));
+            test(&mut commands, &mut culling, Part { entity, triangles: 1, bytes: 1, tree: true, grass: false, object: Some(id), seam: None });
+        }).unwrap();
+    }
+
+    /// Its trees would go before those in their place are there.
+    #[test]
+    fn an_old_node_with_only_its_trees_in_sight_waits_too() {
+        let old = NodeKey { level: 1, index: IVec3::new(4, 0, 4) };
+        with_a_tree(old, move |_, culling, tree| {
+            let mut lod = lod();
+            lod.wanted = old.children().into_iter().collect();
+            for k in old.children() {
+                lod.resident.insert(k, Resident { entity: None, shown: false, faces: ALL_FACES });
+            }
+            let risen = old.children()[3];
+            lod.beyond.insert(risen);
+            lod.stale.insert(risen);
+            lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
+            assert_eq!(lod.swaps(culling).0, [old], "nothing of it is drawn");
+            lod.parts.insert(old, vec![tree]);
+            let (gone, shown) = lod.swaps(culling);
+            assert!(gone.is_empty() && shown.iter().all(|s| !s.1), "{gone:?} {shown:?}");
+            lod.stale.remove(&risen);
+            assert_eq!(lod.swaps(culling).0, [old], "nothing is being built in its place");
+        });
+    }
+
+    /// The old one goes only when all in its place are there, though nothing but trees is left of
+    /// it: they aren't built after what nobody sees.
+    #[test]
+    fn what_replaces_a_node_with_only_its_trees_left_is_not_built_last() {
+        let old = NodeKey { level: 1, index: IVec3::new(9, 0, 9) };
+        with_a_tree(old, move |commands, culling, tree| {
+            let mut lod = lod();
+            let unseen = NodeKey { level: 0, index: IVec3::ZERO };
+            lod.wanted = old.children().into_iter().chain([unseen]).collect();
+            lod.resident.insert(old, Resident { entity: None, shown: true, faces: ALL_FACES });
+            lod.beyond.insert(old);
+            let todo: Vec<NodeKey> = [unseen].into_iter().chain(old.children()).collect();
+            assert_eq!(lod.in_order(todo.clone(), culling, Vec3::ZERO)[0], unseen, "the nearest");
+            lod.standing.keep(commands, old, vec![tree], false, 0.0);
+            assert_eq!(lod.in_order(todo, culling, Vec3::ZERO)[8], unseen);
+        });
+    }
+
+    /// Known rock goes in however many builds are under way.
+    #[test]
+    fn known_rock_waits_for_no_build() {
+        use bevy::ecs::system::RunSystemOnce;
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        ComputeTaskPool::get_or_init(Default::default);
+        let mut lod = lod();
+        let rock = NodeKey { level: 0, index: IVec3::new(20, -20, 20) };
+        let ground = NodeKey { level: 0, index: IVec3::new(20, 0, 20) };
+        assert!(lod.bounds.known_empty(rock) && !lod.bounds.known_empty(ground));
+        lod.wanted = [rock, ground].into_iter().collect();
+        for x in 0..IN_FLIGHT as i32 {
+            lod.pending.insert(NodeKey { level: 1, index: IVec3::new(x, 0, 0) }, AsyncComputeTaskPool::get().spawn(std::future::pending()));
+        }
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.insert_resource(lod);
+        world.init_resource::<Culling>();
+        world.run_system_once(|mut commands: Commands, mut lod: ResMut<TerrainLod>, mut meshes: ResMut<Assets<Mesh>>, handles: Query<&Mesh3d>, mut culling: ResMut<Culling>| {
+            let terrain = Terrain::new(atlas_world::generator::WINDOW_CHUNKS);
+            lod.queue_builds(&mut commands, &mut meshes, &handles, &mut culling, &terrain, &EditStore::default(), Vec3::ZERO, &HashSet::default());
+        }).unwrap();
+        let lod = world.resource::<TerrainLod>();
+        assert!(lod.is_resident(rock) && !lod.is_resident(ground) && lod.building() == IN_FLIGHT);
     }
 
     #[test]

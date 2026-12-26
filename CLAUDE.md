@@ -40,14 +40,14 @@ Nothing loads these for you. Read the one or two your task touches, not all.
 | `crates/world/src/generator.rs`, `noise.rs`, biomes, caves, mountains | `docs/memory/generator.md` |
 | `crates/world/src/lod.rs`, `src/terrain/stream.rs`, seams, mesh memory | `docs/memory/lod-streaming.md` |
 | `src/terrain/window.rs`, `crates/world/src/{terrain,edits}.rs` | `docs/memory/window-edits.md` |
-| `crates/world/src/regions/`, `crates/world/src/save.rs`, `src/persist.rs` | `docs/memory/saves.md` |
-| `crates/visibility`, `src/visibility` (being reworked) | `docs/memory/culling.md` |
+| `crates/world/src/regions/`, `crates/world/src/save.rs`, `src/persist.rs`, `src/persist/` | `docs/memory/saves.md` |
+| `crates/visibility`, `src/visibility` | `docs/memory/culling.md` |
 | trees, grass, mushrooms, impostor cards | `docs/memory/foliage.md` |
 | `src/render`, `assets/shaders`, light, textures | `docs/memory/rendering.md` |
-| `src/play`, `src/dev`, `src/ui.rs` | `docs/memory/play-dev.md` |
+| `src/settings`, `src/play`, `src/dev`, `src/ui.rs` | `docs/memory/play-dev.md` |
 
 `docs/README.md` lists every doc. Most used: `docs/guides/commands.md` (every command,
-`ATLAS_*` variable and script), `docs/guides/agent-workflow.md` (agents, branches),
+launch option and script), `docs/guides/agent-workflow.md` (agents, branches),
 `docs/plans/`, `docs/decisions/` (why something is gone or chosen). `docs/design/` is
 the reasoning when something was built: where it disagrees with `docs/memory/` or the
 code, it is the one out of date.
@@ -62,7 +62,8 @@ cargo clippy --workspace --all-targets
 python scripts/check_changed.py        # just the checks your changes call for (python3 on Linux)
 python scripts/check_docs.py           # doc links, front matter, index
 cargo run --release --example isosurface_bench          # timings; release only
-ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, then exit
+cargo run -- --help                    # every launch option
+cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then exit
 ```
 
 ## How to work
@@ -76,7 +77,7 @@ ATLAS_SCREENSHOT=x.png ATLAS_VIEW=60,100,85,22,48,30 cargo run   # a picture, th
   callers and implementations. Listed but not loaded? `ToolSearch` `select:LSP` first.
   It misses calls through Bevy's `ResMut<T>` parameters, and all of them while indexing: before
   changing or removing a function, also Grep `.name(`. Grep alone is for text: WGSL, docs,
-  `ATLAS_*` names, code behind a feature. No `LSP` tool at all: Grep, and say so.
+  option names, code behind a feature. No `LSP` tool at all: Grep, and say so.
 - **Write code as `docs/guides/writing-code.md` says.** Read it before writing Rust.
 - **Small files.** One idea per file; aim for under 300 lines, look for a split at
   400. Data tables are exempt. Splits are moves only: no other change in the commit.

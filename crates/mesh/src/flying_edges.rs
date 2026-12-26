@@ -60,11 +60,6 @@ pub struct MeshOptions {
     /// Buffer-local base-sample range, per axis, of the cells that are
     /// meshed. `None`: every cell.
     pub owned: Option<[Range<usize>; 3]>,
-    /// Of those, the cells wanted: per sample row (`y + size · z`), a bit
-    /// per x base (`docs/visibility.md`: a node meshes only the pieces it
-    /// wants). `None`: all of them. A cell left out emits nothing; the rest
-    /// are meshed as they would be anyway, vertex for vertex.
-    pub wanted: Option<Vec<u64>>,
 }
 
 impl MeshOptions {
@@ -72,7 +67,7 @@ impl MeshOptions {
     /// [`chunk_stride`](atlas_voxel::chunk_stride): cells based at `APRON..size-APRON` along every axis.
     pub fn chunk(size: usize) -> Self {
         let r = APRON..size - APRON;
-        MeshOptions { owned: Some([r.clone(), r.clone(), r]), wanted: None }
+        MeshOptions { owned: Some([r.clone(), r.clone(), r]) }
     }
 }
 
@@ -101,7 +96,7 @@ pub fn mesh_chunk_masked(buffer: &VoxelBuffer, masks: &Masks) -> Surface {
 pub const MAX_SIZE: usize = 64;
 
 /// Per table edge: its axis and the offset of its low corner in the cell.
-const EDGES: [(usize, [usize; 3]); 12] = {
+pub(crate) const EDGES: [(usize, [usize; 3]); 12] = {
     let mut out = [(0, [0; 3]); 12];
     let mut e = 0;
     while e < 12 {
@@ -123,11 +118,11 @@ const EDGES: [(usize, [usize; 3]); 12] = {
 
 /// A welded vertex, before emission.
 #[derive(Clone, Copy)]
-struct Vertex {
-    position: Vec3,
-    normal: Vec3,
-    weights: Weights,
-    sharp: bool,
+pub(crate) struct Vertex {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub weights: Weights,
+    pub sharp: bool,
     /// Its index in the output, once a smooth triangle has used it.
     emitted: u32,
 }
@@ -222,7 +217,7 @@ pub fn mesh_parallel(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions,
 pub(crate) fn mesh_bands(buffer: &VoxelBuffer, masks: &Masks, options: &MeshOptions, bands: usize, min_cells: usize, run: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surface {
     let Some(plan) = Plan::new(masks, options) else { return Surface::default() };
     // Cut cells per slab, and the slab where each band starts.
-    let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(y, z, plan.masks.quad(y, z)).count_ones() as usize).sum()).collect();
+    let per_slab: Vec<usize> = plan.rz.clone().map(|z| plan.ry.clone().map(|y| plan.cut(plan.masks.quad(y, z)).count_ones() as usize).sum()).collect();
     let total: usize = per_slab.iter().sum();
     let k = bands.min(total / min_cells.max(1)).clamp(1, plan.rz.len());
     if k == 1 {
@@ -258,7 +253,6 @@ pub struct Band {
 /// What every band reads: the cell ranges and the solid bits ([`Masks`]).
 struct Plan<'a> {
     masks: &'a Masks,
-    wanted: Option<&'a [u64]>,
     ry: Range<usize>,
     rz: Range<usize>,
     /// The bits of the x cell bases walked.
@@ -280,18 +274,14 @@ impl<'a> Plan<'a> {
             return None;
         }
         let x_cells = (u64::MAX >> (64 - rx.len())) << rx.start;
-        if let Some(wanted) = &options.wanted {
-            assert_eq!(wanted.len(), n * n, "a wanted row per sample row");
-        }
-        Some(Plan { masks, wanted: options.wanted.as_deref(), ry, rz, x_cells })
+        Some(Plan { masks, ry, rz, x_cells })
     }
 
-    /// The cut cells of row (y, z) walked, as bits by x, from its four
+    /// The cut cells of a row walked, as bits by x, from its four
     /// sample rows `r` ([`Masks::quad`]): a cell is uncut when all eight
     /// corners are solid, or all empty.
-    fn cut(&self, y: usize, z: usize, r: [u64; 4]) -> u64 {
-        let wanted = self.wanted.map_or(u64::MAX, |w| w[y + self.masks.size() * z]);
-        self.masks.cut_of(r) & self.x_cells & wanted
+    fn cut(&self, r: [u64; 4]) -> u64 {
+        self.masks.cut_of(r) & self.x_cells
     }
 }
 
@@ -310,7 +300,7 @@ fn mesh_band(buffer: &VoxelBuffer, plan: &Plan, rz: Range<usize>) -> Band {
         }
         for y in plan.ry.clone() {
             let r = plan.masks.quad(y, z);
-            let mut cut = plan.cut(y, z, r);
+            let mut cut = plan.cut(r);
             while cut != 0 {
                 let x = cut.trailing_zeros() as usize;
                 cut &= cut - 1;
@@ -374,25 +364,27 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
     let mut out = Surface {
         positions: vec![Vec3::ZERO; v],
         normals: vec![Vec3::ZERO; v],
+        gradients: vec![Vec3::ZERO; v],
         weights: vec![[0.0; CHANNELS]; v],
         indices: vec![0; i],
     };
     // Each band's part of the output, taken by the one job that fills it.
-    type Part<'a> = (&'a mut [Vec3], &'a mut [Vec3], &'a mut [Weights], &'a mut [u32]);
+    type Part<'a> = (&'a mut [Vec3], &'a mut [Vec3], &'a mut [Vec3], &'a mut [Weights], &'a mut [u32]);
     let mut parts: Vec<std::sync::Mutex<Option<Part>>> = Vec::with_capacity(bands.len());
-    let (mut p, mut n, mut w, mut x) = (&mut out.positions[..], &mut out.normals[..], &mut out.weights[..], &mut out.indices[..]);
+    let (mut p, mut n, mut g, mut w, mut x) = (&mut out.positions[..], &mut out.normals[..], &mut out.gradients[..], &mut out.weights[..], &mut out.indices[..]);
     for j in 0..bands.len() {
         let kept = (base[j + 1] - base[j]) as usize;
         let (p0, p1) = std::mem::take(&mut p).split_at_mut(kept);
         let (n0, n1) = std::mem::take(&mut n).split_at_mut(kept);
+        let (g0, g1) = std::mem::take(&mut g).split_at_mut(kept);
         let (w0, w1) = std::mem::take(&mut w).split_at_mut(kept);
         let (x0, x1) = std::mem::take(&mut x).split_at_mut(index_base[j + 1] - index_base[j]);
-        (p, n, w, x) = (p1, n1, w1, x1);
-        parts.push(std::sync::Mutex::new(Some((p0, n0, w0, x0))));
+        (p, n, g, w, x) = (p1, n1, g1, w1, x1);
+        parts.push(std::sync::Mutex::new(Some((p0, n0, g0, w0, x0))));
     }
     run(
         &|j| {
-            let (p, n, w, x) = parts[j].lock().unwrap().take().expect("run joined a band twice");
+            let (p, n, g, w, x) = parts[j].lock().unwrap().take().expect("run joined a band twice");
             let (s, d) = (&bands[j].surface, &dropped[j]);
             let mut remap = vec![0u32; s.positions.len()];
             let (mut next, mut k) = (0usize, 0usize);
@@ -405,6 +397,7 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
                 *r = base[j] + next as u32;
                 p[next] = s.positions[local];
                 n[next] = s.normals[local];
+                g[next] = s.gradients[local];
                 w[next] = s.weights[local];
                 next += 1;
             }
@@ -418,7 +411,7 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
 }
 
 /// The vertex on `axis`'s edge from sample `base`.
-fn edge_vertex(buffer: &VoxelBuffer, axis: usize, base: [usize; 3]) -> Vertex {
+pub(crate) fn edge_vertex(buffer: &VoxelBuffer, axis: usize, base: [usize; 3]) -> Vertex {
     let mut far = base;
     far[axis] += 1;
     let (a, b) = (buffer.get(base[0], base[1], base[2]), buffer.get(far[0], far[1], far[2]));
@@ -446,7 +439,7 @@ fn emit(surface: &mut Surface, verts: &mut [Vertex], ids: [u32; 3]) {
     if a.sharp && b.sharp && c.sharp {
         let face = (b.position - a.position).cross(c.position - a.position).try_normalize().unwrap_or(a.normal);
         for v in [a, b, c] {
-            let index = push_vertex(surface, v.position, face, v.weights);
+            let index = push_vertex(surface, v.position, face, v.normal, v.weights);
             surface.indices.push(index);
         }
         return;
@@ -454,16 +447,17 @@ fn emit(surface: &mut Surface, verts: &mut [Vertex], ids: [u32; 3]) {
     for i in ids {
         let v = &mut verts[i as usize];
         if v.emitted == u32::MAX {
-            v.emitted = push_vertex(surface, v.position, v.normal, v.weights);
+            v.emitted = push_vertex(surface, v.position, v.normal, v.normal, v.weights);
         }
         surface.indices.push(v.emitted);
     }
 }
 
-fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, weights: Weights) -> u32 {
+fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, gradient: Vec3, weights: Weights) -> u32 {
     let index = surface.positions.len() as u32;
     surface.positions.push(position);
     surface.normals.push(normal);
+    surface.gradients.push(gradient);
     surface.weights.push(weights);
     index
 }

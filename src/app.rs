@@ -85,6 +85,7 @@ pub struct AtlasPlugin;
 
 impl Plugin for AtlasPlugin {
     fn build(&self, app: &mut App) {
+        crate::settings::report();
         let playing = in_state(AppState::Playing);
         app.add_plugins((
             MaterialPlugin::<TerrainMaterial>::default(),
@@ -118,6 +119,8 @@ impl Plugin for AtlasPlugin {
         .init_resource::<SaveSlot>()
         .init_resource::<cave::Underground>()
         .add_systems(Startup, (setup, cave::spawn_lantern, spawn_brush, draw::read_features, draw::lines_everywhere))
+        // The player's keys as the game's own (`settings/keys.rs`).
+        .add_systems(PreUpdate, crate::settings::keys::translate.before(bevy::input::InputSystem))
         // The frame's steps.
         .add_systems(Update, toggle_menus)
         .add_systems(Update, finish_loading.in_set(Step::Load).run_if(in_state(AppState::Loading)))
@@ -129,7 +132,8 @@ impl Plugin for AtlasPlugin {
                 remesh_dirty_chunks.run_if(playing.clone()),
                 // Streams from the start-up build on (`TerrainLod::start_all`).
                 stream_terrain.run_if(resource_exists::<TerrainLod>),
-                cull_terrain.run_if(playing.clone()),
+                // It says what to build from the start.
+                cull_terrain.run_if(resource_exists::<TerrainLod>),
                 track_visited.run_if(playing.clone()),
             )
                 .chain()
@@ -158,6 +162,10 @@ impl Plugin for AtlasPlugin {
         if let Some(script) = scripted_keys() {
             app.insert_resource(script)
                 .add_systems(PreUpdate, press_scripted_keys.after(bevy::input::InputSystem).run_if(playing.clone()));
+        }
+        if config().chunk_log.is_some() {
+            use crate::terrain::stream::log::log_chunks;
+            app.add_systems(Update, log_chunks.after(cull_terrain).in_set(Step::Terrain).run_if(playing.clone()));
         }
         if config().fps_cap.is_some() {
             app.add_systems(Last, crate::dev::cap_frame_rate);

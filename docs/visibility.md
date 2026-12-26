@@ -1,5 +1,8 @@
 # Visibility: one system, masks from the mesher, unseen caves never built
 
+> Of the culling before 2026-12-22, whose code is gone (git `26a2dfc`). How it is
+> now: `docs/culling.md`.
+
 Design, 2026-12-14. Agreed with the user in conversation; built on the `visibility` branch.
 
 **Changed 2026-12-22, at the user's word: a chunk is a chunk.** Every node

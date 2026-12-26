@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2026-12-25
 code: [crates/perf, scripts/perf.py, scripts/tracy_report.py, scripts/record_report.py, src/dev/record.rs, src/dev/replay.rs]
 ---
 
@@ -16,7 +16,7 @@ are separate Cargo features.
 
 | Piece | Where | Build | What it answers |
 |---|---|---|---|
-| Recorder | `src/dev/record.rs` | every build; F8 or `ATLAS_RECORD=dir` | *When* frames hitch and *what the game was doing*: frame rows (memory, camera, streaming work, work in flight, keys), events, hitch reports. |
+| Recorder | `src/dev/record.rs` | every build; F8 or `--record dir` | *When* frames hitch and *what the game was doing*: frame rows (memory, camera, streaming work, work in flight, keys), events, hitch reports. |
 | Report | `scripts/record_report.py` | Python, stdlib | Percentiles, bursts, memory trend, what hitch frames share (lift), worst frames with events, an HTML chart page. |
 | Tracy | `--features tracy` | Bevy's `trace_tracy` + `tracy-client` | *Where the time went*: a timeline of every thread, every system, render pass and GPU pass, the game's own task spans, frame marks, the recorder's events as messages, its counters as plots. |
 | Tracy memory | `--features tracy_memory` | the above, mimalloc wrapped in `ProfiledAllocator` | Every allocation and free, by zone. Slower. |
@@ -30,7 +30,7 @@ are separate Cargo features.
 ## Spans
 
 The game marks its own work with `dev::span!("name")` (compiled only with
-`profile` or `tracy`): the phases of a node build (generate, mesh, patches,
+`profile` or `tracy`): the phases of a node build (generate, mesh, outlines,
 foliage, sky light, occlusion, packing), edit remeshes, the window build,
 chunk compression, the culling pass, a save's compression and writing. The
 pure crates stay without `tracing`; the spans are where the game calls them.
@@ -38,7 +38,7 @@ pure crates stay without `tracing`; the spans are where the game calls them.
 ## Running conditions (`scripts/perf.py`)
 
 Every run: X11 (`WAYLAND_DISPLAY=`), no vsync, no frame cap, a fresh world
-(`ATLAS_FRESH`), a fixed window size, in a 3 GB memory cage, warm-up frames
+(`--fresh`), a fixed window size, in a 3 GB memory cage, warm-up frames
 left out. Setups alternate run by run; before each run the GPU cools below a
 set temperature; runs that were throttled (frames near 1 s, clocks dropped)
 are redone. Each build is copied to its own binary, so a comparison measures
@@ -60,15 +60,15 @@ them short unless the user has said the machine is free.
 
 ## Replay (step 3)
 
-`ATLAS_REPLAY=dir` plays a recording back (`src/dev/replay.rs`, the format
+`--replay dir` plays a recording back (`src/dev/replay.rs`, the format
 `atlas_perf::replay`): the recording's `frames.csv` itself, read by its
 header. Recordings carry `cam_yaw`, `cam_pitch` and `held` (E and R, which
 act while held) for it. The replay starts a fresh world (it implies
-`ATLAS_FRESH`: no load, no save) with the start-up window where the path
+`--fresh`: no load, no save) with the start-up window where the path
 starts, sets the camera from the path each frame (interpolated between the
 recorded frames, yaw the short way round; the noclip camera is off), holds
 E and R as recorded and presses Q, C, F1, F5, F6, F9 and 1-8 when they were
-pressed, through the same scripted-key system as `ATLAS_PRESS`. Movement
+pressed, through the same scripted-key system as `--press`. Movement
 keys aren't replayed (the path is), nor F8. At the path's end the game
 exits (a screenshot run ends it instead).
 
@@ -189,7 +189,7 @@ builds 39 ms mean; the culling pass 7.3 ms; edit remeshes 13.7 ms.
 
 ## OS and GPU counters (step 2)
 
-Every recording (`ATLAS_RECORD`, F8) now also carries, per frame in
+Every recording (`--record`, F8) now also carries, per frame in
 `frames.csv`:
 
 - `os_ms, cpu_ms, sys_ms, vol_cs, invol_cs, minor_faults, major_faults`:
@@ -235,6 +235,6 @@ hardware-slowdown and power-brake reasons as throttling).
 
 **Trap:** a binary started directly (`target/release/atlas`) used to look
 for `assets/` beside itself and draw no terrain at all (sky only), with
-nothing but a "Path not found" warning; `main.rs` `asset_path` now falls
+nothing but a "Path not found" warning; `lib.rs` `asset_path` now falls
 back to the repository's `assets`. The first numbers above were taken that
 way and were wrong (GPU 34% busy at 990 MHz).

@@ -4,32 +4,56 @@
 //! on every call, which is what lets chunks generated on demand meet the
 //! dense window bit for bit.
 
+use crate::lanes::{Lanes, Whole};
+
 /// A 32-bit integer hash (lowbias32).
-pub fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^= x >> 16;
-    x
+pub fn hash(x: u32) -> u32 {
+    hash_of(x)
 }
+
+/// [`hash`], a lane each.
+#[inline(always)]
+pub(crate) fn hash_of<W: Whole>(x: W) -> W {
+    let x = x.xor(x.shr::<16>());
+    let x = x.times(W::all(0x7feb_352d));
+    let x = x.xor(x.shr::<15>());
+    let x = x.times(W::all(0x846c_a68b));
+    x.xor(x.shr::<16>())
+}
+
+/// What a lattice point's place is multiplied by along each axis: the products and the seed's
+/// hash, xored and hashed, are its hash. `perlin2` is at y 0.
+pub(crate) const LATTICE: [u32; 3] = [0x8da6_b343, 0xd816_3841, 0xcb1a_b31f];
 
 /// The hash of a lattice point: what `perlin2` (at y 0) and `perlin3`
 /// compute per corner, folded there so each axis and the seed hash once.
 #[cfg(test)]
 fn lattice(x: i32, y: i32, z: i32, seed: u32) -> u32 {
-    hash((x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f) ^ hash(seed))
+    hash((x as u32).wrapping_mul(LATTICE[0]) ^ (y as u32).wrapping_mul(LATTICE[1]) ^ (z as u32).wrapping_mul(LATTICE[2]) ^ hash(seed))
+}
+
+/// A seed's share of a lattice point's hash.
+pub(crate) fn lattice_seed(seed: u32) -> u32 {
+    hash(seed)
 }
 
 /// Quintic fade: zero first and second derivatives at the lattice.
-fn fade(t: f32) -> f32 {
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+#[inline(always)]
+pub(crate) fn fade_of<V: Lanes>(t: V) -> V {
+    t * t * t * (t * (t * V::all(6.0) - V::all(15.0)) + V::all(10.0))
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+#[cfg(test)]
+fn fade(t: f32) -> f32 {
+    fade_of(t)
+}
+
+#[inline(always)]
+fn lerp<V: Lanes>(a: V, b: V, t: V) -> V {
     a + (b - a) * t
 }
 
+/// The gradients of `perlin2`, by a hash's top three bits.
 const GRAD2: [(f32, f32); 8] = [
     (1.0, 0.0),
     (-1.0, 0.0),
@@ -41,25 +65,66 @@ const GRAD2: [(f32, f32); 8] = [
     (-std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
 ];
 
+/// [`GRAD2`] by axis, to look up a lane each.
+const GRAD2_ALONG: [[f32; 8]; 2] = {
+    let mut out = [[0.0; 8]; 2];
+    let mut i = 0;
+    while i < 8 {
+        (out[0][i], out[1][i]) = GRAD2[i];
+        i += 1;
+    }
+    out
+};
+
 /// 2D gradient (Perlin) noise, in about `[-1, 1]`.
 pub fn perlin2(x: f32, z: f32, seed: u32) -> f32 {
-    let (x0, z0) = (x.floor(), z.floor());
-    let (fx, fz) = (x - x0, z - z0);
-    let (ix, iz) = (x0 as i32, z0 as i32);
-    // As `lattice` at y 0, worked out once (see `perlin3`).
-    let (hx, hz, hs) = ((ix as u32).wrapping_mul(0x8da6_b343), (iz as u32).wrapping_mul(0xcb1a_b31f), hash(seed));
-    let xs = [hx, hx.wrapping_add(0x8da6_b343)];
-    let zs = [hz, hz.wrapping_add(0xcb1a_b31f)];
-    let dot = |i: i32, k: i32| {
-        let (gx, gz) = GRAD2[(hash(xs[i as usize] ^ zs[k as usize] ^ hs) >> 29) as usize];
-        gx * (fx - i as f32) + gz * (fz - k as f32)
-    };
-    let (u, v) = (fade(fx), fade(fz));
-    let top = lerp(dot(0, 0), dot(1, 0), u);
-    let bottom = lerp(dot(0, 1), dot(1, 1), u);
-    lerp(top, bottom, v) * std::f32::consts::SQRT_2
+    perlin2_of(x, z, seed)
 }
 
+/// [`perlin2`], a lane each.
+#[inline(always)]
+pub(crate) fn perlin2_of<V: Lanes>(x: V, z: V, seed: u32) -> V {
+    let (x0, z0) = (x.floor(), z.floor());
+    let (fx, fz) = (x - x0, z - z0);
+    let all = V::Whole::all;
+    let (dx, dz) = ([fx, fx - V::all(1.0)], [fz, fz - V::all(1.0)]);
+    let (u, v) = (fade_of(fx), fade_of(fz));
+    // Neighbouring columns mostly lie in one cell of a slow noise: its corners once for all.
+    let (cx, cz) = (x0.first(), z0.first());
+    if V::N > 1 && V::bits(V::and(V::and(x0.le(V::all(cx)), V::all(cx).le(x0)), V::and(z0.le(V::all(cz)), V::all(cz).le(z0)))) == (1 << V::N) - 1 {
+        let (hx, hz) = ((cx as i32 as u32).wrapping_mul(LATTICE[0]), (cz as i32 as u32).wrapping_mul(LATTICE[2]));
+        let (xs, zs, seed) = ([hx, hx.wrapping_add(LATTICE[0])], [hz, hz.wrapping_add(LATTICE[2])], hash(seed));
+        let top = lerp(corner2_of(xs[0] ^ zs[0] ^ seed, dx[0], dz[0]), corner2_of(xs[1] ^ zs[0] ^ seed, dx[1], dz[0]), u);
+        let bottom = lerp(corner2_of(xs[0] ^ zs[1] ^ seed, dx[0], dz[1]), corner2_of(xs[1] ^ zs[1] ^ seed, dx[1], dz[1]), u);
+        return lerp(top, bottom, v) * V::all(std::f32::consts::SQRT_2);
+    }
+    // As `lattice` at y 0, worked out once: (a + 1)·m = a·m + m.
+    let (hx, hz) = (x0.whole().times(all(LATTICE[0])), z0.whole().times(all(LATTICE[2])));
+    let xs = [hx, hx.plus(all(LATTICE[0]))];
+    let zs = [hz.xor(all(hash(seed))), hz.plus(all(LATTICE[2])).xor(all(hash(seed)))];
+    let top = lerp(corner2(xs[0], zs[0], dx[0], dz[0]), corner2(xs[1], zs[0], dx[1], dz[0]), u);
+    let bottom = lerp(corner2(xs[0], zs[1], dx[0], dz[1]), corner2(xs[1], zs[1], dx[1], dz[1]), u);
+    lerp(top, bottom, v) * V::all(std::f32::consts::SQRT_2)
+}
+
+/// A corner's share of `perlin2`, one corner for all lanes: its place and seed, multiplied and
+/// xored, and the way from it.
+#[inline(always)]
+fn corner2_of<V: Lanes>(point: u32, dx: V, dz: V) -> V {
+    let (gx, gz) = GRAD2[(hash(point) >> 29) as usize];
+    V::all(gx) * dx + V::all(gz) * dz
+}
+
+/// A corner's share of `perlin2`: its hash's parts, and the way from it. (A function, like all
+/// here: a closure can't be made to be inlined, and is not compiled for AVX2 if it isn't.)
+#[inline(always)]
+fn corner2<V: Lanes>(x: V::Whole, z: V::Whole, dx: V, dz: V) -> V {
+    let h = hash_of(x.xor(z)).shr::<29>();
+    V::look(&GRAD2_ALONG[0], h) * dx + V::look(&GRAD2_ALONG[1], h) * dz
+}
+
+/// The gradients of `perlin3`, by a hash's top four bits: a cube's twelve edges, four of them
+/// twice.
 const GRAD3: [(f32, f32, f32); 16] = [
     (1.0, 1.0, 0.0),
     (-1.0, 1.0, 0.0),
@@ -79,30 +144,66 @@ const GRAD3: [(f32, f32, f32); 16] = [
     (0.0, -1.0, -1.0),
 ];
 
+/// [`GRAD3`] by axis, its first and last eight apart, to look up a lane each.
+const GRAD3_ALONG: [[[f32; 8]; 2]; 3] = {
+    let mut out = [[[0.0; 8]; 2]; 3];
+    let mut i = 0;
+    while i < 16 {
+        (out[0][i / 8][i % 8], out[1][i / 8][i % 8], out[2][i / 8][i % 8]) = GRAD3[i];
+        i += 1;
+    }
+    out
+};
+
+/// The gradient at the lattice points whose places and seed, multiplied and xored, are `point`.
+#[inline(always)]
+pub(crate) fn gradients_of<V: Lanes>(point: V::Whole) -> [V; 3] {
+    let i = hash_of(point).shr::<28>();
+    let high = V::all(7.5).lt(V::of(i));
+    [look16(&GRAD3_ALONG[0], high, i), look16(&GRAD3_ALONG[1], high, i), look16(&GRAD3_ALONG[2], high, i)]
+}
+
+#[inline(always)]
+fn look16<V: Lanes>(table: &[[f32; 8]; 2], high: V::Mask, i: V::Whole) -> V {
+    V::pick(high, V::look(&table[1], i), V::look(&table[0], i))
+}
+
 /// 3D gradient (Perlin) noise, in about `[-1, 1]`.
 pub fn perlin3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+    perlin3_of(x, y, z, seed)
+}
+
+/// [`perlin3`], a lane each.
+#[inline(always)]
+pub(crate) fn perlin3_of<V: Lanes>(x: V, y: V, z: V, seed: u32) -> V {
     let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
     let (fx, fy, fz) = (x - x0, y - y0, z - z0);
-    let (ix, iy, iz) = (x0 as i32, y0 as i32, z0 as i32);
+    let all = V::Whole::all;
     // `lattice`, its per-axis products and the seed's hash worked out once
     // (wrapping arithmetic: (a + 1)·m = a·m + m), not per corner.
-    let (hx, hy, hz) = ((ix as u32).wrapping_mul(0x8da6_b343), (iy as u32).wrapping_mul(0xd816_3841), (iz as u32).wrapping_mul(0xcb1a_b31f));
-    let hs = hash(seed);
-    let xs = [hx, hx.wrapping_add(0x8da6_b343)];
-    let ys = [hy, hy.wrapping_add(0xd816_3841)];
-    let zs = [hz, hz.wrapping_add(0xcb1a_b31f)];
-    let dot = |i: i32, j: i32, k: i32| {
-        let h = hash(xs[i as usize] ^ ys[j as usize] ^ zs[k as usize] ^ hs);
-        let (gx, gy, gz) = GRAD3[(h >> 28) as usize];
-        gx * (fx - i as f32) + gy * (fy - j as f32) + gz * (fz - k as f32)
-    };
-    let (u, v, w) = (fade(fx), fade(fy), fade(fz));
-    let plane = |k: i32| {
-        let a = lerp(dot(0, 0, k), dot(1, 0, k), u);
-        let b = lerp(dot(0, 1, k), dot(1, 1, k), u);
-        lerp(a, b, v)
-    };
-    lerp(plane(0), plane(1), w)
+    let (hx, hy) = (x0.whole().times(all(LATTICE[0])), y0.whole().times(all(LATTICE[1])));
+    let hz = z0.whole().times(all(LATTICE[2]));
+    let (xs, ys) = ([hx, hx.plus(all(LATTICE[0]))], [hy, hy.plus(all(LATTICE[1]))]);
+    let zs = [hz.xor(all(hash(seed))), hz.plus(all(LATTICE[2])).xor(all(hash(seed)))];
+    let one = V::all(1.0);
+    let (dx, dy, dz) = ([fx, fx - one], [fy, fy - one], [fz, fz - one]);
+    let (u, v, w) = (fade_of(fx), fade_of(fy), fade_of(fz));
+    lerp(plane3(xs, ys, zs[0], dx, dy, dz[0], u, v), plane3(xs, ys, zs[1], dx, dy, dz[1], u, v), w)
+}
+
+/// The four corners of `perlin3` on one side in z, blended.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn plane3<V: Lanes>(xs: [V::Whole; 2], ys: [V::Whole; 2], z: V::Whole, dx: [V; 2], dy: [V; 2], dz: V, u: V, v: V) -> V {
+    let a = lerp(corner3(xs[0].xor(ys[0]).xor(z), dx[0], dy[0], dz), corner3(xs[1].xor(ys[0]).xor(z), dx[1], dy[0], dz), u);
+    let b = lerp(corner3(xs[0].xor(ys[1]).xor(z), dx[0], dy[1], dz), corner3(xs[1].xor(ys[1]).xor(z), dx[1], dy[1], dz), u);
+    lerp(a, b, v)
+}
+
+#[inline(always)]
+fn corner3<V: Lanes>(point: V::Whole, dx: V, dy: V, dz: V) -> V {
+    let [gx, gy, gz] = gradients_of::<V>(point);
+    gx * dx + gy * dy + gz * dz
 }
 
 /// A bound on `perlin3`'s slope along any one axis: `|∂n/∂x| ≤ 3.75` (and
@@ -160,42 +261,55 @@ pub fn slope_bound(t: [f64; 2], y: [f64; 2], z: [f64; 2]) -> f64 {
 
 /// Rotates each octave's coordinates by about 37°, so the octaves' lattices
 /// don't line up into a visible grid.
-fn rotate(x: f32, z: f32) -> (f32, f32) {
-    const C: f32 = 0.798_635_5;
-    const S: f32 = 0.601_815_1;
-    (C * x - S * z, S * x + C * z)
+#[inline(always)]
+fn rotate<V: Lanes>(x: V, z: V) -> (V, V) {
+    let (c, s) = (V::all(0.798_635_5), V::all(0.601_815_1));
+    (c * x - s * z, s * x + c * z)
 }
 
 /// Fractal gradient noise, about `[-1, 1]`, with `octaves` octaves.
 pub fn fbm2(x: f32, z: f32, octaves: u32, seed: u32) -> f32 {
-    let (mut sum, mut amp, mut norm) = (0.0, 1.0, 0.0);
+    fbm2_of(x, z, octaves, seed)
+}
+
+/// [`fbm2`], a lane each.
+#[inline(always)]
+pub(crate) fn fbm2_of<V: Lanes>(x: V, z: V, octaves: u32, seed: u32) -> V {
+    let (mut sum, mut amp, mut norm) = (V::all(0.0), 1.0, 0.0);
     let (mut x, mut z) = (x, z);
     for o in 0..octaves {
-        sum += amp * perlin2(x, z, seed.wrapping_add(o * 101));
+        sum = sum + V::all(amp) * x.perlin2(z, seed.wrapping_add(o * 101));
         norm += amp;
         amp *= 0.5;
-        (x, z) = rotate(x * 2.03, z * 2.03);
+        (x, z) = rotate(x * V::all(2.03), z * V::all(2.03));
     }
-    sum / norm
+    sum / V::all(norm)
 }
 
 /// Ridged multifractal in `[0, 1]`: sharp crests where the noise crosses
 /// zero. Each octave is weighted by the one before, so detail gathers on the
 /// crests and the valleys between them stay smooth.
 pub fn ridged2(x: f32, z: f32, octaves: u32, seed: u32) -> f32 {
-    let (mut sum, mut amp, mut norm, mut weight) = (0.0, 1.0, 0.0, 1.0);
+    ridged2_of(x, z, octaves, seed)
+}
+
+/// [`ridged2`], a lane each.
+#[inline(always)]
+pub(crate) fn ridged2_of<V: Lanes>(x: V, z: V, octaves: u32, seed: u32) -> V {
+    let (zero, one) = (V::all(0.0), V::all(1.0));
+    let (mut sum, mut amp, mut norm, mut weight) = (zero, 1.0, 0.0, one);
     let (mut x, mut z) = (x, z);
     for o in 0..octaves {
-        let mut n = 1.0 - perlin2(x, z, seed.wrapping_add(o * 977)).abs().min(1.0);
-        n *= n;
-        n *= weight;
-        weight = (n * 1.8).clamp(0.0, 1.0);
-        sum += amp * n;
+        let n = one - x.perlin2(z, seed.wrapping_add(o * 977)).abs().min(one);
+        let n = n * n;
+        let n = n * weight;
+        weight = (n * V::all(1.8)).max(zero).min(one);
+        sum = sum + V::all(amp) * n;
         norm += amp;
         amp *= 0.5;
-        (x, z) = rotate(x * 2.1, z * 2.1);
+        (x, z) = rotate(x * V::all(2.1), z * V::all(2.1));
     }
-    sum / norm
+    sum / V::all(norm)
 }
 
 #[cfg(test)]

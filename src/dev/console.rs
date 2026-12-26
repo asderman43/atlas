@@ -69,6 +69,12 @@ struct ConsoleText;
 
 pub(crate) struct ConsolePlugin;
 
+impl Console {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
 impl Plugin for ConsolePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Console>()
@@ -207,7 +213,7 @@ const COMMANDS: &[(&str, &[&str], &str, Command)] = &[
     ("tp", &["teleport"], "tp x y z: move the camera there", teleport),
     ("speed", &[], "speed n: the camera's speed (units/s)", speed),
     ("where", &["pos"], "where: the camera's position", position),
-    ("freeze", &["probe"], "freeze [on|off|at x y z|chunks|spaces|openings|all|none|range n|xray]: hold the culling here and fly round it (F4; F3 the lines)", freeze),
+    ("freeze", &["probe"], "freeze [on|off|at x y z|chunks|sight|all|none|xray]: hold the culling here and fly round it (F4; F3 the lines)", freeze),
     ("clear", &["cls"], "clear: empty this log", clear),
 ];
 
@@ -245,7 +251,7 @@ fn trees(world: &mut World, args: &[&str]) -> Result<String, String> {
 fn culling(world: &mut World, args: &[&str]) -> Result<String, String> {
     let mut culling = world.resource_mut::<Culling>();
     let on = switch(args, culling.on)?;
-    culling.set_on(on);
+    culling.on = on;
     Ok(format!("culling {}", on_off(on)))
 }
 
@@ -312,8 +318,8 @@ fn clear(world: &mut World, _: &[&str]) -> Result<String, String> {
 }
 
 /// Shows or hides the foliage that is there.
-/// The foliage parts' `Visibility` is free: the culling sets it only on
-/// ground parts with an open space.
+/// The foliage parts' `Visibility` is free: the culling moves only ground
+/// parts, and by their layer.
 #[allow(clippy::type_complexity)]
 fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod>>, mut foliage: Query<&mut Visibility, Or<(With<MeshMaterial3d<TreeMaterial>>, With<MeshMaterial3d<CardMaterial>>)>>) {
     let Some(lod) = lod.filter(|_| changed.0 > 0) else { return };
@@ -321,6 +327,11 @@ fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod
     let want = if lod.foliage { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut foliage {
         v.set_if_neq(want);
+    }
+    for e in lod.waiting_trees() {
+        if let Ok(mut v) = foliage.get_mut(e) {
+            v.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 

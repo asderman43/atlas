@@ -1,27 +1,61 @@
 ---
-status: in rework
-updated: 2026-12-23
-code: [crates/visibility, src/visibility]
+status: current
+updated: 2026-12-26
+code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isosurface_bench/culling]
 ---
 
 # Culling: what is out of sight
 
-**Check a change with:** `cargo test -p atlas-visibility`; on/off screenshots identical (`image_diff`).
+**Check a change with:** `cargo test -p atlas-visibility`; `cargo test --release --lib visibility` (the game's loop); `cargo run --release --example isosurface_bench -- culling` (the scenes); a picture against one with everything built (below).
 
-> **Being reworked** (2026-12-23). This describes the culling committed on `dev`.
-> The user is not settled on it, and a rewrite is in progress elsewhere. Agree
-> with the user before building on it, and replace this file when the rewrite lands.
+What was tried, and measured: `docs/research/culling-metadata.md`. The ones before it: `docs/culling.md`.
 
-Reasoning: `docs/culling.md`, `docs/visibility.md`, `docs/occluder/README.md`.
+**The goal: nothing in sight is lost, before exactness.** Some over-draw is fine; time comes last. Why, and which special cases mend what: `docs/decisions/2026-12-25-culling-lessons.md`. Not met yet: flying, chunks still come late (why, and what was done: `docs/research/chunk-speed.md`). What to try next: `docs/research/culling-next-datatypes.md`.
 
-- **Culling** (`atlas-visibility`, pure, tested; `docs/culling.md`, `docs/visibility.md`). Each built node carries `CullData`: `Occlusion` (its open **spaces**, by samples: `regions.rs` `SampleSpaces` labels the 6-connected empty samples from the masks (empty samples join only through faces, the triangle table's rule, so a diagonal seam that open cells would straddle splits them; those touching one face are merged per face), spaces being those touching a face, each with a 60×60 bitmask per face of where it touches, kept sparsely as `graph::Spaces` (touched faces only, rows first set to last, 6×6 tiles); per 4×4 footprint box where open space begins, `roofs`) and its mesh's world box. A node entity is a parent (swap visibility) with one child mesh for its ground (never split for culling: more entities cost the render thread more than hiding pieces saved a fragment-bound GPU), one per face for its seams and one for its trees. The ground part lists the open spaces its mesh lies in (`SampleSpaces::meshed`: the spaces of its cut cells' empty corners; `Part::spaces`), and is hidden whole, when the cave walk reaches none of its spaces or the sight walk none with a line from the eye toward its box. `cull_terrain` (`src/visibility/`) runs on the async pool whenever the eye moved `EYE_SLACK` or nodes changed:
-  - `cave_walk`: BFS over (node, space) from the eye's space (`SampleSpaces::space_at` of its window chunk, kept while that node stays as built), across faces where masks meet, never against a direction taken. The game walks a graph (`graph.rs` `SpaceGraph`, `docs/occluder/packed-spaces.md`): which spaces of neighbouring leaves meet is worked out when a leaf is built, rebuilt or gone (`update`, at the start of each pass: those leaves and the ones round them; a leaf rebuilt with equal spaces is left alone), stored per (space, face) in the order the walk tries them, so the walk reads only 16-byte records, `u32` links, a bitset and a `u32` queue (~10–20 µs). `occlusion::cave_walk` is the reference (dense masks, `masks_meet`), which the tests and the bench hold the graph to exactly;
-  - `sky_spaces`: the same walk undirected from known-empty nodes (`SpaceGraph::sky_walk`). Per ground part the pass answers then and there: hidden by the walk, joined to the sky, closed in rock (a part made after the pass started stays drawn);
-  - `sight_walk` (`sight.rs`, `docs/occluder/sight-walk.md`): the graph walk carrying per space a cone of directions from the eye box (`EyeBox`: the eye ± the slack), three arcs of pseudo-angles (xy, yz, zx planes); crossing a link it narrows to the link's `Portal` (the rectangle where the two spaces' face masks meet, made when the graph links); routes into a space hull their cones, and a space whose cone or exits loosen is walked again. A part is hidden when no entered space of it has a cone meeting the directions to its node's `CullData::bounds`; pieces and stand-in faces likewise (`unseen_in_sight`, `sees_box`). Valleys over ridges, the surface from a cave with a shaft and caves round corners are its job; narrowing happens only where spaces meet on node faces. From a face with eyes on both sides no direction is taken (one of them may look back). Caves are spaces apart from the air they open to, joined by mouths (`mouths.rs`: boxes of cells, passed as portals are); and the game's walk passes only openings a line from the eye gets to through the solid samples (`lines.rs`, `sight_walk_through`: this samples, so it cheats a little; `sight_walk` alone is proven, and the tests hold it to that). `docs/culling.md`, "Mouths and openings in sight". `CullResult::settle` asks every frame what of the answer still holds: the sight walk's in its eye box, the cave walk's while the eye is in the same leaf;
-  - whole chunks (the user's rule, 2026-12-22): a node is built with its whole mesh, once, caves included, and drawn or hidden whole. Never split it (ground / caves) or rebuild it for what is seen of it; the pieces in `atlas_visibility::pieces` that did are kept for the bench and tests only. What isn't built at all: wanted level-0 nodes outside the window and ring, `BoundsCache::buried` (under the footprint's lowest surface less rock noise), unedited, not warm and not built and in sight are **cold**: a solid stand-in (`Built::uniform(true)`). A stand-in a reached space touches where a line from the eye reaches it (`stand_in_faces`) is seen into, warm for the session, and gets built. The walk runs with culling off too. `ATLAS_ALL_CAVES=1` builds every node.
+One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule), its grass with it. Trees go by a rule of their own ("Objects", below).
 
-  Far nodes (level 3 up, `far::FAR_LEVEL`) aren't in the graph (open air to the walks). The horizon walk (`far.rs`: lines over the generator's heights on a coarse grid; it cheats: no caves, no edits) says which are there at all: `Culling::wants`; the others are resident but unbuilt (`TerrainLod::beyond`), neither drawn nor in memory (`docs/culling.md`, "Far terrain"; the user's rule, 2026-12-22).
+## The lines (`crates/visibility`)
 
-  Every test hides only from an eye in open space (from inside rock back faces aren't drawn: everything beyond shows): each pass checks that every eye its answer allows for (the swept eye box) is in cells with no solid corner, from the window's samples or outside it `surely_open` (leaves' `Occlusion::roofs`), else hides nothing.
+- **`fan/`**: `Fan::look` chooses some 500 lines a pass, by what earlier passes met, then `Fan::follow` follows them all and writes down what they found. Following changes nothing (`&self`). What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A chunk no line gets to costs nothing.
+- **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.
+- **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`, about 2.7 KB. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
+- **`crests.rs`** (48 bytes): the highest ground, to aim at.
+- **Lines know nothing of trees** (the user's order, 2026-12-25). Don't bring the check back: the chunks a tree touches say whether it is in sight.
+- **`fan/through.rs`**: which chunks with surface the lines from the eye went through and out of again, and how low the lowest was (`Fan::seen_through`): a write by place in the list. It changes no line and nothing met. Lines from round the eye don't count.
+- **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
+- **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
+- **Eighths** (`Fan::parts`): for a chunk that is split, which eighths lines got to; the stream builds what is under the ground only there.
+- **An eye in rock** sees through it from behind: its lines leave the rock first. **Right beside rock** (air, less than a cell from a solid sample) samples don't tell whether it is before the mesh or behind it: all the usual lines go, and half of those from the eye leave the rock first. Only the one or only the other leaves holes.
+- **When a rest ends** (the eye moves, `Fan::changed`), what counted as in sight because of it gets `HOLD - AGAIN` seconds to be met again (`Fan::end_rest`). Never set `at` to now there: what is out of sight would be put off each frame and never go.
+- It is not proven: a sliver few lines hit can be missed for a moment.
 
-  Hidden parts go on `CULLED_LAYER`, which the sun sees (shadows) and the camera doesn't; hidden parts none of whose spaces is joined to the sky are `Visibility::Hidden` (no shadow: rock surrounds them). Must stay conservative but for the horizon walk and the openings' lines: on/off screenshots must be identical (`image_diff`). A new way of drawing terrain entities must keep `RenderLayers` and child `Visibility` free for this.
+## Objects (`crates/visibility/src/objects`, `src/visibility/objects.rs`)
+
+Trees now; buildings and hanging things fit the type, and have tests with made shapes. An object knows which chunks its triangles touch, at every level. **It is drawn if it touches a chunk that is shown** (ground drawn, or known to be open air), **or one a line from the eye went through, and it stands at least as high as the lowest line there**, 1/15 of the chunk to spare. Agreed 2026-12-25 (`docs/plans/object-visibility.md`).
+
+- One number a chunk: from what height on things there are in sight (`cull_terrain` makes them each frame, `Lists::see` takes them). No line is ever tested against an object.
+- A chunk's objects that touch the same chunks are one group, one entity, shown if its highest is. Each object is in one group only. The lists don't change when a neighbour changes level.
+- A hidden group has a render layer of its own (`HIDDEN_LAYER`): the sun sees it.
+- **All known open air counts**, not only air a line reached: the fan notes no lines through air. In the prototype that drew 1 % more.
+- How a kind is drawn is its own choice (`src/render/foliage/groups.rs`: merged meshes, cards). Instances would replace only that.
+- **Trees of chunks that aren't there** (`src/terrain/standing.rs`): one that goes out of sight leaves its trees standing; one never built is asked for those that reach into a chunk that counts, by the few columns under them (`foliage/rim.rs`), in the background. What is out of sight for 3 s goes, and is found again when needed.
+- A tree larger than `Kind::Tree.reach()` would never be found: a test holds every kind to it.
+
+## In the game (`src/visibility/sight.rs`)
+
+- The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
+- `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
+- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn, or whose trees are, is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
+- **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
+- A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
+- Few builds at once (`IN_FLIGHT`), what is in sight before the camera first (`Sight::rank`).
+
+## Comparing pictures
+
+Everything there: `--all-chunks --command "culling off"`. Then `image_diff a.png b.png 8 50-670 158,196,240`: rows without the HUD, and with the sky's colour it also counts holes, which is the number to trust while moving. `ATLAS_EXP=sightlog` logs every pass and what is lacking. F4 freezes the culling to fly round it.
+
+## The harness (`examples/isosurface_bench/culling/`)
+
+`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
+
+21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).

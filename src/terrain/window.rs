@@ -30,6 +30,16 @@ pub fn build_window(gen: &WorldGen, edits: &EditStore, origin: IVec3, threads: O
     terrain
 }
 
+/// The window moved to world chunk `origin` from where `old` is, on a few threads: what both hold
+/// is copied.
+fn move_window(gen: &WorldGen, edits: &EditStore, old: &Terrain, origin: IVec3) -> Terrain {
+    crate::dev::span!("window move");
+    let mut terrain = Terrain::new_at(WORLD_CHUNKS, origin);
+    gen.generate_moved(&mut terrain, old, MOVE_THREADS);
+    edits.apply(&mut terrain);
+    terrain
+}
+
 /// Threads a window move generates on, while playing: the async pool's
 /// node builds hold most cores already.
 const MOVE_THREADS: usize = 3;
@@ -128,10 +138,9 @@ pub(crate) fn follow_camera_with_window(
         let shape = lod.gen.shape(eye.x, eye.z);
         let focus = Vec3::new(eye.x, eye.y.min(shape.height + 8.0), eye.z);
         let Some(window) = lod.window.follow(focus, Some(shape.height)) else { return };
-        let (gen, edits) = (lod.gen.clone(), edits.clone());
-        let task = AsyncComputeTaskPool::get().spawn(async move {
-            build_window(&gen, &edits, window.origin, Some(MOVE_THREADS))
-        });
+        // (A clone shares the samples until one of the two is written.)
+        let (gen, edits, old) = (lod.gen.clone(), edits.clone(), terrain.clone());
+        let task = AsyncComputeTaskPool::get().spawn(async move { move_window(&gen, &edits, &old, window.origin) });
         crate::dev::record::event("window", || format!("move to chunk {} started", window.origin));
         pending.0 = Some(PendingMove { window, task, edited: Vec::new(), load: false });
         return;
@@ -174,6 +183,7 @@ pub(crate) fn remesh_dirty_chunks(
     handles: Query<&Mesh3d>,
 ) {
     lod.finish_remeshes(&mut commands, &mut meshes, &handles, &mut culling);
+    lod.note_remeshes(dirty.0.iter().copied());
     if dirty.0.is_empty() || lod.remeshing() {
         return;
     }

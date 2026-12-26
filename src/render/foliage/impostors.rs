@@ -418,6 +418,7 @@ pub fn card_material(albedo: Handle<Image>, normal: Handle<Image>, fade: f32) ->
             base_color: Color::WHITE,
             perceptual_roughness: 0.9,
             reflectance: 0.15,
+            unlit: !crate::render::light::lit(),
             // Its discard must run in the prepasses too.
             alpha_mode: AlphaMode::Mask(0.5),
             ..default()

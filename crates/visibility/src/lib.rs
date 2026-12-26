@@ -1,36 +1,32 @@
-//! What the camera can see of the terrain, without the engine
-//! (`docs/culling.md`, `docs/visibility.md`). Pure: the game's
-//! `src/visibility/` runs it on its pool and applies the answers.
+//! What the camera can see of the terrain, without the engine (`docs/memory/culling.md`).
+//! Pure: the game's `src/visibility/` runs it in the background.
 //!
-//! Everything here reads a node's [`atlas_mesh::Masks`], made once per
-//! build for the mesher and the culling alike.
+//! One question for caves, hills and mountains, at every level: does a line from the eye
+//! get there? [`fan`] sends the lines; [`words`] is what each chunk keeps of its samples to
+//! answer them, some 2.7 KB, and all that is kept of a chunk out of sight.
 //!
-//! - [`regions`]: a node's open regions, by runs of open cells.
-//! - [`pieces`]: parts of a node; the game only asks which buried nodes to
-//!   build ([`pieces::stand_in_faces`]).
-//! - [`occlusion`]: each node's open spaces and roofs, and the cave walk
-//!   between spaces (the reference).
-//! - [`packed`]: the walk's spaces in 16 or 32 bytes, on flat arrays.
-//! - [`graph`]: which spaces meet, worked out once: the walk as a graph.
-//! - [`octants`]: per octant which faces a straight line can join, and
-//!   the walk that follows them.
-//! - [`zones`]: per node its zones' full faces, and the zone walk.
-//! - [`shadows`]: the full faces as walls, in a small map round the eye.
-//! - [`sight`]: the graph walk carrying the directions a line of sight can
-//!   still take, narrowed at each link's portal.
-//! - [`far`]: the horizon walk: which far nodes are there at all.
-//! - [`lines`]: lines of sight to the openings: which are really in sight.
-//! - `mouths`: caves split from the sky where they open to it.
+//! - [`crests`]: a chunk's highest ground, to aim at.
+//! - [`grid`]: the chunks of every level, found by place.
+//! - [`objects`]: trees and what else stands or hangs, drawn by the chunks they touch.
 
-pub mod far;
-pub mod graph;
-pub mod lines;
-mod mouths;
-pub mod occlusion;
-pub mod octants;
-pub mod packed;
-pub mod pieces;
-pub mod regions;
-pub mod shadows;
-pub mod sight;
-pub mod zones;
+pub mod crests;
+pub mod fan;
+pub mod grid;
+pub mod objects;
+pub mod words;
+
+/// Owned cells a side of a chunk.
+pub const CELLS: usize = atlas_world::terrain::STRIDE;
+
+/// What a line does in a chunk.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pass {
+    /// It meets some of the chunk's surface.
+    pub meets: bool,
+    /// It goes no further.
+    pub stops: bool,
+    /// It stopped where it came in: what stopped it is the chunk before's surface.
+    pub at_once: bool,
+    /// How far along it stopped, in cells, from where it came in.
+    pub at: f32,
+}

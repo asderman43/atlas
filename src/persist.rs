@@ -1,4 +1,13 @@
 //! Saving and loading: four slots, chunk regions, F5/F6/F9, save on exit.
+//!
+//! `files.rs`: where a world is on disk. `old.rs`: saves from before `data/`.
+//! `start.rs`: what start-up loads, and the slots that must not be saved to.
+
+mod files;
+mod old;
+mod start;
+pub(crate) use files::WorldFiles;
+pub(crate) use start::{load_at_start, HeldSlots};
 
 use crate::play::cursor::FarPatch;
 use crate::terrain::window::PendingMove;
@@ -10,7 +19,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 
-use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{encode_jobs, ChunkJob, ChunkSaves, ChunkSource, Regions}, save::{Loaded, SaveGame}, terrain::Terrain};
+use atlas_world::{edits::EditStore, lod::{NodeKey, Window as LodWindow}, regions::{encode_jobs, ChunkJob, ChunkSaves, ChunkSource}, save::{Loaded, SaveGame}, terrain::Terrain};
 use crate::{render::light::torches::Torches, play::camera::NoclipCamera, terrain::stream::TerrainLod};
 
 /// Save slots: F6 picks one, F5 saves to it, F9 loads it.
@@ -30,30 +39,25 @@ impl Default for SaveSlot {
     }
 }
 
-/// Where slot `slot` is saved: `ATLAS_SAVE` (default
-/// `saves/world.bvs`) for slot 1, the same name with `-2`, `-3`, ... for
-/// the others. Start-up loads slot 1.
-pub(crate) fn save_path(slot: u8) -> std::path::PathBuf {
-    let base: std::path::PathBuf = crate::dev::config::config().save.clone().unwrap_or_else(|| "saves/world.bvs".into());
-    if slot <= 1 {
-        return base;
-    }
-    let stem = base.file_stem().map_or("world".into(), |s| s.to_string_lossy().into_owned());
-    let ext = base.extension().map_or("bvs".into(), |s| s.to_string_lossy().into_owned());
-    base.with_file_name(format!("{stem}-{slot}.{ext}"))
+/// Where slot `slot` is saved: `--save` (default `data/saves/world`) for slot
+/// 1, the same name with `-2`, `-3`, ... for the others. Start-up loads slot 1.
+pub(crate) fn world_files(slot: u8) -> WorldFiles {
+    let config = crate::dev::config::config();
+    WorldFiles::slot(&config.save.clone().unwrap_or_else(|| config.data.join("saves").join("world")), slot)
 }
 
-/// `ATLAS_FRESH` neither loads nor autosaves, and neither do scripted
-/// runs (screenshots) unless `ATLAS_SAVE` names a file: they see the
+/// `--fresh` neither loads nor autosaves, and neither do scripted
+/// runs (screenshots) unless `--save` names a file: they see the
 /// generated world.
 pub(crate) fn saves_enabled() -> bool {
     !scripted_without_save() && !crate::dev::config::config().fresh
 }
 
-/// A screenshot run with no `ATLAS_SAVE`: its slots are the user's
+/// A screenshot or replay with no `--save`: its slots are the user's
 /// real files, so F5/F9 there (scripted presses) must not touch them.
 pub(crate) fn scripted_without_save() -> bool {
-    crate::dev::config::config().scripted() && crate::dev::config::config().save.is_none()
+    let config = crate::dev::config::config();
+    (config.scripted() || config.replay.is_some()) && config.save.is_none()
 }
 
 /// The last save's outcome, shown in the HUD for a few seconds.
@@ -72,6 +76,7 @@ pub(crate) struct SaveSources<'w, 's> {
     pub(crate) chunk_saves: ResMut<'w, ChunkSaves>,
     pub(crate) torches: Res<'w, Torches>,
     pub(crate) moving: Res<'w, WindowMove>,
+    pub(crate) held: Res<'w, HeldSlots>,
     pub(crate) camera: Query<'w, 's, &'static Transform, MainCamera>,
 }
 
@@ -81,6 +86,11 @@ impl SaveSources<'_, '_> {
     /// changed since, so there is nothing to save.
     fn loading(&self) -> bool {
         self.moving.0.as_ref().is_some_and(|m| m.load)
+    }
+
+    /// Why `slot` must not be saved to: what is there would be lost.
+    fn held(&self, slot: u8) -> Option<String> {
+        self.held.0[slot as usize - 1].clone().or_else(|| world_files(slot).known().err())
     }
 }
 
@@ -92,7 +102,7 @@ pub(crate) struct SaveTask {
     index: usize,
     list: Vec<IVec3>,
     wipe: bool,
-    path: std::path::PathBuf,
+    files: WorldFiles,
     started: std::time::Instant,
     /// Copying and handing it over, on the frame.
     frame_ms: f32,
@@ -112,7 +122,7 @@ const SAVE_THREADS: usize = 2;
 /// `threads` threads of their own.
 pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveTask {
     let started = std::time::Instant::now();
-    let path = save_path(slot);
+    let files = world_files(slot);
     let camera = w.camera.single().map_or((Vec3::ZERO, Vec3::ZERO), |t| (t.translation, t.translation + *t.forward() * 10.0));
     let save = SaveGame::capture(&w.lod.gen, WORLD_CHUNKS, w.lod.window.origin, camera, &w.lod.felled, &w.torches.0, SAVED_TIME);
     // The chunks: those changed since this slot last had them, or all of
@@ -146,7 +156,7 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
         .collect();
     // The window shares its samples until it is next edited.
     let (gen, edits, terrain) = (w.lod.gen.clone(), w.edits.clone(), w.terrain.clone());
-    let at = path.clone();
+    let to = files.clone();
     let handle = std::thread::Builder::new()
         .name("save".into())
         .spawn(move || {
@@ -156,20 +166,24 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
             };
             let bytes = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
             crate::dev::span!("save: write");
-            Regions::beside(&at).write(blobs, wipe)?;
-            save.write(&at)?;
+            to.chunks().write(blobs, wipe)?;
+            save.write(&to.state())?;
+            // The world is saved by now, whatever becomes of what it says of itself.
+            if let Err(e) = to.describe(save.seed, &crate::dev::record::utc(std::time::SystemTime::now(), " ", ":")) {
+                warn!("{e}");
+            }
             Ok(bytes)
         })
         .expect("starting the save thread");
     let frame_ms = started.elapsed().as_secs_f32() * 1000.0;
     crate::dev::record::event("save", || format!("slot {slot}: {} chunks started, {frame_ms:.2} ms on the frame", list.len()));
-    SaveTask { handle, index, list, wipe, path, started, frame_ms }
+    SaveTask { handle, index, list, wipe, files, started, frame_ms }
 }
 
 /// Waits for a save to end (at once if it has) and notes what the slot now
 /// holds.
 pub(crate) fn finish_save(task: SaveTask, chunk_saves: &mut ChunkSaves) -> String {
-    let SaveTask { handle, index, list, wipe, path, started, frame_ms } = task;
+    let SaveTask { handle, index, list, wipe, files, started, frame_ms } = task;
     let bytes = match handle.join() {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(e)) => return format!("save failed: {e}"),
@@ -184,7 +198,7 @@ pub(crate) fn finish_save(task: SaveTask, chunk_saves: &mut ChunkSaves) -> Strin
     crate::dev::record::event("save", || format!("ended: {} chunks, {} KB in {:.0?}", list.len(), bytes / 1024, started.elapsed()));
     format!(
         "saved {} ({} chunks written, {} KB, in {:.0?}; {frame_ms:.1} ms of it on the frame)",
-        path.display(),
+        files.path().display(),
         list.len(),
         bytes / 1024,
         started.elapsed()
@@ -235,23 +249,25 @@ pub(crate) fn save_on_key(
     mut saving: ResMut<Saving>,
 ) {
     if keys.just_pressed(KeyCode::F5) && scripted_without_save() {
-        status.message = "not saving: a scripted run without ATLAS_SAVE".into();
+        status.message = "not saving: a scripted run without --save".into();
         status.shown_until = time.elapsed_secs() + 4.0;
     } else if keys.just_pressed(KeyCode::F5) && sources.loading() {
         status.message = "not saving: still loading".into();
+    } else if let Some(why) = keys.just_pressed(KeyCode::F5).then(|| sources.held(slot.0)).flatten() {
+        status.message = format!("not saving to slot {}: {why}", slot.0);
     } else if keys.just_pressed(KeyCode::F5) {
         // One save at a time: a second F5 waits for the first.
         if let Some(task) = saving.0.take() {
             info!("{}", finish_save(task, &mut sources.chunk_saves));
         }
         let task = start_save(&mut sources, slot.0, SAVE_THREADS);
-        status.message = format!("saving {}...", task.path.display());
+        status.message = format!("saving {}...", task.files.path().display());
         saving.0 = Some(task);
     } else if keys.just_pressed(KeyCode::F6) {
         slot.0 = slot.0 % SLOTS + 1;
-        let path = save_path(slot.0);
-        let state = if path.exists() { "F9 loads it" } else { "empty" };
-        status.message = format!("slot {}: {} ({state})", slot.0, path.display());
+        let files = world_files(slot.0);
+        let state = if files.state().exists() { "F9 loads it" } else { "empty" };
+        status.message = format!("slot {}: {} ({state})", slot.0, files.path().display());
     } else {
         return;
     }
@@ -269,7 +285,10 @@ pub(crate) fn save_on_exit(mut exits: EventReader<AppExit>, mut sources: SaveSou
         info!("{}", finish_save(task, &mut sources.chunk_saves));
     }
     if saves_enabled() && !sources.loading() {
-        info!("{}", save_world(&mut sources, slot.0));
+        match sources.held(slot.0) {
+            Some(why) => warn!("not saved to slot {}: {why}", slot.0),
+            None => info!("{}", save_world(&mut sources, slot.0)),
+        }
     }
 }
 
@@ -280,6 +299,7 @@ pub(crate) struct LoadTargets<'w, 's> {
     pub(crate) chunk_saves: ResMut<'w, ChunkSaves>,
     pub(crate) patch: ResMut<'w, FarPatch>,
     pub(crate) pending: ResMut<'w, WindowMove>,
+    pub(crate) held: ResMut<'w, HeldSlots>,
     pub(crate) torches: ResMut<'w, Torches>,
     pub(crate) camera: Query<'w, 's, (&'static mut Transform, Option<&'static mut NoclipCamera>), MainCamera>,
 }
@@ -304,17 +324,23 @@ pub(crate) fn load_on_key(
         info!("{}", finish_save(task, &mut to.chunk_saves));
     }
     status.shown_until = time.elapsed_secs() + 4.0;
-    let path = save_path(slot.0);
-    let loaded = SaveGame::read(&path).and_then(|s| s.load(&lod.gen, WORLD_CHUNKS, &Regions::beside(&path)).map(|l| (s, l)));
-    let (save, Loaded { edits, chunks, felled, torches, upgraded }) = match loaded {
+    let files = world_files(slot.0);
+    let (save, Loaded { edits, chunks, felled, torches, upgraded }) = match start::read(&files, &lod.gen) {
         Ok(l) => l,
         Err(e) => {
+            // What is there may be whole and only unknown to this game: no save goes over it.
+            if files.any() {
+                to.held.0[slot.0 as usize - 1] = Some(format!("the world there would not load: {e}"));
+            }
             status.message = format!("not loaded: {e}");
             warn!("{}", status.message);
             return;
         }
     };
+    // What is there is the world in memory now: saving to it loses nothing.
+    to.held.0[slot.0 as usize - 1] = None;
     *to.edits = edits;
+    lod.begin_load();
     // Every node rebuilds once the window is in (`rebuild_all`).
     lod.felled = felled;
     *to.torches = Torches(torches);
@@ -342,7 +368,16 @@ pub(crate) fn load_on_key(
             *noclip = NoclipCamera { speed, ..NoclipCamera::from_transform(&transform) };
         }
     }
-    status.message = format!("loaded {} ({n} chunks)", path.display());
+    status.message = format!("loaded {} ({n} chunks)", files.path().display());
     crate::dev::record::event("load", || format!("slot {}: {n} chunks", slot.0));
     info!("{}", status.message);
+}
+
+/// A fresh folder for a test's files.
+#[cfg(test)]
+fn test_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("atlas-persist-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }

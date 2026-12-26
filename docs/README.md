@@ -24,24 +24,33 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [generator](memory/generator.md): land, caves, biomes, mountains
 - [lod-streaming](memory/lod-streaming.md): nodes, selection, seams, mesh memory
 - [window-edits](memory/window-edits.md): the moving window, edits
-- [saves](memory/saves.md): chunk files, formats
-- [culling](memory/culling.md): what is out of sight (in rework)
+- [saves](memory/saves.md): the data folder, chunk files, formats
+- [culling](memory/culling.md): what is out of sight
 - [foliage](memory/foliage.md): trees, grass, far trees
 - [rendering](memory/rendering.md): vertices, textures, light
-- [play-dev](memory/play-dev.md): camera, cursor, developer tools
+- [play-dev](memory/play-dev.md): settings, camera, cursor, developer tools
 
 ## Guides
 
-- [commands](guides/commands.md): every command, `ATLAS_*` variable and script
+- [commands](guides/commands.md): every command, launch option and script
 - [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
 - [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
 - [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
+- `tools/README.md`: the Python tools (a uv project); the texture maker
 
 ## Plans
 
 - [repo-and-agent-workflow](plans/repo-and-agent-workflow.md): this structure, smaller files, branches (agreed)
 - [agent-workflow-2](plans/agent-workflow-2.md): working by chat on two machines, context, one writer, checks in git and CI (agreed)
+- [chunk-speed](plans/chunk-speed.md): chunks made and shown sooner, the same world (agreed, an experiment)
+- [culling-speed](plans/culling-speed.md): how fast the culling pass can be (agreed, an experiment)
+- [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
+- [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
+- [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
+- [ideas](plans/ideas.md): blending textures by a mask, far chunks on disk (proposed)
 - [water](plans/water.md): water again, a new way (proposed)
+- [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
+- [chunk-records](plans/chunk-records.md): one record per chunk for culling and storage: metadata, marks, how a chunk cools (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)
@@ -53,6 +62,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-07 no character or sound](decisions/2026-12-07-no-character-or-sound.md)
 - [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
 - [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
+- [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 
 ## Design
 
@@ -73,6 +83,27 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [lod-seams](research/lod-seams.md): closing cracks between levels; raw notes in `research/lod-seams-notes/`
 - [frame-pacing](research/frame-pacing.md): hitches and GPU time, measured
 - [cave-occlusion](research/cave-occlusion.md): hiding unseen caves (superseded); raw notes in `research/cave-occlusion-notes/`
+- [culling-metadata](research/culling-metadata.md): one small metadata per chunk for terrain out of sight: candidates and their numbers
+- [chunk-speed](research/chunk-speed.md): how fast a chunk is made and shown: what was tried, what made chunks pop in, why not a hundred times
+- [culling-speed](research/culling-speed.md): how fast the culling pass can be: what was tried, and why not a hundred times
+- [seam-alternative](research/seam-alternative.md): closing seams between levels: the ways, timed, and why chunks close themselves off
+- [mesh-speed](research/mesh-speed.md): how fast a chunk can be meshed: what was tried, what it took, and why not a hundred times
+- [object-visibility](research/object-visibility.md): which objects to draw when chunks are hidden: seven ways and their numbers
+- [objects-visibility-rules](research/objects-visibility-rules.md): which objects other engines draw when visibility is known per cell
+- [objects-unbuilt-chunks](research/objects-unbuilt-chunks.md): knowing the objects of chunks that are not built
+- [objects-drawing](research/objects-drawing.md): merged meshes or instances in Bevy 0.16, and what is multi-drawn
+- [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
+- [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature
+- [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
+- [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
+- [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
+- [terrain-texturing](research/terrain-texturing.md): what the terrain's texturing costs, measured, and the least it can
+- [texture-repetition](research/texture-repetition.md): hiding that a texture repeats, at about one sample a pixel
+- [texture-projection-edges](research/texture-projection-edges.md): the edges where two sides' textures meet
+- [chunk-compression](research/chunk-compression.md): the fastest ways to pack samples and meshes, for memory and disk; raw notes in `research/chunk-compression-notes/`
+- [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
+- [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
+- [culling-next-datatypes](research/culling-next-datatypes.md): what a chunk could keep next, and a brief to start the search from
 
 ## Culling, not sorted yet
 

@@ -40,6 +40,7 @@
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
     pbr_fragment::pbr_input_from_standard_material,
+    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 }
 // Debug draw modes (`render/draw.rs`, F7).
@@ -245,6 +246,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.N = n;
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
+    if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
+        // Lighting off (`render/light/mod.rs`).
+        out.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);
+        return out;
+    }
     out.color = apply_pbr_lighting(pbr_input);
     if in.uv.x > 1.5 {
         // Glowing: its own colour, as bright as a lit surface.
