@@ -15,6 +15,7 @@ TITLES = {"forked": "forked", "stump": "broken stump top", "spike": "long spike"
 HEIGHT = 8.0
 RADIUS = 0.42
 BUDGET = 600
+HOLE = 1.7  # height of a hollow's middle
 VIEW = 7.4  # units across a cell
 
 
@@ -40,7 +41,7 @@ def _sway(p):
     return em.clamp(p.z / HEIGHT) ** 2 * 0.25
 
 
-def limb(mesh, rng, points, radii, sides, end="point", twist=0.0, flute=0.12, scar=None, roots=0.0):
+def limb(mesh, rng, points, radii, sides, end="point", twist=0.0, flute=0.12, roots=0.0, hole=None):
     """A gnarled limb along `points`. `end` is a point or a splintered, hollow break."""
     frames = em.frames(points)
     lumps = [rng.uniform(1 - flute * 2, 1 + flute) for _ in range(sides)]
@@ -59,16 +60,6 @@ def limb(mesh, rng, points, radii, sides, end="point", twist=0.0, flute=0.12, sc
             row[sides] = row[0].copy()
         ao = [em.clamp(0.66 + 0.34 * p.z / 2.0, 0.6, 1.0) * (0.84 if lumps[s % sides] < 1 - flute else 1.0)
               for s in range(sides + 1)]
-        if scar:
-            z0, z1, face = scar
-            if z0 < p.z < z1:
-                for s in range(sides):
-                    d = (row[s] - p).normalized()
-                    if d.dot(face) > 0.55:
-                        row[s] = p + (row[s] - p) * 0.25
-                        ao[s] = 0.3
-                row[sides] = row[0].copy()
-                ao[sides] = ao[0]
         rows.append(row)
         uvs.append([(s / sides * around + spin * 0.12, run / 2.6) for s in range(sides + 1)])
         aos.append(ao)
@@ -81,7 +72,10 @@ def limb(mesh, rng, points, radii, sides, end="point", twist=0.0, flute=0.12, sc
         rows.append(jag)
         uvs.append([(u, v + tall[s % sides] * r) for s, (u, v) in enumerate(uvs[-1])])
         aos.append([1.0] * (sides + 1))
-    em.grid(mesh, rows, uvs, aos, tx.SNAG_WOOD, _sway)
+    ids = em.grid(mesh, rows, uvs, aos, tx.SNAG_WOOD, _sway)
+    if hole:
+        mid = min(range(len(points)), key=lambda i: abs(points[i].z - HOLE))
+        hollow(mesh, ids, mid, hole)
     if end == "break":
         # The splintered inside: down from the teeth into a dark heart.
         heart = top - d * r * 0.7
@@ -92,24 +86,44 @@ def limb(mesh, rng, points, radii, sides, end="point", twist=0.0, flute=0.12, sc
                 [[1.0] * (sides + 1), [0.7] * (sides + 1), [0.42] * (sides + 1)], tx.SNAG_END, _sway)
 
 
-def hollow(mesh, centre, face, wide, tall):
-    """A dark almond-shaped hole with a raised pale lip."""
-    across = face.cross(UP).normalized()
-    n = 10
-    ring = lambda w, h, out: [centre + across * cos(2 * pi * i / n) * w + UP * sin(2 * pi * i / n) * h
-                              + face * (out - 0.25 * w * cos(2 * pi * i / n) ** 2) for i in range(n)]
-    for outer, inner, layer, ao in ((ring(wide * 1.5, tall * 1.25, 0.0), ring(wide, tall, 0.07), tx.SNAG_WOOD, (0.85, 1.0)),
-                                    (ring(wide, tall, 0.07), ring(wide * 0.45, tall * 0.55, 0.06), tx.SNAG_END, (0.45, 0.2))):
-        rows = [outer + [outer[0]], inner + [inner[0]]]
-        uvs = [[(s / n, v) for s in range(n + 1)] for v in (0.0, 0.3)]
-        # Inner ring second: the faces look out of the trunk.
-        em.grid(mesh, rows, uvs, [[x] * (n + 1) for x in ao], layer, _sway)
-    mid = mesh.vertex(centre + face * 0.05, face, (0.5, 0.5), tx.SNAG_END, 0.0, 0.15)
-    base = len(mesh.co)
-    for p in ring(wide * 0.45, tall * 0.55, 0.06):
-        mesh.vertex(p, face, (0.5, 0.2), tx.SNAG_END, 0.0, 0.2)
-    for i in range(n):
-        mesh.tris.append((mid, base + i, base + (i + 1) % n))
+def hollow(mesh, rows, mid, face):
+    """A cavity cut into the trunk: two quads wide, two high, facing `face`.
+
+    `rows` are the trunk's vertex ids, ring by ring, and `mid` the ring at the hole's middle.
+    """
+    ring = rows[mid][:-1]
+    sides = len(ring)
+    axis = sum((mesh.co[v] for v in ring), Vector()) / sides
+    at = max(range(sides), key=lambda s: (mesh.co[ring[s]] - axis).normalized().dot(face))
+    cols = [(at - 1) % sides, at, at + 1 if at + 1 < sides else 0]
+    cells = []
+    for row in (mid - 1, mid):
+        for s in ((at - 1) % sides, at):
+            cells.append({rows[r][c] for r in (row, row + 1) for c in (s, s + 1)})
+    mesh.tris = [t for t in mesh.tris if not any(set(t) <= cell for cell in cells)]
+    # Round the corners, on every copy of a corner vertex, so the mouth is an oval.
+    for row, lift in ((mid - 1, 0.24), (mid + 1, -0.24)):
+        for s in (cols[0], cols[2]):
+            for c in ((s, sides) if s == 0 else (s,)):
+                v = rows[row][c]
+                mesh.co[v] = mesh.co[v] + UP * lift
+    path = [(mid - 1, 0), (mid - 1, 1), (mid - 1, 2), (mid, 2), (mid + 1, 2), (mid + 1, 1), (mid + 1, 0), (mid, 0)]
+    mouth = [mesh.co[rows[r][cols[c]]].copy() for r, c in path]
+    for r, c in path:  # the bark darkens toward the hole
+        mesh.ao[rows[r][cols[c]]] *= 0.72
+    centre = sum(mouth, Vector()) / len(mouth)
+    depth = (mouth[1] - axis).xy.length * 0.6
+    throat = [p.lerp(centre, 0.3) - face * depth * 0.7 for p in mouth]
+    back = centre - face * depth - UP * 0.08
+    loops = [(mouth, 0.46, 0.6), (throat, 0.13, 0.5)]
+    ids = [[mesh.vertex(p, (centre - p + face * 0.5).normalized(), (i / 16, v) if v > 0.55 else (0.5, v), tx.SNAG_END, 0.0, ao)
+            for i, p in enumerate(loop + loop[:1])] for loop, ao, v in loops]
+    end = mesh.vertex(back, face, (0.5, 0.0), tx.SNAG_END, 0.0, 0.04)
+    for i in range(len(mouth)):
+        a, b = ids[0][i], ids[0][i + 1]
+        c, d = ids[1][i + 1], ids[1][i]
+        # The mouth runs counter-clockwise seen from outside, so these face the viewer.
+        mesh.tris += [(a, b, c), (a, c, d), (d, c, end)]
 
 
 def build(habit, seed):
@@ -124,16 +138,23 @@ def build(habit, seed):
         return lean * k["bend"] * 2.0 * f * f - lean * k["bend"] * 1.6 * sin(pi * f) + UP * z
 
     face = turned(-pi / 2 + rng.uniform(-0.6, 0.6), 0)
-    scar = None
+    hole = face if k["hollow"] else None
+
+    def rings(zz):
+        """Rings at the foot, middle and head of a hollow."""
+        if not hole:
+            return zz
+        kept = [z for z in zz if z < HOLE - 0.8 or z > HOLE + 0.8]
+        return sorted(kept + [HOLE - 0.6, HOLE, HOLE + 0.6])
     zs = [-0.15, 0.25, 0.8, 1.5, 2.2, 2.9, 3.6]
     across = lean.cross(UP).normalized()
 
     if habit == "forked":
         fork = height * (0.34, 0.46, 0.56, 0.4)[k["variant"]]
-        zz = [z for z in zs if z < fork - 0.4] + [fork]
+        zz = rings([z for z in zs if z < fork - 0.4] + [fork])
         limb(mesh, rng, [axis(z) for z in zz],
              [RADIUS * (1.25 if z < 0.3 else 1.0 - 0.22 * z / fork) for z in zz],
-             9, twist=k["twist"], scar=scar, roots=0.7)
+             9, twist=k["twist"] * (0.3 if hole else 1.0), roots=0.7, hole=hole)
         root = axis(fork - 0.25)
         spread = (1.45, 1.1, 1.6, 0.8)[k["variant"]]
         tall = root + across * spread * 0.7 + UP * (height - root.z)
@@ -150,11 +171,11 @@ def build(habit, seed):
                    (axis(fork * 0.55), 0.2), (arms[1][0][1], 0.14), (axis(fork * 0.8), 0.18)]
     elif habit == "stump":
         top = height * (0.55, 0.68, 0.76, 0.48)[k["variant"]]
-        zz = [-0.15, 0.25, 0.8] + [0.8 + (top - 0.8) * i / 5 for i in range(1, 6)]
+        zz = rings([-0.15, 0.25, 0.8] + [0.8 + (top - 0.8) * i / 5 for i in range(1, 6)])
         fat = RADIUS * (1.55, 1.35, 1.2, 1.75)[k["variant"]]
         limb(mesh, rng, [axis(z) for z in zz],
              [fat * (1.3 if z < 0.3 else 1.0 - 0.3 * z / top) for z in zz],
-             11, "break", k["twist"], 0.16, scar, roots=0.65)
+             11, "break", k["twist"] * (0.3 if hole else 1.0), 0.16, roots=0.65, hole=hole)
         # One or two heavy boughs, snapped short.
         perches = [(axis(top * 0.5), 0.2), (axis(top * 0.68), 0.18), (axis(top * 0.34), 0.16),
                    (axis(top * 0.82), 0.14), (axis(top * 0.6), 0.13)]
@@ -167,7 +188,7 @@ def build(habit, seed):
     else:
         v = k["variant"]
         zz = zs + [4.5, 5.5, 6.5, height - 0.5, height + 0.3]
-        zz = [z for z in zz if z <= height + 0.3]
+        zz = rings([z for z in zz if z <= height + 0.3])
 
         def crook(z):
             """Each seed its own outline: straight, bowed, elbowed or wound."""
@@ -185,7 +206,7 @@ def build(habit, seed):
         limb(mesh, rng, [axis(z) + turned(z * 2.1, 0) * 0.06 for z in zz],
              [0.0 if i == len(zz) - 1 else RADIUS * (1.3 if z < 0.3 else max(1.05 - 0.9 * (z / height) ** 1.3, 0.14))
               for i, z in enumerate(zz)],
-             9, twist=k["twist"] * 2.0, flute=0.16, scar=scar, roots=0.8)
+             9, twist=k["twist"] * (0.4 if hole else 2.0), flute=0.16, roots=0.8, hole=hole)
         if v in (0, 3):  # a second, shorter splinter beside the long one
             a = axis(height * 0.6)
             d = across * (-1 if v == 0 else 1)
@@ -199,6 +220,8 @@ def build(habit, seed):
         turn += 2.4
         d = across * (1 if i % 2 else -1) * cos(rng.uniform(-0.6, 0.6)) + lean * sin(rng.uniform(-1.0, 1.0))
         d.normalize()
+        if hole and d.dot(face) > 0.2 and root.z < HOLE + 1.2:  # not across the hollow
+            d = (d - face * 2 * d.dot(face)).normalized()
         long = i < 3
         reach = rng.uniform(1.1, 1.8) if long else rng.uniform(0.45, 0.75)
         mid = root + d * reach * 0.68 + UP * rng.uniform(-0.25, 0.35)
@@ -209,8 +232,4 @@ def build(habit, seed):
             limb(mesh, rng, [mid, twig], [r * 0.65, 0.0], 3)
         else:
             limb(mesh, rng, [root, mid], [r * 1.3, r], 5, "break")
-    if k["hollow"]:
-        z = 1.75
-        r = RADIUS * {"forked": 0.88, "stump": 1.2, "spike": 0.9}[habit]
-        hollow(mesh, axis(z) + face * r * 0.95, face, r * 0.42, 0.55)
     return mesh

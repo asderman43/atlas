@@ -25,7 +25,7 @@ def _ramp(dark, mid, light):
             + [_mix(mid, light, t) for t in (0, 0.3, 0.6, 1.0)])
 
 
-BIRCH = _ramp("3c6a18", "74aa28", "b4d04c")
+BIRCH = _ramp("2e5816", "649a26", "aaca48")
 BROAD = _ramp("1c4418", "3c7c20", "86bc34")
 
 
@@ -70,7 +70,7 @@ def _birch_spray(seed, threads, spread, leaf):
                 if level == 0:
                     colour = BIRCH[rng.integers(0, 2)]
                 else:
-                    colour = BIRCH[min(int((2 if level == 1 else 3) + 2.0 * t + rng.random() * 2), 6)]
+                    colour = BIRCH[min(int((1 if level == 1 else 2) + 2.4 * t + rng.random() * 2), 6)]
                 size = leaf * rng.uniform(0.8, 1.2)
                 _leaf(img, p, rng.uniform(0, 2 * np.pi), size, size * 0.78, colour,
                       None if level == 0 else _mix(colour, BIRCH[0], 0.3))
@@ -147,9 +147,28 @@ def _broad_bark(seed):
     return img
 
 
+def _deadwood(seed):
+    """Bark gone: pale grey wood, long grain and a few dark splits. Wraps both ways."""
+    rng = np.random.default_rng(seed)
+    dark, mid, light = _rgb("58504a"), _rgb("9c948a"), _rgb("c4bcac")
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE] + 0.5
+    wave = np.sin(yy * 2 * np.pi / SIZE + np.sin(xx * 2 * np.pi / SIZE * 2)) * 4
+    ridge = np.sin((xx + wave) * 2 * np.pi / SIZE * 9)
+    img = np.zeros((SIZE, SIZE, 4), np.uint8)
+    img[..., :3] = mid
+    img[ridge > 0.3, :3] = light
+    img[ridge < -0.75, :3] = _mix(dark, mid, 0.45)
+    grain = np.repeat(np.repeat(rng.random((16, 64)), 8, 0), 2, 1)
+    img[grain > 0.82, :3] = light
+    img[grain < 0.06, :3] = dark
+    img[..., 3] = 255
+    return img
+
+
 KINDS = {
     "birch": (("birch_spray", "birch_tuft", "birch_bark"),
               lambda: [_birch_spray(7, 7, 46, 15.0), _birch_spray(19, 9, 56, 14.0), _birch_bark(3)]),
-    "broadleaf": (("broadleaf_cluster", "broadleaf_edge", "broadleaf_bark"),
-                  lambda: [_broad_cluster(31, 1.0, 22.0), _broad_cluster(47, 0.62, 23.0), _broad_bark(9)]),
+    "broadleaf": (("broadleaf_cluster", "broadleaf_edge", "broadleaf_bark", "broadleaf_deadwood"),
+                  lambda: [_broad_cluster(31, 1.0, 22.0), _broad_cluster(47, 0.62, 23.0), _broad_bark(9),
+                   _deadwood(13)]),
 }

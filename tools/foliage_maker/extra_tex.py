@@ -5,6 +5,7 @@ import numpy as np
 SIZE = 128
 # Layer numbers carry on after the conifer's 0 to 2.
 SNAG_WOOD, SNAG_END, CACTUS_SKIN, CACTUS_BLOOM, STEM, GILL, CAP_RED, CAP_OCHRE, CAP_MAGENTA = range(3, 12)
+CACTUS_BLUE, CACTUS_OLIVE, BLOOM_YELLOW, BLOOM_WHITE = range(12, 16)
 
 
 def rgb(h):
@@ -62,27 +63,27 @@ def snag_end():
     return _paint(("34261e", "6a5444", "b09c80"), tone)
 
 
-def cactus_skin():
+def cactus_skin(ramp=("285030", "4f8a40", "90bc60"), spine="cac8a8", pad="8a7048"):
     """One rib a repeat: furrow at u = 0, crest at u = 0.5, pale spine clusters on the crest."""
     rng = np.random.default_rng(43)
     xx = (np.arange(SIZE) + 0.5)[None, :] / SIZE
     crest = 1 - np.abs(xx * 2 - 1)
     tone = 0.08 + 0.72 * crest ** 0.8 + (_noise(rng, 24, 24) - 0.5) * 0.28
-    img = _paint(("285030", "4f8a40", "90bc60"), tone)
+    img = _paint(ramp, tone)
     for y in range(10, SIZE, 32):
         for dx, dy in ((0, 0), (-7, -4), (7, -4), (-6, 5), (6, 5), (0, -8)):
             x = 64 + dx
-            img[y + dy - 1:y + dy + 2, x - 2:x + 2, :3] = rgb("cac8a8")
-        img[y - 2:y + 3, 61:67, :3] = rgb("8a7048")
+            img[y + dy - 1:y + dy + 2, x - 2:x + 2, :3] = rgb(spine)
+        img[y - 2:y + 3, 61:67, :3] = rgb(pad)
     return img
 
 
-def cactus_bloom():
+def cactus_bloom(ramp=("8c2064", "ca408c", "ca80b4"), eye="cab030"):
     yy, xx = np.mgrid[0:SIZE, 0:SIZE] + 0.5
     r = np.hypot(xx - 64, yy - 64) / 64
     streak = np.sin(np.arctan2(yy - 64, xx - 64) * 25) * 0.12
-    img = _paint(("8c2064", "ca408c", "ca80b4"), r * 0.9 + streak)
-    img[r < 0.3, :3] = rgb("cab030")
+    img = _paint(ramp, r * 0.9 + streak)
+    img[r < 0.3, :3] = rgb(eye)
     return img
 
 
@@ -122,6 +123,10 @@ def pictures():
     return {
         SNAG_WOOD: ("snag_wood", snag_wood()), SNAG_END: ("snag_end", snag_end()),
         CACTUS_SKIN: ("cactus_skin", cactus_skin()), CACTUS_BLOOM: ("cactus_bloom", cactus_bloom()),
+        CACTUS_BLUE: ("cactus_skin_blue", cactus_skin(("24485a", "4a8478", "8cbca4"), "c8ccc0", "7c4c3c")),
+        CACTUS_OLIVE: ("cactus_skin_olive", cactus_skin(("4a5420", "80902c", "bcc054"), "ece0a0", "a06828")),
+        BLOOM_YELLOW: ("cactus_bloom_yellow", cactus_bloom(("c85c10", "ecac1c", "f4dc50"), "c43c24")),
+        BLOOM_WHITE: ("cactus_bloom_white", cactus_bloom(("b8a0b0", "ece0d4", "f8f4ec"), "ecb828")),
         STEM: ("mushroom_stem", stem()), GILL: ("mushroom_gill", gill()),
         CAP_RED: ("mushroom_cap_red", cap(("7c1810", "bc3020", "ca6028"), 46)),
         CAP_OCHRE: ("mushroom_cap_ochre", cap(("6c4c10", "c09420", "cab44c"), 47)),

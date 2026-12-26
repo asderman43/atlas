@@ -79,13 +79,13 @@ def material(name, path, layer, tint=(1, 1, 1)):
     mat.use_backface_culling = False
     t = _Nodes(mat)
     tex = t.new("ShaderNodeTexImage", interpolation="Closest",
-                extension="REPEAT" if layer == tx.BARK else "EXTEND")
+                extension="REPEAT" if layer >= tx.BARK else "EXTEND")  # 2 up: wood
     tex.image = bpy.data.images.load(str(path), check_existing=True)
     turn = t.new("ShaderNodeVectorTransform", vector_type="NORMAL", convert_from="OBJECT",
                  convert_to="WORLD")
     t.links.new(t.attribute("nrm", "Vector"), turn.inputs[0])
     facing = t.math("DOT_PRODUCT", turn.outputs[0], SUN_DIR)
-    if layer != tx.BARK:  # leaves take the sun softly round their sides
+    if layer < tx.BARK:  # leaves take the sun softly round their sides
         facing = t.math("MULTIPLY_ADD", facing, 0.85, 0.15, vector=False)
     facing = t.math("MAXIMUM", facing, 0.0, vector=False)
     sun = t.new("ShaderNodeVectorMath", operation="SCALE")
@@ -98,7 +98,7 @@ def material(name, path, layer, tint=(1, 1, 1)):
     emit = t.new("ShaderNodeEmission")
     t.links.new(colour, emit.inputs["Color"])
     out = t.new("ShaderNodeOutputMaterial")
-    if layer == tx.BARK:
+    if layer >= tx.BARK:
         t.links.new(emit.outputs[0], out.inputs["Surface"])
         return mat
     clip = t.math("GREATER_THAN", tex.outputs["Alpha"], 0.5, vector=False)
@@ -130,7 +130,7 @@ def tree(name, mesh, textures, tint):
     data.normals_split_custom_set_from_vertices(mesh.normal)
     for layer, path in enumerate(textures):
         data.materials.append(material(f"{name}_{layer}", path, layer,
-                                       tint if layer != tx.BARK else (1, 1, 1)))
+                                       tint if layer < tx.BARK else (1, 1, 1)))
     data.polygons.foreach_set("material_index", [mesh.layer[tri[0]] for tri in mesh.tris])
     obj = bpy.data.objects.new(name, data)
     bpy.context.scene.collection.objects.link(obj)
