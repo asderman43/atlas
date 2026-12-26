@@ -47,6 +47,8 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
 - [water](plans/water.md): water again, a new way (proposed)
+- [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
+- [chunk-records](plans/chunk-records.md): one record per chunk for culling and storage: metadata, marks, how a chunk cools (proposed)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)
@@ -95,6 +97,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [terrain-texturing](research/terrain-texturing.md): what the terrain's texturing costs, measured, and the least it can
 - [texture-repetition](research/texture-repetition.md): hiding that a texture repeats, at about one sample a pixel
 - [texture-projection-edges](research/texture-projection-edges.md): the edges where two sides' textures meet
+- [chunk-compression](research/chunk-compression.md): the fastest ways to pack samples and meshes, for memory and disk; raw notes in `research/chunk-compression-notes/`
+- [simulated-chunks](research/simulated-chunks.md): how others keep, step and save chunks with a running simulation
+- [chunk-scheduling](research/chunk-scheduling.md): memory limits, sharing cores, late ticks and safe saving
 
 ## Culling, not sorted yet
 
