@@ -1,7 +1,8 @@
 # Your own terrain textures
 
-Each material has a folder here: `grass`, `dirt`, `sand`, `stone`, `deep_stone`, `snow`, `gravel`, `moss`.
-Put files in it with these names, start the game, and they are used.
+The materials are `grass`, `dirt`, `sand`, `stone`, `deep_stone`, `snow`, `gravel` and `moss`. `materials.yaml`
+says which folder here each one takes its files from. Put files in that folder with these names, start
+the game, and they are used.
 
 | File | What | Needed |
 |---|---|---|
@@ -20,5 +21,18 @@ Put files in it with these names, start the game, and they are used.
 A file that is missing or can't be read is said in the log, and that material is drawn as the code makes it.
 The first start after a change takes about a second longer; the result is kept in `data/cache/`.
 
-The pictures here now are drawn by the game's own code: `cargo run --release --example make_textures`
-**writes over them**, yours too.
+## From a photo
+
+The texture maker makes these files from a picture of rock or ground, by questions, and shows you the
+result before it saves anything: `uv run --project tools texture_maker` (`tools/texture_maker/README.md`,
+with an example). It saves under a name of your own and can set `materials.yaml` for you.
+
+Rock (`stone`, `deep_stone`) is laid in the game as patches, each showing another part of the texture, so
+that copies don't line up. Any texture that tiles will do.
+
+## Where the pictures here are from
+
+- `marble`, `marble_deep`: cut from "marble_cliff_05" with the texture maker. `stone` and `deep_stone` use them now.
+- The others are drawn by the game's own code: `cargo run --release --example make_textures`
+  **writes over them**, yours too, but not over a folder with a name of its own. `stone` and
+  `deep_stone`, the cracked slabs, are still there: set `stone: stone, 32` in `materials.yaml` for them.
