@@ -206,7 +206,6 @@ impl Fan {
             *at = at.max(now - AGAIN);
         }
         self.through.end_rest(self.still, now);
-        self.through.end_rest(self.still, now);
         self.still = now;
     }
 
