@@ -199,6 +199,9 @@ impl Fan {
         for m in self.met.values_mut().filter(|m| m.at >= self.still) {
             m.at = m.at.max(now - AGAIN);
         }
+        for at in self.parts.values_mut().flatten().filter(|at| **at >= self.still) {
+            *at = at.max(now - AGAIN);
+        }
         self.still = now;
     }
 

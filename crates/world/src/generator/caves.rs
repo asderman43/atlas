@@ -155,12 +155,12 @@ impl<V: Lanes> Row<V> {
     /// The lanes of `on` are no further than `distance`, which may be `error` off.
     #[inline(always)]
     fn dig(&mut self, on: V::Mask, distance: V, error: f32) {
-        if error > 0.0 {
-            // Whether it was dug at all matters too (`base`).
-            self.unsure(on, distance - self.base, error);
-            let counts = V::and(on, distance.lt(self.distance + V::all(error)));
-            self.error = V::pick(counts, V::all(error), self.error);
-        }
+        // (With exact noises both are 0 and nothing is in doubt.)
+        let (zero, either) = (V::all(0.0), self.error + V::all(error));
+        // Whether it was dug at all matters too (`base`, off by no more than `self.error`).
+        self.doubt = V::or(self.doubt, V::and(V::and(on, zero.lt(either)), (distance - self.base).abs().le(either)));
+        let counts = V::and(on, distance.lt(self.distance + either));
+        self.error = V::pick(counts, self.error.max(V::all(error)), self.error);
         self.distance = V::pick(on, self.distance.min(distance), self.distance);
     }
 
@@ -245,7 +245,7 @@ pub(super) fn carve<V: Lanes, N: Noise<V>>(c: &Below<V>, at: &mut Rows<V>, noise
             row.allow = deep_allowed(c.deep, row.y);
             let on = V::and(has, row.distance.gt(-margin));
             if N::SLACK > 0.0 {
-                row.doubt = V::or(row.doubt, V::and(V::and(on, zero.lt(row.error)), (row.distance + margin).abs().le(row.error)));
+                row.doubt = V::or(row.doubt, V::and(V::and(has, zero.lt(row.error)), (row.distance + margin).abs().le(row.error)));
             }
             row.deep = V::and(on, row.allow.gt(zero));
             row.deep

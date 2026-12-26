@@ -1085,7 +1085,15 @@ pub fn stream_terrain(
         info!("frame: {} building, {} queued; lacking {}: {}", lod.pending.len(), lod.stats.queue, out.len(), out.join("; "));
         lod.stats.queue = 0;
     }
-    let (retire, shown) = swap(&lod.wanted, &lod.resident);
+    // A stand-in that a line got to and that is being built isn't there yet: the old node in its
+    // place waits for it.
+    let waiting = |k: &NodeKey| lod.beyond.contains(k) && (lod.stale.contains(k) || lod.pending.contains_key(k));
+    let (retire, shown) = if lod.beyond.iter().any(waiting) {
+        let there: HashMap<NodeKey, ()> = lod.resident.keys().filter(|k| !waiting(k)).map(|k| (*k, ())).collect();
+        swap(&lod.wanted, &there)
+    } else {
+        swap(&lod.wanted, &lod.resident)
+    };
     lod.stats.retired += retire.len() as u32;
     for key in retire {
         lod.retire(&mut commands, &mut meshes, &handles, &mut culling, &time, key);

@@ -165,3 +165,27 @@ fn what_is_not_met_again_goes() {
         assert!(!w.fan.draws(hidden, w.now), "dug {dug}: drawn {:.2} s after it was last met", w.now - now);
     }
 }
+
+/// Of a chunk a line gets into, every eighth on its way counts: one from over the ground down to
+/// a floor in the lower half marks the lower eighth too. After a long rest they still count for
+/// a while.
+#[test]
+fn a_line_marks_the_eighths_on_its_way() {
+    let big = NodeKey { level: 1, index: IVec3::ZERO };
+    // Rock under y 20 of 2..122, seen from high on the -x side.
+    let solid = |p: Vec3| p.y < 20.0;
+    let mut fan = Fan::default();
+    fan.set_chunks([big], Vec3::ZERO);
+    let m = masks(big, &solid);
+    fan.learned(big, Known::of(m.as_deref().map_err(|s| *s)));
+    let mut now = 0.0;
+    for _ in 0..300 {
+        now += 0.016;
+        fan.look(Eyes { now: Vec3::new(-30.0, 140.0, 30.0), velocity: Vec3::ZERO, facing: None }, now, 512);
+    }
+    // The floor is in the four lower eighths.
+    assert_eq!(fan.parts(now, 1.0)[&big] & 0b0011_0011, 0b0011_0011);
+    now += 10.0;
+    fan.changed(now);
+    assert_eq!(fan.parts(now + 0.1, 1.0)[&big] & 0b0011_0011, 0b0011_0011);
+}
