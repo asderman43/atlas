@@ -45,11 +45,11 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [chunk-speed](plans/chunk-speed.md): chunks made and shown sooner, the same world (agreed, an experiment)
 - [culling-speed](plans/culling-speed.md): how fast the culling pass can be (agreed, an experiment)
 - [graphics](plans/graphics.md): the graphics plan, read first: look, shared design, budget, order, questions (proposed)
-- [graphics-checklist](plans/graphics-checklist.md): the graphics work: the brief and what is done (open)
-- [graphics/lighting](plans/graphics/lighting.md): vertex light, sun shadows from the generator, ambient occlusion (proposed)
-- [graphics/vegetation](plans/graphics/vegetation.md): trees, bushes, grass, ferns, mushrooms (proposed)
-- [graphics/look](plans/graphics/look.md): textures, palettes, haze, image settings (proposed)
-- [graphics/character](plans/graphics/character.md): the player character, its shadow and the torch (proposed)
+- [graphics-checklist](plans/graphics-checklist.md): the graphics work: the brief, your decisions and what is done (open)
+- [graphics/lighting](plans/graphics/lighting.md): vertex light and vertex shadows, ambient occlusion (proposed)
+- [graphics/renderer](plans/graphics/renderer.md): the game's own pipelines on Bevy 0.20, sky, texture settings (proposed)
+- [graphics/vegetation](plans/graphics/vegetation.md): trees and bushes (proposed)
+- [graphics/look](plans/graphics/look.md): textures, colours, sky and haze (proposed)
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
@@ -97,6 +97,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [object-visibility](research/object-visibility.md): which objects to draw when chunks are hidden: seven ways and their numbers
 - [objects-visibility-rules](research/objects-visibility-rules.md): which objects other engines draw when visibility is known per cell
 - [objects-unbuilt-chunks](research/objects-unbuilt-chunks.md): knowing the objects of chunks that are not built
+- [bevy-render](research/bevy-render.md): what Bevy 0.20 already does for the game's drawing, and what an own renderer would add
 - [objects-drawing](research/objects-drawing.md): merged meshes or instances in Bevy 0.16, and what is multi-drawn
 - [culling-metadata-encodings](research/culling-metadata-encodings.md): small encodings of what a chunk lets through, from the literature
 - [culling-metadata-sampling](research/culling-metadata-sampling.md): finding what is in sight by lines, and streaming by it, from the literature

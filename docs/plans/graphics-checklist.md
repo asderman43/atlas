@@ -32,6 +32,20 @@ References sent (not kept in the repo, they are other people's pictures):
 | 6 | The Witcher 3, ferns and giant mushrooms | the world wished for |
 | 7 | Ocarina of Time 3D cover art | the world wished for |
 
+## Decisions, in the user's words (2026-12-26)
+
+- "no character still that is gonna be a different story altogether, do not do the shadow height map
+  that is just plain stupid, textures I love the idea. Okay so Ocarina of TIme 3D colorful. Make AA on
+  textures configurable, No night and day cycle, leave sky blue, Do not make a character we are doing
+  only noclip, Soft and readable, but its gonna be vertex lighting shadows, 7) sure, actually leave
+  the grass alone for now, that is gonna be future. I think tree height is tall enough, 10) yes. Use the
+  new bevy 0.20 render graph to make a specialized render system for this game, because it is not using
+  any of Bevy advanced features."
+
+The numbers answer the plan's table of questions as it was then: 7, overhangs and pits may be shaded
+roughly; 10, 12 shapes for every kind. These replace parts of the brief above: the PS2 look, the
+character, "no AA on textures" (now a setting), grass.
+
 ## Checklist
 
 - [x] Own branch, `graphics-plan` under `docs/`-type branches
@@ -42,9 +56,10 @@ References sent (not kept in the repo, they are other people's pictures):
 - [x] What the code does now: light, sky light, far terrain, trees, grass, budget
 - [x] Vertex lighting and sun shadows on this terrain, the missing mountains
 - [x] Grass: as dense and as far as the machine allows, LODs
-- [x] Trees and bushes: instancing in Bevy 0.16, cut-out leaves, LODs, impostors, 12 per type
+- [x] Trees and bushes: instancing, cut-out leaves, LODs, impostors, 12 per type
+- [x] What Bevy 0.20 offers an own renderer
 - [x] The look: what PS2, Halo CE, MGS3, Gothic 2 did; textures without smoothing
-- [x] Character, torch and character shadow
+- [x] Character, torch and character shadow (dropped from the plan: a later story)
 
 ### Tools
 
@@ -56,20 +71,19 @@ References sent (not kept in the repo, they are other people's pictures):
 
 ### Experiments (branches `experiment/...`, never merged)
 
-On hold: the user said "stop any type of coding yet". Four were started and stopped, none measured.
+On hold: the user said "stop any type of coding yet". Four were started and stopped uncommitted,
+none measured; see [graphics](graphics.md#trials).
 
-Four were started and stopped uncommitted when the user said no coding yet; see
-[graphics](graphics.md), "Experiments".
-
-- [ ] Baked sun visibility: cost, memory, distant mountains
-- [ ] Grass density and distance: frame times on the GTX 1060
-- [ ] Trees: instanced against merged meshes
+- [ ] Vertex shadows: the land test against an exact march, pictures
+- [ ] Trees: instanced against merged meshes, cost of leaf cards
 - [ ] A tree and a bush made by script in Blender
-- [ ] Texture filtering: nearest against smooth, pictures
+- [ ] Hard or smooth texels and texture density, pictures
+- [ ] Later, with the grass: density and distance
 
 ### Plan
 
-- [x] [graphics.md](graphics.md): look, lighting, grass, trees, bushes, textures, character, order of work
+- [x] [graphics.md](graphics.md): look, light, renderer, trees, bushes, textures, order of work
 - [x] Budget: frame time and memory for each part
-- [x] Independent review of the plan, and its findings fixed
-- [ ] Committed (done); the user reads it and says yes or no
+- [x] Independent review of the first plan, and its findings fixed
+- [x] The user read the first plan and decided (above); the plan rewritten
+- [ ] The user answers the open questions and says yes to coding
