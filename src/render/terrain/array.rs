@@ -25,7 +25,7 @@ use atlas_voxel::CHANNELS;
 use super::{bc7, broad, sources};
 
 /// Raised when what is made of the same files changes.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// How the array is made.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +69,7 @@ impl Shape {
 pub fn load(dir: &Path, cache: &Path, shape: Shape) -> Layers {
     let (sources, mut warnings) = sources::find(dir);
     let key = key(&sources, shape);
+    clear_unfinished(cache);
     if let Some(layers) = read(cache, &key, shape) {
         warnings.iter().for_each(|w| warn!("{w}"));
         return layers;
@@ -160,13 +161,39 @@ fn mipped(mut texels: Vec<u8>, shape: Shape, out: &mut Vec<u8>) {
 
 const MAGIC: &[u8; 8] = b"atlastex";
 
+/// Removes files [`write`] was cut off at: those a day old, as another start may be writing one now.
+fn clear_unfinished(cache: &Path) {
+    let start = format!("{}.", cache.file_stem().unwrap_or_default().to_string_lossy());
+    for entry in cache.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let process = name.strip_prefix(&start).and_then(|n| n.strip_suffix(".tmp"));
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if process.is_some_and(|p| p.parse::<u32>().is_ok()) && age.is_some_and(|a| a.as_secs() > 24 * 3600) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Tells damaged bytes from those written: as FNV-1a, but eight bytes at a time.
+fn checksum(parts: [&[u8]; 3]) -> [u8; 8] {
+    let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x0100_0000_01b3).rotate_left(23);
+    let mut h = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        let (words, rest) = part.as_chunks::<8>();
+        h = words.iter().fold(h, |h, w| mix(h, u64::from_le_bytes(*w)));
+        h = rest.iter().fold(h, |h, b| mix(h, *b as u64));
+    }
+    h.to_le_bytes()
+}
+
 fn read(path: &Path, key: &str, shape: Shape) -> Option<Layers> {
     let mut file = std::fs::File::open(path).ok()?;
-    let mut head = vec![0; MAGIC.len() + 4 + key.len() + CHANNELS * 4 + broad::BYTES];
+    let mut head = vec![0; MAGIC.len() + 4 + key.len() + 8 + CHANNELS * 4 + broad::BYTES];
     file.read_exact(&mut head).ok()?;
     let (magic, rest) = head.split_at(MAGIC.len());
     let (length, rest) = rest.split_at(4);
     let (said, rest) = rest.split_at(key.len());
+    let (sum, rest) = rest.split_at(8);
     let (repeats, broad) = rest.split_at(CHANNELS * 4);
     if magic != MAGIC || length != (key.len() as u32).to_le_bytes() || said != key.as_bytes() {
         return None;
@@ -176,6 +203,9 @@ fn read(path: &Path, key: &str, shape: Shape) -> Option<Layers> {
     }
     let mut data = Vec::with_capacity(shape.bytes());
     file.read_to_end(&mut data).ok()?;
+    if sum != checksum([repeats, broad, &data]) {
+        return None;
+    }
     let repeats = std::array::from_fn(|i| f32::from_le_bytes(std::array::from_fn(|b| repeats[i * 4 + b])));
     (data.len() == shape.bytes()).then_some(Layers { shape, repeats, broad: broad.to_vec(), data })
 }
@@ -186,17 +216,18 @@ fn write(path: &Path, key: &str, layers: &Layers) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let beside = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = std::fs::File::create(&beside)?;
-    file.write_all(MAGIC)?;
-    file.write_all(&(key.len() as u32).to_le_bytes())?;
-    file.write_all(key.as_bytes())?;
-    for r in layers.repeats {
-        file.write_all(&r.to_le_bytes())?;
-    }
-    file.write_all(&layers.broad)?;
-    file.write_all(&layers.data)?;
-    drop(file);
-    std::fs::rename(&beside, path).inspect_err(|_| _ = std::fs::remove_file(&beside))
+    let repeats = layers.repeats.map(f32::to_le_bytes);
+    let repeats = repeats.as_flattened();
+    let (length, sum) = ((key.len() as u32).to_le_bytes(), checksum([repeats, &layers.broad, &layers.data]));
+    let written = || {
+        let mut file = std::fs::File::create(&beside)?;
+        for part in [&MAGIC[..], &length, key.as_bytes(), &sum, repeats, &layers.broad, &layers.data] {
+            file.write_all(part)?;
+        }
+        drop(file);
+        std::fs::rename(&beside, path)
+    };
+    written().inspect_err(|_| _ = std::fs::remove_file(&beside))
 }
 
 impl Layers {
@@ -254,6 +285,46 @@ mod tests {
             assert_eq!(read(&cache, &key(&sources, shape), shape).as_ref(), Some(&made));
             assert_eq!(read(&cache, &key(&sources, Shape::new(8, true)), Shape::new(8, true)), None);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A flipped bit anywhere in it is found, and the array made again.
+    #[test]
+    fn a_damaged_cache_is_not_used() {
+        let dir = std::env::temp_dir().join(format!("atlas-array-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (cache, shape) = (dir.join("terrain.bin"), Shape::new(16, true));
+        let layers = Layers { shape, repeats: [0.5; CHANNELS], broad: vec![7; broad::BYTES], data: (0..shape.bytes()).map(|i| i as u8).collect() };
+        write(&cache, "key", &layers).unwrap();
+        assert_eq!(read(&cache, "key", shape).as_ref(), Some(&layers));
+        let whole = std::fs::read(&cache).unwrap();
+        let head = MAGIC.len() + 4 + 3 + 8;
+        for at in [head, head + CHANNELS * 4 + 5, whole.len() - shape.bytes(), whole.len() - 1] {
+            let mut damaged = whole.clone();
+            damaged[at] ^= 4;
+            std::fs::write(&cache, damaged).unwrap();
+            assert_eq!(read(&cache, "key", shape), None, "byte {at}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What another start may still be writing stays, and what isn't ours.
+    #[test]
+    fn unfinished_files_go_after_a_day() {
+        let dir = std::env::temp_dir().join(format!("atlas-array-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+        for (name, aged) in [("terrain.1.tmp", true), ("terrain.2.tmp", false), ("terrain.bin", true), ("terrain.mine.tmp", true), ("other.1.tmp", true)] {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            if aged {
+                file.set_modified(old).unwrap();
+            }
+        }
+        clear_unfinished(&dir.join("terrain.bin"));
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["other.1.tmp", "terrain.2.tmp", "terrain.bin", "terrain.mine.tmp"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
