@@ -41,6 +41,9 @@ add light there.** The torches the game already has (Q) are such sources.
 
 - `colour = texel x (shade colour x a + sun colour x s x facing + torch colour x t)`. `a` is sky
   light times occlusion with **no floor**; outdoor shadows keep `a`, so they stay soft.
+- **Daylight fades into cave mouths** (the user's choice), as Minecraft's does: a level less a
+  sample through open air, 15 in all, which `sky.rs` already does inside a chunk. So only the
+  chunks next to one can light it.
 - **Open, not designed or tried:** today's sky light (`mesh/src/sky.rs`) comes in through a chunk's
   top face only, so light from a neighbour is lost and a floor of 0 would show black squares at
   chunk borders. It has to cross borders without rebuilding meshes, as the relight below does.
