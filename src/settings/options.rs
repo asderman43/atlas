@@ -173,6 +173,10 @@ fn draw_mode(v: &str) -> Result<(), String> {
     crate::render::draw::DrawMode::parse(v).map(|_| ()).ok_or_else(|| "expected normal, faces, wire or off".into())
 }
 
+fn quality(v: &str) -> Result<(), String> {
+    if ["high", "low"].contains(&v.trim()) { Ok(()) } else { Err("expected high or low".into()) }
+}
+
 fn anything(_: &str) -> Result<(), String> {
     Ok(())
 }
@@ -189,6 +193,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "frame-latency", old: Old::Is("ATLAS_FRAME_LATENCY"), group: Group::Graphics, takes: "N", check: |v| whole(v, 1, 3), default: "2", help: "Frames the graphics card may have waiting, 1 to 3. Fewer answer quicker, more run smoother." },
     Opt { name: "fov", old: Old::None, group: Group::Graphics, takes: "DEGREES", check: |v| within(v, 30.0, 75.0), default: "45", help: "How wide the view is from bottom to top, 30 to 75 degrees." },
     Opt { name: "tree-fade", old: Old::Is("ATLAS_TREE_FADE"), group: Group::Graphics, takes: "SECONDS", check: |v| within(v, 0.0, 600.0), default: "0.4", help: "Seconds a tree takes to fade from one level of detail to the next." },
+    Opt { name: "texture-quality", old: Old::None, group: Group::Graphics, takes: "high|low", check: quality, default: "high", help: "The terrain's textures: high takes 11 MB of the graphics card's memory, low a quarter of that." },
     // Controls.
     Opt { name: "mouse-sensitivity", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 0.01, 100.0), default: "1", help: "How far the view turns with the mouse; 2 is twice as far." },
     Opt { name: "fly-speed", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 2.0, 400.0), default: "20", help: "Flying speed at the start, 2 to 400 units a second; the mouse wheel changes it." },

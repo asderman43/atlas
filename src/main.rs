@@ -61,21 +61,6 @@ fn task_pools() -> TaskPoolOptions {
     }
 }
 
-/// Where the assets are. Bevy looks under `BEVY_ASSET_ROOT`, else
-/// `CARGO_MANIFEST_DIR` (set by `cargo run`), else the binary's folder: a
-/// binary started directly (`target/release/atlas`, a benchmark's copy)
-/// would find no shaders and draw the terrain not at all. Then this
-/// repository's `assets`, as built, is used.
-fn asset_path() -> String {
-    let set = |k: &str| std::env::var_os(k).is_some();
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("assets").is_dir())).unwrap_or(false);
-    if set("BEVY_ASSET_ROOT") || set("CARGO_MANIFEST_DIR") || beside {
-        "assets".into()
-    } else {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into()
-    }
-}
-
 fn main() {
     match atlas::settings::launch(std::env::args_os().skip(1)) {
         Ok(None) => {}
@@ -107,7 +92,7 @@ fn main() {
                 })
                 .set(log_plugin())
                 .set(TaskPoolPlugin { task_pool_options: task_pools() })
-                .set(AssetPlugin { file_path: asset_path(), ..default() }),
+                .set(AssetPlugin { file_path: atlas::asset_path(), ..default() }),
 
             AtlasPlugin,
             FpsOverlayPlugin {

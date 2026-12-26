@@ -1,6 +1,7 @@
 //! The climate map (`docs/design/biomes.md`): the generator's heat and moisture
-//! baked into a texture round the camera, so the terrain shader tints grass
-//! by biome (straw on the savanna, deep green in wet forest) exactly where
+//! baked round the camera, and from them two textures for the terrain shader:
+//! what the biome makes of the grass's colour (straw on the savanna, deep green
+//! in wet forest: [`Tint`]) and how much of the rock is badlands, exactly where
 //! the generator put the biomes.
 //!
 //! `SIZE`² texels of `TEXEL` world units (8 km across), re-baked on the
@@ -30,26 +31,76 @@ const REBAKE: f32 = 1500.0;
 #[derive(Resource)]
 pub struct ClimateMap {
     pub image: Handle<Image>,
+    pub badlands: Handle<Image>,
     /// World xz of texel (0, 0)'s corner; `None` before the first bake.
     origin: Option<Vec2>,
-    task: Option<Task<(Vec2, Vec<u8>)>>,
+    task: Option<Task<(Vec2, [Image; 2])>>,
 }
 
-/// A neutral map (the start's climate everywhere) to bind before the first
-/// bake lands.
-pub fn neutral_image() -> Image {
-    Image::new_fill(
-        Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        &[128, 128, 0, 255],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
+/// What a biome makes of grass: `colour * keep + brightness of colour * tint`.
+/// Drawn so, and not multiplied, a saturated green can turn yellow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tint {
+    pub keep: f32,
+    pub tint: Vec3,
+}
+
+/// A tint's channels are held as shares of this.
+const TINT_MAX: f32 = 2.0;
+
+/// The grass's tint and the share of badlands in a climate (`docs/design/biomes.md`, the
+/// same weights as `WorldGen`'s biomes).
+pub fn tint(heat: f32, moist: f32) -> (Tint, f32) {
+    let step = |lo: f32, hi: f32, v: f32| {
+        let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let desert = step(0.56, 0.66, heat) * step(0.49, 0.39, moist);
+    let tundra = step(0.36, 0.27, heat);
+    let savanna = step(0.6, 0.68, heat) * (1.0 - desert);
+    let temperate = 1.0 - (desert + savanna + tundra).min(1.0);
+    let lush = step(0.6, 0.7, moist) * temperate;
+    let plains = step(0.42, 0.33, moist) * temperate;
+    // Under autumn woods: olive, toward gold.
+    let autumn = step(0.47, 0.41, heat) * (1.0 - tundra) * step(0.4, 0.5, moist);
+    let mut out = Tint { keep: 1.0, tint: Vec3::ZERO };
+    // Toward each biome's colour at the grass's own brightness.
+    for (colour, by) in [
+        (Vec3::new(0.80, 0.66, 0.26) * 2.3, (savanna + desert).min(1.0)),
+        (Vec3::new(0.62, 0.78, 0.28) * 1.9, plains * 0.75),
+        (Vec3::new(0.22, 0.62, 0.30) * 1.8, lush * 0.7),
+        (Vec3::new(0.45, 0.66, 0.52) * 1.9, tundra * 0.6),
+        (Vec3::new(0.62, 0.62, 0.22) * 2.0, autumn * 0.55),
+    ] {
+        out.keep *= 1.0 - by;
+        out.tint = out.tint.lerp(colour, by);
+    }
+    (out, (desert + 0.5 * savanna).min(1.0))
+}
+
+/// The two textures of a baked map: the grass's tint (RGB of [`TINT_MAX`], A `keep`), and badlands.
+pub fn textures(map: &[u8]) -> [Image; 2] {
+    let (mut tints, mut badlands) = (Vec::with_capacity(map.len()), Vec::with_capacity(map.len() / 4));
+    let unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    for t in map.as_chunks::<4>().0 {
+        let (tint, bad) = tint(t[0] as f32 / 255.0, t[1] as f32 / 255.0);
+        let [r, g, b] = (tint.tint / TINT_MAX).to_array().map(unorm);
+        tints.extend([r, g, b, unorm(tint.keep)]);
+        badlands.push(unorm(bad));
+    }
+    let side = (tints.len() / 4).isqrt() as u32;
+    let image = |data, format| Image::new(Extent3d { width: side, height: side, depth_or_array_layers: 1 }, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD);
+    [image(tints, TextureFormat::Rgba8Unorm), image(badlands, TextureFormat::R8Unorm)]
+}
+
+/// The start's climate everywhere, in one texel, to bind before the first bake lands.
+pub fn neutral_images() -> [Image; 2] {
+    textures(&[128, 128, 0, 255])
 }
 
 impl ClimateMap {
-    pub fn new(image: Handle<Image>) -> Self {
-        ClimateMap { image, origin: None, task: None }
+    pub fn new(image: Handle<Image>, badlands: Handle<Image>) -> Self {
+        ClimateMap { image, badlands, origin: None, task: None }
     }
 }
 
@@ -83,19 +134,19 @@ pub fn follow_climate(
     mut materials: ResMut<Assets<TerrainMaterial>>,
 ) {
     if let Some(task) = map.task.as_mut() {
-        let Some((origin, data)) = block_on(poll_once(task)) else { return };
+        let Some((origin, made)) = block_on(poll_once(task)) else { return };
         map.task = None;
-        // A new image, not the old one changed: the material's bind group
-        // kept the texture it was made with.
-        let mut image = neutral_image();
-        image.data = Some(data);
-        let old = std::mem::replace(&mut map.image, images.add(image));
-        images.remove(&old);
+        // New images, not the old ones changed: the material's bind group
+        // kept the textures it was made with.
+        let [tints, badlands] = made.map(|image| images.add(image));
+        images.remove(&std::mem::replace(&mut map.image, tints));
+        images.remove(&std::mem::replace(&mut map.badlands, badlands));
         map.origin = Some(origin);
         info!("climate map baked round {}", origin + SIZE as f32 * TEXEL * 0.5);
         if let Some(m) = materials.get_mut(&lod.material) {
             m.extension.params = Vec4::new(m.extension.params.x, origin.x, origin.y, 1.0 / (SIZE as f32 * TEXEL));
             m.extension.climate = map.image.clone();
+            m.extension.badlands = map.badlands.clone();
         }
         return;
     }
@@ -110,7 +161,7 @@ pub fn follow_climate(
     let gen = lod.gen.clone();
     map.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         let started = std::time::Instant::now();
-        let map = bake(&gen, origin);
+        let map = textures(&bake(&gen, origin));
         info!("climate map made in {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
         (origin, map)
     }));
@@ -119,6 +170,19 @@ pub fn follow_climate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The start's grass is the texture's own, and a savanna's is straw: more red than green.
+    #[test]
+    fn the_start_tints_nothing_and_a_savanna_much() {
+        let (start, bad) = tint(128.0 / 255.0, 128.0 / 255.0);
+        assert_eq!((start, bad), (Tint { keep: 1.0, tint: Vec3::ZERO }, 0.0));
+        let (savanna, bad) = tint(0.8, 0.6);
+        assert!(savanna.keep < 0.4 && savanna.tint.x > savanna.tint.z * 2.0 && bad == 0.5, "{savanna:?} {bad}");
+        for i in 0..100 {
+            let (t, _) = tint(i as f32 / 99.0, (i * 37 % 100) as f32 / 99.0);
+            assert!(t.tint.max_element() <= TINT_MAX, "{t:?} is held as shares of {TINT_MAX}");
+        }
+    }
 
     /// The map reads what the generator says, texel by texel, and the
     /// start's climate is neutral (no tint where the tests' world is).

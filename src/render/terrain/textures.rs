@@ -1,10 +1,6 @@
-//! Procedural low-resolution terrain textures, one array layer per material
-//! channel, so the demo needs no image assets.
-//!
-//! 32×32 texels with a small palette per material: the chunky handheld look.
-//! Sampled linearly, with `terrain.wgsl` keeping texels hard-edged itself
-//! (antialiased to one pixel), since nearest filtering shimmers as the camera
-//! moves. Mipmaps are box-filtered, so distant terrain doesn't shimmer.
+//! The terrain textures as the code makes them: 32×32 texels with a small
+//! palette per material. The game drew these before it had files
+//! (`sources.rs`); now a material is drawn so when its file is missing.
 //!
 //! Alpha is a **height map** (grass blades and pebbles high, stone joints
 //! low). `terrain.wgsl` blends materials by it: where two meet, the taller
@@ -246,6 +242,18 @@ fn texel(material: u32, variant: u32, x: u32, y: u32) -> (usize, f32) {
             }
         }
     }
+}
+
+/// Material `material`'s first variant: `SIZE`² texels of RGBA8.
+pub fn tile(material: u32) -> Vec<u8> {
+    let pal = palette(material);
+    (0..SIZE * SIZE)
+        .flat_map(|i| {
+            let (k, h) = texel(material, 0, i % SIZE, i / SIZE);
+            let [r, g, b] = pal[k];
+            [r, g, b, (h * 255.0).round() as u8]
+        })
+        .collect()
 }
 
 /// Builds the texture array, mipmapped.

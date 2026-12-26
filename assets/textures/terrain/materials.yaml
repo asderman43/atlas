@@ -1,0 +1,11 @@
+# The terrain's materials: the folder a material's files are in, and how many
+# units of the world one copy of them covers (32: a tree is about 8 tall).
+# README.md says which files. A material left out takes the folder of its name, and 32.
+grass: grass, 32
+dirt: dirt, 32
+sand: sand, 32
+stone: stone, 32
+deep_stone: deep_stone, 32
+snow: snow, 32
+gravel: gravel, 32
+moss: moss, 32
