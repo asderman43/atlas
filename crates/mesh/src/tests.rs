@@ -202,6 +202,19 @@ fn stone_faces_are_flat_shaded() {
     }
 }
 
+/// A position has one gradient, whichever triangle asks, and it is what a smooth
+/// material's normal there is.
+#[test]
+fn flat_faces_keep_the_smooth_normal_beside_theirs() {
+    let [stone, grass] = [Material::Stone, Material::Grass].map(|m| mesh(&test_maps::hills(20, m)));
+    let smooth: HashMap<_, _> = grass.positions.iter().map(|p| p.to_array().map(f32::to_bits)).zip(&grass.normals).collect();
+    assert!(!stone.is_empty() && stone.gradients.len() == stone.vertex_count());
+    for (p, g) in stone.positions.iter().zip(&stone.gradients) {
+        assert_eq!(Some(&g), smooth.get(&p.to_array().map(f32::to_bits)), "at {p}");
+    }
+    assert_eq!(grass.normals, grass.gradients);
+}
+
 #[test]
 fn weights_follow_the_material() {
     let s = mesh(&test_maps::hills(16, Material::Sand));

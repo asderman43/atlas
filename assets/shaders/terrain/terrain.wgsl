@@ -1,14 +1,14 @@
 // Terrain: each pixel takes one sample of one material's texture, but for the
-// few near a border between materials, or between patches of rock, which take two.
+// few near a border: between materials, sides or patches of rock. They take two, or three.
 //
-// - **One projection.** A triangle is textured from the side it faces most, so
-//   its texture coordinates are two of the world's three, and the hardware's
-//   own derivatives hold: the whole triangle, and so every quad, agrees.
+// - **One projection**, two of the world's three coordinates: the side the smooth
+//   normal points to most. It is a function of the place, so where another side takes
+//   over, in a narrow band (`SIDE_BAND`), the two are blended by height near the camera.
 // - **One material.** The mesher's vertices are of one material each. A
 //   triangle whose three agree needs no more; near the others' borders, and near
 //   the camera, a second is blended in by height, which is the texture's alpha: the
 //   taller texel wins (pebbles over sand) instead of the two fading into mud.
-// - **Rock in shifted patches** (`sample_at`), so that its copies don't line up.
+// - **Rock in shifted patches** (`PATCHES`), so that its copies don't line up.
 // - **What changes slowly is in small maps**, not worked out here: the broad
 //   noise (`render/terrain/broad.rs`), what the biome makes of the grass and
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
@@ -38,8 +38,8 @@
 struct TerrainVertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
-    // xyz: a smooth vertex's normal (zero for a flat one); w: the sky light
-    // as 1-127, negative if flat.
+    // xyz: the smooth normal, a flat vertex's too; w: the sky light as 1-127,
+    // negative if flat.
     @location(1) normal: vec4<f32>,
     // Channels 0-3: grass, dirt, sand, stone.
     @location(2) weights: vec4<f32>,
@@ -88,8 +88,8 @@ fn fragment(in: FaceOutput) -> @location(0) vec4<f32> {
 #else
 struct Varying {
     @builtin(position) position: vec4<f32>,
-    // 11 numbers, and no more: a twelfth takes a tenth of a millisecond here
-    // (GTX 1060, `docs/research/terrain-texturing.md`).
+    // 13 numbers, and no more: each costs, on a GTX 1060
+    // (`docs/research/terrain-texturing.md`).
     //
     // From the camera, so its derivatives stay exact near it.
     @location(0) offset: vec3<f32>,
@@ -98,6 +98,8 @@ struct Varying {
     // xyz: channels 4-6; the last is what they leave of 1. w: the smooth normal's
     // y, or 2 at a flat vertex (the triangle's own is right there).
     @location(2) rest: vec4<f32>,
+    // The smooth normal's x and z: the side a texture is seen from.
+    @location(6) slope: vec2<f32>,
 #ifdef TERRAIN_LIT
     // xyz: normal, w: 1 if flat.
     @location(3) normal: vec4<f32>,
@@ -143,11 +145,12 @@ fn vertex(v: TerrainVertex) -> Varying {
 
     out.offset = world - view.world_position;
     out.weights = v.weights;
+    out.slope = v.normal.xz;
     out.rest = vec4(v.weights2.xyz, select(v.normal.y, 2.0, v.normal.w < 0.0));
 #ifdef TERRAIN_LIT
     // Nodes are only moved and scaled evenly: normals keep their direction.
     // Not normalised: a flat vertex's is zero.
-    out.normal = vec4(v.normal.xyz, select(0.0, 1.0, v.normal.w < 0.0));
+    out.normal = select(vec4(v.normal.xyz, 0.0), vec4(0.0, 0.0, 0.0, 1.0), v.normal.w < 0.0);
     out.sky = (abs(v.normal.w) * 127.0 - 1.0) / 126.0;
     out.instance_index = v.instance_index;
 #endif
@@ -230,40 +233,92 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
 
 // Rock is laid in patches, each the texture shifted elsewhere, so that no copy lies
 // beside its like. The patches are bands of a slow noise, `PATCHES` over its whole
-// range: some 10 to 25 units wide. It is read along the face, not as `slow` is, which
-// would stretch them on walls.
+// range, that also climb with the height: 10 to 25 units wide. They are of the place
+// and not of the side the texture is seen from, so both projections change at one line.
 const PATCHES: f32 = 6.0;
+const PATCH_CLIMB: f32 = 0.06;
 // How far a patch goes on under its neighbour, in bands (a unit or two).
 const PATCH_EDGE: f32 = 0.12;
+
+// How near the second side of a slope must be to its first to be blended in: as much of
+// the smooth normal's length.
+const SIDE_BAND: f32 = 0.15;
 
 fn shift(band: f32) -> vec2<f32> {
     let h = ihash(bitcast<u32>(i32(band)));
     return vec2(f32(h & 0xffffu), f32(h >> 16u)) / 65536.0;
 }
 
-// A material's texel. `along` and `down` are `uv`'s derivatives, passed because
-// neighbouring pixels can be of materials of other sizes and of other patches.
-fn sample_at(channel: u32, uv: vec2<f32>, along: vec2<f32>, down: vec2<f32>, near: bool) -> vec4<f32> {
+// Two of three coordinates: what is seen from side 0 (x), 1 (y, from above) or 2 (z).
+fn seen(p: vec3<f32>, side: u32) -> vec2<f32> {
+    return select(vec2(select(p.x, p.z, side == 0u), -p.y), p.xz, side == 1u);
+}
+
+// Which side a texture is seen from, and the next one, with its share of the pixel:
+// 0 to a half. The weights go to zero at the band's edge, and the third side's with
+// them, so nothing steps where the sides change places.
+struct Sides {
+    first: u32,
+    second: u32,
+    share: f32,
+}
+
+fn sides(normal: vec2<f32>, face: vec3<f32>) -> Sides {
+    // A facet at a crease can lie far from the smooth normal. From a side it hardly shows,
+    // a texture would smear down it, so that side is out there, with a hard edge.
+    let shows = smoothstep(vec3(0.2), vec3(0.45), abs(face) * inverseSqrt(max(dot(face, face), 1e-30)));
+    let n = shows * vec3(abs(normal.x), sqrt(max(1.0 - dot(normal, normal), 0.0)), abs(normal.y));
+    let most = max(n.x, max(n.y, n.z));
+    var w = max(n - most + SIDE_BAND, vec3(0.0));
+    w -= min(w.x, min(w.y, w.z));
+    var out: Sides;
+    out.first = select(select(2u, 0u, n.x >= n.z), 1u, n.y >= max(n.x, n.z));
+    let others = w * vec3(f32(out.first != 0u), f32(out.first != 1u), f32(out.first != 2u));
+    out.second = select(select(2u, 0u, others.x > 0.0), 1u, others.y > 0.0);
+    out.share = (others.x + others.y + others.z) / (w.x + w.y + w.z + 1e-5);
+    return out;
+}
+
+// What a pixel's textures are read by. The derivatives are passed, because
+// neighbouring pixels can be of materials of other sizes, other sides and patches.
+struct Place {
+    world: vec3<f32>,
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    sides: Sides,
+    patches: f32,
+}
+
+fn sample_side(p: Place, channel: u32, side: u32, moved: vec2<f32>) -> vec4<f32> {
     let size = repeats[channel >> 2u][channel & 3u];
-    var at = uv * size;
-    var edge = PATCH_EDGE;
-    var beside = 0.0;
-    if (channel == STONE || channel == DEEP_STONE) {
-        let bands = textureSampleGrad(broad, textures_sampler, uv / BROAD_UNITS, along / BROAD_UNITS, down / BROAD_UNITS).w * PATCHES;
-        let band = floor(bands);
-        let over = bands - band;
-        edge = min(over, 1.0 - over);
-        beside = select(band - 1.0, band + 1.0, over > 0.5);
-        at += shift(band);
+    return textureSampleGrad(textures, textures_sampler, seen(p.world, side) * size + moved, channel, seen(p.dx, side) * size, seen(p.dy, side) * size);
+}
+
+// A material's texel. One sample, or two where `blend` and another side or another
+// patch comes in: of the two the one with the larger share, less the other's, so that it
+// is at nothing where they change places. The taller texel wins.
+fn sample_at(p: Place, channel: u32, blend: bool) -> vec4<f32> {
+    let rock = channel == STONE || channel == DEEP_STONE;
+    let band = floor(p.patches);
+    let over = p.patches - band;
+    var moved = vec2(0.0);
+    if (rock) { moved = shift(band); }
+    let texel = sample_side(p, channel, p.sides.first, moved);
+    if (!blend) { return texel; }
+    let side = p.sides.share;
+    let piece = select(0.0, max(0.5 - 0.5 * min(over, 1.0 - over) / PATCH_EDGE, 0.0), rock);
+    let lead = abs(side - piece);
+    if (lead < 0.004) { return texel; }
+    // Of the four (either side in either patch) the largest two, less the third.
+    let share = lead / (lead + (1.0 - max(side, piece)) * (1.0 - 2.0 * min(side, piece)));
+    var other: vec4<f32>;
+    if (side > piece) {
+        other = sample_side(p, channel, p.sides.second, moved);
+    } else {
+        other = sample_side(p, channel, p.sides.first, shift(select(band - 1.0, band + 1.0, over > 0.5)));
     }
-    let texel = textureSampleGrad(textures, textures_sampler, at, channel, along * size, down * size);
-    // Where two patches meet, near the camera, both: the taller texel wins.
-    if (near && edge < PATCH_EDGE) {
-        let other = textureSampleGrad(textures, textures_sampler, uv * size + shift(beside), channel, along * size, down * size);
-        let higher = texel.a - other.a + edge / PATCH_EDGE;
-        return mix(other, texel, clamp(0.5 + 0.5 * higher / BLEND_DEPTH, 0.0, 1.0));
-    }
-    return texel;
+    let higher = (texel.a - other.a) * min(1.0, 5.0 * share) + 1.0 - 2.0 * share;
+    return mix(other, texel, clamp(0.5 + 0.5 * higher / BLEND_DEPTH, 0.0, 1.0));
 }
 
 // A material as it is here: its texture's colour, and what the place makes of it.
@@ -365,12 +420,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let dx = dpdx(offset);
     let dy = dpdy(offset);
     let face = cross(dx, dy);
-    let steep = abs(face);
-    // The two coordinates the triangle shows most of. Marching cubes makes many
-    // at just 45 degrees, where rounding would choose pixel by pixel: so not there.
-    let level = steep.y * 1.05 >= max(steep.x, steep.z);
-    let sideways = steep.x * 1.05 > steep.z;
-    let uv = select(vec2(select(world.x, world.z, sideways), -world.y), world.xz, level);
+    let side = sides(in.slope, face);
 
     // Each vertex is of one material: where all three are of the same, its weight is
     // 1 (moss: all others' are 0), and the channel is 7 less what each is under it.
@@ -381,7 +431,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let one = squares > 0.99 || squares < 1e-4;
 #ifdef EXP_LEAST
     // The least that is still each triangle's own material on its own side.
-    return finish(textureSample(textures, textures_sampler, uv * repeats[two.channel.x >> 2u][two.channel.x & 3u], two.channel.x).rgb, world, in.position);
+    return finish(textureSample(textures, textures_sampler, seen(world, side.first) * repeats[two.channel.x >> 2u][two.channel.x & 3u], two.channel.x).rgb, world, in.position);
 #else
     let slow = textureSample(broad, textures_sampler, (world.xz + world.y * 0.37) / BROAD_UNITS);
     // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
@@ -402,16 +452,16 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     }
 
     let channel = two.channel.x;
-    let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
-    let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
     let near = dot(offset, offset) < BLEND_REACH * BLEND_REACH;
-    let texel = sample_at(channel, uv, along, down, near);
+    let place = Place(world, dx, dy, side, slow.w * PATCHES + world.y * PATCH_CLIMB);
+    let texel = sample_at(place, channel, near);
     var colour = look(channel, texel.rgb, world, slow);
     // Near a border the second one too, blended by height plus weight. Farther than
     // `BLEND_REACH` the line between the two is as sharp either way.
     if (two.weight.y > 0.01 && near) {
         let other = two.channel.y;
-        let second = sample_at(other, uv, along, down, near);
+        // One sample of it, so three in all at most.
+        let second = sample_at(place, other, false);
         let higher = texel.a + two.weight.x - second.a - two.weight.y;
         // The taller covers the other wholly once it is `BLEND_DEPTH` over it.
         let shares = max(BLEND_DEPTH - max(vec2(-higher, higher), vec2(0.0)), vec2(0.0));
@@ -419,6 +469,10 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     }
     // Patches a little lighter or darker.
     colour *= 0.75 + 0.5 * slow.x;
+#ifdef EXP_BAND
+    // Where two sides are blended: red, the more the nearer to halves.
+    colour = mix(colour, vec3(0.9, 0.05, 0.05), select(0.0, 0.3 + side.share, near && side.share > 0.004));
+#endif
 #ifdef TERRAIN_LIT
     let toward_eye = select(face, -face, dot(face, offset) > 0.0);
     colour = lit(in, world, normalize(toward_eye), colour);

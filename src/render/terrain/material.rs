@@ -22,10 +22,10 @@ use atlas_voxel::CHANNELS;
 
 use crate::render::draw::{self, DrawMode};
 
-/// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light
+/// The smooth normal in xyz (the density's slope, [`Surface::gradients`]), which the
+/// textures' projections are chosen and blended by; w: the sky light
 /// (`world/light.rs`) as 1–127, negative for a flat vertex (its triangles
-/// take their face normal). Interpolated, `xyz + flat · face` is the old
-/// per-copy normal exactly.
+/// take their face normal).
 pub const ATTRIBUTE_TERRAIN_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("TerrainNormal", 988_540_001, VertexFormat::Snorm8x4);
 /// Material weights, channels 0–3 (grass, dirt, sand, stone).
 pub const ATTRIBUTE_TERRAIN_WEIGHTS: MeshVertexAttribute = MeshVertexAttribute::new("TerrainWeights", 988_540_002, VertexFormat::Unorm8x4);
@@ -37,7 +37,7 @@ pub const ATTRIBUTE_TERRAIN_WEIGHTS2: MeshVertexAttribute = MeshVertexAttribute:
 /// normal is the face normal of every triangle using it is a flat-shaded
 /// corner: copies of it at one position with the same weights become one.
 pub fn terrain_mesh(surface: Surface, light: impl Fn(Vec3) -> f32) -> Mesh {
-    let Surface { positions, normals, weights, indices } = surface;
+    let Surface { positions, normals, gradients, weights, indices } = surface;
     let face = |t: &[u32]| {
         let [a, b, c] = [0, 1, 2].map(|i| positions[t[i] as usize]);
         (b - a).cross(c - a).normalize_or_zero()
@@ -68,8 +68,8 @@ pub fn terrain_mesh(surface: Surface, light: impl Fn(Vec3) -> f32) -> Mesh {
         pos.push(positions[v].to_array());
         // w: the sky light as 1–127, negative when flat.
         let l = 1 + (light(positions[v]).clamp(0.0, 1.0) * 126.0).round() as i8;
-        let n = if flat[v] { [0, 0, 0, -l] } else { [snorm(normals[v].x), snorm(normals[v].y), snorm(normals[v].z), l] };
-        nor.push(n);
+        let g = gradients[v];
+        nor.push([snorm(g.x), snorm(g.y), snorm(g.z), if flat[v] { -l } else { l }]);
         wei.push([w[0], w[1], w[2], w[3]]);
         wei2.push([w[4], w[5], w[6], w[7]]);
     }
@@ -155,7 +155,7 @@ impl MaterialExtension for TerrainExtension {
             defs.push(&mut f.shader_defs);
         }
         for d in defs {
-            for (flag, def) in [("lit", "TERRAIN_LIT"), ("flatterrain", "EXP_FLAT"), ("oneterrain", "EXP_ONETAP"), ("leastterrain", "EXP_LEAST"), ("bareterrain", "EXP_BARE")] {
+            for (flag, def) in [("lit", "TERRAIN_LIT"), ("flatterrain", "EXP_FLAT"), ("oneterrain", "EXP_ONETAP"), ("leastterrain", "EXP_LEAST"), ("bareterrain", "EXP_BARE"), ("bandterrain", "EXP_BAND")] {
                 if crate::dev::exp(flag) {
                     d.push(def.into());
                 }

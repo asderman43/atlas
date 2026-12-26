@@ -275,6 +275,7 @@ pub fn add_patch(surface: &mut Surface, buffer: &VoxelBuffer, face: usize, coars
                 surface.indices.push(surface.positions.len() as u32);
                 surface.positions.push(p);
                 surface.normals.push(normal);
+                surface.gradients.push(normal);
                 surface.weights.push(weights);
             }
         }

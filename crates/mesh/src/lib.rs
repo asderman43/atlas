@@ -26,11 +26,14 @@ pub use masks::Masks;
 ///
 /// `normals` and `weights` run parallel to `positions`. `weights` are the
 /// per-material blend weights, one channel per [`Material::channel`](atlas_voxel::Material::channel), summing
-/// to 1 (`terrain_mesh` packs them into two attributes).
+/// to 1 (`terrain_mesh` packs them into two attributes). `gradients` are the smooth
+/// normals, the density's slope, also where `normals` are a flat face's: a function of
+/// the position alone, so what is blended by them has no step between triangles.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Surface {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
+    pub gradients: Vec<Vec3>,
     pub weights: Vec<Weights>,
     pub indices: Vec<u32>,
 }

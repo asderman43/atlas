@@ -111,7 +111,7 @@ pub struct Config {
     pub fps_cap: Option<f32>,
     /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): fullshadows,
     /// noshadows, notrees, noprepass, nopatches (no LOD transition patches: open seams); the
-    /// terrain shader's flatterrain, leastterrain, oneterrain, bareterrain; nobc.
+    /// terrain shader's flatterrain, leastterrain, oneterrain, bareterrain, bandterrain; nobc.
     pub exp: Vec<String>,
     /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the
     /// threads); IO keeps 2, compute takes the rest.
