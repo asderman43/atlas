@@ -75,6 +75,7 @@ pub(super) struct Cones<V> {
 }
 
 impl<V: Lanes> Cones<V> {
+    #[inline(always)]
     pub fn of(all: &[Formations; 8]) -> Cones<V> {
         // None: at no height.
         let mut v = [[[0.0f32; 8]; 8]; 3];
@@ -90,7 +91,6 @@ impl<V: Lanes> Cones<V> {
                 }
             }
         }
-        let load = |v: [[f32; 8]; 8]| -> [V; 8] { [V::load(&v[0]), V::load(&v[1]), V::load(&v[2]), V::load(&v[3]), V::load(&v[4]), V::load(&v[5]), V::load(&v[6]), V::load(&v[7])] };
         Cones { all: [load(v[0]), load(v[1]), load(v[2])], from, to }
     }
 
@@ -105,6 +105,11 @@ impl<V: Lanes> Cones<V> {
         let side = radius * along - (dx * dx + dz * dz).sqrt();
         (on, side.min(way * (y - tip)) * V::all(0.85))
     }
+}
+
+#[inline(always)]
+fn load<V: Lanes>(v: [[f32; 8]; 8]) -> [V; 8] {
+    [V::load(&v[0]), V::load(&v[1]), V::load(&v[2]), V::load(&v[3]), V::load(&v[4]), V::load(&v[5]), V::load(&v[6]), V::load(&v[7])]
 }
 
 /// The cell a column at world `xz` is in.

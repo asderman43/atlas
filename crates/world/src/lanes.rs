@@ -60,6 +60,8 @@ pub trait Lanes: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = S
     /// The first [`Self::N`] of `from`.
     fn load(from: &[f32]) -> Self;
     fn store(self, to: &mut [f32]);
+    /// The first lane.
+    fn first(self) -> f32;
     fn floor(self) -> Self;
     fn sqrt(self) -> Self;
     fn abs(self) -> Self;
@@ -164,6 +166,10 @@ impl Lanes for f32 {
     #[inline(always)]
     fn store(self, to: &mut [f32]) {
         to[0] = self;
+    }
+    #[inline(always)]
+    fn first(self) -> f32 {
+        self
     }
     #[inline(always)]
     fn floor(self) -> Self {
@@ -332,6 +338,10 @@ impl Lanes for Eight {
         to[..8].copy_from_slice(&self.0);
     }
     #[inline(always)]
+    fn first(self) -> f32 {
+        self.0[0]
+    }
+    #[inline(always)]
     fn floor(self) -> Self {
         Eight(eight!(i => self.0[i].floor()))
     }
@@ -491,6 +501,10 @@ pub mod avx2 {
         fn store(self, to: &mut [f32]) {
             assert!(to.len() >= 8);
             unsafe { _mm256_storeu_ps(to.as_mut_ptr(), self.0) }
+        }
+        #[inline(always)]
+        fn first(self) -> f32 {
+            unsafe { _mm256_cvtss_f32(self.0) }
         }
         #[inline(always)]
         fn floor(self) -> Self {

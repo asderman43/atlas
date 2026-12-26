@@ -96,11 +96,13 @@ impl<V: Lanes> Warped<V> {
     }
 }
 
-/// `value()` in the lanes where `weight` is over 0, else 0; not worked out if there are none.
-#[inline(always)]
-fn where_over_0<V: Lanes>(weight: V, value: impl FnOnce() -> V) -> V {
-    let on = weight.gt(V::all(0.0));
-    if V::any(on) { V::pick(on, value(), V::all(0.0)) } else { V::all(0.0) }
+/// `$value` in the lanes where `$weight` is over 0, else 0; not worked out if there are none.
+/// (A macro: a closure isn't always inlined, and if it isn't it is not compiled for AVX2.)
+macro_rules! where_over_0 {
+    ($weight:expr, $value:expr) => {{
+        let on = $weight.gt(V::all(0.0));
+        if V::any(on) { V::pick(on, $value, V::all(0.0)) } else { V::all(0.0) }
+    }};
 }
 
 impl WorldGen {
@@ -144,12 +146,12 @@ impl WorldGen {
         let regional = (range * step(-0.35, 0.15, massif_noise)).max(c(0.35) * lone * wild);
         let massif = lerp(regional, lone, near) * land;
         let tall = c(40.0) + c(330.0) * step(250.0, 1400.0, from_window);
-        let massif = where_over_0(massif, || massif * tall * ridged2(qx / c(330.0), qz / c(330.0), 5, s + 23).each(|r| r.powf(1.3)));
+        let massif = where_over_0!(massif, massif * tall * ridged2(qx / c(330.0), qz / c(330.0), 5, s + 23).each(|r| r.powf(1.3)));
         // A narrow transition: half-terraced hills grow risers that are
         // neither cliff nor slope.
-        let mesa = where_over_0(massif, || {
+        let mesa = where_over_0!(massif, {
             let mesa = step(0.2, 0.26, q.slow(700.0, 2, 41));
-            where_over_0(mesa, || mesa * lerp(step(0.0, 0.2, q.slow(4000.0, 2, 79)), one, near))
+            where_over_0!(mesa, mesa * lerp(step(0.0, 0.2, q.slow(4000.0, 2, 79)), one, near))
         });
         // Only real heights terrace: low swells stay smooth hills.
         let terraced = mesa * step(4.0, 14.0, massif);
@@ -160,7 +162,7 @@ impl WorldGen {
         } else {
             massif
         };
-        let local = where_over_0(around, || {
+        let local = where_over_0!(around, {
             let local = around * step(0.05, 0.3, fbm2(x / c(110.0) + c(13.0), z / c(110.0) - c(7.0), 3, s + 31));
             let local = local * c(34.0) * (c(0.3) + c(0.8) * ridged2(x / c(38.0), z / c(38.0), 3, s + 37));
             self.terrace(local, c(5.0), qx, qz)
@@ -170,7 +172,7 @@ impl WorldGen {
         // start only. Added after the terraces: peaks aren't mesas.
         let far = step(1200.0, 2400.0, from_window);
         let peak_mask = step(0.3, 0.8, range) * step(-0.25, 0.25, massif_noise) * land * far;
-        let peaks = where_over_0(peak_mask, || {
+        let peaks = where_over_0!(peak_mask, {
             // Broad bodies (a slow noise) with ridged crests on them: a
             // sharp ridged noise alone made a forest of needles.
             let body = step(-0.15, 0.55, q.slow(700.0, 3, 153));
@@ -181,7 +183,7 @@ impl WorldGen {
         // Meadows: high grassy plateaus between the ranges, on a gentle
         // swell of their own; the land ramps up to them over a few hundred
         // units.
-        let meadow = where_over_0(far, || step(0.25, 0.5, q.slow(3500.0, 2, 167)) * (one - range) * land * far);
+        let meadow = where_over_0!(far, step(0.25, 0.5, q.slow(3500.0, 2, 167)) * (one - range) * land * far);
         let on = meadow.gt(zero);
         let base = if V::any(on) {
             let plateau = c(MEADOW.0) + c(MEADOW.1 - MEADOW.0) * (half + half * q.slow(900.0, 2, 169)) + hills;
@@ -209,12 +211,12 @@ impl WorldGen {
         let on = raised.gt(c(600.0));
         let height = if V::any(on) { V::pick(on, c(600.0) + c(90.0) * ((raised - c(600.0)) / c(90.0)).each(f32::tanh), raised) } else { raised };
         // Kinds of mountain, by slow regions.
-        let frozen = where_over_0(far, || far * step(0.15, 0.4, q.slow(5000.0, 2, 171)));
-        let stony = where_over_0(far, || far * (one - frozen) * step(0.2, 0.45, q.slow(4500.0, 2, 173)));
+        let frozen = where_over_0!(far, far * step(0.15, 0.4, q.slow(5000.0, 2, 171)));
+        let stony = where_over_0!(far, far * (one - frozen) * step(0.2, 0.45, q.slow(4500.0, 2, 173)));
 
         // Rock: terraces, and peaks above a ragged rock line.
         let steep = step(2.0, 8.0, mountain);
-        let peaked = where_over_0(steep, || {
+        let peaked = where_over_0!(steep, {
             let rock_line = c(70.0) + c(25.0) * (qx / c(160.0)).perlin2(qz / c(160.0), s + 59);
             smoothstep(rock_line - c(6.0), rock_line + c(6.0), height) * steep
         });
@@ -222,20 +224,20 @@ impl WorldGen {
 
         // Caves.
         let high = step(BASE_LEVEL + 4.0, BASE_LEVEL + 10.0, height);
-        let cave = where_over_0(high, || c(0.11) * step(0.15, 0.45, q.slow(350.0, 2, 61)) * high);
+        let cave = where_over_0!(high, c(0.11) * step(0.15, 0.45, q.slow(350.0, 2, 61)) * high);
 
         // Deep caves, entrances and ravines: away from the start only, and
         // for ravines on land.
         let deep = step(300.0, 450.0, from_window);
         let high = deep * step(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height);
-        let entrance = where_over_0(high, || deep * step(0.42, 0.58, q.slow(260.0, 2, 141)) * step(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height));
-        let mask = where_over_0(deep * land, || deep * land * step(0.15, 0.4, q.slow(3000.0, 2, 137)));
+        let entrance = where_over_0!(high, deep * step(0.42, 0.58, q.slow(260.0, 2, 141)) * step(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height));
+        let mask = where_over_0!(deep * land, deep * land * step(0.15, 0.4, q.slow(3000.0, 2, 137)));
         let on = mask.gt(zero);
         let ravine = if V::any(on) {
             let line = (qx / c(800.0)).perlin2(qz / c(800.0), s + 131).abs() * c(800.0) / c(1.6);
             let half_width = mask * (c(4.0) + c(6.0) * (half + half * (qx / c(300.0)).perlin2(qz / c(300.0), s + 139)));
             let depth = c(30.0) + c(50.0) * (half + half * (qx / c(500.0)).perlin2(qz / c(500.0), s + 143));
-            [line, half_width, depth].map(|v| V::pick(on, v, zero))
+            [V::pick(on, line, zero), V::pick(on, half_width, zero), V::pick(on, depth, zero)]
         } else {
             [zero; 3]
         };

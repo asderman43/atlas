@@ -4,7 +4,7 @@
 //! ```bash
 //! cargo run --release --example chunk_speed              # the digest, then the times
 //! cargo run --release --example chunk_speed -- digest    # samples, trees and meshes, edits too
-//! cargo run --release --example chunk_speed -- time      # ms a phase, by level, one thread
+//! cargo run --release --example chunk_speed -- time [level]  # ms a phase, by level, one thread
 //! cargo run --release --example chunk_speed -- flight dir/frames.csv [speed] [over ground]  # a flight for ATLAS_REPLAY=dir
 //! cargo run --release --example chunk_speed -- late log.txt [n]       # how late chunks came: a look every n frames of an ATLAS_CHUNK_LOG
 //! ```
@@ -114,7 +114,8 @@ fn digests(gen: &WorldGen, places: &[places::Place]) {
 /// Each chunk three times, its quickest time a phase; then the mean over the chunks of a level.
 fn times(gen: &WorldGen, places: &[places::Place]) {
     println!("{:<12}{}{:>10}", "ms", PHASES.map(|p| format!("{p:>13}")).concat(), "whole");
-    for level in 0..LEVELS {
+    let only = std::env::args().nth(2).and_then(|l| l.parse::<u8>().ok());
+    for level in (0..LEVELS).filter(|l| only.is_none_or(|o| o == *l)) {
         let mut keys: Vec<NodeKey> = places.iter().flat_map(|p| [0, -1].map(|y| { let k = places::over(gen, p, level); NodeKey { index: k.index + IVec3::Y * y, ..k } })).collect();
         keys.sort_by_key(|k| k.index.to_array());
         keys.dedup();

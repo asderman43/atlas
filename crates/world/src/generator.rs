@@ -364,20 +364,20 @@ impl WorldGen {
     /// `origin + (i, k) · step`.
     pub fn columns(&self, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
         // One extra column each side, for the slope.
-        let shapes = shapes(self, origin - step, step, n.map(|n| n + 2));
-        Self::columns_of(&shapes, n[0] + 2, 0, 1, origin, step, n)
+        with_shapes(self, origin - step, step, n.map(|n| n + 2), |shapes| Self::columns_of(shapes, n[0] + 2, 0, 1, origin, step, n))
     }
 
     /// [`Self::columns`] of a node's buffer, with those of its faces a level coarser: they are
     /// among the same places.
     pub fn node_columns(&self, origin: IVec2, step: i32) -> Columns {
         let wide = CHUNK + 2;
-        let shapes = shapes(self, origin - step, step, [wide; 2]);
-        let mut columns = Self::columns_of(&shapes, wide, 0, 1, origin, step, [CHUNK; 2]);
-        // The faces begin at sample APRON; a coarse column's neighbours are two samples off.
-        let faces = Self::columns_of(&shapes, wide, APRON - 1, 2, origin + APRON as i32 * step, 2 * step, [FACE; 2]);
-        columns.faces = Some(Box::new(faces));
-        columns
+        with_shapes(self, origin - step, step, [wide; 2], |shapes| {
+            let mut columns = Self::columns_of(shapes, wide, 0, 1, origin, step, [CHUNK; 2]);
+            // The faces begin at sample APRON; a coarse column's neighbours are two samples off.
+            let faces = Self::columns_of(shapes, wide, APRON - 1, 2, origin + APRON as i32 * step, 2 * step, [FACE; 2]);
+            columns.faces = Some(Box::new(faces));
+            columns
+        })
     }
 
     /// Columns from the shapes of a grid `wide` across: their neighbours' too, every `every`th
@@ -446,9 +446,24 @@ impl WorldGen {
     }
 }
 
+/// Hands `then` the shapes of a grid of columns ([`shapes`]), in memory each thread keeps: a
+/// node's are 0.3 MB, and new pages of it take longer than the noises on a busy machine.
+fn with_shapes<T>(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2], then: impl FnOnce(&[Shape]) -> T) -> T {
+    thread_local!(static ROOM: std::cell::RefCell<Vec<Shape>> = const { std::cell::RefCell::new(Vec::new()) });
+    let mut room = ROOM.take();
+    shapes(gen, origin, step, n, &mut room);
+    let out = then(&room[..n[0] * n[1]]);
+    // (Not the window's: that is made seldom, and large.)
+    if room.len() <= 2 * CHUNK * CHUNK {
+        ROOM.set(room);
+    }
+    out
+}
+
 on_lanes! {
-    /// The shapes of a grid of columns, `n[0] × n[1]` at `step` from `origin`.
-    fn shapes(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Vec<Shape> = shapes_on
+    /// The shapes of a grid of columns, `n[0] × n[1]` at `step` from `origin`: the first of
+    /// `out`, which grows if it is too short.
+    fn shapes(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2], out: &mut Vec<Shape>) -> () = shapes_on
 }
 
 on_lanes! {
@@ -468,15 +483,15 @@ fn shapes_among_on<V: Lanes>(gen: &WorldGen, at: &[Vec2]) -> Vec<Shape> {
 }
 
 #[inline(always)]
-fn shapes_on<V: Lanes>(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Vec<Shape> {
+fn shapes_on<V: Lanes>(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2], out: &mut Vec<Shape>) {
     let count = n[0] * n[1];
     let at = |j: usize| (origin + IVec2::new((j % n[0]) as i32, (j / n[0]) as i32) * step).as_vec2();
-    let mut out = vec![Shape::default(); count.next_multiple_of(V::N)];
+    if out.len() < count.next_multiple_of(V::N) {
+        out.resize(count.next_multiple_of(V::N), Shape::default());
+    }
     for j in (0..count).step_by(V::N) {
         gen.shapes(V::from_fn(|i| at(j + i).x), V::from_fn(|i| at(j + i).y)).store(&mut out[j..]);
     }
-    out.truncate(count);
-    out
 }
 
 #[cfg(test)]

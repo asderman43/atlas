@@ -87,15 +87,32 @@ pub(crate) fn perlin2_of<V: Lanes>(x: V, z: V, seed: u32) -> V {
     let (x0, z0) = (x.floor(), z.floor());
     let (fx, fz) = (x - x0, z - z0);
     let all = V::Whole::all;
+    let (dx, dz) = ([fx, fx - V::all(1.0)], [fz, fz - V::all(1.0)]);
+    let (u, v) = (fade_of(fx), fade_of(fz));
+    // Neighbouring columns mostly lie in one cell of a slow noise: its corners once for all.
+    let (cx, cz) = (x0.first(), z0.first());
+    if V::N > 1 && V::bits(V::and(V::and(x0.le(V::all(cx)), V::all(cx).le(x0)), V::and(z0.le(V::all(cz)), V::all(cz).le(z0)))) == (1 << V::N) - 1 {
+        let (hx, hz) = ((cx as i32 as u32).wrapping_mul(LATTICE[0]), (cz as i32 as u32).wrapping_mul(LATTICE[2]));
+        let (xs, zs, seed) = ([hx, hx.wrapping_add(LATTICE[0])], [hz, hz.wrapping_add(LATTICE[2])], hash(seed));
+        let top = lerp(corner2_of(xs[0] ^ zs[0] ^ seed, dx[0], dz[0]), corner2_of(xs[1] ^ zs[0] ^ seed, dx[1], dz[0]), u);
+        let bottom = lerp(corner2_of(xs[0] ^ zs[1] ^ seed, dx[0], dz[1]), corner2_of(xs[1] ^ zs[1] ^ seed, dx[1], dz[1]), u);
+        return lerp(top, bottom, v) * V::all(std::f32::consts::SQRT_2);
+    }
     // As `lattice` at y 0, worked out once: (a + 1)·m = a·m + m.
     let (hx, hz) = (x0.whole().times(all(LATTICE[0])), z0.whole().times(all(LATTICE[2])));
     let xs = [hx, hx.plus(all(LATTICE[0]))];
     let zs = [hz.xor(all(hash(seed))), hz.plus(all(LATTICE[2])).xor(all(hash(seed)))];
-    let (dx, dz) = ([fx, fx - V::all(1.0)], [fz, fz - V::all(1.0)]);
-    let (u, v) = (fade_of(fx), fade_of(fz));
     let top = lerp(corner2(xs[0], zs[0], dx[0], dz[0]), corner2(xs[1], zs[0], dx[1], dz[0]), u);
     let bottom = lerp(corner2(xs[0], zs[1], dx[0], dz[1]), corner2(xs[1], zs[1], dx[1], dz[1]), u);
     lerp(top, bottom, v) * V::all(std::f32::consts::SQRT_2)
+}
+
+/// A corner's share of `perlin2`, one corner for all lanes: its place and seed, multiplied and
+/// xored, and the way from it.
+#[inline(always)]
+fn corner2_of<V: Lanes>(point: u32, dx: V, dz: V) -> V {
+    let (gx, gz) = GRAD2[(hash(point) >> 29) as usize];
+    V::all(gx) * dx + V::all(gz) * dz
 }
 
 /// A corner's share of `perlin2`: its hash's parts, and the way from it. (A function, like all

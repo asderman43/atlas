@@ -40,9 +40,10 @@ fn eight_shapes_are_one_after_another() {
     let gen = WorldGen::default();
     for (origin, step) in [(IVec2::new(-40, -40), 9), (IVec2::new(-2000, 1000), 61), (IVec2::new(3500, 2500), 7), (IVec2::new(-60_000, 30_000), 997)] {
         let n = [21, 20];
-        let quick = shapes(&gen, origin, step, n);
-        let portable = shapes_on::<Eight>(&gen, origin, step, n);
-        for (i, s) in quick.iter().enumerate() {
+        let (mut quick, mut portable) = (Vec::new(), Vec::new());
+        shapes(&gen, origin, step, n, &mut quick);
+        shapes_on::<Eight>(&gen, origin, step, n, &mut portable);
+        for (i, s) in quick.iter().enumerate().take(n[0] * n[1]) {
             let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2();
             let one = gen.shape(p.x, p.y);
             assert_eq!(format!("{one:?}"), format!("{s:?}"), "at {p}");
@@ -129,7 +130,7 @@ fn the_least_a_chunk_costs() {
         let list: Vec<u32> = (0..64).collect();
         let mut rows = Block::new(7, 1, o.x, o.z, 64, 1, (0..64).map(|j| (o.y + j) as f32).collect(), 0..64);
         rows::read(&mut rows, 0, 0, &list, &mut read);
-        let value = best(20_000, &mut || drop(std::hint::black_box(rows::read(&mut rows, 0, 0, &list, &mut read)))) / 512.0;
+        let value = best(20_000, &mut || assert!(std::hint::black_box(rows::read(&mut rows, 0, 0, &list, &mut read)))) / 512.0;
         let whole = best(200, &mut || drop(std::hint::black_box(gen.fill(&columns, o.y, 64))));
         let shapes = best(200, &mut || drop(std::hint::black_box(gen.columns(o.xz(), 1, [64, 64]))));
         println!("{name}: columns {shapes:.0} us; samples {whole:.0} us; {partly} samples rest on 2 noise values or more, {:.4} us a value read: {:.0} us at the least", value, partly as f64 * 2.0 * value);
