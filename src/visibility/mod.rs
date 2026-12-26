@@ -138,6 +138,13 @@ impl Culling {
         self.fresh.get(&key).is_some_and(|t| now - t <= FRESH)
     }
 
+    /// For a test: hides the chunk `hidden`, and has all things in sight that touch `counts`.
+    #[cfg(test)]
+    pub(crate) fn stage(&mut self, commands: &mut Commands, hidden: NodeKey, counts: NodeKey) {
+        self.hidden.insert(hidden);
+        self.objects.see(commands, HashMap::from_iter([(counts, EVERYTHING)]));
+    }
+
     /// Whether a chunk is hidden now.
     pub(crate) fn hides(&self, key: NodeKey) -> bool {
         self.hidden.contains(&key)

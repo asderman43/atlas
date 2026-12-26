@@ -48,8 +48,13 @@ pub(super) struct Caps {
     /// Those built in the background beside one that was waiting: maybe of newer samples than it.
     /// Until nothing waits.
     ahead: HashSet<NodeKey>,
-    /// Those still of the world before a load: they fit each other.
+    /// Those still of the world before a load, by the samples that had then: they fit each other
+    /// and nothing else.
     before_load: HashSet<NodeKey>,
+    /// A load has begun (the edits are the new world's) and the window isn't in yet. What is built
+    /// meanwhile may be of either world, or both: until it is built again it fits nothing.
+    loading: bool,
+    unsure: HashSet<NodeKey>,
 }
 
 /// What a build says of its faces.
@@ -67,6 +72,9 @@ impl TerrainLod {
     pub(super) fn keep_faces(&mut self, key: NodeKey, faces: Faces) {
         let rock = self.caps.rock.contains(&key);
         self.forget_faces(key);
+        if self.caps.loading {
+            self.caps.unsure.insert(key);
+        }
         match faces {
             Faces::Unknown if rock => _ = self.caps.rock.insert(key),
             Faces::Unknown | Faces::Open => {}
@@ -81,6 +89,7 @@ impl TerrainLod {
         self.caps.rock.remove(&key);
         self.caps.ahead.remove(&key);
         self.caps.before_load.remove(&key);
+        self.caps.unsure.remove(&key);
         self.touch_caps(key);
     }
 
@@ -99,11 +108,31 @@ impl TerrainLod {
         }
     }
 
+    /// The edits are another world's from now on; [`TerrainLod::rebuild_all`] comes once the
+    /// window is that world's too.
+    pub fn begin_load(&mut self) {
+        // One more load before the last one's window came: those of the first world still are.
+        if self.caps.loading {
+            return;
+        }
+        self.caps.loading = true;
+        // Not those stale by now: they are of a world before, or didn't fit their neighbours either.
+        self.caps.before_load = self.resident.keys().filter(|k| !self.stale.contains(*k)).copied().collect();
+    }
+
     /// These are of another world than what is built from now on.
     pub(super) fn load_over(&mut self, keys: Vec<NodeKey>) {
-        // One stale before the load didn't fit its neighbours then either.
-        self.caps.before_load.extend(keys.iter().filter(|k| !self.stale.contains(*k)));
+        self.begin_load();
+        self.caps.loading = false;
         self.make_stale(keys);
+    }
+
+    /// Whether a stand-in is to be built changed: that counts only for one all of rock, which has
+    /// walls ([`TerrainLod::fit`]).
+    pub(super) fn stand_in_marked(&mut self, key: NodeKey) {
+        if self.caps.rock.contains(&key) {
+            self.touch_caps(key);
+        }
     }
 
     /// The level-0 chunks dug and not remeshed yet.
@@ -126,10 +155,14 @@ impl TerrainLod {
 
     /// Whether two chunks of one level side by side end on the same samples.
     fn fit(&self, a: NodeKey, b: NodeKey) -> bool {
-        let Caps { ahead, before_load, .. } = &self.caps;
-        let both = |set: &HashSet<NodeKey>| set.contains(&a) && set.contains(&b);
+        let Caps { ahead, before_load, unsure, rock, .. } = &self.caps;
+        // Nothing of it is there to end on samples: what is seen there is a gap, cap or not.
+        if [a, b].iter().any(|k| self.is_beyond(*k) && !rock.contains(k)) {
+            return true;
+        }
         let neither = |set: &HashSet<NodeKey>| !set.contains(&a) && !set.contains(&b);
-        neither(ahead) && (neither(&self.stale) || both(before_load))
+        let worlds = [a, b].map(|k| before_load.contains(&k));
+        neither(ahead) && neither(unsure) && worlds[0] == worlds[1] && (worlds[0] || neither(&self.stale))
     }
 
     /// Whether a chunk across a face of one that is all rock has air there: only then is a wall

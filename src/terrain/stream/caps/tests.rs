@@ -217,6 +217,65 @@ fn a_load_caps_only_where_old_and_new_meet() {
     assert!(!lod.needs_cap(a, 1) && !lod.needs_cap(b, 0), "both new");
 }
 
+/// Two loads close together: what is left of the first world fits nothing of the second.
+#[test]
+fn chunks_of_two_loads_ago_fit_nothing_newer() {
+    let mut lod = lod();
+    let (a, b) = (NodeKey { level: 1, index: IVec3::new(4, 0, 6) }, NodeKey { level: 1, index: IVec3::new(5, 0, 6) });
+    [a, b].into_iter().for_each(|k| put(&mut lod, k, true, false));
+    lod.begin_load();
+    lod.rebuild_all();
+    // Only one is built before the next.
+    lod.stale.remove(&b);
+    put(&mut lod, b, true, false);
+    lod.begin_load();
+    lod.rebuild_all();
+    assert!(lod.needs_cap(a, 1) && lod.needs_cap(b, 0));
+}
+
+/// What is built while a load's window is still being made may be of either world.
+#[test]
+fn a_chunk_built_during_a_load_fits_nothing_until_it_is_built_again() {
+    let mut lod = lod();
+    let [a, b, c] = [4, 5, 6].map(|x| NodeKey { level: 1, index: IVec3::new(x, 0, 6) });
+    [a, b, c].into_iter().for_each(|k| put(&mut lod, k, true, false));
+    lod.begin_load();
+    [b, c].into_iter().for_each(|k| put(&mut lod, k, true, false));
+    assert!(lod.needs_cap(a, 1) && lod.needs_cap(b, 0) && lod.needs_cap(b, 1));
+    // F9 once more, before the window came.
+    lod.begin_load();
+    lod.rebuild_all();
+    assert!(lod.needs_cap(a, 1) && lod.needs_cap(b, 0) && lod.needs_cap(b, 1));
+    for k in [a, b, c] {
+        lod.stale.remove(&k);
+        put(&mut lod, k, true, false);
+    }
+    assert!(!lod.needs_cap(a, 1) && !lod.needs_cap(b, 0) && !lod.needs_cap(b, 1));
+}
+
+/// A stand-in come into sight is marked for a build every frame until then: that changes no cap
+/// beside it, but for one of rock, whose walls are looked at again.
+#[test]
+fn marking_a_stand_in_leaves_caps_true() {
+    for rock in [false, true] {
+        let mut lod = lod();
+        let (a, b) = (NodeKey { level: 1, index: IVec3::new(4, 0, 6) }, NodeKey { level: 1, index: IVec3::new(5, 0, 6) });
+        put(&mut lod, a, true, false);
+        put(&mut lod, b, true, rock);
+        lod.beyond.insert(b);
+        for unbuilt in [HashSet::default(), HashSet::from_iter([b])] {
+            lod.caps.dirty.clear();
+            let before = [lod.needs_cap(a, 1), lod.needs_cap(b, 0)];
+            let risen = if unbuilt.is_empty() { vec![b] } else { Vec::new() };
+            lod.mark_rising(risen, &unbuilt);
+            assert_eq!(lod.stale.contains(&b), unbuilt.is_empty());
+            let changed = before != [lod.needs_cap(a, 1), lod.needs_cap(b, 0)];
+            assert!(!changed || lod.caps.dirty.contains(&a) && lod.caps.dirty.contains(&b), "rock {rock}: changed and not touched");
+            assert_eq!(lod.caps.dirty.is_empty(), !rock);
+        }
+    }
+}
+
 /// A chunk all of rock beside a dug one of another level has a wall where that has air, out of
 /// sight too, as the culling will have it after a moment; and none where there is no air.
 #[test]

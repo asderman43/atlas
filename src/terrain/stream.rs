@@ -699,10 +699,44 @@ impl TerrainLod {
         if self.pending.len() >= at_once {
             return;
         }
-        let old: Vec<NodeKey> = self.resident.iter().filter(|(k, r)| r.shown && r.entity.is_some() && !self.wanted.contains(*k)).map(|r| *r.0).collect();
-        let order = build_order(todo, &old, &self.urgent, eye, |k, instead| culling.sight().rank(k, instead));
-        for key in order.into_iter().take(at_once - self.pending.len()) {
+        for key in self.in_order(todo, culling, eye).into_iter().take(at_once - self.pending.len()) {
             self.start_build(key, terrain, edits);
+        }
+    }
+
+    /// `todo` in the order to build it, by what the screen lacks.
+    fn in_order(&self, todo: Vec<NodeKey>, culling: &Culling, eye: Vec3) -> Vec<NodeKey> {
+        let old = || self.resident.iter().filter(|(k, r)| !self.wanted.contains(*k) && is_drawn(**k, r, &self.parts, &self.standing, culling));
+        // Of some only trees are drawn, on no ground: a line that gets there finds nothing.
+        let ground: Vec<NodeKey> = old().filter(|o| o.1.entity.is_some()).map(|o| *o.0).collect();
+        let old: Vec<NodeKey> = old().map(|o| *o.0).collect();
+        build_order(todo, &old, &self.urgent, eye, |k, instead| {
+            let rank = culling.sight().rank(k, instead);
+            if instead && !ground.iter().any(|o| o.overlaps(k)) { rank.min(culling.sight().rank(k, false)) } else { rank }
+        })
+    }
+
+    /// The old nodes that go, and which new ones show ([`swap_risen`]).
+    fn swaps(&self, culling: &Culling) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
+        // Its ground, or trees on it, though its ground is out of sight. (Not trees that stand
+        // without it: the ground in their place matters more.)
+        let drawn = |k: &NodeKey| self.resident.get(k).is_some_and(|r| r.entity.is_some() && is_drawn(*k, r, &self.parts, &self.standing, culling));
+        let rising = |k: &NodeKey| self.beyond.contains(k) && (self.stale.contains(k) || self.pending.contains_key(k));
+        swap_risen(&self.wanted, &self.resident, drawn, rising)
+    }
+
+    /// Stand-ins in sight are to be built (`risen`), those out of it (`unbuilt`) aren't, whatever
+    /// marked them.
+    fn mark_rising(&mut self, risen: Vec<NodeKey>, unbuilt: &HashSet<NodeKey>) {
+        let calm: Vec<NodeKey> = self.stale.iter().filter(|k| unbuilt.contains(*k)).copied().collect();
+        let risen = risen.into_iter().filter(|k| !self.stale.contains(k)).collect::<Vec<_>>();
+        for key in calm {
+            self.stale.remove(&key);
+            self.stand_in_marked(key);
+        }
+        for key in risen {
+            self.stale.insert(key);
+            self.stand_in_marked(key);
         }
     }
 
@@ -771,9 +805,7 @@ impl TerrainLod {
         touched.retain(|k, _| wanted.contains(k));
         buried.retain(|k, _| wanted.contains(k));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
-        // Its ground, or trees of it.
-        let drawn = |k: NodeKey, r: &Resident| r.entity.is_some() && !culling.hides(k) || draws_trees(parts.get(&k).into_iter().flatten().chain(standing.of(k)), culling);
-        let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && r.shown && drawn(**k, r)).map(|(k, _)| *k).collect();
+        let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
             let built = resident.contains_key(*k) && !beyond.contains(*k);
             if k.contains(home) || sight.wants(**k) || resident.get(*k).is_some_and(|r| !r.shown) && !beyond.contains(*k) {
@@ -822,9 +854,11 @@ impl TerrainLod {
     }
 }
 
-/// Whether the culling draws any of these trees.
-fn draws_trees<'a>(mut parts: impl Iterator<Item = &'a Part>, culling: &Culling) -> bool {
-    parts.any(|p| p.object.is_some_and(|id| culling.objects.draws(id)))
+/// Whether anything of a node is drawn: its ground, or trees of it, with their ground or without.
+fn is_drawn(key: NodeKey, node: &Resident, parts: &HashMap<NodeKey, Vec<Part>>, standing: &Standing, culling: &Culling) -> bool {
+    let ground = node.entity.is_some() && !culling.hides(key);
+    let mut trees = parts.get(&key).into_iter().flatten().chain(standing.of(key));
+    node.shown && (ground || trees.any(|p| p.object.is_some_and(|id| culling.objects.draws(id))))
 }
 
 pub(super) fn despawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, e: Entity) {
@@ -1061,8 +1095,7 @@ pub fn stream_terrain(
     // their place meanwhile.
     let risen: Vec<NodeKey> = lod.beyond.iter().filter(|k| !unbuilt.contains(*k)).copied().collect();
     lod.urgent.extend(risen.iter().filter(|k| lod.wanted.contains(*k)));
-    lod.stale.extend(risen);
-    lod.stale.retain(|k| !unbuilt.contains(k));
+    lod.mark_rising(risen, &unbuilt);
 
     lod.stats.select_ms += ms(t_select);
     // Finished builds go in, up to a budget a frame: installing makes the
@@ -1100,11 +1133,7 @@ pub fn stream_terrain(
         info!("frame: {} building, {} queued; lacking {}: {}", lod.pending.len(), lod.stats.queue, out.len(), out.join("; "));
         lod.stats.queue = 0;
     }
-    // Its ground, or trees on it, though its ground is out of sight. (Not trees that stand without
-    // it: the ground in their place matters more.)
-    let drawn = |k: &NodeKey| lod.resident.get(k).is_some_and(|r| r.shown && r.entity.is_some()) && (!culling.hides(*k) || draws_trees(lod.parts.get(k).into_iter().flatten(), &culling));
-    let rising = |k: &NodeKey| lod.beyond.contains(k) && (lod.stale.contains(k) || lod.pending.contains_key(k));
-    let (retire, shown) = swap_risen(&lod.wanted, &lod.resident, drawn, rising);
+    let (retire, shown) = lod.swaps(&culling);
     lod.stats.retired += retire.len() as u32;
     for key in retire {
         lod.retire(&mut commands, &mut meshes, &handles, &mut culling, &time, key);
@@ -1292,6 +1321,61 @@ mod tests {
         assert_eq!(away(&mut lod, &culling), 8, "no line got to it, long after it was built");
         culling.node_built(old, None, Some(Learned::of(Err(false))));
         assert_eq!(away(&mut lod, &culling), 0);
+    }
+
+    /// Runs `test` with an old node whose ground is hidden and a tree on it drawn.
+    fn with_a_tree(old: NodeKey, test: impl Fn(&mut Commands, &mut Culling, Part) + Send + Sync + 'static) {
+        use atlas_visibility::objects::Group;
+        use bevy::ecs::system::RunSystemOnce;
+        World::new().run_system_once(move |mut commands: Commands| {
+            let mut culling = Culling::default();
+            let entity = commands.spawn_empty().id();
+            let id = culling.objects.add(&mut commands, Group { chunks: vec![old], top: 0.0 }, entity);
+            culling.stage(&mut commands, old, old);
+            assert!(culling.hides(old) && culling.objects.draws(id));
+            test(&mut commands, &mut culling, Part { entity, triangles: 1, bytes: 1, tree: true, grass: false, object: Some(id), seam: None });
+        }).unwrap();
+    }
+
+    /// Its trees would go before those in their place are there.
+    #[test]
+    fn an_old_node_with_only_its_trees_in_sight_waits_too() {
+        let old = NodeKey { level: 1, index: IVec3::new(4, 0, 4) };
+        with_a_tree(old, move |_, culling, tree| {
+            let mut lod = lod();
+            lod.wanted = old.children().into_iter().collect();
+            for k in old.children() {
+                lod.resident.insert(k, Resident { entity: None, shown: false, faces: ALL_FACES });
+            }
+            let risen = old.children()[3];
+            lod.beyond.insert(risen);
+            lod.stale.insert(risen);
+            lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
+            assert_eq!(lod.swaps(culling).0, [old], "nothing of it is drawn");
+            lod.parts.insert(old, vec![tree]);
+            let (gone, shown) = lod.swaps(culling);
+            assert!(gone.is_empty() && shown.iter().all(|s| !s.1), "{gone:?} {shown:?}");
+            lod.stale.remove(&risen);
+            assert_eq!(lod.swaps(culling).0, [old], "nothing is being built in its place");
+        });
+    }
+
+    /// The old one goes only when all in its place are there, though nothing but trees is left of
+    /// it: they aren't built after what nobody sees.
+    #[test]
+    fn what_replaces_a_node_with_only_its_trees_left_is_not_built_last() {
+        let old = NodeKey { level: 1, index: IVec3::new(9, 0, 9) };
+        with_a_tree(old, move |commands, culling, tree| {
+            let mut lod = lod();
+            let unseen = NodeKey { level: 0, index: IVec3::ZERO };
+            lod.wanted = old.children().into_iter().chain([unseen]).collect();
+            lod.resident.insert(old, Resident { entity: None, shown: true, faces: ALL_FACES });
+            lod.beyond.insert(old);
+            let todo: Vec<NodeKey> = [unseen].into_iter().chain(old.children()).collect();
+            assert_eq!(lod.in_order(todo.clone(), culling, Vec3::ZERO)[0], unseen, "the nearest");
+            lod.standing.keep(commands, old, vec![tree], false, 0.0);
+            assert_eq!(lod.in_order(todo, culling, Vec3::ZERO)[8], unseen);
+        });
     }
 
     /// Known rock goes in however many builds are under way.

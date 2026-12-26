@@ -340,6 +340,7 @@ pub(crate) fn load_on_key(
     // What is there is the world in memory now: saving to it loses nothing.
     to.held.0[slot.0 as usize - 1] = None;
     *to.edits = edits;
+    lod.begin_load();
     // Every node rebuilds once the window is in (`rebuild_all`).
     lod.felled = felled;
     *to.torches = Torches(torches);
