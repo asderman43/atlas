@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 
+from .picture import Wrong
+
 # As src/render/terrain/sources.rs has them.
 MATERIALS = ["grass", "dirt", "sand", "stone", "deep_stone", "snow", "gravel", "moss"]
 # Windows keeps these for itself.
@@ -53,7 +55,11 @@ def use(terrain, material, folder, units):
     listing = terrain / "materials.yaml"
     new = listing.with_name("materials.yaml.new")
     try:
-        new.write_bytes(with_material(listing.read_bytes().decode(), material, folder, units).encode())
+        listed = listing.read_bytes().decode()
+    except UnicodeDecodeError:
+        raise Wrong(f"{listing} isn't UTF-8 text. Save it as UTF-8 in your editor, then put this in it:  {material}: {folder}, {units:g}") from None
+    try:
+        new.write_bytes(with_material(listed, material, folder, units).encode())
         os.replace(new, listing)
     finally:
         new.unlink(missing_ok=True)

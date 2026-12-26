@@ -168,6 +168,14 @@ class Session(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_materials_yaml_of_another_encoding_is_said_and_left(self):
+        with tempfile.TemporaryDirectory() as held:
+            listing = Path(held) / "materials.yaml"
+            listing.write_bytes(LISTED.encode("utf-16"))
+            with self.assertRaisesRegex(work.Wrong, "isn't UTF-8 text.*stone: marble, 64"):
+                files.use(Path(held), "stone", "marble", 64)
+            self.assertEqual({p.name: p.read_bytes() for p in Path(held).iterdir()}, {"materials.yaml": LISTED.encode("utf-16")})
+
     def test_materials_yaml_keeps_its_comments_and_lines(self):
         self.assertEqual(files.with_material(LISTED, "stone", "marble", 64), LISTED.replace("rock/grey, 32", "marble, 64"))
         self.assertEqual(files.with_material(LISTED, "moss", "m", 2.5), LISTED + "moss: m, 2.5\n")
