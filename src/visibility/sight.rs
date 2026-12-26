@@ -126,10 +126,11 @@ impl Sight {
         }
     }
 
-    /// Whether a line got to the part of `old` that finer `key` is to take the place of.
-    pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> bool {
+    /// Whether a line got to the part of `old` that finer `key` is to take the place of; `None`
+    /// if none got to `old` at all, or it hasn't been looked at.
+    pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> Option<bool> {
         let part = ancestor(key, old.level - 1).index - old.index * 2;
-        self.answer.parts.get(&old).is_some_and(|p| p >> (part.x + 2 * part.y + 4 * part.z) & 1 != 0)
+        self.answer.parts.get(&old).map(|p| p >> (part.x + 2 * part.y + 4 * part.z) & 1 != 0)
     }
 
     pub(crate) fn draws(&self, key: NodeKey) -> bool {
@@ -205,5 +206,46 @@ impl Sight {
             (fan, answer)
         }));
         came
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: NodeKey = NodeKey { level: 2, index: IVec3::new(-3, 0, 4) };
+
+    #[test]
+    fn what_the_screen_lacks_is_built_first() {
+        let key = |z| NodeKey { level: 0, index: IVec3::new(0, 0, z) };
+        let (ahead, behind) = (key(20), key(-20));
+        let mut sight = Sight { view: (Vec3::ZERO, Some(Vec3::Z)), ..default() };
+        // Not met: before the camera or not, unless another level of it is drawn.
+        assert_eq!([sight.rank(ahead, true), sight.rank(behind, true), sight.rank(ahead, false), sight.rank(behind, false)], [1, 3, 4, 4]);
+        sight.answer.draws.extend([ahead, behind]);
+        assert_eq!([sight.rank(ahead, false), sight.rank(ahead, true), sight.rank(behind, false), sight.rank(behind, true)], [0, 1, 2, 3]);
+        sight.answer.draws.clear();
+        sight.answer.asked.insert(ahead);
+        assert_eq!(sight.rank(ahead, false), 0);
+        // Looking nowhere in particular, all is in view.
+        sight.view.1 = None;
+        assert_eq!(sight.rank(behind, true), 1);
+    }
+
+    #[test]
+    fn a_part_is_got_to_by_its_eighth() {
+        let mut sight = Sight::default();
+        let kids = OLD.children();
+        assert!(kids.iter().all(|k| sight.gets_to(OLD, *k).is_none()));
+        for (i, _) in kids.iter().enumerate() {
+            let place = |k: &NodeKey| k.index - OLD.index * 2;
+            let bit = place(&kids[i]).dot(IVec3::new(1, 2, 4));
+            sight.answer.parts.insert(OLD, 1 << bit);
+            for (j, k) in kids.iter().enumerate() {
+                assert_eq!(sight.gets_to(OLD, *k), Some(i == j));
+                // And what is finer still, by the eighth it lies in.
+                assert!(k.children().iter().all(|g| sight.gets_to(OLD, *g) == Some(i == j)));
+            }
+        }
     }
 }

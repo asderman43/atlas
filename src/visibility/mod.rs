@@ -118,6 +118,16 @@ impl Culling {
         &self.sight
     }
 
+    /// Whether a line got to the part of `old` that finer `key` is to take the place of. One
+    /// built just now may not have been looked at: until it has, any part may be in sight.
+    pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> bool {
+        self.sight.gets_to(old, key).unwrap_or_else(|| self.is_fresh(old, self.now))
+    }
+
+    fn is_fresh(&self, key: NodeKey, now: f32) -> bool {
+        self.fresh.get(&key).is_some_and(|t| now - t <= FRESH)
+    }
+
     /// Whether a chunk is hidden now.
     pub(crate) fn hides(&self, key: NodeKey) -> bool {
         self.hidden.contains(&key)
@@ -176,7 +186,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
         let triangles: usize = parts.iter().map(|p| p.triangles).sum();
         stats.triangles += triangles;
         // Not one being replaced, nor the one the eye is in, nor one not looked at yet.
-        let new = culling.fresh.get(&key).is_some_and(|t| now - t <= FRESH);
+        let new = culling.is_fresh(key, now);
         let hide = culling.on && !culling.sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && !new;
         if hide {
             stats.hidden += 1;
