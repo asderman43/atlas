@@ -6,9 +6,9 @@ use std::path::Path;
 #[path = "crates/world/src/far/source_hash.rs"]
 mod source_hash;
 
-/// The crates that generate and mesh, the toolchain, and the two files of the game that say what
+/// The crates that generate and mesh, the toolchain, the libraries' versions, and the two files of the game that say what
 /// of it is made.
-const SOURCES: [&str; 6] = ["crates/voxel", "crates/mesh", "crates/world", "rust-toolchain.toml", "src/terrain/stream/make.rs", "src/terrain/stream/far.rs"];
+const SOURCES: [&str; 7] = ["crates/voxel", "crates/mesh", "crates/world", "rust-toolchain.toml", "Cargo.lock", "src/terrain/stream/make.rs", "src/terrain/stream/far.rs"];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

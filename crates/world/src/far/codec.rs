@@ -35,6 +35,7 @@ pub(super) fn encode(key: NodeKey, chunk: &FarChunk) -> Vec<u8> {
                 }
             }
             out.extend((s.trees.len() as u32).to_le_bytes());
+            debug_assert!(s.trees.iter().all(|t| fits(t, key)), "a tree of {key:?} would be refused on reading, and the chunk made again each start: raise LARGEST");
             s.trees.iter().for_each(|t| tree(t, &mut out));
         }
     }
@@ -144,15 +145,19 @@ fn tree(t: &Tree, out: &mut Vec<u8>) {
     out.extend([t.scale, t.yaw, t.lean.x, t.lean.y, t.tint, t.dry, t.autumn].iter().flat_map(|v| v.to_le_bytes()));
 }
 
-/// A tree of node `key`: rooted in it, and no larger than trees grow.
+/// Whether a tree may be node `key`'s: rooted in it, and no larger than trees grow.
+fn fits(t: &Tree, key: NodeKey) -> bool {
+    let inside = t.root.cmpge(key.min().as_vec3()).all() && t.root.cmple(key.max().as_vec3()).all();
+    inside && t.scale > 0.0 && t.scale <= LARGEST && t.lean.abs().max_element() <= 1.0
+}
+
 fn read_tree(r: &mut Reader, key: NodeKey) -> Option<Tree> {
     let cell = IVec2::new(r.i32()?, r.i32()?);
     let root = r.vec3()?;
     let kind = kind_of(r.u8()?)?;
     let [scale, yaw, x, z, tint, dry, autumn] = [r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?];
-    let inside = root.cmpge(key.min().as_vec3()).all() && root.cmple(key.max().as_vec3()).all();
-    let small = scale > 0.0 && scale <= LARGEST && x.abs() <= 1.0 && z.abs() <= 1.0;
-    (inside && small).then_some(Tree { cell, root, kind, scale, yaw, lean: Vec2::new(x, z), tint, dry, autumn })
+    let tree = Tree { cell, root, kind, scale, yaw, lean: Vec2::new(x, z), tint, dry, autumn };
+    fits(&tree, key).then_some(tree)
 }
 
 /// What is left to read.
