@@ -21,6 +21,10 @@ avoid rebuilding neighbour chunks? Extends [vertex-lighting](vertex-lighting.md)
 - For atlas: **(a)**, a light buffer beside each chunk's mesh. An edit rewrites bytes in it; no
   marching cubes, no geometry upload, for chunks whose ground did not change.
 
+**Since then** the user chose light stored in the vertices, rewritten after an edit. The
+[lighting plan](../plans/graphics/lighting.md) does that by writing into Bevy's vertex buffer;
+(a) is its fallback.
+
 ## What others do
 
 | game or way | recalculated | mesh rebuilt? | reach of one edit | cost (*reported*) |
