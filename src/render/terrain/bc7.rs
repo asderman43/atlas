@@ -8,8 +8,9 @@
 const STEPS: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 
 /// Error in alpha counts this much of one in a colour: it only orders the
-/// materials where they meet.
-const ALPHA: f32 = 0.35;
+/// materials where they meet. A height that has nothing to do with the colour
+/// (a photo's) would else choose the line, and the colours come out as squares.
+const ALPHA: f32 = 0.02;
 
 type Texel = [f32; 4];
 
@@ -44,8 +45,15 @@ fn encode_block(block: &[Texel; 16]) -> [u8; 16] {
     best.pack()
 }
 
-/// Ends of the block along the direction it varies most in.
+/// Ends of the block along the direction it varies most in, alpha counted as in `fit`.
 fn principal_ends(block: &[Texel; 16]) -> (Texel, Texel) {
+    let weight = ALPHA.sqrt();
+    let scaled = block.map(|[r, g, b, a]| [r, g, b, a * weight]);
+    let (lo, hi) = widest(&scaled);
+    (std::array::from_fn(|c| if c == 3 { lo[c] / weight } else { lo[c] }), std::array::from_fn(|c| if c == 3 { hi[c] / weight } else { hi[c] }))
+}
+
+fn widest(block: &[Texel; 16]) -> (Texel, Texel) {
     let mean: Texel = std::array::from_fn(|c| block.iter().map(|t| t[c]).sum::<f32>() / 16.0);
     let mut cov = [[0.0f32; 4]; 4];
     for t in block {
@@ -193,6 +201,15 @@ mod tests {
         let ramp: [Texel; 16] = std::array::from_fn(|i| [240.0 - 10.0 * i as f32, 200.0 - 8.0 * i as f32, 90.0, 30.0 + 12.0 * i as f32]);
         for (want, got) in ramp.iter().zip(decode(&encode_block(&ramp))) {
             assert!((0..4).all(|c| (want[c] - got[c] as f32).abs() <= 6.0), "{want:?} came back as {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_height_of_its_own_leaves_the_colour() {
+        // The colour changes across, the height down, and more, as in a photo.
+        let block: [Texel; 16] = std::array::from_fn(|i| [100.0 + 8.0 * (i % 4) as f32, 90.0 + 8.0 * (i % 4) as f32, 80.0, 20.0 * (i / 4) as f32]);
+        for (want, got) in block.iter().zip(decode(&encode_block(&block))) {
+            assert!((0..3).all(|c| (want[c] - got[c] as f32).abs() <= 4.0), "{want:?} came back as {got:?}");
         }
     }
 
