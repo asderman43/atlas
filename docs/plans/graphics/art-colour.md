@@ -31,7 +31,7 @@ lit values calculated by hand.
 | flat ground in sun, facing 0.577 | (1.217, 1.171, 1.119) | on screen about 9%, 7%, 5% over the texture |
 | slope square to the sun | (1.70, 1.57, 1.35) | |
 | sky, clear colour and end of haze | | `#9ec4f0` |
-| haze | ramp 260 to 4800 | the same blue; option to try: `#9aaee0` mid way, ending in `#9ec4f0` |
+| haze | ramp 260 to 4800 | violet-blue `#9aaee0` mid way (decided), ending in `#9ec4f0` |
 
 What these sums mean for textures:
 

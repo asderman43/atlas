@@ -40,10 +40,11 @@ computer's true brightness, not the numbers in a paint program).
 | ceiling for any texture or tint | red `ca`, green `d1`, blue `df`: `#cad1df` |
 | openness in caves (`a` in [lighting](lighting.md)) | never under 0.45; raise it if caves look black |
 | sky and far end of the haze | `#9ec4f0`, the same colour |
+| haze on far mountains | violet-blue `#9aaee0` half way out (decided by the user), then into the sky's blue |
 | haze | straight from 260 to 4800 units (130 m to 2.4 km) |
 
-To try, shown to you side by side: a curved haze (10% at 900 units, 75% at 3000, 97% at 4800), and
-a violet-blue `#9aaee0` half way out, ending in the sky's blue.
+To try, shown to you side by side: a curved haze (10% at 900 units, 75% at 3000, 97% at 4800).
+The violet-blue ends in the sky's blue, so no edge shows where the world stops.
 
 ## Palettes
 

@@ -54,7 +54,7 @@ The sun is warm, the shade blue and light enough to read. The sun moves 3 degree
 (to 35) so that the near shadow test is exact and cheap. Overhangs and builds are shaded only
 roughly at first. A tree takes one light value as a whole.
 
-**Sky and haze.** One blue for the sky and the far end of the haze, with no tone mapping, so
+**Sky and haze.** Far mountains fade to violet-blue (your choice), then into the sky. One blue for the sky and the far end of the haze, with no tone mapping, so
 they match exactly.
 
 **Textures.** Our own, or free-licence photos; nothing taken from a game. Colourful, with

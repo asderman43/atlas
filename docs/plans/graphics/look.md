@@ -37,7 +37,7 @@ The [art direction](../../design/art-direction.md) stays: near as *Ocarina of Ti
 
 | | |
 |---|---|
-| sky and far end of the haze | one blue, `#9ec4f0` (the haze colour *now*) |
+| sky and far end of the haze | one blue, `#9ec4f0` (the haze colour *now*); far mountains pass through violet-blue `#9aaee0` half way (decided) |
 | haze | keep *now*'s straight ramp, 260 to 4800 units; also try a curve: about 10% at 900 units, 75% at 3000, 97% at 4800 |
 | sun and shade colours | warm and blue, [lighting](lighting.md) |
 | caves | darker by ambient occlusion and sky light, never black |
