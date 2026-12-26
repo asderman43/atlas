@@ -92,8 +92,8 @@ def break_up(rng, ident, count, share, u, v):
     # Whole numbers of steps each way, so the lines meet themselves over the wrap.
     ways = np.array([(1, 0), (3, 1), (3, -1), (0, 1)])
     way = ways[rng.choice(len(ways), count, p=[0.55, 0.2, 0.2, 0.05])]
-    # Pieces 20 to 32 texels wide whichever way the lines run.
-    pieces = np.round(SIZE * np.hypot(*way.T) / rng.uniform(20, 32, count))
+    # Pieces wide enough that the shade of their two joints does not fill them.
+    pieces = np.round(SIZE / (np.hypot(*way.T) * rng.uniform(22, 40, count)))
     wave = (way[:, 0][ident] * u + way[:, 1][ident] * v) % SIZE
     piece = np.floor(wave * pieces[ident] / SIZE).astype(np.int64)
     return ident.astype(np.int64) * 1000 + np.where(picked[ident], piece, 0)
