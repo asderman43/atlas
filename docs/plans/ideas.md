@@ -23,6 +23,8 @@ shape the border, as they do now where two materials meet.
 
 ## b. Far chunks on disk
 
+**Has a plan now:** [far-chunks](far-chunks.md), with measured numbers.
+
 The user, 2026-12-26. Build chunks as now until about 1 km. Beyond that use coarse chunks saved on
 disk, written once and made again only when something in them changed, to see to 3 km and farther. Past
 1 km there is no exact culling: draw every one in front of the camera that has open ground.
