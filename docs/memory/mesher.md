@@ -8,7 +8,7 @@ code: [crates/mesh]
 
 **Check a change with:** `cargo test -p atlas-mesh`; speed, and the same meshes as before on 140 real chunks, with `cargo run --release -p atlas-mesh --example mesh_speed`.
 
-Reasoning: `docs/design/flying-edges.md`, `docs/design/transvoxel-face-ambiguity.md`. Conventions: `voxel.md`. Seams between LOD levels: `lod-streaming.md`. How fast, and why not faster: `docs/research/mesh-speed.md`.
+Reasoning: `docs/design/flying-edges.md`, `docs/design/transvoxel-face-ambiguity.md`. Conventions: `voxel.md`. Seams between LOD levels: `lod-streaming.md`. How fast, and why not faster: `docs/research/mesh-speed.md`; the ways to close seams, timed: `docs/research/seam-alternative.md` (`--example seams`).
 
 ## Two ways, one mesh
 
@@ -17,7 +17,8 @@ Reasoning: `docs/design/flying-edges.md`, `docs/design/transvoxel-face-ambiguity
 - **How the fast one goes:** `count` (sizes, from the solid bits), `walk` (numbers for cut edges, triangles of cut cells, a layer at a time, from bits alone), `vertices`, `shading` (which are flat; a rock vertex beside other material may be there twice: with its own normal and flat), `light`. The `eight.rs` files need AVX2, BMI and popcnt (`able`); without them their plain twins run, and the tests run both.
 - **`Masks`** hold two bits a sample: solid, and solid of a flat-shaded material.
 - **`Sky`** (`sky.rs`): sky light, spread 64 samples at once. `atlas_world::light` is its plain twin, for tests only.
-- **Patches:** `packed_patch` is `add_patch` packed; `Packed::light` lights it after.
+- **Caps** (`caps.rs`, `caps/lines.rs`): a chunk's rock closed off on a face, from its own samples alone. `Outline::of` is what a build keeps of a face (bits, and four bytes a vertex), `Outline::cap` the mesh, `wall` that of a chunk all rock. A chunk's mesh and its six caps are a closed body, corner for corner (`a_chunk_and_its_caps_are_closed`); so a cap must cut its cells and place its crossings exactly as the mesher does. Lines run along x where they can, unlike a `Sheet`'s.
+- **Patches** (`transition/`): out of use since caps; code and tests kept until the user decides. `packed_patch` is `add_patch` packed; `Packed::light` lights it after.
 - `cargo test` builds without optimisation don't show speed; `mesh_speed -- steps` and `-- floor` time the steps and the least possible.
 
 ## The plain walk

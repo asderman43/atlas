@@ -274,6 +274,7 @@ mod tests {
     /// Chunks come, are dug, split and go: after each step there is a cap or wall wherever one is
     /// needed and there is rock, and nowhere else; and in the end no mesh is left over.
     #[test]
+    #[allow(clippy::type_complexity)]
     fn caps_and_walls_are_there_where_needed_and_go() {
         use atlas_world::{edits::Overlay, foliage::Felled, lod::BoundsCache};
         use bevy::ecs::system::SystemState;
