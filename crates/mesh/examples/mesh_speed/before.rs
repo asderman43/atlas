@@ -365,7 +365,7 @@ pub fn bounds(surface: &Surface) -> Option<(Vec3, Vec3)> {
 
 /// The mesh in the graphics card's format, without its box.
 pub fn pack(surface: Surface, light: impl Fn(Vec3) -> f32) -> Packed {
-    let Surface { positions, normals, weights, indices } = surface;
+    let Surface { positions, normals, weights, indices, .. } = surface;
     let face = |t: &[u32]| {
         let [a, b, c] = [0, 1, 2].map(|i| positions[t[i] as usize]);
         (b - a).cross(c - a).normalize_or_zero()

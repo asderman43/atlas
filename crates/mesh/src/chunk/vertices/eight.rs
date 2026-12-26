@@ -20,7 +20,7 @@ pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out
     let (total, room) = (v.total, v.total + 8);
     debug_assert!(v.edges[..total].iter().all(|&e| [e % 64, e / 64 % 64, e / 4096].iter().all(|c| (2..=62).contains(c))));
     assert!(v.edges.len() >= room && v.uses.len() >= room);
-    assert!(buffer.samples().len() == N * N * N && v.normals.len() >= room && v.packed.len() >= room);
+    assert!(buffer.samples().len() == N * N * N && v.normals.len() >= room);
     assert!(out.positions.capacity() >= room && out.normals.capacity() >= room && out.weights.iter().all(|w| w.capacity() >= room));
     let mut to = To {
         samples: buffer.samples().as_ptr().cast(),
@@ -30,7 +30,6 @@ pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out
         shown: out.normals.as_mut_ptr().cast(),
         weights: [out.weights[0].as_mut_ptr().cast(), out.weights[1].as_mut_ptr().cast()],
         normals: v.normals.as_mut_ptr().cast(),
-        packed: v.packed.as_mut_ptr().cast(),
         light,
         lo: [_mm256_set1_ps(f32::INFINITY); 3],
         hi: [_mm256_set1_ps(f32::NEG_INFINITY); 3],
@@ -81,7 +80,6 @@ struct To {
     shown: *mut __m256i,
     weights: [*mut __m256i; 2],
     normals: *mut f32,
-    packed: *mut __m256i,
     light: i8,
     lo: [__m256; 3],
     hi: [__m256; 3],
@@ -182,34 +180,30 @@ impl To {
             let weight = |off: i32| _mm256_sllv_epi32(ones, _mm256_sub_epi32(bits, _mm256_set1_epi32(off)));
             let weights = [weight(8), weight(40)];
 
-            let mut shown = _mm256_set1_epi32((-self.light as i32) << 24);
             let uses = unsafe { self.uses.add(v).cast::<u64>().read_unaligned() };
-            if uses & u64::from_ne_bytes([OWN; 8]) != 0 {
-                let [ga, gb] = unsafe { self.gradients::<AXIS>(edge, a, b) };
-                let (half, rest) = (_mm256_set1_ps(0.5), _mm256_sub_ps(_mm256_set1_ps(1.0), t));
-                let sign = _mm256_set1_ps(-0.0);
-                let mut n = [ga[0]; 3];
-                for k in 0..3 {
-                    let (a, b) = (_mm256_mul_ps(ga[k], half), _mm256_mul_ps(gb[k], half));
-                    n[k] = _mm256_xor_ps(sign, _mm256_add_ps(_mm256_mul_ps(a, rest), _mm256_mul_ps(b, t)));
-                }
-                let square = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(n[0], n[0]), _mm256_mul_ps(n[1], n[1])), _mm256_mul_ps(n[2], n[2]));
-                let short = _mm256_div_ps(_mm256_set1_ps(1.0), _mm256_sqrt_ps(square));
-                let none = _mm256_cmp_ps::<_CMP_EQ_OQ>(square, _mm256_setzero_ps());
-                for (k, n) in n.iter_mut().enumerate() {
-                    // No gradient: along the edge, toward the empty end.
-                    let toward = if k == AXIS { _mm256_blendv_ps(_mm256_set1_ps(-1.0), _mm256_set1_ps(1.0), _mm256_castsi256_ps(first_solid)) } else { _mm256_setzero_ps() };
-                    *n = _mm256_blendv_ps(_mm256_mul_ps(*n, short), toward, none);
-                }
-                let packed = pack(n, self.light);
-                let face = _mm256_set1_epi32(FACE as i32);
-                let face = _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_cvtepu8_epi32(_mm_set_epi64x(0, uses as i64)), face), face);
-                shown = _mm256_blendv_epi8(packed, shown, face);
-                unsafe {
-                    fours(self.normals.add(4 * v), n);
-                    _mm256_storeu_si256(self.packed.byte_add(4 * v), packed);
-                }
+            let [ga, gb] = unsafe { self.gradients::<AXIS>(edge, a, b) };
+            let (half, rest) = (_mm256_set1_ps(0.5), _mm256_sub_ps(_mm256_set1_ps(1.0), t));
+            let sign = _mm256_set1_ps(-0.0);
+            let mut n = [ga[0]; 3];
+            for k in 0..3 {
+                let (a, b) = (_mm256_mul_ps(ga[k], half), _mm256_mul_ps(gb[k], half));
+                n[k] = _mm256_xor_ps(sign, _mm256_add_ps(_mm256_mul_ps(a, rest), _mm256_mul_ps(b, t)));
             }
+            let square = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(n[0], n[0]), _mm256_mul_ps(n[1], n[1])), _mm256_mul_ps(n[2], n[2]));
+            let short = _mm256_div_ps(_mm256_set1_ps(1.0), _mm256_sqrt_ps(square));
+            let none = _mm256_cmp_ps::<_CMP_EQ_OQ>(square, _mm256_setzero_ps());
+            for (k, n) in n.iter_mut().enumerate() {
+                // No gradient: along the edge, toward the empty end.
+                let toward = if k == AXIS { _mm256_blendv_ps(_mm256_set1_ps(-1.0), _mm256_set1_ps(1.0), _mm256_castsi256_ps(first_solid)) } else { _mm256_setzero_ps() };
+                *n = _mm256_blendv_ps(_mm256_mul_ps(*n, short), toward, none);
+            }
+            if uses & u64::from_ne_bytes([OWN; 8]) != 0 {
+                unsafe { fours(self.normals.add(4 * v), n) };
+            }
+            let face = _mm256_set1_epi32(FACE as i32);
+            let face = _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_cvtepu8_epi32(_mm_set_epi64x(0, uses as i64)), face), face);
+            let light = _mm256_blendv_epi8(_mm256_set1_epi32(self.light as i32), _mm256_set1_epi32(-self.light as i32), face);
+            let shown = pack(n, light);
 
             unsafe {
                 threes(self.positions.add(3 * v), p);
@@ -225,7 +219,7 @@ impl To {
 /// Normals as signed bytes, with the light: [`packed::smooth`](crate::packed::smooth).
 #[inline]
 #[target_feature(enable = "avx2")]
-fn pack(n: [__m256; 3], light: i8) -> __m256i {
+fn pack(n: [__m256; 3], light: __m256i) -> __m256i {
     // (Not `n.map`: the closure's call isn't compiled for AVX2, and goes through memory.)
     let byte = |v: __m256| {
         let one = _mm256_set1_ps(1.0);
@@ -238,7 +232,7 @@ fn pack(n: [__m256; 3], light: i8) -> __m256i {
     };
     let (x, y, z) = (byte(n[0]), byte(n[1]), byte(n[2]));
     let xy = _mm256_or_si256(x, _mm256_slli_epi32::<8>(y));
-    _mm256_or_si256(xy, _mm256_or_si256(_mm256_slli_epi32::<16>(z), _mm256_set1_epi32((light as i32) << 24)))
+    _mm256_or_si256(xy, _mm256_or_si256(_mm256_slli_epi32::<16>(z), _mm256_slli_epi32::<24>(light)))
 }
 
 /// Eight points, x y z each, one after another.

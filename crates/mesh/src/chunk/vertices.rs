@@ -21,7 +21,7 @@ pub(super) struct Out {
 }
 
 /// All vertices, in order. Every one has light `light` (0 to [`FULL`]). Those with [`FACE`] are
-/// flat, the others smooth. Fills `normals` and `packed` where [`OWN`] says so.
+/// flat, the others smooth. Fills `normals` where [`OWN`] says so.
 pub(super) fn vertices(buffer: &VoxelBuffer, light: u8, v: &mut Vertices, eight: bool) -> Out {
     let light = packed::light(light as f32 / FULL as f32);
     let total = v.total;
@@ -31,7 +31,6 @@ pub(super) fn vertices(buffer: &VoxelBuffer, light: u8, v: &mut Vertices, eight:
     let mut out = Out { positions: Vec::with_capacity(room), normals: Vec::with_capacity(room), weights: [Vec::with_capacity(room), Vec::with_capacity(room)], bounds: ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]) };
     if v.normals.len() < total + 8 {
         v.normals.resize(total + 8, [0.0; 4]);
-        v.packed.resize(total + 8, [0; 4]);
     }
     #[cfg(target_arch = "x86_64")]
     if eight {
@@ -54,8 +53,7 @@ fn plain(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out: &mut Out) {
         (lo, hi) = (lo.min(vertex.position), hi.max(vertex.position));
         out.positions.push(vertex.position.to_array());
         v.normals[i] = vertex.normal.extend(0.0).to_array();
-        v.packed[i] = packed::smooth(vertex.normal, light);
-        out.normals.push(if v.uses[i] & FACE != 0 { [0, 0, 0, -light] } else { v.packed[i] });
+        out.normals.push(packed::smooth(vertex.normal, if v.uses[i] & FACE != 0 { -light } else { light }));
         let [a, b, c, d, e, f, g, h] = vertex.weights.map(|w| (w * 255.0) as u8);
         out.weights[0].push([a, b, c, d]);
         out.weights[1].push([e, f, g, h]);

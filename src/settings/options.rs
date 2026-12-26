@@ -150,6 +150,17 @@ fn list(v: &str, counts: &[usize]) -> Result<(), String> {
     Err(format!("expected {} numbers with commas between", counts.join(" or ")))
 }
 
+/// A window size: `1920x1080`.
+pub fn size(v: &str) -> Option<[u32; 2]> {
+    let (w, h) = v.trim().split_once('x')?;
+    let side = |s: &str| s.trim().parse::<u32>().ok().filter(|n| (64..=16_384).contains(n));
+    Some([side(w)?, side(h)?])
+}
+
+fn is_size(v: &str) -> Result<(), String> {
+    size(v).map(|_| ()).ok_or_else(|| "expected a width and a height, such as 1920x1080".into())
+}
+
 fn digs(v: &str) -> Result<(), String> {
     v.split(';').filter(|p| !p.trim().is_empty()).try_for_each(|p| list(p, &[4])).map_err(|_| "expected x,y,z,radius, more of them after a ;".into())
 }
@@ -160,6 +171,10 @@ fn threads(v: &str) -> Result<(), String> {
 
 fn draw_mode(v: &str) -> Result<(), String> {
     crate::render::draw::DrawMode::parse(v).map(|_| ()).ok_or_else(|| "expected normal, faces, wire or off".into())
+}
+
+fn quality(v: &str) -> Result<(), String> {
+    if ["high", "low"].contains(&v.trim()) { Ok(()) } else { Err("expected high or low".into()) }
 }
 
 fn anything(_: &str) -> Result<(), String> {
@@ -178,6 +193,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "frame-latency", old: Old::Is("ATLAS_FRAME_LATENCY"), group: Group::Graphics, takes: "N", check: |v| whole(v, 1, 3), default: "2", help: "Frames the graphics card may have waiting, 1 to 3. Fewer answer quicker, more run smoother." },
     Opt { name: "fov", old: Old::None, group: Group::Graphics, takes: "DEGREES", check: |v| within(v, 30.0, 75.0), default: "45", help: "How wide the view is from bottom to top, 30 to 75 degrees." },
     Opt { name: "tree-fade", old: Old::Is("ATLAS_TREE_FADE"), group: Group::Graphics, takes: "SECONDS", check: |v| within(v, 0.0, 600.0), default: "0.4", help: "Seconds a tree takes to fade from one level of detail to the next." },
+    Opt { name: "texture-quality", old: Old::None, group: Group::Graphics, takes: "high|low", check: quality, default: "high", help: "The terrain's textures: high takes 11 MB of the graphics card's memory, low a quarter of that." },
     // Controls.
     Opt { name: "mouse-sensitivity", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 0.01, 100.0), default: "1", help: "How far the view turns with the mouse; 2 is twice as far." },
     Opt { name: "fly-speed", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 2.0, 400.0), default: "20", help: "Flying speed at the start, 2 to 400 units a second; the mouse wheel changes it." },
@@ -214,6 +230,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "screenshot-move", old: Old::Is("ATLAS_MOVE"), group: Group::Testing, takes: "X,Y,Z,FX,FY,FZ", check: |v| list(v, &[6]), default: "", help: "How far the camera and what it looks at move between those frames." },
     Opt { name: "view", old: Old::Is("ATLAS_VIEW"), group: Group::Testing, takes: "X,Y,Z,FX,FY,FZ", check: |v| list(v, &[6]), default: "", help: "The camera's place and the point it looks at; turns the controls off." },
     Opt { name: "fly", old: Old::Is("ATLAS_FLY"), group: Group::Testing, takes: "VX,VZ[,VY]", check: |v| list(v, &[2, 3]), default: "", help: "Glide at this speed, in units a second." },
+    Opt { name: "window", old: Old::None, group: Group::Testing, takes: "WxH", check: is_size, default: "", help: "A window without a frame, of this many pixels, whatever the screen's scale." },
     Opt { name: "press", old: Old::Is("ATLAS_PRESS"), group: Group::Testing, takes: "KEY@S,...", check: keys::check_script, default: "", help: "Press keys at these seconds, by their default names: F6@2,W@4-8 (held from 4 to 8)." },
     Opt { name: "dig", old: Old::Is("ATLAS_DIG"), group: Group::Testing, takes: "X,Y,Z,R;...", check: digs, default: "", help: "Dig balls before the start." },
     Opt { name: "command", old: Old::Is("ATLAS_CMD"), group: Group::Testing, takes: "TEXT;...", check: text, default: "", help: "Console commands to run once the world is ready." },

@@ -62,6 +62,8 @@ const POLYGONS: [([u8; 6], u8); 16] = {
 struct Plane {
     axes: [usize; 3],
     at: usize,
+    /// Whether it is the face at the axis' upper end.
+    high: bool,
     /// The number of sample `(0, 0)` in the buffer, and what a step along `u` and `v` adds.
     first: usize,
     strides: [usize; 2],
@@ -77,7 +79,7 @@ impl Plane {
         let high = face % 2 == 1;
         let at = if high { size - APRON } else { APRON };
         let [du, dv, across] = axes.map(|axis: usize| size.pow(axis as u32));
-        Plane { axes, at, first: at * across + APRON * (du + dv), strides: [du, dv], inward: high == (axes[2] == 1) }
+        Plane { axes, at, high, first: at * across + APRON * (du + dv), strides: [du, dv], inward: high == (axes[2] == 1) }
     }
 
     /// The number of sample `(u, v)` in the buffer.
@@ -175,7 +177,7 @@ impl Outline {
         let plane = Plane::of(self.face, self.size);
         let mut room = [Line::default(); SIDE];
         let (lines, vertices, triangles) = count(&self.solid, &mut room);
-        let mut out = Writer::with_room(vertices, 3 * triangles, plane.inward);
+        let mut out = Writer::with_room(vertices, 3 * triangles, &plane);
         let mut marks = self.marks.iter();
         let at = |i: usize| (i + APRON) as f32;
         for (v, line) in lines.iter().enumerate() {
@@ -217,7 +219,7 @@ impl Outline {
 pub fn wall(size: usize, face: usize, material: Material) -> Packed {
     let plane = Plane::of(face, size);
     let (lo, hi) = (APRON as f32, (size - APRON) as f32);
-    let mut out = Writer::with_room(4, 6, plane.inward);
+    let mut out = Writer::with_room(4, 6, &plane);
     let rock = Sample::new(u8::MAX, material);
     for (u, v) in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)] {
         out.vertex(plane.position(u, v), &Mark::of(rock, [rock, rock], 0));
@@ -278,10 +280,12 @@ struct Writer {
     mesh: Packed,
     indexes: Vec<u16>,
     inward: bool,
+    /// Out of the chunk, across the face.
+    outward: [i8; 3],
 }
 
 impl Writer {
-    fn with_room(vertices: usize, indexes: usize, inward: bool) -> Writer {
+    fn with_room(vertices: usize, indexes: usize, plane: &Plane) -> Writer {
         // At most two edges and a corner a sample: their numbers fit 16 bits.
         const { assert!(3 * SIDE * SIDE <= u16::MAX as usize) };
         let mesh = Packed {
@@ -291,15 +295,18 @@ impl Writer {
             indexes: Indexes::U16(Vec::new()),
             bounds: (Vec3::INFINITY, Vec3::NEG_INFINITY),
         };
-        Writer { mesh, indexes: Vec::with_capacity(indexes), inward }
+        let mut outward = [0; 3];
+        outward[plane.axes[2]] = if plane.high { 127 } else { -127 };
+        Writer { mesh, indexes: Vec::with_capacity(indexes), inward: plane.inward, outward }
     }
 
     fn vertex(&mut self, p: Vec3, mark: &Mark) {
         let m = &mut self.mesh;
         m.bounds = (m.bounds.0.min(p), m.bounds.1.max(p));
         m.positions.push(p.to_array());
-        // Flat: its triangles take their face's normal.
-        m.normals.push([0, 0, 0, -mark.light]);
+        // Flat, and no slope but the plane's own, so all of it is textured from one side.
+        let [x, y, z] = self.outward;
+        m.normals.push([x, y, z, -mark.light]);
         let mut weights = [[0; 4]; 2];
         if mark.channel != NONE {
             weights[mark.channel as usize / 4][mark.channel as usize % 4] = 255;

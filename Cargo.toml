@@ -26,6 +26,8 @@ atlas-perf = { path = "crates/perf" }
 [dependencies]
 bevy = { workspace = true }
 mimalloc = "0.1.52"
+# The terrain's texture files; the version Bevy uses for its own.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # The config files (`src/settings/files.rs`): maintained, unlike serde_yaml, and it
 # says the line of every value.
 saphyr-parser = "0.4.1"

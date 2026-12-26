@@ -364,25 +364,27 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
     let mut out = Surface {
         positions: vec![Vec3::ZERO; v],
         normals: vec![Vec3::ZERO; v],
+        gradients: vec![Vec3::ZERO; v],
         weights: vec![[0.0; CHANNELS]; v],
         indices: vec![0; i],
     };
     // Each band's part of the output, taken by the one job that fills it.
-    type Part<'a> = (&'a mut [Vec3], &'a mut [Vec3], &'a mut [Weights], &'a mut [u32]);
+    type Part<'a> = (&'a mut [Vec3], &'a mut [Vec3], &'a mut [Vec3], &'a mut [Weights], &'a mut [u32]);
     let mut parts: Vec<std::sync::Mutex<Option<Part>>> = Vec::with_capacity(bands.len());
-    let (mut p, mut n, mut w, mut x) = (&mut out.positions[..], &mut out.normals[..], &mut out.weights[..], &mut out.indices[..]);
+    let (mut p, mut n, mut g, mut w, mut x) = (&mut out.positions[..], &mut out.normals[..], &mut out.gradients[..], &mut out.weights[..], &mut out.indices[..]);
     for j in 0..bands.len() {
         let kept = (base[j + 1] - base[j]) as usize;
         let (p0, p1) = std::mem::take(&mut p).split_at_mut(kept);
         let (n0, n1) = std::mem::take(&mut n).split_at_mut(kept);
+        let (g0, g1) = std::mem::take(&mut g).split_at_mut(kept);
         let (w0, w1) = std::mem::take(&mut w).split_at_mut(kept);
         let (x0, x1) = std::mem::take(&mut x).split_at_mut(index_base[j + 1] - index_base[j]);
-        (p, n, w, x) = (p1, n1, w1, x1);
-        parts.push(std::sync::Mutex::new(Some((p0, n0, w0, x0))));
+        (p, n, g, w, x) = (p1, n1, g1, w1, x1);
+        parts.push(std::sync::Mutex::new(Some((p0, n0, g0, w0, x0))));
     }
     run(
         &|j| {
-            let (p, n, w, x) = parts[j].lock().unwrap().take().expect("run joined a band twice");
+            let (p, n, g, w, x) = parts[j].lock().unwrap().take().expect("run joined a band twice");
             let (s, d) = (&bands[j].surface, &dropped[j]);
             let mut remap = vec![0u32; s.positions.len()];
             let (mut next, mut k) = (0usize, 0usize);
@@ -395,6 +397,7 @@ fn join(bands: &[Band], run: &impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Surfac
                 *r = base[j] + next as u32;
                 p[next] = s.positions[local];
                 n[next] = s.normals[local];
+                g[next] = s.gradients[local];
                 w[next] = s.weights[local];
                 next += 1;
             }
@@ -436,7 +439,7 @@ fn emit(surface: &mut Surface, verts: &mut [Vertex], ids: [u32; 3]) {
     if a.sharp && b.sharp && c.sharp {
         let face = (b.position - a.position).cross(c.position - a.position).try_normalize().unwrap_or(a.normal);
         for v in [a, b, c] {
-            let index = push_vertex(surface, v.position, face, v.weights);
+            let index = push_vertex(surface, v.position, face, v.normal, v.weights);
             surface.indices.push(index);
         }
         return;
@@ -444,16 +447,17 @@ fn emit(surface: &mut Surface, verts: &mut [Vertex], ids: [u32; 3]) {
     for i in ids {
         let v = &mut verts[i as usize];
         if v.emitted == u32::MAX {
-            v.emitted = push_vertex(surface, v.position, v.normal, v.weights);
+            v.emitted = push_vertex(surface, v.position, v.normal, v.normal, v.weights);
         }
         surface.indices.push(v.emitted);
     }
 }
 
-fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, weights: Weights) -> u32 {
+fn push_vertex(surface: &mut Surface, position: Vec3, normal: Vec3, gradient: Vec3, weights: Weights) -> u32 {
     let index = surface.positions.len() as u32;
     surface.positions.push(position);
     surface.normals.push(normal);
+    surface.gradients.push(gradient);
     surface.weights.push(weights);
     index
 }

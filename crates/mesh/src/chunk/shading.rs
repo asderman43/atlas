@@ -34,7 +34,7 @@ pub(super) fn shade<I: Index>(out: &mut Out, indexes: &[I], s: &mut Scratch, eig
     const { assert!(OWN << 1 == ROUND) };
     each(&s.vertices.uses[..total], |word| word << 1 & !word & u64::from_le_bytes([ROUND; 8]), |i| {
         let n = &mut out.normals[i];
-        *n = [0, 0, 0, -n[3].abs()];
+        n[3] = -n[3].abs();
     });
 }
 
@@ -69,8 +69,8 @@ pub(super) fn twice<I: Index>(out: &mut Out, indexes: &mut [I], s: &mut Scratch)
     }, |i| {
         s.second[i] = out.positions.len() as u32;
         out.positions.push(out.positions[i]);
-        let [x, y, z, _] = v.packed[i];
-        out.normals.push([x, y, z, out.normals[i][3].abs()]);
+        let [x, y, z, light] = out.normals[i];
+        out.normals.push([x, y, z, light.abs()]);
         out.weights.iter_mut().for_each(|w| w.push(w[i]));
     });
     const { assert!(BOTH == 15) };

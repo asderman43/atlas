@@ -72,10 +72,11 @@ pub(crate) fn screenshot_and_exit(
             if let Some(ms) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()) {
                 info!("frame time at the shot: {ms:.2} ms (average of the last {} frames)", diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).map_or(0, |d| d.history_len()));
                 // With ATLAS_GPU_TIMES, each render pass's times.
-                let mut passes: Vec<(String, f64)> = diagnostics.iter().filter(|d| d.path().as_str().starts_with("render/")).filter_map(|d| Some((d.path().as_str().to_string(), d.average()?))).collect();
+                let mut passes: Vec<(String, f64, f64)> = diagnostics.iter().filter(|d| d.path().as_str().starts_with("render/")).filter_map(|d| Some((d.path().as_str().to_string(), d.average()?, d.values().copied().fold(f64::MAX, f64::min)))).collect();
                 passes.sort_by(|a, b| b.1.total_cmp(&a.1));
-                for (path, v) in passes.iter().filter(|(p, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
-                    info!("  {path}: {v:.3} ms");
+                for (path, v, least) in passes.iter().filter(|(p, _, _)| p.ends_with("elapsed_gpu") || p.ends_with("elapsed_cpu")) {
+                    // The least is what it takes with nothing else on the card.
+                    info!("  {path}: {v:.3} ms, least {least:.3}");
                 }
                 for level in 0..atlas_world::lod::LEVELS {
                     let (mut nodes, mut hidden, mut triangles) = (0, 0, [0; 2]);

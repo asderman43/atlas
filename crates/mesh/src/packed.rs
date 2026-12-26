@@ -37,8 +37,9 @@ impl Indexes {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Packed {
     pub positions: Vec<[f32; 3]>,
-    /// A smooth vertex's normal in xyz, zero for a flat one; w: the sky light as 1 to 127,
-    /// negative for a flat vertex, whose triangles take their face's normal.
+    /// The smooth normal in xyz, a flat vertex's too ([`Surface::gradients`]): the sides of the
+    /// textures are blended by it. w: the sky light as 1 to 127, negative for a flat vertex,
+    /// whose triangles take their face's normal.
     pub normals: Vec<[i8; 4]>,
     /// How much of each material, channels 0 to 3 and 4 to 7.
     pub weights: [Vec<[u8; 4]>; 2],
@@ -55,7 +56,7 @@ pub(crate) fn light(light: f32) -> i8 {
     1 + (light.clamp(0.0, 1.0) * 126.0).round() as i8
 }
 
-/// A smooth vertex's normal, with its light.
+/// A smooth normal with its light, negative for a flat vertex.
 pub(crate) fn smooth(normal: Vec3, light: i8) -> [i8; 4] {
     let [x, y, z] = normal.to_array().map(|v| (v.clamp(-1.0, 1.0) * 127.0).round() as i8);
     [x, y, z, light]
@@ -91,7 +92,7 @@ impl Packed {
     /// triangles. A vertex whose normal is the face normal of every triangle using it is a
     /// flat-shaded corner: copies of it at one position with the same weights become one.
     pub fn of_surface(surface: &Surface, light: impl Fn(Vec3) -> f32) -> Option<Packed> {
-        let Surface { positions, normals, weights, indices } = surface;
+        let Surface { positions, normals, gradients, weights, indices } = surface;
         if indices.is_empty() {
             return None;
         }
@@ -123,7 +124,7 @@ impl Packed {
             remap[v] = pos.len() as u32;
             pos.push(positions[v].to_array());
             let l = self::light(light(positions[v]));
-            nor.push(if flat[v] { [0, 0, 0, -l] } else { smooth(normals[v], l) });
+            nor.push(smooth(gradients[v], if flat[v] { -l } else { l }));
             wei.push([w[0], w[1], w[2], w[3]]);
             wei2.push([w[4], w[5], w[6], w[7]]);
         }

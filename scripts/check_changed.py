@@ -5,6 +5,7 @@
   `cargo check` of the whole workspace, the game included;
 - a change in the game or an example: `cargo check` of the workspace;
 - a change to the workspace itself (Cargo.toml, Cargo.lock): all of that;
+- a change in `tools/`: the Python tools' tests, by uv;
 - any change: `scripts/check_docs.py`.
 
 It doesn't run the game's own tests, which link Bevy: CI and `cargo test --workspace` do.
@@ -18,6 +19,7 @@ Exits 1 if a check fails.
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -64,6 +66,8 @@ def plan(files):
     if not files:
         return []
     commands = [[sys.executable, "scripts/check_docs.py"]]  # the quickest first
+    if any(f.startswith("tools/") for f in files):
+        commands.append(["uv", "run", "--project", "tools", "python", "-m", "unittest", "discover", "-s", "tools"])
     rust = any(f in WORKSPACE or f.startswith(("crates/", *GAME_DIRS)) for f in files)
     if rust:
         known = crates()
@@ -104,6 +108,9 @@ def main():
         if args.list:
             print(shown)
             continue
+        if not shutil.which(command[0]):
+            print(f"FAILED: {command[0]} is not installed: {shown}")
+            return 1
         start = time.monotonic()
         run = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         took = f"{time.monotonic() - start:.0f} s"

@@ -7,7 +7,7 @@ facets, for a handheld-era look (Ocarina of Time 3D near, Breath of the
 Wild vastness far). Around an editable valley the
 generated world reaches the horizon: chunks **stream in at coarser LOD
 steps** with distance, to mountains a few hundred units high. Terrain
-textures are height-blended and anti-tiled. There is no water yet
+textures are files, height-blended where materials meet. There is no water yet
 (`docs/plans/water.md`).
 
 > **Status: playable tech demo.** A dense 4×2×4-chunk editable window
@@ -178,7 +178,7 @@ src/                            atlas: the game (Bevy)
     foliage/                    trees.rs (trees, grass, mushrooms as one packed mesh per node), impostors.rs (far tree cards)
     light/                      cave.rs (lantern, cave fog), torches.rs
     draw.rs                     debug draw modes (F7, --draw): per-triangle colours, wireframe only
-assets/shaders/terrain/terrain.wgsl     triplanar, anti-tiled, height-blended materials over PBR
+assets/shaders/terrain/terrain.wgsl     one sample of a material a pixel, two blended by height at borders
 assets/shaders/foliage/trees.wgsl       trees: flat faces from derivatives, canopies dithered near the camera
 assets/shaders/foliage/cards.wgsl       far tree cards: billboards blending two baked views, lit from baked normals
 assets/shaders/draw.wgsl                debug draw modes: a triangle's colour from its ID, a wire line's colour
@@ -187,6 +187,7 @@ examples/image_diff.rs          compares two screenshots pixel by pixel
 examples/texture_sheet.rs       every terrain texture layer, tiled, as a PPM
 examples/world_map.rs           top-down map of the generator
 examples/pops.rs                one-frame pops in a frame sequence (chunks blinking out)
+tools/                          Python tools for making assets, a uv project: texture_maker
 scripts/                        record_report.py, perf.py, tracy_report.py, fps_bench.py, gpu_summary.py, setup_tracy.sh, reset_world.sh
 docs/design/flying-edges.md            design notes: mesher, textures
 docs/design/world-and-lod.md           design notes: generator, LOD, streaming, the moving window
@@ -527,69 +528,28 @@ it).
 
 ### Textures (`render/`)
 
-Thirty-two procedural 32×32 layers, mipmapped: eight materials (grass,
-dirt, sand, stone, deep stone, snow, gravel, moss) × four variants. Deep
-stone is stone's slabs, larger, in a dark blue-grey; snow soft drifts with
-a glint; gravel pebbles around jittered points with dark gaps; moss a pile
-of greens over dark soil. The variants share a palette and character
-but use other seeds. One grass variant has flowers, dirt has damp patches,
-and stone is slabs of many sizes: cells around jittered points, of which
-only some borders crack (each by its own hash), so cells merge into slabs
-rather than cobbles. A crack is a one-texel line, shaded on one side and
-lit on the other; slab faces take their tone from broad noise with only a
-rare speckle (per-texel tones and cracks shaded on both sides read as camo
-in play). `cargo run --release --example texture_sheet -- sheet.ppm` writes
-every layer tiled 3×3, which shows repeating motifs at a glance.
-Alpha is a height map. `terrain.wgsl` samples them triplanar and:
+Files in `assets/textures/terrain/`, a folder a material (grass, dirt, sand,
+stone, deep stone, snow, gravel, moss): a colour, a height and, if wanted, a
+normal map, up to 1024×1024, 32 or 64 units a copy. **Put your own in as the README there
+says.** Stone is cut from a photo
+with the texture maker (`uv run --project tools texture_maker`, `tools/README.md`);
+the others are drawn by `examples/make_textures`, in the palettes the game had when
+it drew them itself. A missing or broken file is a warning,
+and that material drawn by the code as before.
 
-- keeps them **pixel-art crisp without shimmer**: the sampler is linear, and
-  each tap pulls its coordinate to the texel centre except within one screen
-  pixel of a texel edge. Up close texels are hard squares with a one-pixel
-  antialiased edge; at a texel per pixel and below it is plain trilinear.
-  Nearest filtering flipped whole texels as the camera moved (measured: 15×
-  more flickering pixels on a slow pan);
+At the first start they are made into one BC7 texture array with mips, 11 MB
+whatever files are used (3 with `--texture-quality low`), kept in
+`data/cache/` and read back from then on, beside the world's build.
 
-- **anti-tiles** them: the ground is cut into patches about 0.8 repeats
-  across (smaller than a repeat, so a point one repeat away is nearly
-  always in another patch: at 1.3, mid-range views still correlated at the
-  repeat), with edges made ragged by a slow warp plus a per-texel jag. Each
-  patch hashes to a variant, one of 8 orientations (quarter turns, mirrored
-  or not) and a whole-texel offset. The pixel grid holds across patch
-  borders, and the gradients are oriented with the coordinates, so mips
-  don't seam. Measured on a slow pan, it adds no flicker. Measured on
-  top-down shots of grass and of stone (high-passed, then autocorrelated),
-  no repeat remains: beyond 20 px the correlation stays under 0.07 for
-  grass and 0.034 for stone, where one texture repeat (~87 px) would peak.
-  At mid-range (top-down from 60 and 150 units; high-pass
-  σ 6 px, then the peak beyond 20 px), patches of 1.3 repeats left a peak
-  of 0.24 at the repeat (24 px) over a 0.11 floor, and from 300 units 0.31
-  at 12 px over 0.22; at 0.8 every profile is flat at its floor, for stone
-  too. In an oblique view over grass (camera 40 units up, strips of rows
-  at one depth each, autocorrelated along x), 1.3 peaked at 0.065–0.089 at
-  the repeat (17 px far to 38 px near); 0.8 stays at or below 0.039 at
-  every depth. A raw tiled texture scores 0.56 at
-  its period on the same measure. Flicker on a slow pan is unchanged (0.78%
-  of pixels a frame, against 0.82%);
-- **height-blends** the materials, so grass tufts stand over dirt instead of
-  averaging to mud;
-- turns **grass into dirt on steep slopes**, at a noisy threshold;
-- adds **macro variation**: broad light/dark patches, with dry grass drifts.
-  Its value noise hashes lattice points with the integer hash. The old
-  `fract(sin(..))` hash broke every noise in the shader (macro, slope
-  threshold, dry drifts, stone regions, patch warp) into hard-edged
-  squares tens of units across, some turned by fbm's rotated octave. The
-  GPU's `sin` is imprecise at these arguments, and ×43758 magnifies the
-  error, so one lattice corner hashed differently from each cell around
-  it. Found by eye in a contrast-stretched top-down shot (the
-  high-passed autocorrelation above ignores anything that broad), then
-  isolated by rendering each noise on its own;
-- samples stone at two scales (half and 0.3 of the others': at a fifth, its texels were 5-unit squares
-  near the camera),
-  height-blended by a slow world-space mask, so a mountainside shows slabs
-  of very different sizes instead of one cobbled wall; warm strata bands
-  over both;
-- adds a **hemisphere fill** (sky blue from above, warm ground bounce from
-  below) after Bevy's PBR lighting, so shadowed sides aren't flat grey.
+`terrain.wgsl` gives a pixel one sample of one material, from the side its
+triangle faces most. Where materials meet near the camera it takes two, and the
+taller texel wins, so pebbles stand over sand instead of the two averaging to
+mud. Grass turns to dirt on steep slopes at a ragged line, and broad patches of
+light, dark and dry come from one small map. Where a slope
+turns from one side to another, the two sides' textures are blended the same way. Rock
+is laid in shifted patches, so its copies don't line up. On a GTX 1060 at 1080p the terrain's pass takes
+about 0.9 to 1.3 ms where the triplanar blend before it took 5 to 16, in single runs:
+`docs/research/terrain-texturing.md`.
 
 ### Caves after dark (`world/light.rs`, `render/light/cave.rs`)
 
@@ -753,8 +713,8 @@ cargo test
 Done:
 - Flying-edges marching cubes with flat-shaded stone, smooth grass and
   seamless chunks.
-- u16 samples with materials; triplanar, height-blended textures with
-  4 variants per material, anti-tiled by ragged patches.
+- u16 samples with materials; textures from files, height-blended
+  where materials meet.
 - Saving and loading edits: four slots (F5, F6, F9; on exit and
   on start).
 - The cursor digs and builds beyond the window too.

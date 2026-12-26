@@ -93,14 +93,13 @@ struct Vertices {
     edges: Vec<u32>,
     /// [`FACE`] and the others.
     uses: Vec<u8>,
-    /// Its own normal, exact (x, y, z, 0) and packed; made only where it has [`OWN`].
+    /// Its own normal, exact (x, y, z, 0); made only where it has [`OWN`].
     normals: Vec<[f32; 4]>,
-    packed: Vec<[i8; 4]>,
 }
 
 impl Default for Vertices {
     fn default() -> Self {
-        Vertices { total: 0, ends: [[0; 3]; N], edges: Vec::new(), uses: Vec::new(), normals: Vec::new(), packed: Vec::new() }
+        Vertices { total: 0, ends: [[0; 3]; N], edges: Vec::new(), uses: Vec::new(), normals: Vec::new() }
     }
 }
 

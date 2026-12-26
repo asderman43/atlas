@@ -235,6 +235,6 @@ hardware-slowdown and power-brake reasons as throttling).
 
 **Trap:** a binary started directly (`target/release/atlas`) used to look
 for `assets/` beside itself and draw no terrain at all (sky only), with
-nothing but a "Path not found" warning; `main.rs` `asset_path` now falls
+nothing but a "Path not found" warning; `lib.rs` `asset_path` now falls
 back to the repository's `assets`. The first numbers above were taken that
 way and were wrong (GPU 34% busy at 990 MHz).

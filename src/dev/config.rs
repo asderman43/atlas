@@ -41,6 +41,8 @@ pub struct Config {
     pub bindings: Bindings,
     /// `--fov`: the view from bottom to top, degrees (45).
     pub fov: f32,
+    /// `--texture-quality`: texels a side of each terrain texture.
+    pub texture_side: usize,
     /// `ATLAS_SCREENSHOT=path`: take a shot (or [`frames`](Self::frames))
     /// after [`screenshot_secs`](Self::screenshot_secs), then exit.
     /// Screenshot runs also hold the wind still, hide the brush, and leave
@@ -54,6 +56,8 @@ pub struct Config {
     pub move_per_frame: Option<(Vec3, Vec3)>,
     /// `ATLAS_VIEW=x,y,z,fx,fy,fz`: the camera and its focus; input is off.
     pub view: Option<(Vec3, Vec3)>,
+    /// `--window`: a frameless window of this many pixels.
+    pub window: Option<[u32; 2]>,
     /// `ATLAS_FLY=vx,vz[,vy]`: a glide, units per second.
     pub fly: Option<Vec3>,
     /// `ATLAS_PRESS`: scripted keys, as written (`dev::scripted_keys`
@@ -110,7 +114,7 @@ pub struct Config {
     pub fps_cap: Option<f32>,
     /// `ATLAS_EXP=flag,...`: GPU cost experiments (`dev::exp`): fullshadows,
     /// noshadows, notrees, noprepass, nopatches (chunks not closed off where detail changes: open seams); the
-    /// terrain shader's flatterrain, nonoise, stone1, tri1, plaintap.
+    /// terrain shader's flatterrain, leastterrain, oneterrain, bareterrain, bandterrain; nobc.
     pub exp: Vec<String>,
     /// `ATLAS_ASYNC_THREADS=n`: async compute pool size (default 60% of the
     /// threads); IO keeps 2, compute takes the rest.
@@ -154,11 +158,13 @@ impl Config {
             },
             bindings: Bindings::new(&get).0,
             fov: parse("fov").unwrap_or(FOV),
+            texture_side: if get("texture-quality").is_some_and(|v| v.trim() == "low") { 512 } else { 1024 },
             screenshot: get("ATLAS_SCREENSHOT"),
             screenshot_secs: parse("ATLAS_SCREENSHOT_SECS").unwrap_or(6.0),
             frames: get("ATLAS_FRAMES").and_then(|s| s.trim().parse().ok()).unwrap_or(1u32).max(1),
             move_per_frame: floats("ATLAS_MOVE").and_then(pair),
             view: floats("ATLAS_VIEW").and_then(pair),
+            window: get("window").and_then(|v| crate::settings::options::size(&v)),
             fly: floats("ATLAS_FLY").and_then(|v| (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))),
             press: get("ATLAS_PRESS"),
             dig: get("ATLAS_DIG").map_or_else(Vec::new, |spec| {

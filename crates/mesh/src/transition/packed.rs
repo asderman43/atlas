@@ -46,7 +46,7 @@ pub fn packed_patch(buffer: &VoxelBuffer, face: usize, coarse: &Sheet) -> Option
                     continue;
                 }
                 out.positions.push(p.to_array());
-                out.normals.push(if flat { [0, 0, 0, -FULL] } else { smooth(normal, FULL) });
+                out.normals.push(smooth(normal, if flat { -FULL } else { FULL }));
                 let mut weights = [0; 8];
                 if let Some(c) = channel {
                     weights[c] = 255;

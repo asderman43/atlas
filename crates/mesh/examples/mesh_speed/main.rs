@@ -95,12 +95,19 @@ fn new_seams(c: &Chunk, masks: &Masks, sky: &Sky) -> Vec<Option<Packed>> {
     c.coarse.iter().enumerate().map(patch).collect()
 }
 
-/// Everything about every corner of every triangle, in order, and the number of vertices.
+/// Everything about every corner of every triangle, in order, and the number of vertices. But for
+/// the slope kept beside a flat corner's face since then (`Surface::gradients`).
 fn digest(meshes: &[Option<Packed>]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut add = |v: u32| h = (h ^ v as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
     for m in meshes.iter().flatten() {
-        m.indexes.iter().for_each(|i| m.vertex(i).into_iter().for_each(&mut add));
+        for i in m.indexes.iter() {
+            let mut v = m.vertex(i);
+            if m.normals[i][3] < 0 {
+                v[3] &= 0xff00_0000;
+            }
+            v.into_iter().for_each(&mut add);
+        }
         add(m.positions.len() as u32);
         [m.bounds.0, m.bounds.1].iter().for_each(|p| p.to_array().into_iter().for_each(|v| add(v.to_bits())));
     }
