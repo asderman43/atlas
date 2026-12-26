@@ -2,7 +2,8 @@
 //! open where detail changes.
 //!
 //! **The rule:** a chunk's face needs no cap where the chunk of its own level across it is shown:
-//! the two end on the same samples, unless one is stale (built before an edit the other knows).
+//! the two end on the same samples, unless one is of other samples: stale (built before an edit
+//! the other knows), or ahead (built after an edit the other still waits to be remeshed for).
 //! Everywhere else it has one, whatever is there. (A chunk out of sight counts as shown, though
 //! nothing of it is built: what is seen there is a gap until it is, cap or not.) A chunk with
 //! its caps is closed by itself, so nothing waits for a neighbour, and none has to be a level
@@ -13,7 +14,9 @@
 //! only from the next frame.
 //!
 //! A chunk that is all rock has no mesh, and still closes off its neighbours of other levels: it
-//! gets walls, entities of their own.
+//! gets walls, entities of their own, only where the chunk across has air there: by the generator
+//! alone that never is, but digging does it. It keeps them out of sight, since the culling's lines
+//! end on what lies before it and don't ask for it.
 
 use bevy::{
     pbr::NotShadowCaster,
@@ -24,7 +27,7 @@ use bevy::{
 
 use atlas_mesh::{caps::{wall, Outline}, Packed};
 use atlas_voxel::Material;
-use atlas_world::{lod::{NodeKey, LEVELS}, terrain::CHUNK};
+use atlas_world::{lod::{NodeKey, LEVELS}, terrain::{CHUNK, STRIDE}};
 
 use super::{across, bytes_of, coarser_across, finer_across, node_transform, Part, TerrainLod, OVERLAP_FRAMES, SHADOW_LEVELS};
 use crate::{render::terrain::material::terrain_mesh, visibility::{Culling, CULLED_LAYER}};
@@ -40,11 +43,20 @@ pub(super) struct Caps {
     /// Chunks whose caps may have to change: one across a face came, went, showed, hid or
     /// changed.
     dirty: HashSet<NodeKey>,
+    /// Level-0 chunks dug and not remeshed yet.
+    waiting: HashSet<NodeKey>,
+    /// Those built in the background beside one that was waiting: maybe of newer samples than it.
+    /// Until nothing waits.
+    ahead: HashSet<NodeKey>,
+    /// Those still of the world before a load: they fit each other.
+    before_load: HashSet<NodeKey>,
 }
 
 /// What a build says of its faces.
 pub(super) enum Faces {
-    /// Not known, or all air: nothing to close off.
+    /// Nothing was built. (What was known to be all rock still is, for all that is drawn.)
+    Unknown,
+    /// All air: nothing to close off.
     Open,
     Rock,
     Outlines(Box<[Option<Outline>; 6]>),
@@ -53,9 +65,11 @@ pub(super) enum Faces {
 impl TerrainLod {
     /// A chunk was built.
     pub(super) fn keep_faces(&mut self, key: NodeKey, faces: Faces) {
+        let rock = self.caps.rock.contains(&key);
         self.forget_faces(key);
         match faces {
-            Faces::Open => {}
+            Faces::Unknown if rock => _ = self.caps.rock.insert(key),
+            Faces::Unknown | Faces::Open => {}
             Faces::Rock => _ = self.caps.rock.insert(key),
             Faces::Outlines(o) => _ = self.caps.outlines.insert(key, *o),
         }
@@ -65,6 +79,8 @@ impl TerrainLod {
     pub(super) fn forget_faces(&mut self, key: NodeKey) {
         self.caps.outlines.remove(&key);
         self.caps.rock.remove(&key);
+        self.caps.ahead.remove(&key);
+        self.caps.before_load.remove(&key);
         self.touch_caps(key);
     }
 
@@ -83,21 +99,79 @@ impl TerrainLod {
         }
     }
 
+    /// These are of another world than what is built from now on.
+    pub(super) fn load_over(&mut self, keys: Vec<NodeKey>) {
+        // One stale before the load didn't fit its neighbours then either.
+        self.caps.before_load.extend(keys.iter().filter(|k| !self.stale.contains(*k)));
+        self.make_stale(keys);
+    }
+
+    /// The level-0 chunks dug and not remeshed yet.
+    pub(super) fn wait_for_remeshes(&mut self, waiting: HashSet<NodeKey>) {
+        self.caps.waiting = waiting;
+        if self.caps.waiting.is_empty() {
+            for key in std::mem::take(&mut self.caps.ahead) {
+                self.touch_caps(key);
+            }
+        }
+    }
+
+    /// A chunk built in the background is in place.
+    pub(super) fn came_from_behind(&mut self, key: NodeKey) {
+        if (0..6).any(|face| self.caps.waiting.contains(&across(key, face))) {
+            self.caps.ahead.insert(key);
+            self.touch_caps(key);
+        }
+    }
+
+    /// Whether two chunks of one level side by side end on the same samples.
+    fn fit(&self, a: NodeKey, b: NodeKey) -> bool {
+        let Caps { ahead, before_load, .. } = &self.caps;
+        let both = |set: &HashSet<NodeKey>| set.contains(&a) && set.contains(&b);
+        let neither = |set: &HashSet<NodeKey>| !set.contains(&a) && !set.contains(&b);
+        neither(ahead) && (neither(&self.stale) || both(before_load))
+    }
+
+    /// Whether a chunk across a face of one that is all rock has air there: only then is a wall
+    /// seen. Where nothing is shown, it may be.
+    fn sees_rock(&self, key: NodeKey, face: usize) -> bool {
+        let air = |k: NodeKey, from: [usize; 3], cells: usize| match self.caps.outlines.get(&k) {
+            Some(o) => !o[face ^ 1].as_ref().is_some_and(|o| o.rock_over(from, cells)),
+            None => !self.caps.rock.contains(&k) && !self.is_beyond(k),
+        };
+        let beside = across(key, face);
+        if self.is_shown(beside) {
+            return air(beside, [0; 3], STRIDE);
+        }
+        let coarse = coarser_across(key, face);
+        if key.level + 1 < LEVELS && self.is_shown(coarse) && !coarse.contains(key) {
+            // It has this chunk's face on a quarter of its own.
+            let from = (key.index & 1).to_array().map(|i| i as usize * STRIDE / 2);
+            return air(coarse, from, STRIDE / 2);
+        }
+        let finer = if key.level > 0 { finer_across(key, face).to_vec() } else { Vec::new() };
+        !finer.iter().any(|k| self.is_shown(*k)) || finer.into_iter().any(|k| self.is_shown(k) && air(k, [0; 3], STRIDE))
+    }
+
     /// Whether a chunk is to be closed off on a face: shown, and not beside one of its level. (Nor
     /// where all across it is rock: nothing sees the cap.)
     fn needs_cap(&self, key: NodeKey, face: usize) -> bool {
-        let fits = |k: NodeKey| self.is_shown(k) && !self.stale.contains(&k) && !self.stale.contains(&key);
         // (Across a face inside its parent there is no coarser one, but the parent itself.)
         let rock = |k: NodeKey| self.is_shown(k) && self.caps.rock.contains(&k) && !k.contains(key);
         self.is_shown(key)
-            && !fits(across(key, face))
+            && !(self.is_shown(across(key, face)) && self.fit(key, across(key, face)))
             && !(key.level + 1 < LEVELS && rock(coarser_across(key, face)))
             && !(key.level > 0 && finer_across(key, face).into_iter().all(rock))
+            && (!self.caps.rock.contains(&key) || self.sees_rock(key, face))
     }
 
     /// Shows the caps now needed, and lets the needless go. (At the end of a frame's streaming.)
     pub(super) fn update_caps(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &Culling) {
         let mut dirty = std::mem::take(&mut self.caps.dirty);
+        // To see the seams open.
+        if crate::dev::exp("nopatches") {
+            dirty.clear();
+        }
         for key in dirty.drain() {
             for face in 0..6 {
                 let need = self.needs_cap(key, face);
@@ -340,5 +414,101 @@ mod tests {
         doomed.dedup();
         assert_eq!((doomed.len(), count), (left - lod.fading.len(), count), "meshes left that nothing takes away");
         assert_eq!(doomed.len(), count, "a mesh doomed twice");
+    }
+
+    /// Dug across a face while the chunk there is built anew in the background: that one has the
+    /// new samples, this one waits for its remesh. Closed until it is done, and only then.
+    #[test]
+    fn a_chunk_built_beside_one_waiting_for_its_remesh_is_closed_off() {
+        let mut lod = lod();
+        let dug = NodeKey { level: 0, index: IVec3::new(3, 0, 5) };
+        put(&mut lod, dug, true, false);
+        for face in 0..6 {
+            let (new, far) = (across(dug, face), across(across(dug, face), face));
+            [new, far].into_iter().for_each(|k| put(&mut lod, k, true, false));
+            // Dug, but nothing built: both of the old samples.
+            lod.note_remeshes([dug]);
+            assert!(!lod.needs_cap(dug, face), "face {face}: nothing was built yet");
+            put(&mut lod, new, true, false);
+            lod.came_from_behind(new);
+            assert!(lod.needs_cap(dug, face) && lod.needs_cap(new, face ^ 1), "face {face}: open between old and new");
+            assert!(lod.caps.dirty.contains(&dug) && lod.caps.dirty.contains(&new));
+            // Another, away from what is dug, needs nothing.
+            lod.came_from_behind(far);
+            assert!(!lod.caps.ahead.contains(&far));
+            lod.caps.dirty.clear();
+            lod.note_remeshes([]);
+            assert!(!lod.needs_cap(dug, face) && !lod.needs_cap(new, face ^ 1), "face {face}: both are new now");
+            assert!(lod.caps.dirty.contains(&dug) && lod.caps.dirty.contains(&new), "face {face}: and nobody looks");
+            [new, far].iter().for_each(|k| _ = lod.resident.remove(k));
+        }
+    }
+
+    /// After a load the old world stands closed as it is, without a cap for every chunk at once;
+    /// what is new is closed off from it.
+    #[test]
+    fn a_load_caps_only_where_old_and_new_meet() {
+        let mut lod = lod();
+        let (a, b) = (NodeKey { level: 1, index: IVec3::new(4, 0, 6) }, NodeKey { level: 1, index: IVec3::new(5, 0, 6) });
+        let odd = NodeKey { level: 1, index: IVec3::new(3, 0, 6) };
+        [a, b, odd].into_iter().for_each(|k| put(&mut lod, k, true, false));
+        // Dug before the load, and never built again.
+        lod.make_stale(vec![odd]);
+        lod.rebuild_all();
+        assert!(!lod.needs_cap(a, 1) && !lod.needs_cap(b, 0), "both of the old world");
+        assert!(lod.needs_cap(a, 0) && lod.needs_cap(odd, 1), "one was stale before");
+        lod.stale.remove(&b);
+        put(&mut lod, b, true, false);
+        assert!(lod.needs_cap(a, 1) && lod.needs_cap(b, 0), "old beside new");
+        lod.stale.remove(&a);
+        put(&mut lod, a, true, false);
+        assert!(!lod.needs_cap(a, 1) && !lod.needs_cap(b, 0), "both new");
+    }
+
+    /// A chunk all of rock beside a dug one of another level has a wall where that has air, out of
+    /// sight too, as the culling will have it after a moment; and none where there is no air.
+    #[test]
+    fn a_wall_stays_while_a_dug_chunk_of_another_level_sees_it() {
+        use atlas_mesh::{sky::Sky, Masks};
+        use atlas_voxel::{Sample, VoxelBuffer};
+        let mut lod = lod();
+        for fine in [NodeKey { level: 1, index: IVec3::new(7, 0, 12) }, NodeKey { level: 1, index: IVec3::new(-6, -1, 3) }] {
+            for face in 0..6 {
+                let coarse = coarser_across(fine, face);
+                if coarse.contains(fine) {
+                    continue;
+                }
+                // Air over the face, but for the outermost cells.
+                let dug = |on: usize| VoxelBuffer::from_fn(CHUNK, |x, y, z| {
+                    let p = [x, y, z];
+                    let depth = if on.is_multiple_of(2) { p[on / 2] } else { CHUNK - 1 - p[on / 2] };
+                    let inside = (0..3).all(|a| a == on / 2 || (10..50).contains(&p[a]));
+                    if depth < 8 && inside { Sample::AIR } else { Sample::new(255, Material::Stone) }
+                });
+                let outlines = |b: &VoxelBuffer| {
+                    let masks = Masks::of_buffer(b);
+                    let sky = Sky::of(&masks, false);
+                    Faces::Outlines(Box::new(std::array::from_fn(|f| Outline::of(b, &masks, &sky, f))))
+                };
+                for (rock, other) in [(coarse, fine), (fine, coarse)] {
+                    let toward = if rock == coarse { face ^ 1 } else { face };
+                    for (on, need) in [(toward ^ 1, true), (toward, false)] {
+                        put(&mut lod, rock, true, true);
+                        put(&mut lod, other, true, false);
+                        lod.keep_faces(other, outlines(&dug(on)));
+                        assert_eq!(lod.needs_cap(rock, toward), need, "{rock:?} face {toward}, air on face {on} of {other:?}");
+                        // No line asks for it: it goes out of sight.
+                        lod.keep_faces(rock, Faces::Unknown);
+                        lod.beyond.insert(rock);
+                        assert_eq!(lod.needs_cap(rock, toward), need, "out of sight: {rock:?} face {toward}");
+                        lod.beyond.remove(&rock);
+                        [rock, other].iter().for_each(|k| {
+                            lod.resident.remove(k);
+                            lod.forget_faces(*k);
+                        });
+                    }
+                }
+            }
+        }
     }
 }

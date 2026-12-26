@@ -135,7 +135,7 @@ impl Built {
 
     /// Nothing built: out of sight.
     fn stand_in() -> Built {
-        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, trees_mesh: None, cards: false, faces: Faces::Open, trees: Vec::new() }
+        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, trees_mesh: None, cards: false, faces: Faces::Unknown, trees: Vec::new() }
     }
 }
 
@@ -376,7 +376,7 @@ impl TerrainLod {
         self.pending.clear();
         self.remeshes.clear();
         let all: Vec<NodeKey> = self.resident.keys().copied().collect();
-        self.make_stale(all);
+        self.load_over(all);
         self.unlearned.extend(self.beyond.iter().copied());
     }
 
@@ -425,6 +425,13 @@ impl TerrainLod {
     /// Whether edit remeshes are in flight.
     pub fn remeshing(&self) -> bool {
         !self.remeshes.is_empty()
+    }
+
+    /// What waits for a remesh now: these, and those being remeshed.
+    pub fn note_remeshes(&mut self, dirty: impl IntoIterator<Item = NodeKey>) {
+        let under_way = self.remeshes.iter().flat_map(|b| b.tasks.iter().map(|t| t.0));
+        let waiting = dirty.into_iter().chain(under_way).collect();
+        self.wait_for_remeshes(waiting);
     }
 
     /// Starts remeshing level-0 nodes after an edit: their sources are
@@ -979,6 +986,7 @@ pub fn stream_terrain(
         let built = block_on(task);
         let again = lod.outdated.remove(&key);
         lod.install(&mut commands, &mut meshes, &handles, &mut culling, key, built);
+        lod.came_from_behind(key);
         if again {
             lod.stale.insert(key);
         }

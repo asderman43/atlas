@@ -199,6 +199,14 @@ impl Outline {
         self.solid.iter().all(|&l| l == u64::MAX >> (64 - self.solid.len()))
     }
 
+    /// Whether a square part of the face is rock: `cells` a side, from owned cell `from` of the
+    /// chunk (its axis across the face counts for nothing).
+    pub fn rock_over(&self, from: [usize; 3], cells: usize) -> bool {
+        let axes = Plane::of(self.face, self.size).axes;
+        let part = (u64::MAX >> (63 - cells)) << from[axes[0]];
+        self.solid[from[axes[1]]..=from[axes[1]] + cells].iter().all(|l| l & part == part)
+    }
+
     /// What it takes in memory.
     pub fn bytes(&self) -> usize {
         size_of_val(&*self.solid) + size_of_val(&*self.marks)
