@@ -8,7 +8,7 @@
 //! caps lie inside the rock.
 //!
 //! **Nothing of the neighbour is needed**: neither its samples nor its level, only whether to
-//! show the cap (`TerrainLod::update_seams`).
+//! show the cap (`TerrainLod::update_caps`).
 //!
 //! **When.** A build only takes an [`Outline`] of each face, some 3 KB: its solid samples as bits,
 //! and four bytes a vertex. The cap is made of that when it is to be shown, which takes
