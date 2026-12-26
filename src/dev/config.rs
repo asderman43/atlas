@@ -54,6 +54,8 @@ pub struct Config {
     pub move_per_frame: Option<(Vec3, Vec3)>,
     /// `ATLAS_VIEW=x,y,z,fx,fy,fz`: the camera and its focus; input is off.
     pub view: Option<(Vec3, Vec3)>,
+    /// `--window`: a frameless window of this many pixels.
+    pub window: Option<[u32; 2]>,
     /// `ATLAS_FLY=vx,vz[,vy]`: a glide, units per second.
     pub fly: Option<Vec3>,
     /// `ATLAS_PRESS`: scripted keys, as written (`dev::scripted_keys`
@@ -156,6 +158,7 @@ impl Config {
             frames: get("ATLAS_FRAMES").and_then(|s| s.trim().parse().ok()).unwrap_or(1u32).max(1),
             move_per_frame: floats("ATLAS_MOVE").and_then(pair),
             view: floats("ATLAS_VIEW").and_then(pair),
+            window: get("window").and_then(|v| crate::settings::options::size(&v)),
             fly: floats("ATLAS_FLY").and_then(|v| (v.len() == 2 || v.len() == 3).then(|| Vec3::new(v[0], v.get(2).copied().unwrap_or(0.0), v[1]))),
             press: get("ATLAS_PRESS"),
             dig: get("ATLAS_DIG").map_or_else(Vec::new, |spec| {

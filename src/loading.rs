@@ -158,7 +158,9 @@ pub(crate) fn build_world(progress: &StartProgress) -> World0 {
     // Terrain: built round the camera once this is in place. The material
     // is set then.
     progress.stage.store(2, Relaxed);
+    let started = std::time::Instant::now();
     let textures = terrain_textures();
+    info!("terrain textures made in {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
     let culling = crate::visibility::Culling::default();

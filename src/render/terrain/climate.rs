@@ -108,7 +108,12 @@ pub fn follow_climate(
     // Snapped to whole texels, so a re-bake lands on the same lattice.
     let origin = ((eye - half) / TEXEL).floor() * TEXEL;
     let gen = lod.gen.clone();
-    map.task = Some(AsyncComputeTaskPool::get().spawn(async move { (origin, bake(&gen, origin)) }));
+    map.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let started = std::time::Instant::now();
+        let map = bake(&gen, origin);
+        info!("climate map made in {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
+        (origin, map)
+    }));
 }
 
 #[cfg(test)]
