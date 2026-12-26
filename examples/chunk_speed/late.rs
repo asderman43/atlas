@@ -8,13 +8,12 @@ use atlas_world::{edits::EditStore, lod::NodeKey};
 use bevy::{math::{IVec3, Vec3}, platform::collections::{HashMap, HashSet}};
 
 #[allow(dead_code)]
-mod harness {
-    #[path = "../../../isosurface_bench/culling/truth.rs"]
-    pub mod truth;
-    #[path = "../../../isosurface_bench/culling/world.rs"]
-    pub mod world;
-}
-use harness::{truth::first, world::{Known, Source, World}};
+#[path = "../isosurface_bench/culling/truth.rs"]
+mod truth;
+#[allow(dead_code)]
+#[path = "../isosurface_bench/culling/world.rs"]
+mod world;
+use {truth::first, world::{Known, Source, World}};
 
 /// Lines a frame, across and down; the camera is 45 degrees high.
 const WIDE: usize = 192;
