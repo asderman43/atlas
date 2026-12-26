@@ -33,12 +33,29 @@ impl Ray {
         let way = to - from;
         Ray { from, d: way.normalize_or(Vec3::Y), limit: way.length(), what: For::Way, free: Some((id as u32, what)) }
     }
+
+    /// Whether the eye sees along it: not one from round it or from its way ahead.
+    fn sees(&self) -> bool {
+        self.what == For::Sight || matches!(self.free, Some((_, For::Sight)))
+    }
+
+    /// Whether it says so when it finds this.
+    pub fn tells(&self, what: What) -> bool {
+        match what {
+            What::Met(_) => self.what != For::Way,
+            What::Through(..) => self.sees(),
+            What::Unknown | What::Free => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum What {
     /// It met the chunk, there.
     Met(Vec3),
+    /// It went through the chunk, which has surface, and out of it again: from how far along
+    /// to how far.
+    Through(f32, f32),
     /// It got to a chunk not known.
     Unknown,
     /// It got as far as it was to go.
@@ -182,6 +199,10 @@ impl Fan {
                     self.asked.insert(self.keys[e.id as usize], now);
                 }
                 (What::Met(p), _) => self.meet(e.id as usize, p, r.d, now, r.what),
+                (What::Through(t, out), _) => {
+                    let from = r.from.y - self.grid.origin.y as f32 - self.grid.chunk(e.id as usize).lo.y;
+                    self.through.stamp(e.id as usize, now, from + (r.d.y * t).min(r.d.y * out));
+                }
                 (What::Free, Some((id, what))) => self.meet(id as usize, r.from + r.d * r.limit, r.d, now, what),
                 (What::Free, None) => {}
             }
@@ -215,7 +236,7 @@ impl Fan {
     /// Follows a line to where it ends.
     pub(super) fn line(&self, ray: u32, r: &Ray, events: &mut Vec<Event>) {
         let mut tell = |id: usize, what: What| {
-            if what == What::Unknown || r.what != For::Way {
+            if r.tells(what) {
                 events.push(Event { ray, id: id as u32, what });
             }
         };
@@ -244,6 +265,7 @@ impl Fan {
                     if self.passed(&c, r, &w, out, pass, &mut tell) {
                         return;
                     }
+                    tell(c.id, What::Through(w.t, out));
                     w.before = Some((c.id, c.level, (w.t + out) * 0.5));
                 }
             }

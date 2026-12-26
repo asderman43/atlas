@@ -1,7 +1,7 @@
 ---
 status: current
 updated: 2026-12-26
-code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
+code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isosurface_bench/culling]
 ---
 
 # Culling: what is out of sight
@@ -10,7 +10,7 @@ code: [crates/visibility, src/visibility, examples/isosurface_bench/culling]
 
 What was tried, and measured: `docs/research/culling-metadata.md`. The ones before it: `docs/culling.md`.
 
-One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule). Trees of a chunk that is there are always drawn.
+One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule), its grass with it. Trees go by a rule of their own ("Objects", below).
 
 ## The lines (`crates/visibility`)
 
@@ -18,7 +18,8 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 - **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.
 - **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`, about 2.7 KB. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
 - **`crests.rs`** (48 bytes): the highest ground, to aim at.
-- **Lines know nothing of trees** (the user's order, 2026-12-25). A tree whose ground no line gets to isn't found by its top: if that chunk was never built, the tree isn't there. Don't bring the check back.
+- **Lines know nothing of trees** (the user's order, 2026-12-25). Don't bring the check back: the chunks a tree touches say whether it is in sight.
+- **`fan/through.rs`**: which chunks with surface the lines from the eye went through and out of again, and how low the lowest was (`Fan::seen_through`): a write by place in the list. It changes no line and nothing met. Lines from round the eye don't count.
 - **A chunk not known stops the line and is asked for** (`Fan::asked`). It is built once, learned, and dropped if nothing meets it.
 - **Lines go** from the eye (half where the camera looks), from where it is about to be (drawn too: `For::Close`), and from round it and further along its way (`For::Near`: worth having, not drawn, but for a moment on setting off). While the eye rests some ask for what lies further about.
 - **Eighths** (`Fan::parts`): for a chunk that is split, which eighths lines got to; the stream builds what is under the ground only there.
@@ -26,11 +27,23 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 - **When a rest ends** (the eye moves, `Fan::changed`), what counted as in sight because of it gets `HOLD - AGAIN` seconds to be met again (`Fan::end_rest`). Never set `at` to now there: what is out of sight would be put off each frame and never go.
 - It is not proven: a sliver few lines hit can be missed for a moment.
 
+## Objects (`crates/visibility/src/objects`, `src/visibility/objects.rs`)
+
+Trees now; buildings and hanging things fit the type, and have tests with made shapes. An object knows which chunks its triangles touch, at every level. **It is drawn if it touches a chunk that is shown** (ground drawn, or known to be open air), **or one a line from the eye went through, and it stands at least as high as the lowest line there**, 1/15 of the chunk to spare. Agreed 2026-12-25 (`docs/plans/object-visibility.md`).
+
+- One number a chunk: from what height on things there are in sight (`cull_terrain` makes them each frame, `Lists::see` takes them). No line is ever tested against an object.
+- A chunk's objects that touch the same chunks are one group, one entity, shown if its highest is. Each object is in one group only. The lists don't change when a neighbour changes level.
+- A hidden group has a render layer of its own (`HIDDEN_LAYER`): the sun sees it.
+- **All known open air counts**, not only air a line reached: the fan notes no lines through air. In the prototype that drew 1 % more.
+- How a kind is drawn is its own choice (`src/render/foliage/groups.rs`: merged meshes, cards). Instances would replace only that.
+- **Trees of chunks that aren't there** (`src/terrain/standing.rs`): one that goes out of sight leaves its trees standing; one never built is asked for those that reach into a chunk that counts, by the few columns under them (`foliage/rim.rs`), in the background. What is out of sight for 3 s goes, and is found again when needed.
+- A tree larger than `Kind::Tree.reach()` would never be found: a test holds every kind to it.
+
 ## In the game (`src/visibility/sight.rs`)
 
 - The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
 - `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
-- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
+- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn, or whose trees are, is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
 - **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
 - A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
 - Few builds at once (`IN_FLIGHT`), what is in sight before the camera first (`Sight::rank`).

@@ -61,3 +61,42 @@ fn eight_lines_find_what_each_finds_alone() {
     }
     assert!(met > 5000 && unknown > 500 && free > 1000, "too little to tell: {met} met, {unknown} not known, {free} free");
 }
+
+/// The chunks gone through are the same ones too, for lines from the eye and for no others.
+#[test]
+fn eight_lines_go_through_what_each_goes_through_alone() {
+    if !able() {
+        return;
+    }
+    let eye = Vec3::new(3.0, 95.0, 5.0);
+    let mut noted = 0;
+    for seed in 0..4 {
+        let mut fan = fan(seed as f32);
+        let rays: Vec<Ray> = (0..6000).map(|i| {
+            let from = eye + fan.scatter() * 100.0;
+            let to = fan.scatter() * 300.0;
+            let d = (to - from).normalize();
+            match i % 6 {
+                0 => Ray::on(from, d, For::Sight),
+                1 => Ray::to(from, to, 0, For::Sight),
+                2 => Ray::to(from, to, 0, For::Near),
+                n => Ray::on(from, d, [For::Close, For::Near, For::Know][n - 3]),
+            }
+        }).collect();
+        let through = |events: &[Event]| {
+            let mut out: Vec<Event> = events.iter().filter(|e| matches!(e.what, What::Through(..))).copied().collect();
+            out.sort_by_key(|e| e.ray);
+            out
+        };
+        let (mut together, mut alone) = (Vec::new(), Vec::new());
+        // SAFETY: `able`, and `look` brought all up to date.
+        unsafe { fan.eight(&rays, &mut together) };
+        rays.iter().enumerate().for_each(|(i, r)| fan.line(i as u32, r, &mut alone));
+        let (ours, theirs) = (through(&together), through(&alone));
+        let apart = ours.iter().zip(&theirs).find(|(a, b)| a != b);
+        assert!(ours == theirs, "seed {seed}: {} gone through eight at a time, {} alone; first apart {apart:?}", ours.len(), theirs.len());
+        assert!(ours.iter().all(|e| e.ray % 6 < 2), "seed {seed}: a line from round the eye counted");
+        noted += ours.len();
+    }
+    assert!(noted > 1000, "too little to tell: {noted}");
+}

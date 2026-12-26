@@ -11,6 +11,7 @@
 mod eight;
 mod line;
 mod look;
+mod through;
 #[cfg(test)]
 mod tests;
 
@@ -145,6 +146,8 @@ pub struct Fan {
     /// Per chunk met, when each of its eighths last was (`x + 2 y + 4 z`): which of the chunks
     /// that are to take its place something is seen of.
     parts: HashMap<NodeKey, [f32; 8]>,
+    /// The chunks with surface that lines from the eye went through.
+    through: through::Through,
     /// Chunks a line got to that aren't known, and when.
     pub asked: HashMap<NodeKey, f32>,
     keys: Vec<NodeKey>,
@@ -177,7 +180,7 @@ pub struct Fan {
 
 impl Default for Fan {
     fn default() -> Self {
-        Fan { known: HashMap::default(), met: HashMap::default(), parts: HashMap::default(), asked: HashMap::default(), keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
+        Fan { known: HashMap::default(), met: HashMap::default(), parts: HashMap::default(), through: Default::default(), asked: HashMap::default(), keys: Vec::new(), here: Vec::new(), stale: true, grid: Grid::default(), #[cfg(target_arch = "x86_64")] flat: Vec::new(), #[cfg(target_arch = "x86_64")] roots: Vec::new(), leads: Vec::new(), lead: 0, aim: 0, eye: Vec3::INFINITY, still: f32::INFINITY, set_off: f32::NEG_INFINITY, count: 0, turn: 0, random: 0x9e37_79b9, lines: 0, events: Vec::new() }
     }
 }
 
@@ -202,6 +205,8 @@ impl Fan {
         for at in self.parts.values_mut().flatten().filter(|at| **at >= self.still) {
             *at = at.max(now - AGAIN);
         }
+        self.through.end_rest(self.still, now);
+        self.through.end_rest(self.still, now);
         self.still = now;
     }
 
@@ -220,6 +225,7 @@ impl Fan {
             Some(Known::Rock) => Here::Rock,
             Some(Known::Surface(m, crests)) => Here::Surface(m.clone(), *crests),
         }).collect();
+        self.through.keep(|i| matches!(self.here[i], Here::Surface(..)));
         #[cfg(target_arch = "x86_64")]
         self.flatten();
     }
@@ -233,8 +239,8 @@ impl Fan {
 
     /// The chunks lines go through changed.
     pub fn set_chunks(&mut self, keys: impl IntoIterator<Item = NodeKey>, eye: Vec3) {
-        self.keys.clear();
-        self.keys.extend(keys);
+        let old = std::mem::replace(&mut self.keys, keys.into_iter().collect());
+        self.through.carry(&old, &self.keys);
         self.grid = Grid::new(&self.keys, eye);
         self.stale = true;
     }
@@ -273,6 +279,14 @@ impl Fan {
     /// The eighths of the chunks met that a line got to within `secs`, a bit each.
     pub fn parts(&self, now: f32, secs: f32) -> HashMap<NodeKey, u8> {
         self.parts.iter().map(|(k, at)| (*k, (0..8).fold(0, |b, i| b | ((now - at[i] <= secs || at[i] >= self.still) as u8) << i))).collect()
+    }
+
+    /// The chunks with surface that a line from the eye went through and out of again within
+    /// `secs`, or while the eye rests, and how high the lowest of those lines was over the chunk's
+    /// lower side: what stands as high is in sight, whether the ground is met or not. As of the
+    /// last [`Fan::look`].
+    pub fn seen_through(&self, now: f32, secs: f32) -> impl Iterator<Item = (NodeKey, f32)> + '_ {
+        (0..self.keys.len()).filter_map(move |i| Some((self.keys[i], self.through.low(i, self.still, now, secs)?)))
     }
 
     pub fn bytes(&self) -> usize {

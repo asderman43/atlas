@@ -34,7 +34,7 @@ use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::textures::terrain_textures,
         light::torches::Torches,
-    }, play::camera::NoclipCamera, terrain::stream::TerrainLod, visibility::CULLED_LAYER};
+    }, play::camera::NoclipCamera, terrain::stream::TerrainLod, visibility::{objects::HIDDEN_LAYER, CULLED_LAYER}};
 
 /// The world being built at startup, on the async pool, so the window
 /// opens and draws at once (a progress line) instead of a black screen
@@ -238,8 +238,8 @@ pub(crate) fn finish_loading(
         }
         commands.spawn((
             DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
-            // Culled terrain still casts shadows: the sun sees its layer.
-            RenderLayers::from_layers(&[0, CULLED_LAYER]),
+            // Culled terrain and trees still cast shadows: the sun sees their layers.
+            RenderLayers::from_layers(&[0, CULLED_LAYER, HIDDEN_LAYER]),
             // Sharp near the camera, out to a few hundred units; farther terrain
             // casts none (`stream.rs`), and fog takes over.
             // Two cascades to 450 (the second holds every level-0 node in

@@ -201,7 +201,7 @@ impl TerrainLod {
                 if culling.hides(key) {
                     child.insert(RenderLayers::layer(CULLED_LAYER));
                 }
-                parts.push(Part { entity: child.id(), triangles, bytes, tree: false, seam: Some(face) });
+                parts.push(Part { entity: child.id(), triangles, bytes, tree: false, grass: false, object: None, seam: Some(face) });
             }
             Some(i) if !need => {
                 let part = parts.remove(i);

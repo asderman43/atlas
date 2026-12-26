@@ -11,7 +11,7 @@ use atlas_mesh::{chunk, sky::Sky, transition::ALL_FACES, Masks};
 use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, faces_of, Built, Faces, Source};
-use crate::render::{foliage::{impostors::{cards_mesh, CARD_LEVEL, KINDS}, trees::{foliage_mesh, widening}}, terrain::material::terrain_mesh};
+use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
 
 /// The cards' extents, as if the atlas were baked.
 const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
@@ -58,11 +58,15 @@ pub fn digest(built: &Built) -> u64 {
         h.write(format!("{:?} {:?} {} {}", p.seam, p.aabb, p.triangles, p.bytes).as_bytes());
         mesh(&mut h, &p.mesh);
     }
-    if let Some((m, aabb, triangles)) = &built.trees_mesh {
-        h.write(format!("trees {aabb:?} {triangles}").as_bytes());
+    if let Some((m, aabb, triangles)) = &built.grass {
+        h.write(format!("grass {aabb:?} {triangles}").as_bytes());
         mesh(&mut h, m);
     }
-    h.write(format!("{:?} {} {} {:?}", built.bounds, built.buried, built.cards, built.trees).as_bytes());
+    for g in &built.groups {
+        h.write(format!("trees {:?} {:?} {}", g.group, g.aabb, g.triangles).as_bytes());
+        mesh(&mut h, &g.mesh);
+    }
+    h.write(format!("{:?} {} {:?}", built.bounds, built.buried, built.trees).as_bytes());
     match &built.faces {
         Faces::Outlines(o) => h.write(format!("{o:?}").as_bytes()),
         Faces::Unknown => h.write(b"unknown"),
@@ -111,11 +115,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
         tufts.extend(mushrooms(gen, key, &buffer));
     }
     lap(&mut start);
-    if key.level >= CARD_LEVEL {
-        std::hint::black_box(cards_mesh(&trees, o.as_vec3(), key.step(), widening(key.level), &EXTENTS));
-    } else {
-        std::hint::black_box(foliage_mesh(key, &trees, &tufts));
-    }
+    std::hint::black_box((foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, Some(&EXTENTS).filter(|_| key.level >= CARD_LEVEL))));
     lap(&mut start);
     std::hint::black_box(ground.map(terrain_mesh));
     lap(&mut start);
