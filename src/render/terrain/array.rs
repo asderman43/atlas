@@ -25,7 +25,7 @@ use atlas_voxel::CHANNELS;
 use super::{bc7, broad, sources};
 
 /// Raised when what is made of the same files changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// How the array is made.
 #[derive(Clone, Copy, Debug, PartialEq)]

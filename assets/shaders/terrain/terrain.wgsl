@@ -1,13 +1,13 @@
 // Terrain: each pixel takes one sample of one material's texture, but for the
-// few near a border between materials, which take one per material there.
+// few near a border between materials, which take two.
 //
 // - **One projection.** A triangle is textured from the side it faces most, so
 //   its texture coordinates are two of the world's three, and the hardware's
 //   own derivatives hold: the whole triangle, and so every quad, agrees.
 // - **One material.** The mesher's vertices are of one material each. A
-//   triangle whose three agree (`Varying::first`) needs no weights at all; the
-//   others are height-blended (`border`): the texture's alpha is a height, and
-//   the taller texel wins (pebbles over sand) instead of the two fading into mud.
+//   triangle whose three agree needs no more; near the others' borders, and near
+//   the camera, a second is blended in by height, which is the texture's alpha: the
+//   taller texel wins (pebbles over sand) instead of the two fading into mud.
 // - **What changes slowly is in small maps**, not worked out here: the broad
 //   noise (`render/terrain/broad.rs`), what the biome makes of the grass and
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
@@ -49,6 +49,7 @@ struct TerrainVertex {
 const GRASS: u32 = 0u;
 const STONE: u32 = 3u;
 const DEEP_STONE: u32 = 4u;
+const SNOW: u32 = 5u;
 
 #ifdef DRAW_FACES
 // Face colours (`render/draw.rs`): each triangle flat in a colour of its
@@ -88,19 +89,15 @@ struct Varying {
     @builtin(position) position: vec4<f32>,
     // From the camera, so its derivatives stay exact near it.
     @location(0) offset: vec3<f32>,
-    // The channel of a vertex's one material, over the triangle: where it is
-    // `first`, the first vertex's, all three are of one.
-    @location(1) channel: f32,
-    @location(2) @interpolate(flat) first: f32,
-    @location(3) weights: vec4<f32>,
-    @location(4) weights2: vec4<f32>,
-    // The normal's y, and how flat: `x + y * face.y` is the slope.
-    @location(5) slope: vec2<f32>,
+    // Two values here are all the materials cost: far off, where triangles are as
+    // small as pixels, every further one from the vertices is felt.
+    @location(1) weights: vec4<f32>,
+    @location(2) weights2: vec4<f32>,
 #ifdef TERRAIN_LIT
     // xyz: normal, w: 1 if flat.
-    @location(7) normal: vec4<f32>,
-    @location(8) sky: f32,
-    @location(9) @interpolate(flat) instance_index: u32,
+    @location(3) normal: vec4<f32>,
+    @location(4) sky: f32,
+    @location(5) @interpolate(flat) instance_index: u32,
 #endif
 };
 
@@ -138,14 +135,10 @@ fn vertex(v: TerrainVertex) -> Varying {
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
     out.position = position_world_to_clip(world);
-    out.offset = world - view.world_position;
 
+    out.offset = world - view.world_position;
     out.weights = v.weights;
     out.weights2 = v.weights2;
-    out.slope = vec2(v.normal.y, select(0.0, 1.0, v.normal.w < 0.0));
-    // One weight is 1, the others 0.
-    out.channel = dot(v.weights, vec4(0.0, 1.0, 2.0, 3.0)) + dot(v.weights2, vec4(4.0, 5.0, 6.0, 7.0));
-    out.first = out.channel;
 #ifdef TERRAIN_LIT
     // Nodes are only moved and scaled evenly: normals keep their direction.
     // Not normalised: a flat vertex's is zero.
@@ -158,22 +151,24 @@ fn vertex(v: TerrainVertex) -> Varying {
 
 // How far apart heights must be for one material to fully cover another.
 const BLEND_DEPTH: f32 = 0.18;
+// How far from the camera materials are blended, in units.
+const BLEND_REACH: f32 = 150.0;
 
 const LUMINANCE: vec3<f32> = vec3(0.3, 0.59, 0.11);
 
 fn grass(c: vec3<f32>, world: vec3<f32>, slow: vec4<f32>) -> vec3<f32> {
     // Drifting between lush and dry, then as the biome has it.
-    let own = c * mix(vec3(1.0), vec3(1.132, 1.048, 0.73), smoothstep(0.55, 0.9, slow.z));
+    let own = c * (1.0 + slow.z * vec3(0.132, 0.048, -0.27));
     let biome = textureSampleLevel(climate, climate_sampler, (world.xz - params.yz) * params.w, 0.0);
     return own * biome.a + dot(own, LUMINANCE) * TINT_MAX * biome.rgb;
 }
 
 // What rock has beside its texture: strata, badlands, frost high up, ores.
-fn rock(in: Varying, colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> vec3<f32> {
+fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> vec3<f32> {
     var c = colour;
     // Strata: bands a little lighter or warmer by height, wavering.
     let band = fract(world.y * 0.23 + 0.6 * slow.y);
-    c *= mix(vec3(0.92, 0.9, 0.88), vec3(1.1, 1.05, 0.97), smoothstep(0.35, 0.45, band) * (1.0 - smoothstep(0.75, 0.85, band)));
+    c *= vec3(0.92, 0.9, 0.88) + vec3(0.18, 0.15, 0.09) * clamp(2.5 - 10.0 * abs(band - 0.6), 0.0, 1.0);
     // Bare rock high up turns cold and pale, with frost in its hollows.
     if (world.y > 340.0) {
         c = mix(c, c * vec3(0.92, 1.0, 1.12) + vec3(0.06, 0.07, 0.09), 0.8 * smoothstep(340.0, 600.0, world.y));
@@ -196,7 +191,8 @@ fn rock(in: Varying, colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain
     // in 2-unit cells, each kind below its depth and rarer the richer: coal,
     // iron, gold, diamond. Faded out far off, where a speck is under a pixel and
     // the clusters read as dirt on the rock.
-    let far2 = dot(in.offset, in.offset);
+    let offset = world - view.world_position;
+    let far2 = dot(offset, offset);
     if (world.y < 160.0 && far2 < 110.0 * 110.0) {
         let cell = vec3<i32>(floor(world / 2.0));
         let h = f32(ihash(bitcast<u32>(cell.x) * 1597334673u ^ bitcast<u32>(cell.y) * 3812015801u ^ bitcast<u32>(cell.z) * 2798796415u) & 0xffffu) / 65535.0;
@@ -227,42 +223,27 @@ fn rock(in: Varying, colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain
     return c;
 }
 
-// Where materials meet: each with any weight sampled, blended by height plus
-// weight. Out of line of the others' quads, so the derivatives are passed.
-//
-// `grassy` of the grass is grass and the rest of it dirt, `snowy` of the snow
-// snow and the rest stone.
-fn border(in: Varying, world: vec3<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, slow: vec4<f32>, grassy: f32, snowy: f32) -> vec3<f32> {
-    let a = in.weights;
-    let b = in.weights2;
-    var m = array<f32, 8>(a.x * grassy, a.y + a.x * (1.0 - grassy), a.z, a.w + b.y * (1.0 - snowy), b.x, b.y * snowy, b.z, b.w);
-    var c: array<vec3<f32>, 8>;
-    var h: array<f32, 8>;
-    var top = -10.0;
-    for (var i = 0; i < 8; i++) {
-        h[i] = -10.0;
-        if (m[i] > 0.01) {
-            let r = repeats[i >> 2u][i & 3];
-            let s = textureSampleGrad(textures, textures_sampler, uv * r, i, dx * r, dy * r);
-            c[i] = s.rgb;
-            h[i] = s.a + m[i];
-            top = max(top, h[i]);
-        }
+// A material as it is here: its texture's colour, and what the place makes of it.
+fn look(channel: u32, colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>) -> vec3<f32> {
+    if (channel == GRASS) { return grass(colour, world, slow); }
+    if (channel == STONE || channel == DEEP_STONE) { return rock(colour, world, slow, channel == STONE); }
+    return colour;
+}
+
+// The two heaviest materials: their weights and channels, the heaviest first.
+struct Two {
+    weight: vec2<f32>,
+    channel: vec2<u32>,
+}
+
+fn put(two: ptr<function, Two>, weight: f32, channel: u32) {
+    if (weight > (*two).weight.x) {
+        (*two).weight = vec2(weight, (*two).weight.x);
+        (*two).channel = vec2(channel, (*two).channel.x);
+    } else if (weight > (*two).weight.y) {
+        (*two).weight.y = weight;
+        (*two).channel.y = channel;
     }
-    top -= BLEND_DEPTH;
-    var colour = vec3(0.0);
-    var sum = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let share = max(h[i] - top, 0.0);
-        if (share > 0.0) {
-            var s = c[i];
-            if (i == 0) { s = grass(s, world, slow); }
-            if (i == 3 || i == 4) { s = rock(in, s, world, slow, i == 3); }
-            colour += s * share;
-            sum += share;
-        }
-    }
-    return colour / max(sum, 1e-4);
 }
 
 // A colour in the fog, on the screen (Bevy's `main_pass_post_lighting_processing`).
@@ -320,7 +301,8 @@ const WIRE: vec3<f32> = vec3(0.015, 0.02, 0.035);
 
 @fragment
 fn fragment(in: Varying) -> @location(0) vec4<f32> {
-    let world = in.offset + view.world_position;
+    let offset = in.offset;
+    let world = offset + view.world_position;
 #ifdef DRAW_WIRE
     // The pipeline draws the triangles' edges as lines.
     return wire_colour(WIRE, world);
@@ -337,8 +319,8 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     // As above with one sample and nothing else.
     return finish(textureSample(textures, textures_sampler, world.xz * 0.03125, 0).rgb, world, in.position);
 #else
-    let dx = dpdx(in.offset);
-    let dy = dpdy(in.offset);
+    let dx = dpdx(offset);
+    let dy = dpdy(offset);
     let face = cross(dx, dy);
     let steep = abs(face);
     // The two coordinates the triangle shows most of. Marching cubes makes many
@@ -347,37 +329,49 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let sideways = steep.x * 1.05 > steep.z;
     let uv = select(vec2(select(world.x, world.z, sideways), -world.y), world.xz, level);
 
-    var colour: vec3<f32>;
     let slow = textureSample(broad, textures_sampler, (world.xz + world.y * 0.37) / BROAD_UNITS);
-    var one = abs(in.channel - in.first) < 0.002;
-    // Grass gives way to dirt on steep ground, at a ragged line; snow holds on
-    // a little steeper, and higher up steeper still, then shows the rock.
-    var grassy = 1.0;
-    var snowy = 1.0;
-    if (!one || in.first == 0.0 || in.first == 5.0) {
-        let up = in.slope.x + in.slope.y * steep.y * inverseSqrt(dot(face, face)) + 0.22 * (slow.y - 0.5);
-        grassy = smoothstep(0.5, 0.72, up);
-        let alpine = smoothstep(380.0, 560.0, world.y);
-        snowy = smoothstep(0.3 - 0.14 * alpine, 0.55 - 0.18 * alpine, up);
-        one = one && select(snowy, grassy, in.first == 0.0) == 1.0;
-    }
-    if (one) {
-        let channel = u32(in.first);
-        colour = textureSample(textures, textures_sampler, uv * repeats[channel >> 2u][channel & 3u], channel).rgb;
-        if (channel == GRASS) {
-            colour = grass(colour, world, slow);
-        } else if (channel == STONE || channel == DEEP_STONE) {
-            colour = rock(in, colour, world, slow, channel == STONE);
+    // Each vertex is of one material: where all three are of the same, its weight is
+    // 1, and here the sum of the channels is that channel.
+    var a = in.weights;
+    var b = in.weights2;
+    var two = Two(vec2(1.0, 0.0), vec2(u32(dot(a, vec4(0.0, 1.0, 2.0, 3.0)) + dot(b, vec4(4.0, 5.0, 6.0, 7.0)) + 0.5)));
+    let one = dot(a, a) + dot(b, b) > 0.99;
+    // Grass gives way to dirt on steep ground, at a ragged line; snow holds on a
+    // little steeper, and higher up steeper still, then shows the rock.
+    if (!one || two.channel.x == GRASS || two.channel.x == SNOW) {
+        let up = steep.y * inverseSqrt(dot(face, face)) + 0.22 * (slow.y - 0.5);
+        if (!one || up < 0.72) {
+            let grassy = smoothstep(0.5, 0.72, up);
+            let alpine = smoothstep(380.0, 560.0, world.y);
+            let snowy = smoothstep(0.3 - 0.14 * alpine, 0.55 - 0.18 * alpine, up);
+            a = vec4(a.x * grassy, a.y + a.x * (1.0 - grassy), a.z, a.w + b.y * (1.0 - snowy));
+            b.y *= snowy;
+            two = Two(vec2(0.0), vec2(0u));
+            put(&two, a.x, 0u); put(&two, a.y, 1u); put(&two, a.z, 2u); put(&two, a.w, 3u);
+            put(&two, b.x, 4u); put(&two, b.y, 5u); put(&two, b.z, 6u); put(&two, b.w, 7u);
         }
-    } else {
+    }
+
+    let channel = two.channel.x;
+    let texel = textureSample(textures, textures_sampler, uv * repeats[channel >> 2u][channel & 3u], channel);
+    var colour = look(channel, texel.rgb, world, slow);
+    // Near a border the second one too, blended by height plus weight. Farther than
+    // `BLEND_REACH` the line between the two is as sharp either way.
+    if (two.weight.y > 0.01 && dot(offset, offset) < BLEND_REACH * BLEND_REACH) {
         let along = select(vec2(select(dx.x, dx.z, sideways), -dx.y), dx.xz, level);
         let down = select(vec2(select(dy.x, dy.z, sideways), -dy.y), dy.xz, level);
-        colour = border(in, world, uv, along, down, slow, grassy, snowy);
+        let other = two.channel.y;
+        let r = repeats[other >> 2u][other & 3u];
+        let second = textureSampleGrad(textures, textures_sampler, uv * r, other, along * r, down * r);
+        let higher = texel.a + two.weight.x - second.a - two.weight.y;
+        // The taller covers the other wholly once it is `BLEND_DEPTH` over it.
+        let shares = max(BLEND_DEPTH - max(vec2(-higher, higher), vec2(0.0)), vec2(0.0));
+        colour = mix(colour, look(other, second.rgb, world, slow), shares.y / (shares.x + shares.y));
     }
     // Patches a little lighter or darker.
-    colour *= 0.79 + 0.26 * slow.x + 0.1 * slow.y;
+    colour *= 0.75 + 0.5 * slow.x;
 #ifdef TERRAIN_LIT
-    let toward_eye = select(face, -face, dot(face, in.offset) > 0.0);
+    let toward_eye = select(face, -face, dot(face, offset) > 0.0);
     colour = lit(in, world, normalize(toward_eye), colour);
 #endif
     return finish(colour, world, in.position);

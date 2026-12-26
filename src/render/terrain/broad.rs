@@ -2,9 +2,9 @@
 //! `terrain.wgsl` reads it once a pixel instead of working noise out there.
 //!
 //! `SIDE`² texels over `UNITS` world units, plain 8-bit channels with mips:
-//! - red: patches lighter and darker, some 30 units wide;
+//! - red: patches lighter and darker, some 30 units wide: `0.75 + 0.5 · red` times the colour;
 //! - green: a ragged line, some 9 units: where steep grass turns to dirt, how strata waver;
-//! - blue: where grass is dry;
+//! - blue: how dry grass is;
 //! - alpha: how badlands' bands wave.
 
 use bevy::{
@@ -36,9 +36,11 @@ pub fn make() -> Vec<u8> {
     let layers = [layer(16, 0.65, 33, 0.35, 1), layer(57, 0.65, 116, 0.35, 2), layer(12, 0.65, 25, 0.35, 3), layer(9, 0.714, 39, 0.286, 4)];
     let mut out = Vec::with_capacity(BYTES);
     for i in 0..SIDE * SIDE {
-        for (c, layer) in layers.iter().enumerate() {
-            // Stretched to fill the range, but for the bands'.
-            let v = if c == 3 { layer[i] } else { smoothstep(0.25, 0.75, layer[i]) };
+        let [patches, ragged, dry, bands] = layers.each_ref().map(|layer| layer[i]);
+        // Stretched to fill the range, but for the bands'.
+        let [patches, ragged, dry] = [patches, ragged, dry].map(|v| smoothstep(0.25, 0.75, v));
+        let brightness = 0.79 + 0.26 * patches + 0.1 * ragged;
+        for v in [(brightness - 0.75) / 0.5, ragged, smoothstep(0.55, 0.9, dry), bands] {
             out.push((v * 255.0).round() as u8);
         }
     }
@@ -113,7 +115,10 @@ mod tests {
             let over = (0..SIDE).map(|y| step(at(0, y, c), at(SIDE - 1, y, c))).max().unwrap();
             assert!(over <= within, "channel {c}: {over} over the edge, {within} within");
             let values: Vec<i32> = (0..SIDE * SIDE).map(|i| at(i % SIDE, i / SIDE, c)).collect();
-            assert!(values.iter().min() < Some(&40) && values.iter().max() > Some(&215), "channel {c}");
+            let [least, most] = [*values.iter().min().unwrap(), *values.iter().max().unwrap()];
+            // Brightness: 0.79 to 1.15.
+            let whole = if c == 0 { 35..=190 } else { 40..=215 };
+            assert!(least <= *whole.start() + 5 && most >= *whole.end() - 5, "channel {c}: {least} to {most}");
         }
     }
 }

@@ -96,7 +96,7 @@ pub(crate) fn setup(mut commands: Commands, device: Res<RenderDevice>) {
         let progress = progress.clone();
         // Beside the world: only the first start, which makes them from the files, is
         // longer than the world's build.
-        let shape = Shape::new(config().texture_side, device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC));
+        let shape = Shape::new(config().texture_side, device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC) && !crate::dev::exp("nobc"));
         let textures = AsyncComputeTaskPool::get().spawn(async move { load_textures(shape) });
         AsyncComputeTaskPool::get().spawn(async move { Box::new(build_world(&progress, textures).await) })
     };
