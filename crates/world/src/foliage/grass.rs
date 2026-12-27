@@ -42,7 +42,7 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
     let (min, max) = (key.min(), key.max());
     let origin = key.sample_origin();
     let n = buffer.size();
-    let seed = gen.seed;
+    let (seed, plants) = (gen.seed, &gen.params().plants);
     // The ground's top per buffer column, once.
     let tops: Vec<Option<(f32, Material)>> = (0..n * n).map(|j| column_top(buffer, j % n, j / n)).collect();
     // The biome per 6-unit block (the generator is slow per tuft).
@@ -76,14 +76,14 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
             let r = unit(hash(h ^ 0x3131));
             // Thinner on slopes, and in patches.
             let patch = 0.65 + 0.35 * perlin2(p.x / 23.0, p.y / 23.0, seed + 421);
-            if r > patch * (1.0 - smoothstep(0.35, 0.8, slope)) {
+            if r > plants.grass * patch * (1.0 - smoothstep(0.35, 0.8, slope)) {
                 continue;
             }
             let block = (p / CELL as f32).floor().as_ivec2();
-            let b = *biomes.entry(block).or_insert_with(|| gen.climate((block.as_vec2() + 0.5) * CELL as f32).biome());
+            let b = *biomes.entry(block).or_insert_with(|| gen.biome(gen.climate((block.as_vec2() + 0.5) * CELL as f32)));
             let k = unit(hash(h ^ 0x5151));
             // Plains are full of flowers; the savanna has none.
-            let flower = (k < (0.035 + 0.14 * b.plains) * (1.0 - b.savanna)).then(|| (hash(h ^ 0x6161) % 4) as u8);
+            let flower = (k < (plants.flowers + plants.plains_flowers * b.plains) * (1.0 - b.savanna)).then(|| (hash(h ^ 0x6161) % 4) as u8);
             tufts.push(Tuft {
                 root: Vec3::new(p.x, y, p.y),
                 // Savanna grass grows tall.

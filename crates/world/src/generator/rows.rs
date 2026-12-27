@@ -7,7 +7,7 @@
 //! another order, so a value is up to [`NEAR`] off: `fill` keeps what that can't change, and
 //! works out the rest exactly.
 
-use super::caves::{Exact, Field, Noise, Row, FIELDS};
+use super::{caves::{Exact, Field, Fields, Noise, Row, COUNT}, WorldGen};
 use crate::{lanes::{flat, flat_mut, on_lanes, Eight, Lanes, Whole}, noise::{fade_of, gradients_of, lattice_seed, LATTICE}};
 
 /// How far a value may be from [`perlin3`](crate::noise::perlin3)'s. Worked out: a corner's sum
@@ -23,6 +23,7 @@ const MOST: usize = 40_000;
 /// from `z0`.
 pub(super) struct Block {
     pub seed: u32,
+    pub fields: Fields,
     pub step: i32,
     pub x0: i32,
     pub z0: i32,
@@ -32,7 +33,7 @@ pub(super) struct Block {
     /// The heights anything is asked at, as places in `ys`.
     pub asked: std::ops::Range<usize>,
     pub planes: usize,
-    tables: [Option<Table>; FIELDS.len()],
+    tables: [Option<Table>; COUNT],
     /// The plane and the group whose values are asked next.
     pub at: [usize; 2],
 }
@@ -72,10 +73,10 @@ struct Group {
 
 impl Block {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(seed: u32, step: i32, x0: i32, z0: i32, nx: usize, planes: usize, ys: Vec<f32>, asked: std::ops::Range<usize>) -> Block {
+    pub fn new(gen: &WorldGen, step: i32, x0: i32, z0: i32, nx: usize, planes: usize, ys: Vec<f32>, asked: std::ops::Range<usize>) -> Block {
         // The last group reaches back over the one before it.
         let starts = (0..nx.div_ceil(8)).map(|g| (8 * g).min(nx - 8)).collect();
-        Block { seed, step, x0, z0, starts, ys, asked, planes, tables: Default::default(), at: [0; 2] }
+        Block { seed: gen.seed, fields: gen.rules.fields, step, x0, z0, starts, ys, asked, planes, tables: Default::default(), at: [0; 2] }
     }
 
     #[inline(always)]
@@ -182,13 +183,13 @@ on_lanes! {
 
 #[inline(always)]
 fn read_on<V: Lanes>(block: &mut Block, field: usize, first: usize, heights: &[u32], to: &mut [Eight]) -> bool {
-    let ([k, g], f) = (block.at, &FIELDS[field]);
+    let ([k, g], f) = (block.at, block.fields[field]);
     if heights.is_empty() {
         return true;
     }
     debug_assert!(heights.iter().all(|j| block.asked.contains(&(first + *j as usize))), "{heights:?} of {:?}", block.asked);
     if block.tables[field].is_none() {
-        block.tables[field] = Some(block.table::<V>(f));
+        block.tables[field] = Some(block.table::<V>(&f));
     }
     let t = block.tables[field].as_mut().unwrap();
     if t.wide == 0 {
@@ -230,7 +231,7 @@ impl<V: Lanes> Noise<V> for Block {
     #[inline(always)]
     fn read(&mut self, field: usize, at: (V, V), first: usize, rows: &[Row<V>], list: &[u32], to: &mut [Eight]) {
         if !read(self, field, first, list, to) {
-            Noise::<V>::read(&mut Exact { seed: self.seed }, field, at, first, rows, list, to);
+            Noise::<V>::read(&mut Exact { seed: self.seed, fields: &self.fields }, field, at, first, rows, list, to);
         }
     }
 }

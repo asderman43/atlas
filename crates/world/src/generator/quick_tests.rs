@@ -1,7 +1,7 @@
 //! The quick ways give what the plain ones give, bit for bit; and the noises read a row at a
 //! time are as near as `fill` takes them to be.
 
-use super::{caves::FIELDS, fill::fill_on, rows::{Block, NEAR}, *};
+use super::{fill::fill_on, rows::{Block, NEAR}, *};
 use crate::{lanes::Eight, noise::perlin3};
 
 /// Blocks at the start (shallow tunnels), over deep caves, ravines and mountains, at every step.
@@ -22,15 +22,58 @@ fn blocks() -> Vec<(IVec2, i32, [usize; 2], i32, usize)> {
 
 #[test]
 fn quick_blocks_are_the_plain_ones() {
-    let gen = WorldGen::default();
+    are_alike(&WorldGen::default());
+}
+
+/// Worlds of values anywhere in their ranges: every quick way still gives what the plain one
+/// gives, and no ground leaves the heights the rest counts on.
+#[test]
+fn worlds_of_other_values_hold_too() {
+    let mut rng = 0x2545_f491u32;
+    let mut next = |n: u32| {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        rng % n
+    };
+    for world in 0..12 {
+        let mut params = Params::default();
+        for row in params::ROWS {
+            // Each value as it is, or somewhere the row takes: tried until one will do.
+            for _ in 0..200 {
+                let size = [1.0, 10.0, 100.0, 1000.0][next(4) as usize];
+                let mut value = || (next(2001) as f32 - 600.0) / 1000.0 * size;
+                let (a, b) = (value(), value());
+                if (row.set)(&mut params, &a.to_string()).is_ok() || (row.set)(&mut params, &a.round().to_string()).is_ok() || (row.set)(&mut params, &format!("{a}, {b}")).is_ok() {
+                    break;
+                }
+            }
+        }
+        let gen = WorldGen::new(params);
+        assert_ne!(gen.fingerprint(), WorldGen::default().fingerprint());
+        for i in 0..4000 {
+            let p = Vec2::new((i * 7919 % 40_009) as f32 - 20_000.0, (i * 104_729 % 40_013) as f32 - 20_000.0);
+            let h = gen.shape(p.x, p.y).height;
+            assert!((LOWEST..crate::lod::WORLD_TOP as f32 - 20.0).contains(&h), "world {world}: ground at {h}, {p}: {params:?}");
+        }
+        are_alike(&gen);
+        for i in 0..400 {
+            let cell = IVec2::new(120 + i % 20 * 3, 90 - i / 20 * 5);
+            assert_eq!(gen.formations(cell), gen.place_formations(cell), "world {world}, cell {cell}: {params:?}");
+        }
+    }
+}
+
+/// Whether blocks are the same made quickly, plainly, and as on any processor.
+fn are_alike(gen: &WorldGen) {
     for (origin, step, n, y0, ny) in blocks() {
         let columns = gen.columns(origin, step, n);
         let plain = gen.fill_proving(&columns, y0, ny, false);
         let quick = gen.fill(&columns, y0, ny);
         // What a processor without AVX2 does.
-        let portable = fill_on::<Eight>(&gen, &columns, y0, ny);
+        let portable = fill_on::<Eight>(gen, &columns, y0, ny);
         for (i, p) in plain.iter().enumerate() {
-            assert_eq!((quick[i], portable[i]), (*p, *p), "sample {i} of the block at {origin} step {step}");
+            assert_eq!((quick[i], portable[i]), (*p, *p), "sample {i} of the block at {origin} step {step}, {:?}", gen.params());
         }
     }
 }
@@ -69,16 +112,17 @@ fn quick_formations_are_the_plain_ones() {
 
 #[test]
 fn rows_are_near_the_noise() {
+    let gen = WorldGen::default();
     let (mut worst, mut n) = (0.0f32, 0);
     for (origin, step) in [(IVec3::new(1437, -117, 1203), 1), (IVec3::new(-2611, -60, 395), 2), (IVec3::new(9000, -124, -30_000), 4), (IVec3::new(700, -124, 900), 16)] {
         let ys: Vec<f32> = (0..40).map(|j| (origin.y + j * step) as f32).collect();
         let list: Vec<u32> = (0..40).collect();
-        let mut block = Block::new(7, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
+        let mut block = Block::new(&gen, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
         let mut to = [Eight([0.0; 8]); 40];
         for k in 0..24 {
             for g in 0..5 {
                 block.at = [k, g];
-                for (field, f) in FIELDS.iter().enumerate() {
+                for (field, f) in gen.rules.fields.iter().enumerate() {
                     if !rows::read(&mut block, field, 0, &list, &mut to) {
                         continue;
                     }
@@ -128,7 +172,7 @@ fn the_least_a_chunk_costs() {
         }).count();
         let mut read = [Eight([0.0; 8]); 64];
         let list: Vec<u32> = (0..64).collect();
-        let mut rows = Block::new(7, 1, o.x, o.z, 64, 1, (0..64).map(|j| (o.y + j) as f32).collect(), 0..64);
+        let mut rows = Block::new(&gen, 1, o.x, o.z, 64, 1, (0..64).map(|j| (o.y + j) as f32).collect(), 0..64);
         rows::read(&mut rows, 0, 0, &list, &mut read);
         let value = best(20_000, &mut || assert!(std::hint::black_box(rows::read(&mut rows, 0, 0, &list, &mut read)))) / 512.0;
         let whole = best(200, &mut || drop(std::hint::black_box(gen.fill(&columns, o.y, 64))));

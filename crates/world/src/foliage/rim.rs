@@ -8,7 +8,7 @@
 
 use bevy_math::prelude::*;
 
-use super::{cell_hash, forest, forest::TREE_LINE, place, smoothstep, thinning, unit, Felled, Tree, CELL};
+use super::{cell_hash, forest, place, smoothstep, thinning, unit, Felled, Tree, CELL};
 use crate::{edits::Overlay, generator::WorldGen, lod::NodeKey, noise::hash, terrain::CHUNK};
 use atlas_voxel::VoxelBuffer;
 
@@ -46,6 +46,7 @@ pub fn reaching(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32,
 /// Where the candidates are that may stand and reach: the generator's height says it, and what
 /// `place` would keep on level ground (a slope only thins them).
 fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, margin: f32, felled: &Felled) -> Vec<Vec2> {
+    let plants = &gen.params().plants;
     let (min, max) = (key.min().as_vec3(), key.max().as_vec3());
     // `place` keeps no tree whose ground is further from the generator's.
     let off = 1.5 + key.step() as f32;
@@ -75,12 +76,12 @@ fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, m
                 continue;
             }
             let b = shape.biome;
-            let flat = 1.0 - smoothstep(TREE_LINE.0, TREE_LINE.1, low);
+            let flat = 1.0 - smoothstep(plants.tree_line.0, plants.tree_line.1, low);
             let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
-            let density = (forest(gen.seed, p, low, 0.0, shape.rock).0 * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
+            let density = (forest(gen, p, low, 0.0, shape.rock).0 * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
             let density = density + (0.22 * flat - density) * b.tundra;
-            let lone = (0.012 + 0.03 * b.savanna) * flat * (1.0 - b.desert) + 0.035 * b.desert * flat;
-            if unit(hash(h ^ 0x2545)) < density * 0.9 + lone {
+            let lone = (plants.lone_trees + plants.savanna_trees * b.savanna) * flat * (1.0 - b.desert) + plants.cacti * b.desert * flat;
+            if unit(hash(h ^ 0x2545)) < density * plants.forest_density + lone {
                 out.push(p);
             }
         }

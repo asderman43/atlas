@@ -39,7 +39,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             }
             // In patches: most of a cave has none.
             let patch = smoothstep(0.15, 0.45, perlin2(p.x / 19.0, p.y / 19.0, seed + 433));
-            if unit(hash(h ^ 0x3131)) > 0.55 * patch {
+            if unit(hash(h ^ 0x3131)) > gen.params().plants.mushrooms * patch {
                 continue;
             }
             let l = p - origin.xz().as_vec2();
