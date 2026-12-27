@@ -62,7 +62,7 @@ pub struct TerrainExtension {
     #[texture(103)]
     #[sampler(104)]
     pub climate: Handle<Image>,
-    /// Copies of each material's texture per world unit.
+    /// Copies of each material's texture per world unit, less than nothing for one in patches.
     #[uniform(105)]
     pub repeats: [Vec4; 2],
     /// Where rock is badlands, as `climate` lies.

@@ -180,6 +180,24 @@ class Files(unittest.TestCase):
         self.assertEqual(files.with_material(LISTED, "stone", "marble", 64), LISTED.replace("rock/grey, 32", "marble, 64"))
         self.assertEqual(files.with_material(LISTED, "moss", "m", 2.5), LISTED + "moss: m, 2.5\n")
 
+    def test_a_materials_table_keeps_its_other_values(self):
+        for listed, expected in [
+            ("stone:      { texture: old,    units: 32, tint: [1, 1, 1] } # mine\nsnow: snow\n", "stone:      { texture: marble,    units: 64, tint: [1, 1, 1] } # mine\nsnow: snow\n"),
+            ("stone: { tint: [1, 1, 1] }\n", "stone: { texture: marble, units: 64, tint: [1, 1, 1] }\n"),
+            ("deep_stone:\n  texture: old\nstone:\r\n  # mine\r\n  units: 32 # small\r\n  texture: old\r\nsnow:\r\n  units: 5\r\n", "deep_stone:\n  texture: old\nstone:\r\n  # mine\r\n  units: 64 # small\r\n  texture: marble\r\nsnow:\r\n  units: 5\r\n"),
+            ("stone:\n  height: 0.2\nsnow: snow\n", "stone:\n  texture: marble\n  units: 64\n  height: 0.2\nsnow: snow\n"),
+            ("stone:\nsnow: snow\n", "stone: marble, 64\nsnow: snow\n"),
+        ]:
+            self.assertEqual(files.with_material(listed, "stone", "marble", 64), expected)
+
+    def test_the_games_own_list_can_be_changed(self):
+        listed = (Path(__file__).parents[3] / "assets/textures/terrain/materials.yaml").read_text(encoding="utf-8")
+        for material in files.MATERIALS:
+            now, before = files.with_material(listed, material, "mine", 7).splitlines(), listed.splitlines()
+            changed = [n for n, b in zip(now, before) if n != b]
+            self.assertEqual((len(now), len(changed)), (len(before), 1))
+            self.assertRegex(changed[0], rf"^{material}: *{{ texture: mine, +units: 7, tint: \[1, 1, 1\]")
+
     def test_settings_say_which_one_is_wrong(self):
         own = Path(app.__file__).with_name("texture_maker.yaml")
         self.assertEqual(app.read_settings(own)["resolution"], 1024)

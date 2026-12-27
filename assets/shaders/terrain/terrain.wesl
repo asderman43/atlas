@@ -8,7 +8,8 @@
 //   triangle whose three agree needs no more; near the others' borders, and near
 //   the camera, a second is blended in by height, which is the texture's alpha: the
 //   taller texel wins (pebbles over sand) instead of the two fading into mud.
-// - **Rock in shifted patches** (`PATCHES`), so that its copies don't line up.
+// - **Rock, and what else `materials.yaml` says, in shifted patches** (`PATCHES`), so that
+//   its copies don't line up.
 // - **What changes slowly is in small maps**, not worked out here: the broad
 //   noise (`render/terrain/broad.rs`), what the biome makes of the grass and
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
@@ -120,7 +121,7 @@ struct Varying {
 // `Tint`), at (world.xz - params.yz) * params.w; its edge goes on outside.
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var climate: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var climate_sampler: sampler;
-// Copies of each material's texture per world unit.
+// Copies of each material's texture per world unit; less than nothing: in patches.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> repeats: array<vec4<f32>, 2>;
 // How much of the rock is badlands, as `climate` lies.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var badlands: texture_2d<f32>;
@@ -235,7 +236,7 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
     return c;
 }
 
-// Rock is laid in patches, each the texture shifted elsewhere, so that no copy lies
+// Some materials are laid in patches, each the texture shifted elsewhere, so that no copy lies
 // beside its like. The patches are bands of a slow noise, `PATCHES` over its whole
 // range, that also climb with the height: 10 to 25 units wide. They are of the place
 // and not of the side the texture is seen from, so both projections change at one line.
@@ -294,7 +295,7 @@ struct Place {
 }
 
 fn sample_side(p: Place, channel: u32, side: u32, moved: vec2<f32>) -> vec4<f32> {
-    let size = repeats[channel >> 2u][channel & 3u];
+    let size = abs(repeats[channel >> 2u][channel & 3u]);
     return textureSampleGrad(textures, textures_sampler, seen(p.world, side) * size + moved, channel, seen(p.dx, side) * size, seen(p.dy, side) * size);
 }
 
@@ -302,15 +303,15 @@ fn sample_side(p: Place, channel: u32, side: u32, moved: vec2<f32>) -> vec4<f32>
 // patch comes in: of the two the one with the larger share, less the other's, so that it
 // is at nothing where they change places. The taller texel wins.
 fn sample_at(p: Place, channel: u32, blend: bool) -> vec4<f32> {
-    let rock = channel == STONE || channel == DEEP_STONE;
+    let patched = repeats[channel >> 2u][channel & 3u] < 0.0;
     let band = floor(p.patches);
     let over = p.patches - band;
     var moved = vec2(0.0);
-    if (rock) { moved = shift(band); }
+    if (patched) { moved = shift(band); }
     let texel = sample_side(p, channel, p.sides.first, moved);
     if (!blend) { return texel; }
     let side = p.sides.share;
-    let piece = select(0.0, max(0.5 - 0.5 * min(over, 1.0 - over) / PATCH_EDGE, 0.0), rock);
+    let piece = select(0.0, max(0.5 - 0.5 * min(over, 1.0 - over) / PATCH_EDGE, 0.0), patched);
     let lead = abs(side - piece);
     if (lead < 0.004) { return texel; }
     // Of the four (either side in either patch) the largest two, less the third.
@@ -438,7 +439,7 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     let world = in.offset + view.world_position;
     let side = sides(in.slope, cross(dpdx(in.offset), dpdy(in.offset)));
     let channel = own_channel(in.weights, in.rest.xyz);
-    return finish(textureSample(textures, textures_sampler, seen(world, side.first) * repeats[channel >> 2u][channel & 3u], channel).rgb, world, in.position);
+    return finish(textureSample(textures, textures_sampler, seen(world, side.first) * abs(repeats[channel >> 2u][channel & 3u]), channel).rgb, world, in.position);
 }
 
 @if(!DRAW_WIRE && !EXP_BARE && !EXP_FLAT && !EXP_ONETAP && !EXP_LEAST)

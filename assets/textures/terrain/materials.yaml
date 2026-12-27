@@ -1,11 +1,22 @@
-# The terrain's materials: the folder a material's files are in, and how many
-# units of the world one copy of them covers (32: a tree is about 8 tall).
-# README.md says which files. A material left out takes the folder of its name, and 32.
-grass: grass, 32
-dirt: dirt, 32
-sand: sand, 32
-stone: marble, 64
-deep_stone: marble_deep, 64
-snow: snow, 32
-gravel: gravel, 32
-moss: moss, 32
+# The terrain's materials. Read when atlas starts; what won't do is said in the log.
+# A value left out takes the one in brackets.
+#
+# texture     The folder here with its files (the material's name). README.md says which files.
+# units       How many units of the world one copy covers, 0.5 to 1024 (32). A tree is about 8 tall.
+# tint        What its red, green and blue are multiplied by, 0 to 4 each ([1, 1, 1]).
+# brightness  The same for all three (1).
+# height      Raises it, or sinks it, where it meets another: the higher one covers the other.
+#             -1 to 1 (0).
+# patches     on: laid in patches that each show another part of the texture, so that copies
+#             don't line up. For rock and the like: grain with a direction shows the edges.
+#             (on for stone and deep_stone, else off)
+#
+# In short, for a folder and its units alone:  stone: marble, 64
+grass:      { texture: grass,       units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }
+dirt:       { texture: dirt,        units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }
+sand:       { texture: sand,        units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }
+stone:      { texture: marble,      units: 64, tint: [1, 1, 1], brightness: 1, height: 0, patches: on }
+deep_stone: { texture: marble_deep, units: 64, tint: [1, 1, 1], brightness: 1, height: 0, patches: on }
+snow:       { texture: snow,        units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }
+gravel:     { texture: gravel,      units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }
+moss:       { texture: moss,        units: 32, tint: [1, 1, 1], brightness: 1, height: 0, patches: off }

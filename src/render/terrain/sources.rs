@@ -1,5 +1,5 @@
 //! The terrain's texture files, `assets/textures/terrain/`: which there are
-//! (`materials.yaml`), and one material's files read into texels.
+//! (`materials.yaml`, read by `materials.rs`), and one material's files read into texels.
 //!
 //! The README there is for whoever puts files in. What can't be read is said
 //! once in the log, and the material drawn as the code makes it
@@ -9,19 +9,12 @@ use std::path::{Path, PathBuf};
 
 use atlas_voxel::CHANNELS;
 
-use super::textures;
-
-/// The materials' names, by channel: the lines of `materials.yaml`.
-pub const NAMES: [&str; CHANNELS] = ["grass", "dirt", "sand", "stone", "deep_stone", "snow", "gravel", "moss"];
-
-/// World units a copy covers where the list doesn't say.
-const UNITS: f32 = 32.0;
+use super::{materials::{self, Look, NAMES, UNITS}, textures};
 
 /// What a material's texture is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
-    /// World units one copy covers.
-    pub units: f32,
+    pub look: Look,
     pub colour: Option<PathBuf>,
     pub height: Option<PathBuf>,
     pub normal: Option<PathBuf>,
@@ -29,32 +22,16 @@ pub struct Source {
 
 /// Reads the list and looks for its files. Never fails: what is wrong is in the warnings.
 pub fn find(dir: &Path) -> ([Source; CHANNELS], Vec<String>) {
-    let mut warnings = Vec::new();
-    let list = dir.join("materials.yaml");
-    let lines = std::fs::read_to_string(&list).map_err(|e| e.to_string()).and_then(|t| crate::settings::files::pairs(&t)).unwrap_or_else(|e| {
-        warnings.push(format!("{}: {e}. Each material is looked for in the folder of its name", list.display()));
-        Vec::new()
-    });
-    for line in lines.iter().filter(|l| !NAMES.contains(&l.name.as_str())) {
-        warnings.push(format!("{} line {}: no material {}; there are {}", list.display(), line.at, line.name, NAMES.join(", ")));
-    }
-    let sources = NAMES.map(|name| {
-        let (mut folder, mut units) = (name.to_string(), UNITS);
-        if let Some(line) = lines.iter().find(|l| l.name == name) {
-            // `folder` or `folder, units`.
-            let (f, u) = line.value.split_once(',').unwrap_or((&line.value, "32"));
-            folder = f.trim().into();
-            match u.trim().parse::<f32>() {
-                Ok(u) if (0.5..=1024.0).contains(&u) => units = u,
-                _ => warnings.push(format!("{} line {}: {name}: expected a folder and how many units a copy covers, 0.5 to 1024, such as: {name}, 32", list.display(), line.at)),
-            }
-        }
-        let file = |names: &[&str]| names.iter().flat_map(|n| ["png", "jpg", "jpeg"].map(|e| dir.join(&folder).join(format!("{n}.{e}")))).find(|p| p.is_file());
+    let (looks, mut warnings) = materials::read(&dir.join("materials.yaml"));
+    let sources = std::array::from_fn(|channel| {
+        let (name, look) = (NAMES[channel], looks[channel].clone());
+        let file = |names: &[&str]| names.iter().flat_map(|n| ["png", "jpg", "jpeg"].map(|e| dir.join(&look.texture).join(format!("{n}.{e}")))).find(|p| p.is_file());
         let colour = file(&["colour", "color"]);
         if colour.is_none() {
-            warnings.push(format!("{}: no colour.png or colour.jpg; {name} is drawn as the code makes it", dir.join(&folder).display()));
+            warnings.push(format!("{}: no colour.png or colour.jpg; {name} is drawn as the code makes it", dir.join(&look.texture).display()));
         }
-        Source { units, colour, height: file(&["height"]), normal: file(&["normal"]) }
+        let (height, normal) = (file(&["height"]), file(&["normal"]));
+        Source { look, colour, height, normal }
     });
     (sources, warnings)
 }
@@ -73,7 +50,11 @@ pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<S
             }
         }
     };
-    let Some(mut out) = read(&source.colour) else { return (made(channel, side), UNITS) };
+    let Some(mut out) = read(&source.colour) else {
+        let mut out = made(channel, side);
+        adjust(&mut out, &source.look);
+        return (out, UNITS);
+    };
     let (height, normal) = (read(&source.height), read(&source.normal));
     for (i, t) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         // Without a height, bright stands above dark.
@@ -86,7 +67,24 @@ pub fn texels(channel: usize, source: &Source, side: usize, warnings: &mut Vec<S
             t[..3].iter_mut().for_each(|v| *v = (*v as f32 * light).min(255.0) as u8);
         }
     }
-    (out, source.units)
+    adjust(&mut out, &source.look);
+    (out, source.look.units)
+}
+
+/// Works the list's tint, brightness and height into the texels: they cost nothing on a frame.
+fn adjust(texels: &mut [u8], look: &Look) {
+    let by = look.tint.map(|t| t * look.brightness);
+    if by == [1.0; 3] && look.height == 0.0 {
+        return;
+    }
+    // The light is multiplied, and the byte is its root (`array.rs`, `mipped`).
+    let colours = by.map(|by| std::array::from_fn::<u8, 256, _>(|v| (v as f32 * by.powf(1.0 / 2.2)).round() as u8));
+    for t in texels.as_chunks_mut::<4>().0 {
+        for (v, colour) in t.iter_mut().zip(&colours) {
+            *v = colour[*v as usize];
+        }
+        t[3] = (t[3] as f32 + look.height * 255.0).round() as u8;
+    }
 }
 
 /// An image file as `side`² texels of RGBA8.
@@ -149,7 +147,7 @@ mod tests {
         std::fs::write(dir.join("grass/colour.png"), b"no picture").unwrap();
         std::fs::write(dir.join("materials.yaml"), "grass: grass, 4\ndirt: dirt, many\nlava: lava\n").unwrap();
         let (sources, warnings) = find(&dir);
-        assert_eq!(sources[0].units, 4.0);
+        assert_eq!(sources[0].look.units, 4.0);
         assert!(warnings.iter().any(|w| w.contains("line 2")) && warnings.iter().any(|w| w.contains("lava")), "{warnings:?}");
         let mut more = Vec::new();
         // Drawn at the code's own size, not the 4 units of the list.
@@ -168,6 +166,16 @@ mod tests {
         assert_eq!(texels.len(), 32 * 32 * 4);
         assert!(texels.as_chunks::<4>().0.iter().all(|t| *t == [90, 160, 60, 200]));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tint_brightness_and_height_are_worked_in() {
+        let (looks, _) = materials::read(Path::new("no/such/list"));
+        let look = Look { tint: [1.0, 0.0, 0.5], brightness: 2.0, height: 0.2, ..looks[0].clone() };
+        let mut texels = vec![100, 100, 100, 100, 250, 9, 0, 230];
+        adjust(&mut texels, &look);
+        // Twice the light of 100 is 100 · 2^(1/2.2); half of twice is as it was.
+        assert_eq!(texels, [137, 0, 100, 151, 255, 0, 0, 255]);
     }
 
     /// What the repository ships is whole.

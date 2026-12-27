@@ -25,7 +25,7 @@ use atlas_voxel::CHANNELS;
 use super::{bc7, broad, sources};
 
 /// Raised when what is made of the same files changes.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// How the array is made.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +40,7 @@ pub struct Shape {
 #[derive(Debug, PartialEq)]
 pub struct Layers {
     pub shape: Shape,
+    /// Less than nothing for one laid in patches (`materials.yaml`).
     pub repeats: [f32; CHANNELS],
     /// The broad noise (`broad.rs`), kept with them.
     pub broad: Vec<u8>,
@@ -89,7 +90,7 @@ pub fn load(dir: &Path, cache: &Path, shape: Shape) -> Layers {
 fn key(sources: &[sources::Source; CHANNELS], shape: Shape) -> String {
     let mut key = format!("{VERSION} {shape:?}\n");
     for s in sources {
-        key += &format!("{}", s.units);
+        key += &format!("{:?}", s.look);
         for file in [&s.colour, &s.height, &s.normal].into_iter().flatten() {
             let about = std::fs::metadata(file).ok().map(|m| (m.len(), m.modified().ok()));
             key += &format!(" {} {about:?}", file.display());
@@ -120,8 +121,8 @@ pub fn make(sources: &[sources::Source; CHANNELS], shape: Shape, warnings: &mut 
     });
     let mut data = Vec::with_capacity(shape.bytes());
     let mut repeats = [0.0; CHANNELS];
-    for ((layer, units, said), repeat) in layers.into_iter().zip(&mut repeats) {
-        *repeat = 1.0 / units;
+    for (((layer, units, said), repeat), source) in layers.into_iter().zip(&mut repeats).zip(sources) {
+        *repeat = if source.look.patches { -1.0 } else { 1.0 } / units;
         data.extend_from_slice(&layer);
         warnings.extend(said);
     }
@@ -271,7 +272,7 @@ mod tests {
     fn the_cache_holds_what_was_made() {
         let dir = std::env::temp_dir().join(format!("atlas-array-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for name in sources::NAMES {
+        for name in super::super::materials::NAMES {
             std::fs::create_dir_all(dir.join(name)).unwrap();
             image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([x as u8 * 9, y as u8 * 7, 80, 255])).save(dir.join(name).join("colour.png")).unwrap();
         }
@@ -281,6 +282,7 @@ mod tests {
             let made = load(&dir, &cache, shape);
             assert_eq!(made.data.len(), shape.bytes());
             assert_eq!((made.repeats[0], made.repeats[1]), (1.0 / 16.0, 1.0 / 32.0));
+            assert_eq!(made.repeats.map(|r| r < 0.0), [false, false, false, true, true, false, false, false], "stone is in patches");
             let (sources, _) = sources::find(&dir);
             assert_eq!(read(&cache, &key(&sources, shape), shape).as_ref(), Some(&made));
             assert_eq!(read(&cache, &key(&sources, Shape::new(8, true)), Shape::new(8, true)), None);
