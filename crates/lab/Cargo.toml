@@ -1,0 +1,15 @@
+[package]
+name = "atlas-lab"
+version = "0.1.0"
+edition = "2021"
+description = "A window for making and checking generated worlds and biomes: runs the game's generator, no part of the game"
+
+[dependencies]
+atlas-files = { workspace = true }
+atlas-voxel = { workspace = true }
+atlas-world = { workspace = true }
+bevy_math = { workspace = true }
+# OpenGL, not wgpu: flat pictures only, and it builds in a fraction of the time. 0.33, not the
+# newest: that one asks for newer versions of winit and image than the game has, in one lock file.
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
