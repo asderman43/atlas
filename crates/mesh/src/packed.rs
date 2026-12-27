@@ -4,7 +4,7 @@
 use bevy_math::Vec3;
 use bevy_platform::collections::HashMap;
 
-use crate::{sky::Sky, sun, Masks, Surface};
+use crate::{occlusion::occlude, sky::Sky, sun, Masks, Surface};
 
 /// Three a triangle.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl Indexes {
 pub struct Packed {
     pub positions: Vec<[f32; 3]>,
     /// The smooth normal in xyz, a flat vertex's too ([`Surface::gradients`]): the sides of the
-    /// textures are blended by it. w: the sky light as 1 to 127, negative for a flat vertex,
+    /// textures are blended by it. w: the sky light, less its ambient occlusion, as 1 to 127, negative for a flat vertex,
     /// whose triangles take their face's normal.
     pub normals: Vec<[i8; 4]>,
     /// How much of each material, channels 0 to 3 and 4 to 6. The last byte of the second is no
@@ -84,11 +84,12 @@ impl Packed {
         self.indexes.is_empty()
     }
 
-    /// Lights every vertex by the sky light of its node.
+    /// Lights every vertex by the sky light of its node, occluded as `sky` says.
     pub fn light(&mut self, masks: &Masks, sky: &Sky) {
         for (n, p) in self.normals.iter_mut().zip(&self.positions) {
             let l = light(sky.at(masks, Vec3::from(*p)));
             n[3] = if n[3] < 0 { -l } else { l };
+            occlude(masks, sky.occlusion(), Vec3::from(*p), n);
         }
     }
 

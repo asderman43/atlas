@@ -12,7 +12,11 @@ use crate::Masks;
 pub const FULL: u8 = 15;
 
 /// The light in each open sample of a chunk.
-pub struct Sky(Kind);
+pub struct Sky {
+    kind: Kind,
+    /// How strongly rock next to a vertex takes its light ([`Sky::occluding`]).
+    occlusion: f32,
+}
 
 enum Kind {
     /// The same in all open samples.
@@ -30,8 +34,9 @@ impl Sky {
     /// `open_top`: whether an open sample on the chunk's top face has sky above it.
     pub fn of(masks: &Masks, open_top: bool) -> Sky {
         let n = masks.size();
+        let of = |kind| Sky { kind, occlusion: 0.0 };
         if !open_top {
-            return Sky(Kind::Even(0));
+            return of(Kind::Even(0));
         }
         let all = if n == 0 { 0 } else { u64::MAX >> (64 - n) };
         let mut lit = vec![0u64; n * n];
@@ -46,14 +51,24 @@ impl Sky {
             }
         }
         if shade == 0 {
-            return Sky(Kind::Even(FULL));
+            return of(Kind::Even(FULL));
         }
-        Sky(Kind::Uneven(Box::new(spread(masks, lit, all))))
+        of(Kind::Uneven(Box::new(spread(masks, lit, all))))
+    }
+
+    /// The same light with ambient occlusion of this strength: the share of rock next to a vertex,
+    /// this many times over, is taken from its light. 0 for none, as [`Sky::of`] has it.
+    pub fn occluding(self, strength: f32) -> Sky {
+        Sky { occlusion: strength, ..self }
+    }
+
+    pub(crate) fn occlusion(&self) -> f32 {
+        self.occlusion
     }
 
     /// The light in all open samples, if it is the same in all.
     pub(crate) fn even(&self) -> Option<u8> {
-        match self.0 {
+        match self.kind {
             Kind::Even(l) => Some(l),
             Kind::Uneven(_) => None,
         }
@@ -61,7 +76,7 @@ impl Sky {
 
     /// The light in sample `i` of the buffer: none in a solid one, where the light is uneven.
     pub(crate) fn level(&self, i: usize) -> u8 {
-        match &self.0 {
+        match &self.kind {
             Kind::Even(l) => *l,
             Kind::Uneven(l) => (0..4).fold(0, |level, k| level | ((l.bits[k][i / l.n] >> (i % l.n) & 1) as u8) << k),
         }
@@ -70,7 +85,7 @@ impl Sky {
     /// Per row, as in [`Masks`], the open samples that don't have full light, and those that have
     /// some; `None` if the light is even.
     pub(crate) fn rows(&self, masks: &Masks) -> Option<[Vec<u64>; 2]> {
-        let Kind::Uneven(l) = &self.0 else { return None };
+        let Kind::Uneven(l) = &self.kind else { return None };
         let [a, b, c, d] = &l.bits;
         let of = |f: fn(u64, u64, u64, u64, u64) -> u64| masks.rows().iter().zip(a).zip(b).zip(c).zip(d).map(|((((r, a), b), c), d)| f(!r, *a, *b, *c, *d)).collect();
         Some([of(|open, a, b, c, d| open & !(a & b & c & d)), of(|_, a, b, c, d| a | b | c | d)])
@@ -79,7 +94,7 @@ impl Sky {
     /// The light at a point of the chunk's buffer (in samples), 0 to 1: that of the open corners
     /// of its cell, the nearer the more.
     pub fn at(&self, masks: &Masks, p: Vec3) -> f32 {
-        let levels = |x, y, z| match &self.0 {
+        let levels = |x, y, z| match &self.kind {
             Kind::Even(l) => [*l; 8],
             Kind::Uneven(l) => l.cell(x, y, z),
         };

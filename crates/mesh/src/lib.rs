@@ -14,6 +14,7 @@ pub mod caps;
 pub mod chunk;
 pub mod flying_edges;
 pub mod masks;
+mod occlusion;
 pub mod packed;
 pub mod sky;
 pub mod sun;

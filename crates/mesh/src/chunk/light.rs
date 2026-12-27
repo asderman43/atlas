@@ -3,10 +3,11 @@
 //! A vertex takes the light of its edge's cell, from the edge's first sample on: of the open
 //! ones of its eight corners, the nearer the more ([`Sky::at`]). Where all of these have full
 //! light, or none, there is nothing to weigh, and whole rows of cells are asked that at once.
+//! Ambient occlusion then takes from that of the vertices with rock next to them.
 
 use bevy_math::Vec3;
 
-use crate::{packed, sky::Sky, sun::{self, Sun}, Masks};
+use crate::{occlusion, packed, sky::Sky, sun::{self, Sun}, Masks};
 
 use super::{vertices::Out, Scratch, FIRST, LAST, N};
 
@@ -40,6 +41,17 @@ pub(super) fn dim(out: &mut Out, masks: &Masks, sky: &Sky, s: &mut Scratch, eigh
     }
     for &v in &s.dim {
         put(&mut out.normals[v as usize], packed::light(sky.at(masks, Vec3::from(out.positions[v as usize]))));
+    }
+}
+
+/// Takes ambient occlusion from each vertex's sky light ([`occlusion`]). Before any vertex is
+/// there twice.
+pub(super) fn occlude(out: &mut Out, masks: &Masks, sky: &Sky) {
+    if sky.occlusion() <= 0.0 {
+        return;
+    }
+    for (n, p) in out.normals.iter_mut().zip(&out.positions) {
+        occlusion::occlude(masks, sky.occlusion(), Vec3::from(*p), n);
     }
 }
 

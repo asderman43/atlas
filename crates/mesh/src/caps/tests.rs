@@ -77,32 +77,37 @@ fn body(buffer: &VoxelBuffer) -> Vec<Packed> {
     all
 }
 
-/// A cap's vertex on the contour is one of the chunk's: the same sun, kept on disk too.
+/// A cap's vertex on the contour is one of the chunk's: the same sun and sky light, kept on disk
+/// too.
 #[test]
-fn caps_carry_the_suns_s_of_the_chunk() {
+fn caps_carry_the_light_of_the_chunk() {
     // Rock with balls out of it, so that shadows and contours cross the faces.
     let arches = VoxelBuffer::from_fn(64, |x, y, z| {
         let air = [(2.0, 30.0, 20.0), (40.0, 40.0, 62.0), (62.0, 20.0, 30.0)].iter().any(|&(a, b, c)| Vec3::new(x as f32 - a, y as f32 - b, z as f32 - c).length() < 14.3);
         Sample::new(if air || y > 44 { 0 } else { 255 }, Material::Moss)
     });
     let masks = Masks::of_buffer(&arches);
-    let mesh = chunk::mesh(&arches, &masks, &Sky::of(&masks, true), &Sun::of(&masks, &land)).expect("a surface");
-    let chunk: HashMap<Corner, u8> = (0..mesh.positions.len()).map(|v| (mesh.positions[v].map(f32::to_bits), mesh.sun(v))).collect();
-    let mut met = std::collections::HashSet::new();
-    for (face, outline) in outlines(&arches, true).into_iter().enumerate() {
+    let (sky, sun) = (Sky::of(&masks, true).occluding(1.5), Sun::of(&masks, &land));
+    let mesh = chunk::mesh(&arches, &masks, &sky, &sun).expect("a surface");
+    let light = |m: &Packed, v: usize| m.normals[v][3].unsigned_abs();
+    let chunk: HashMap<Corner, (u8, u8)> = (0..mesh.positions.len()).map(|v| (mesh.positions[v].map(f32::to_bits), (mesh.sun(v), light(&mesh, v)))).collect();
+    let (mut met, mut lights) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    for (face, outline) in (0..6).map(|f| Outline::of(&arches, &masks, &sky, &sun, f)).enumerate() {
         let Some(outline) = outline else { continue };
         let mut bytes = Vec::new();
         outline.to_bytes(&mut bytes);
         assert_eq!(Outline::from_bytes(&mut &bytes[..], 64, face).as_ref(), Some(&outline), "face {face}");
         let cap = outline.cap();
         for (v, p) in cap.positions.iter().enumerate() {
-            if let Some(&s) = chunk.get(&p.map(f32::to_bits)) {
-                assert_eq!(cap.sun(v), s, "face {face}, at {p:?}");
+            if let Some(&(s, a)) = chunk.get(&p.map(f32::to_bits)) {
+                assert_eq!((cap.sun(v), light(&cap, v)), (s, a), "sun and sky light, face {face}, at {p:?}");
                 met.insert(s);
+                lights.insert(a);
             }
         }
     }
     assert!(met.len() > 8, "only {} steps of the sun compared", met.len());
+    assert!(lights.len() > 8, "only {} sky lights compared", lights.len());
 }
 
 fn maps() -> Vec<(&'static str, VoxelBuffer)> {

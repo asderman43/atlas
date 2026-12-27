@@ -32,7 +32,7 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, cache: &B
     let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
     let light = {
         span!("node: sky light");
-        Sky::of(&masks, open_top)
+        Sky::of(&masks, open_top).occluding(occlusion_of(key.level))
     };
     let land = land_of(key, gen, cache);
     let sun = {
@@ -54,6 +54,18 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, cache: &B
     };
     Made { masks, ground, trees, faces }
 }
+
+/// How strongly ambient occlusion takes the sky light of a node of this level
+/// ([`Sky::occluding`]): its samples are `2^level` apart, so it fades out, gone by level 2.
+pub(super) fn occlusion_of(level: u8) -> f32 {
+    match level {
+        0 => OCCLUSION,
+        1 => OCCLUSION / 2.0,
+        _ => 0.0,
+    }
+}
+
+const OCCLUSION: f32 = 1.5;
 
 /// What the land lets past at a point of node `key`'s buffer. The footprint's shadow is worked
 /// out (or found) when first asked: not for a node without a vertex.

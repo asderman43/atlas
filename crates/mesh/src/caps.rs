@@ -29,7 +29,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::{crossing_t, Material, Sample, VoxelBuffer, APRON};
 
-use crate::{packed::{light, sun_torch, Indexes}, sky::{self, Sky}, sun::{self, Sun}, Masks, Packed};
+use crate::{flying_edges::edge_vertex, occlusion::occlude, packed::{light, smooth, sun_torch, Indexes}, sky::{self, Sky}, sun::{self, Sun}, Masks, Packed};
 
 use lines::{count, each, kinds, Line, SIDE};
 
@@ -130,10 +130,10 @@ struct Mark {
 const NONE: u8 = 15;
 
 impl Mark {
-    /// `sun` is `s`, 0 to 1.
-    fn of(solid: Sample, ends: [Sample; 2], level: u8, sun: f32) -> Mark {
+    /// `sun` is `s`, 0 to 1; `light` as a normal's w has it.
+    fn of(solid: Sample, ends: [Sample; 2], light: i8, sun: f32) -> Mark {
         let channel = solid.material().channel().map_or(NONE, |c| c as u8);
-        Mark { ends: ends.map(|s| s.density()), kind: channel | sun::steps(sun) << 4, light: light(level as f32 / sky::FULL as f32) }
+        Mark { ends: ends.map(|s| s.density()), kind: channel | sun::steps(sun) << 4, light }
     }
 }
 
@@ -153,7 +153,7 @@ impl Outline {
         let samples = buffer.samples();
         // One light in all the air: no need to look.
         let even = sky.even();
-        let level = |at: usize| even.unwrap_or_else(|| sky.level(at));
+        let level = |l: u8| light(l as f32 / sky::FULL as f32);
         let [du, dv] = plane.strides;
         for (v, line) in lines.iter().enumerate() {
             // As light as the lightest beside it in the plane: none inside the rock. (The aprons
@@ -162,18 +162,26 @@ impl Outline {
                 let at = plane.index(u as usize, v);
                 let lightest = even.unwrap_or_else(|| [at - du, at + du, at - dv, at + dv].map(|at| sky.level(at)).into_iter().fold(0, u8::max));
                 let p = plane.position((u as usize + APRON) as f32, (v + APRON) as f32);
-                Mark::of(samples[at], [samples[at]; 2], lightest, sun.beside(masks, [at - du, at + du, at - dv, at + dv], p))
+                Mark::of(samples[at], [samples[at]; 2], level(lightest), sun.beside(masks, [at - du, at + du, at - dv, at + dv], p))
             }));
-            // A crossing has the material of its solid end and the light of its open one; its sun
-            // is that of the chunk's vertex there.
+            // A crossing has the material of its solid end; its light, sky and sun, is that of the
+            // chunk's vertex there.
             for (cut, step, axis) in [(line.along, du, 0), (line.across, dv, 1)] {
                 marks.extend(each(cut).map(|u| {
                     let at = plane.index(u as usize, v);
                     let ends = [samples[at], samples[at + step]];
                     let mut on = [(u as usize + APRON) as f32, (v + APRON) as f32];
                     on[axis] += crossing_t(ends[0].density(), ends[1].density());
-                    let s = sun.at(masks, plane.position(on[0], on[1]));
-                    if ends[0].is_solid() { Mark::of(ends[0], ends, level(at + step), s) } else { Mark::of(ends[1], ends, level(at), s) }
+                    let p = plane.position(on[0], on[1]);
+                    let mut l = even.map_or_else(|| light(sky.at(masks, p)), level);
+                    if sky.occlusion() > 0.0 {
+                        // By the normal the mesher gives the vertex.
+                        let base = [at % size, at / size % size, at / (size * size)];
+                        let mut normal = smooth(edge_vertex(buffer, plane.axes[axis], base).normal, l);
+                        occlude(masks, sky.occlusion(), p, &mut normal);
+                        l = normal[3];
+                    }
+                    Mark::of(ends[if ends[0].is_solid() { 0 } else { 1 }], ends, l, sun.at(masks, p))
                 }));
             }
         }
@@ -231,7 +239,7 @@ pub fn wall(size: usize, face: usize, material: Material) -> Packed {
     let mut out = Writer::with_room(4, 6, &plane);
     let rock = Sample::new(u8::MAX, material);
     for (u, v) in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)] {
-        out.vertex(plane.position(u, v), &Mark::of(rock, [rock, rock], 0, 0.0));
+        out.vertex(plane.position(u, v), &Mark::of(rock, [rock, rock], light(0.0), 0.0));
     }
     out.triangle([0, 1, 2]);
     out.triangle([0, 2, 3]);

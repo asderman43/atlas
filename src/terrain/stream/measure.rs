@@ -10,7 +10,7 @@ use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::ALL_FACES, Masks};
 use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::Footprint, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
-use super::{build_mesh, make::faces_of, Built, Faces, Source};
+use super::{build_mesh, make::{faces_of, occlusion_of}, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
 
 /// The cards' extents, as if the atlas were baked.
@@ -101,7 +101,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     lap(&mut start);
     let masks = Masks::of_buffer(&buffer);
     lap(&mut start);
-    let light = Sky::of(&masks, true);
+    let light = Sky::of(&masks, true).occluding(occlusion_of(key.level));
     lap(&mut start);
     // Once a footprint: stacked chunks find it in the cache.
     let shadow = cache.land().shadow(gen, Footprint::node(key));

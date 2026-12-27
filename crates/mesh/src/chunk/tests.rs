@@ -29,14 +29,17 @@ fn check(name: &str, buffer: &VoxelBuffer) {
     // All steps of the sun, changing fast.
     let land = |p: Vec3| ((p.x + 3.0 * p.z) * 0.07).fract();
     let sun = Sun::of(&masks, &land);
-    for open_top in [false, true] {
-        let sky = Sky::of(&masks, open_top);
-        let want = Packed::of_surface(&mesh_chunk(buffer), |p| sky.at(&masks, p), |p| sun.at(&masks, p));
+    for (open_top, occlusion) in [(false, 0.0), (true, 0.0), (true, 1.5)] {
+        let sky = Sky::of(&masks, open_top).occluding(occlusion);
+        let mut want = Packed::of_surface(&mesh_chunk(buffer), |p| sky.at(&masks, p), |p| sun.at(&masks, p));
+        if let Some(want) = &mut want {
+            want.light(&masks, &sky);
+        }
         for eight in [false, true] {
             if eight && !super::able() {
                 continue;
             }
-            assert_same(&format!("{name}, open top {open_top}, eight at a time {eight}"), &super::mesh_by(buffer, &masks, &sky, &sun, eight, &mut || {}), &want);
+            assert_same(&format!("{name}, open top {open_top}, occlusion {occlusion}, eight at a time {eight}"), &super::mesh_by(buffer, &masks, &sky, &sun, eight, &mut || {}), &want);
         }
     }
 }

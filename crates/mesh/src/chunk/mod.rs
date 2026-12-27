@@ -11,8 +11,8 @@
 //! 3. [`vertices`]: place, material and normal of each, from the samples.
 //! 4. [`shading`]: which vertices are flat, as `of_surface` decides it. Where rock meets
 //!    something else a vertex may be needed twice.
-//! 5. [`light`]: sky light only for vertices that aren't in the same as all others; then how
-//!    much sun reaches each ([`Sun`]).
+//! 5. [`light`]: sky light only for vertices that aren't in the same as all others, less ambient
+//!    occlusion where rock is next to one; then how much sun reaches each ([`Sun`]).
 //!
 //! What is done to each of many is done to eight at a time where the processor can (AVX2):
 //! the `eight` files, each held to its plain twin by the tests.
@@ -173,6 +173,7 @@ fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun, co
     shading::shade(&mut out, &indexes, s, eight);
     lap();
     light::dim(&mut out, masks, sky, s, eight);
+    light::occlude(&mut out, masks, sky);
     light::shine(&mut out, masks, sun, s);
     lap();
     shading::twice(&mut out, &mut indexes, s);

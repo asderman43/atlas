@@ -19,7 +19,11 @@ branch: feature/vertex-lighting
 - Task 3 done: the terrain draws the light, without tone mapping; GPU 0.06 ms more (*measured*, best of 3, a
   mountain view). Trees and grass wait for task 6. Sky light stops at chunk borders until 5c: a dug pit is
   black below the border.
-- Next: task 4. After the tasks: a second agent works on speed and memory.
+- Task 4 done: occlusion at levels 0 and, halved, 1 (`atlas-mesh/src/occlusion.rs`). **Trial 4 is not met**
+  (*measured*, `chunk_speed`, against `71ee41e`): 3.3 ms added a chunk on average, 2.6 of it the land
+  columns, which this run works out afresh for every chunk and the game once a footprint and level. The
+  other 0.7: occlusion 0.6 to 0.9 ms at levels 0 and 1, sun and outlines about 0.5 at every level.
+- Next: task 5a. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -236,7 +240,7 @@ chunk against under 0.05 ms.
 | 1 ✓ | `atlas-world`: sun constant, land test, footprint cache, pure | unit tests: against a brute-force march over heights; neighbouring footprints, asked in any order, give the same `C` on shared columns |
 | 2 ✓ | `atlas-mesh`: near sweep; `s` into vertices and cap marks | tests: a wall and an overhang shade as a sample march does; `cargo test --workspace` |
 | 3 ✓ | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
-| 4 | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
+| 4 ✓ | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 2 of 255; trials 5 and 7 |
 | 5c | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
