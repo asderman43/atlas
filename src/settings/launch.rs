@@ -3,7 +3,9 @@
 //!
 //! Strict, unlike the files: whoever typed it is there to read the message.
 
-use super::options::{by_name, on_off, Group, Old, Opt, OPTIONS};
+use atlas_files::{nearest, on_off};
+
+use super::options::{by_name, Group, Old, Opt, OPTIONS};
 
 /// What a command line asks for.
 #[derive(Debug, PartialEq)]
@@ -81,34 +83,6 @@ pub fn help() -> String {
         }
     }
     out + "\nOther:\n  --help, -h                           This list.\n  --version, -V                        The version.\n"
-}
-
-/// The candidate nearest to what was typed, if one is near enough to be meant: each is what to
-/// compare with and what to say.
-pub fn nearest(typed: &str, candidates: impl IntoIterator<Item = (String, String)>) -> Option<String> {
-    let far = (typed.chars().count() / 3).max(2);
-    let best = candidates.into_iter().map(|(name, say)| (distance(typed, &name), say)).min_by_key(|(d, _)| *d)?;
-    (best.0 <= far).then_some(best.1)
-}
-
-/// Letters to put in, take out, change or swap with the next to get from `a` to `b`.
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            d[i][j] = if i == 0 || j == 0 {
-                i + j
-            } else {
-                let mut least = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize);
-                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    least = least.min(d[i - 2][j - 2] + 1);
-                }
-                least
-            };
-        }
-    }
-    d[a.len()][b.len()]
 }
 
 /// An option's value as its old variable would hold it: `None` where the variable would be

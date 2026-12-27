@@ -272,7 +272,7 @@ mod tests {
     fn the_cache_holds_what_was_made() {
         let dir = std::env::temp_dir().join(format!("atlas-array-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for name in super::super::materials::NAMES {
+        for name in atlas_files::materials::NAMES {
             std::fs::create_dir_all(dir.join(name)).unwrap();
             image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([x as u8 * 9, y as u8 * 7, 80, 255])).save(dir.join(name).join("colour.png")).unwrap();
         }

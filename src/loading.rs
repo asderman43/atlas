@@ -123,7 +123,7 @@ fn load_textures(shape: Shape) -> Layers {
 /// How the world is made: the game's file, or the one of `--generation`.
 fn generation() -> atlas_world::generator::Params {
     let path = config().generation.clone().unwrap_or_else(|| crate::asset_dir().join("world/generation.yaml"));
-    let (params, warnings) = crate::settings::generation::read(&path);
+    let (params, warnings) = atlas_files::generation::read(&path);
     warnings.iter().for_each(|w| warn!("{w}"));
     params
 }

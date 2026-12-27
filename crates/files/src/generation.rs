@@ -1,5 +1,5 @@
-//! The world's making, `assets/world/generation.yaml` or the file of `--generation`: read at the
-//! start into the generator's [`Params`]. The values, their ranges and defaults are a table in
+//! The world's making, `assets/world/generation.yaml` or the file of `--generation`: read into the
+//! generator's [`Params`], and written from them. The values, their ranges and defaults are a table in
 //! `atlas_world::generator::params`; a new one there needs its line in the file
 //! (`cargo test writes_the_generation_file -- --ignored`).
 //!
@@ -7,9 +7,9 @@
 
 use std::path::Path;
 
-use atlas_world::generator::params::{Params, ROWS};
+use atlas_world::generator::params::{Params, ROWS, SECTIONS};
 
-use super::{files::Line, launch::nearest, nested};
+use super::{nearest, nested, Line};
 
 /// The values of the file at `path`, the default for each it doesn't say, and what to warn of.
 pub fn read(path: &Path) -> (Params, Vec<String>) {
@@ -20,6 +20,11 @@ pub fn read(path: &Path) -> (Params, Vec<String>) {
         }
         Err(e) => (Params::default(), vec![format!("{}: {e}. The world is made by the defaults", path.display())]),
     }
+}
+
+/// The values a file's text says, and what to warn of; `Err` if it isn't YAML of this kind.
+pub fn parse(text: &str) -> Result<(Params, Vec<String>), String> {
+    nested::lines(text).map(params)
 }
 
 fn params(lines: Vec<Line>) -> (Params, Vec<String>) {
@@ -47,39 +52,38 @@ fn params(lines: Vec<Line>) -> (Params, Vec<String>) {
     (params, warnings)
 }
 
+/// The file with the values of `params`: every line, with what the table says of it.
+pub fn text(params: &Params) -> String {
+    let mut out = String::from(
+        "# How the world is made. Read when atlas starts; another file for one run: --generation FILE.\n\
+         # A line left out takes its default, and one that won't do is said in the log.\n\
+         # Lengths are in units: a tree is about 8 tall. In brackets: the least and the most a line takes.\n\
+         #\n\
+         # A change shows in a world you have too, wherever you haven't been yet: chunks you have\n\
+         # visited stay as they are saved, with a step at their edge. `cargo run -- --fresh` shows\n\
+         # it all new, and saves nothing.\n",
+    );
+    for (section, about) in SECTIONS {
+        out += "\n";
+        about.lines().for_each(|l| out += &format!("#{l}\n"));
+        out += &format!("{section}:\n");
+        for r in ROWS.iter().filter(|r| r.section == *section) {
+            let value = (r.get)(params);
+            let value = if value.contains(',') { format!("[{value}]") } else { value };
+            out += &format!("  #{} ({})\n  {}: {value}\n", r.help, r.range.replace(".0 ", " ").trim_end_matches(".0"), r.name);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_world::generator::params::SECTIONS;
 
-    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/world/generation.yaml");
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/world/generation.yaml");
 
     fn of(text: &str) -> (Params, Vec<String>) {
         params(nested::lines(text).unwrap())
-    }
-
-    /// The file with the values of `params`.
-    fn text(params: &Params) -> String {
-        let mut out = String::from(
-            "# How the world is made. Read when atlas starts; another file for one run: --generation FILE.\n\
-             # A line left out takes its default, and one that won't do is said in the log.\n\
-             # Lengths are in units: a tree is about 8 tall. In brackets: the least and the most a line takes.\n\
-             #\n\
-             # A change shows in a world you have too, wherever you haven't been yet: chunks you have\n\
-             # visited stay as they are saved, with a step at their edge. `cargo run -- --fresh` shows\n\
-             # it all new, and saves nothing.\n",
-        );
-        for (section, about) in SECTIONS {
-            out += "\n";
-            about.lines().for_each(|l| out += &format!("#{l}\n"));
-            out += &format!("{section}:\n");
-            for r in ROWS.iter().filter(|r| r.section == *section) {
-                let value = (r.get)(params);
-                let value = if value.contains(',') { format!("[{value}]") } else { value };
-                out += &format!("  #{} ({})\n  {}: {value}\n", r.help, r.range.replace(".0 ", " ").trim_end_matches(".0"), r.name);
-            }
-        }
-        out
     }
 
     /// Every value is in the game's own file with what the table says of it, and will do. What

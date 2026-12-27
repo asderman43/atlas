@@ -5,6 +5,8 @@
 //! three sources read this table; `dev::config::Config` turns the values into
 //! what the game asks for. **A new option is a row here and a field there.**
 
+use atlas_files::on_off;
+
 use super::keys;
 
 /// What an option belongs to: a heading in `--help`, and for some a config file.
@@ -104,15 +106,6 @@ pub fn by_old(var: &str) -> Option<&'static Opt> {
 }
 
 const ON_OFF: &str = "on|off";
-
-/// `on`, `true`, `yes` or their opposites.
-pub fn on_off(v: &str) -> Option<bool> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" => Some(true),
-        "off" | "false" | "no" => Some(false),
-        _ => None,
-    }
-}
 
 fn is_on_off(v: &str) -> Result<(), String> {
     on_off(v).map(|_| ()).ok_or_else(|| "expected on or off".into())

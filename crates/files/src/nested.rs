@@ -1,9 +1,9 @@
 //! Reads the YAML files that have a table in each line, such as `assets/world/generation.yaml`:
-//! one level deeper than the config files (`files.rs`), and with lists.
+//! one level deeper than the config files (`src/settings/files.rs`), and with lists.
 
 use saphyr_parser::{Event, Parser};
 
-use super::files::Line;
+use super::Line;
 
 /// The values of a YAML text by `table.name`, or by `name` where there is no table. A list is
 /// its values with `, ` between. A table with nothing in it is left out. `Err` with the line

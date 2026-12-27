@@ -6,8 +6,9 @@ edition = "2021"
 [workspace]
 members = ["crates/*"]
 exclude = ["third_party"]
-# `cargo test` / `cargo build` at the root cover every crate.
-default-members = [".", "crates/*"]
+# `cargo test` / `cargo build` at the root cover every crate but the lab, a program of its own
+# (`cargo run --release -p atlas-lab`); `--workspace` has that too.
+default-members = [".", "crates/files", "crates/mesh", "crates/perf", "crates/visibility", "crates/voxel", "crates/world"]
 
 # Shared by the crates: the pure ones take Bevy's math and collections only,
 # so their tests build without the engine.
@@ -22,6 +23,7 @@ atlas-voxel = { path = "crates/voxel" }
 atlas-mesh = { path = "crates/mesh" }
 atlas-world = { path = "crates/world", features = ["ecs"] }
 atlas-visibility = { path = "crates/visibility" }
+atlas-files = { path = "crates/files" }
 atlas-perf = { path = "crates/perf" }
 
 [dependencies]
@@ -29,13 +31,13 @@ bevy = { workspace = true }
 mimalloc = "0.1.52"
 # The terrain's texture files; the version Bevy uses for its own.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-# The config files (`src/settings/files.rs`): maintained, unlike serde_yaml, and it
-# says the line of every value.
+# The config files (`src/settings/files.rs`); the world's are read by atlas-files.
 saphyr-parser = "0.4.1"
 atlas-voxel = { workspace = true }
 atlas-mesh = { workspace = true }
 atlas-world = { workspace = true }
 atlas-visibility = { workspace = true }
+atlas-files = { workspace = true }
 atlas-perf = { workspace = true }
 # With `--features tracy`: the version Bevy's tracing-tracy uses (they must
 # match, and match the Tracy tools: scripts/setup_tracy.sh).
