@@ -495,6 +495,7 @@ impl MaterialExtension for TreeExtension {
                 d.push("VERTEX_COLORS".into());
             }
         }
+        crate::render::look_defs(descriptor);
         Ok(())
     }
 }

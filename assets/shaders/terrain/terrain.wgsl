@@ -33,6 +33,7 @@
 #endif
 // Debug draw modes (`render/draw.rs`, F7).
 #import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
+#import "shaders/look.wgsl"::{look_torch, look_grade}
 
 // The packed vertex (`render/terrain/material.rs`, `terrain_mesh`).
 struct TerrainVertex {
@@ -347,6 +348,9 @@ fn put(two: ptr<function, Two>, weight: f32, channel: u32) {
 // A colour in the fog, on the screen (Bevy's `main_pass_post_lighting_processing`).
 fn finish(colour: vec3<f32>, world: vec3<f32>, position: vec4<f32>) -> vec4<f32> {
     var out = vec4(colour, 1.0);
+#ifdef LOOK_NIGHT
+    out = vec4(look_torch(colour, world), 1.0);
+#endif
 #ifdef DISTANCE_FOG
     out = apply_fog(fog, out, world, view.world_position);
 #endif
@@ -355,6 +359,9 @@ fn finish(colour: vec3<f32>, world: vec3<f32>, position: vec4<f32>) -> vec4<f32>
 #ifdef DEBAND_DITHER
     out = vec4(powsafe(powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(position.xy), 2.2), out.a);
 #endif
+#endif
+#ifdef LOOK_GRADE
+    out = vec4(look_grade(out.rgb), out.a);
 #endif
     return out;
 }

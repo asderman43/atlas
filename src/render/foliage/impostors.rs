@@ -407,6 +407,7 @@ impl MaterialExtension for CardExtension {
             d.push("VERTEX_UVS_B".into());
             d.push("VERTEX_COLORS".into());
         }
+        crate::render::look_defs(descriptor);
         Ok(())
     }
 }

@@ -87,7 +87,7 @@ pub fn load(dir: &Path, cache: &Path, shape: Shape) -> Layers {
 
 /// What the array was made from: another key, another array.
 fn key(sources: &[sources::Source; CHANNELS], shape: Shape) -> String {
-    let mut key = format!("{VERSION} {shape:?}\n");
+    let mut key = format!("{VERSION} {shape:?} {}\n", crate::dev::exp("t16"));
     for s in sources {
         key += &format!("{}", s.units);
         for file in [&s.colour, &s.height, &s.normal].into_iter().flatten() {
@@ -113,6 +113,11 @@ pub fn make(sources: &[sources::Source; CHANNELS], shape: Shape, warnings: &mut 
                 for (channel, (data, units, warnings)) in job {
                     let (texels, covers) = sources::texels(channel, &sources[channel], shape.side, warnings);
                     *units = covers;
+                    let mut texels = texels;
+                    // Experiment: 16 texels a unit, as blocks of 2x2 in the same array.
+                    if crate::dev::exp("t16") && shape.side as f32 / covers > 24.0 {
+                        halved(&mut texels, shape.side);
+                    }
                     mipped(texels, shape, data);
                 }
             });
@@ -126,6 +131,19 @@ pub fn make(sources: &[sources::Source; CHANNELS], shape: Shape, warnings: &mut 
         warnings.extend(said);
     }
     Layers { shape, repeats, broad: broad::make(), data }
+}
+
+/// Each 2x2 block its mean.
+fn halved(texels: &mut [u8], side: usize) {
+    for y in (0..side).step_by(2) {
+        for x in (0..side).step_by(2) {
+            let at = [(y * side + x) * 4, (y * side + x + 1) * 4, ((y + 1) * side + x) * 4, ((y + 1) * side + x + 1) * 4];
+            for c in 0..4 {
+                let mean = (at.iter().map(|&a| texels[a + c] as u32).sum::<u32>() / 4) as u8;
+                at.iter().for_each(|&a| texels[a + c] = mean);
+            }
+        }
+    }
 }
 
 /// `texels` and its mips after one another, each averaged from the one before in linear light.
@@ -253,13 +271,19 @@ impl Layers {
         image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,
             address_mode_v: ImageAddressMode::Repeat,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
+            // Experiments: `nearmip` hard texels with blended mips, `nomip` no mips.
+            mag_filter: hard_or_smooth(),
+            min_filter: hard_or_smooth(),
             mipmap_filter: ImageFilterMode::Linear,
+            lod_max_clamp: if crate::dev::exp("nomip") { 0.0 } else { 32.0 },
             ..default()
         });
         [image, broad::image(self.broad)]
     }
+}
+
+fn hard_or_smooth() -> ImageFilterMode {
+    if crate::dev::exp("nearmip") || crate::dev::exp("nomip") { ImageFilterMode::Nearest } else { ImageFilterMode::Linear }
 }
 
 #[cfg(test)]

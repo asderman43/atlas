@@ -45,6 +45,7 @@
 }
 // Debug draw modes (`render/draw.rs`, F7).
 #import "shaders/draw.wgsl"::{face_colour, face_id, position_hash, wire_colour}
+#import "shaders/look.wgsl"::{look_torch, look_grade}
 #endif
 
 // x: the wind's strength; y: seconds a crossfade takes; zw unused.
@@ -248,7 +249,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
         // Lighting off (`render/light/mod.rs`).
-        out.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);
+        var base = pbr_input.material.base_color;
+#ifdef LOOK_NIGHT
+        base = vec4(look_torch(base.rgb, world), base.a);
+#endif
+        out.color = main_pass_post_lighting_processing(pbr_input, base);
+#ifdef LOOK_GRADE
+        out.color = vec4(look_grade(out.color.rgb), out.color.a);
+#endif
         return out;
     }
     out.color = apply_pbr_lighting(pbr_input);

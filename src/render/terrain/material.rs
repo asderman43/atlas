@@ -116,7 +116,7 @@ impl MaterialExtension for TerrainExtension {
             defs.push(&mut f.shader_defs);
         }
         for d in defs {
-            for (flag, def) in [("lit", "TERRAIN_LIT"), ("flatterrain", "EXP_FLAT"), ("oneterrain", "EXP_ONETAP"), ("leastterrain", "EXP_LEAST"), ("bareterrain", "EXP_BARE"), ("bandterrain", "EXP_BAND")] {
+            for (flag, def) in [("lit", "TERRAIN_LIT"), ("flatterrain", "EXP_FLAT"), ("oneterrain", "EXP_ONETAP"), ("leastterrain", "EXP_LEAST"), ("bareterrain", "EXP_BARE"), ("bandterrain", "EXP_BAND"), ("night", "LOOK_NIGHT"), ("grade", "LOOK_GRADE")] {
                 if crate::dev::exp(flag) {
                     d.push(def.into());
                 }

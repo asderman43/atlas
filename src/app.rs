@@ -151,6 +151,8 @@ impl Plugin for AtlasPlugin {
                 .in_set(Step::Show),
         )
         .add_systems(Last, save_on_exit.run_if(playing.clone()));
+        // Experiment: the look switches (`render/look.rs`).
+        app.add_systems(Update, crate::render::look::apply.in_set(Step::Show));
         // Scripted runs.
         if let Some(v) = fly_velocity() {
             app.insert_resource(Fly { velocity: v, worst: 0.0, frames: 0, slow: 0 })

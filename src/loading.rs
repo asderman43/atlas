@@ -113,7 +113,8 @@ pub(crate) fn setup(mut commands: Commands, device: Res<RenderDevice>) {
 /// The terrain's textures, from the cache or the files.
 fn load_textures(shape: Shape) -> Layers {
     let started = std::time::Instant::now();
-    let layers = array::load(&crate::asset_dir().join("textures/terrain"), &config().data.join("cache/terrain.bin"), shape);
+    let (from, to) = if crate::dev::exp("gothic") { ("textures/terrain-gothic", "cache/terrain-gothic.bin") } else { ("textures/terrain", "cache/terrain.bin") };
+    let layers = array::load(&crate::asset_dir().join(from), &config().data.join(to), shape);
     info!("terrain textures loaded in {:.3} ms: {} of {}², {:.1} MB", started.elapsed().as_secs_f64() * 1e3, layers.repeats.len(), shape.side, shape.bytes() as f64 / 1e6);
     layers
 }
