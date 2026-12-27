@@ -92,7 +92,7 @@ const DEEP_STONE_BLEND: f32 = 8.0;
 pub const SNOW_LINE: f32 = 300.0;
 const SNOW_WAVER: f32 = 30.0;
 const SNOW_SLOPE: f32 = 0.75;
-/// The sun's direction over the ground (`demo.rs` `SUN`), for sunny slopes.
+/// The sun's direction over the ground ([`crate::sun::SUN`], rounded), for sunny slopes.
 const SUNWARD: Vec2 = Vec2::new(-0.707, 0.707);
 /// How much the great peaks add along the ranges, at most.
 const PEAK_HEIGHT: f32 = 400.0;

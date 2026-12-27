@@ -4,7 +4,6 @@
 
 use crate::app::FAR;
 use crate::app::fog;
-use crate::app::SUN;
 use crate::dev::config::config;
 use crate::dev::dig_override;
 use crate::dev::view_override;
@@ -34,7 +33,7 @@ use bevy::{
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, sun::SUN, terrain::{brush, Terrain}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::array::{self, Layers, Shape},

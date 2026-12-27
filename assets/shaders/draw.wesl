@@ -37,7 +37,7 @@ fn face_colour(id: u32, world: vec3<f32>) -> vec4<f32> {
     let rgb = val * (1.0 - sat * clamp(min(k, 4.0 - k), vec3(0.0), vec3(1.0)));
     var face = normalize(cross(dpdx(world), dpdy(world)));
     face = select(face, -face, dot(face, view.world_position - world) < 0.0);
-    let sun = normalize(vec3(-0.55, 0.62, 0.55));
+    let sun = normalize(vec3(-1.0, 1.0, 1.0));
     return vec4(rgb * (0.6 + 0.4 * max(dot(face, sun), 0.0)), 1.0);
 }
 

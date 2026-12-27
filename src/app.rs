@@ -43,9 +43,6 @@ use crate::{
     visibility::{cull_terrain, Culling},
 };
 
-/// Direction towards the sun.
-pub(crate) const SUN: Vec3 = Vec3::new(-0.55, 0.62, 0.55);
-
 /// The sky: the clear colour, and the distance fog's.
 pub(crate) const SKY: Color = Color::srgb(0.62, 0.77, 0.94);
 
