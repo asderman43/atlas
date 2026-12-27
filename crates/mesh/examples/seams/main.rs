@@ -12,7 +12,7 @@ mod strip;
 
 use std::{hint::black_box, time::Instant};
 
-use atlas_mesh::{caps, chunk, sky::Sky, transition::{packed_patch, patch, Sheet}, Masks, Packed};
+use atlas_mesh::{caps, chunk, sky::Sky, sun::Sun, transition::{packed_patch, patch, Sheet}, Masks, Packed};
 use atlas_world::{edits::Overlay, generator::WorldGen, lod::{coarse_face, node_buffer, BoundsCache}};
 use places::{Chunk, KINDS};
 
@@ -113,11 +113,14 @@ fn main() {
         for c in &of {
             let masks = Masks::of_buffer(&c.buffer);
             let sky = Sky::of(&masks, c.open_top);
+            // No land: the chunk's own shadows only.
+            let land = |_| 1.0;
+            let sun = Sun::of(&masks, &land);
             let faces = || c.coarse.iter().enumerate();
             let now = || faces().filter_map(|(f, s)| { let mut p = packed_patch(&c.buffer, f, s)?; p.light(&masks, &sky); Some(p) }).collect::<Vec<_>>();
             let tables = || faces().filter_map(|(f, s)| { let mut p = strip::strip(&Sheet::of_face(&c.buffer, f), s, f)?.0; p.light(&masks, &sky); Some(p) }).collect::<Vec<_>>();
             let dark = || faces().filter_map(|(f, s)| strip::strip(&Sheet::of_face(&c.buffer, f), s, f)).collect::<Vec<_>>();
-            let outlines = || (0..6).filter_map(|f| caps::Outline::of(&c.buffer, &masks, &sky, f)).collect::<Vec<_>>();
+            let outlines = || (0..6).filter_map(|f| caps::Outline::of(&c.buffer, &masks, &sky, &sun, f)).collect::<Vec<_>>();
             let kept = outlines();
             outline_bytes += kept.iter().map(|o| o.bytes()).sum::<usize>() as f64 / of.len() as f64;
             let capped = || kept.iter().map(|o| o.cap()).collect::<Vec<_>>();
@@ -135,9 +138,9 @@ fn main() {
             let mut bent = || {
                 faces().for_each(|(f, s)| bent::bend(&mut buffer, f, s));
                 let masks = Masks::of_buffer(&buffer);
-                chunk::mesh(&buffer, &masks, &Sky::of(&masks, c.open_top))
+                chunk::mesh(&buffer, &masks, &Sky::of(&masks, c.open_top), &Sun::of(&masks, &land))
             };
-            let mesh = || { let masks = Masks::of_buffer(&c.buffer); chunk::mesh(&c.buffer, &masks, &Sky::of(&masks, c.open_top)) };
+            let mesh = || { let masks = Masks::of_buffer(&c.buffer); chunk::mesh(&c.buffer, &masks, &Sky::of(&masks, c.open_top), &Sun::of(&masks, &land)) };
             let none = Overlay::default();
             let times = [
                 time(|| (0..6).map(|f| coarse_face(c.key, f, &gen, &none)).collect::<Vec<_>>()),

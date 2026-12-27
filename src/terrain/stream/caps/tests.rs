@@ -280,7 +280,7 @@ fn marking_a_stand_in_leaves_caps_true() {
 /// sight too, as the culling will have it after a moment; and none where there is no air.
 #[test]
 fn a_wall_stays_while_a_dug_chunk_of_another_level_sees_it() {
-    use atlas_mesh::{sky::Sky, Masks};
+    use atlas_mesh::{sky::Sky, sun::Sun, Masks};
     use atlas_voxel::{Sample, VoxelBuffer};
     let mut lod = lod();
     for fine in [NodeKey { level: 1, index: IVec3::new(7, 0, 12) }, NodeKey { level: 1, index: IVec3::new(-6, -1, 3) }] {
@@ -298,8 +298,9 @@ fn a_wall_stays_while_a_dug_chunk_of_another_level_sees_it() {
             });
             let outlines = |b: &VoxelBuffer| {
                 let masks = Masks::of_buffer(b);
-                let sky = Sky::of(&masks, false);
-                Faces::Outlines(Box::new(std::array::from_fn(|f| Outline::of(b, &masks, &sky, f))))
+                let (sky, land) = (Sky::of(&masks, false), |_| 1.0);
+                let sun = Sun::of(&masks, &land);
+                Faces::Outlines(Box::new(std::array::from_fn(|f| Outline::of(b, &masks, &sky, &sun, f))))
             };
             for (rock, other) in [(coarse, fine), (fine, coarse)] {
                 let toward = if rock == coarse { face ^ 1 } else { face };

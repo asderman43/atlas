@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::{
     edits::Overlay,
     generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
+    land::LandCache,
     terrain::{CHUNK, STRIDE},
 };
 use atlas_mesh::{
@@ -376,11 +377,17 @@ pub fn below_ground(key: NodeKey) -> bool {
 pub struct BoundsCache {
     bounds: Arc<Mutex<HashMap<(u8, IVec2), Bounds>>>,
     columns: ColumnCache,
+    land: LandCache,
 }
 
 impl BoundsCache {
     /// Footprints kept before the cache starts over: a few MB.
     const LIMIT: usize = 200_000;
+
+    /// The land's shadow of recent footprints, shared like the columns.
+    pub fn land(&self) -> &LandCache {
+        &self.land
+    }
 
     fn get(&self, key: NodeKey) -> Option<Bounds> {
         self.bounds.lock().ok()?.get(&(key.level, key.index.xz())).copied()

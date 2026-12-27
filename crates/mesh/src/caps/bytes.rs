@@ -9,7 +9,7 @@ use super::{lines::{count, each, Line, SIDE}, Mark, Outline, NONE};
 impl Outline {
     pub fn to_bytes(&self, out: &mut Vec<u8>) {
         out.extend(self.solid.iter().flat_map(|row| row.to_le_bytes()));
-        out.extend(self.marks.iter().flat_map(|m| [m.ends[0], m.ends[1], m.channel, m.light as u8]));
+        out.extend(self.marks.iter().flat_map(|m| [m.ends[0], m.ends[1], m.kind, m.light as u8]));
     }
 
     /// The outline of face `face` of a buffer of `size` samples a side that `bytes` begins with,
@@ -27,8 +27,8 @@ impl Outline {
         let mut room = [Line::default(); SIDE];
         let (lines, vertices, _) = count(&solid, &mut room);
         let (marks, rest) = rest.split_at_checked(vertices * 4)?;
-        let marks: Box<[Mark]> = marks.as_chunks::<4>().0.iter().map(|&[a, b, channel, light]| Mark { ends: [a, b], channel, light: light as i8 }).collect();
-        if marks.iter().any(|m| (m.channel != NONE && m.channel as usize >= CHANNELS) || m.light < 1) {
+        let marks: Box<[Mark]> = marks.as_chunks::<4>().0.iter().map(|&[a, b, kind, light]| Mark { ends: [a, b], kind, light: light as i8 }).collect();
+        if marks.iter().any(|m| (m.kind & 15 != NONE && (m.kind & 15) as usize >= CHANNELS) || m.light < 1) {
             return None;
         }
         // A crossing lies between rock and air: else it is nowhere.

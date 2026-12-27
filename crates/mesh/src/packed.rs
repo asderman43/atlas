@@ -4,7 +4,7 @@
 use bevy_math::Vec3;
 use bevy_platform::collections::HashMap;
 
-use crate::{sky::Sky, Masks, Surface};
+use crate::{sky::Sky, sun, Masks, Surface};
 
 /// Three a triangle.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,10 @@ pub struct Packed {
     /// textures are blended by it. w: the sky light as 1 to 127, negative for a flat vertex,
     /// whose triangles take their face's normal.
     pub normals: Vec<[i8; 4]>,
-    /// How much of each material, channels 0 to 3 and 4 to 7.
+    /// How much of each material, channels 0 to 3 and 4 to 6. The last byte of the second is no
+    /// weight: moss, channel 7, is what the others leave of 1. It holds two lights of four bits
+    /// each, 0 to 15 ([`sun_torch`]): low, `s`, how much of the sun reaches the vertex
+    /// ([`crate::sun`]); high, `t`, torch light (0 for now).
     pub weights: [Vec<[u8; 4]>; 2],
     pub indexes: Indexes,
     /// The box round the positions.
@@ -60,6 +63,13 @@ pub(crate) fn light(light: f32) -> i8 {
 pub(crate) fn smooth(normal: Vec3, light: i8) -> [i8; 4] {
     let [x, y, z] = normal.to_array().map(|v| (v.clamp(-1.0, 1.0) * 127.0).round() as i8);
     [x, y, z, light]
+}
+
+/// The last byte of a vertex's second weights: sun `s` in the low four bits, torch light `t` in
+/// the high ones.
+pub(crate) fn sun_torch(s: u8, t: u8) -> u8 {
+    debug_assert!(s <= sun::FULL && t <= 15, "sun {s}, torch {t}: four bits each");
+    s | t << 4
 }
 
 /// Whether a normal is that of a face, near enough for the vertex to count as flat.
@@ -82,16 +92,26 @@ impl Packed {
         }
     }
 
+    /// `s` of vertex `v`, 0 to [`sun::FULL`].
+    pub fn sun(&self, v: usize) -> u8 {
+        self.weights[1][v][3] & 15
+    }
+
+    /// Torch light at vertex `v`, 0 to 15.
+    pub fn torch(&self, v: usize) -> u8 {
+        self.weights[1][v][3] >> 4
+    }
+
     /// Everything about vertex `v`, as bits.
     pub fn vertex(&self, v: usize) -> [u32; 6] {
         let [x, y, z] = self.positions[v].map(f32::to_bits);
         [x, y, z, u32::from_le_bytes(self.normals[v].map(|n| n as u8)), u32::from_le_bytes(self.weights[0][v]), u32::from_le_bytes(self.weights[1][v])]
     }
 
-    /// Packs a surface, `light` (0 to 1) giving the sky light at a point; `None` if it has no
-    /// triangles. A vertex whose normal is the face normal of every triangle using it is a
+    /// Packs a surface, `light` (0 to 1) giving the sky light at a point and `sun` (0 to 1) its
+    /// `s`; `None` if it has no triangles. A vertex whose normal is the face normal of every triangle using it is a
     /// flat-shaded corner: copies of it at one position with the same weights become one.
-    pub fn of_surface(surface: &Surface, light: impl Fn(Vec3) -> f32) -> Option<Packed> {
+    pub fn of_surface(surface: &Surface, light: impl Fn(Vec3) -> f32, sun: impl Fn(Vec3) -> f32) -> Option<Packed> {
         let Surface { positions, normals, gradients, weights, indices } = surface;
         if indices.is_empty() {
             return None;
@@ -126,7 +146,7 @@ impl Packed {
             let l = self::light(light(positions[v]));
             nor.push(smooth(gradients[v], if flat[v] { -l } else { l }));
             wei.push([w[0], w[1], w[2], w[3]]);
-            wei2.push([w[4], w[5], w[6], w[7]]);
+            wei2.push([w[4], w[5], w[6], sun_torch(sun::steps(sun(positions[v])), 0)]);
         }
         let indexes = if pos.len() <= u16::MAX as usize + 1 {
             Indexes::U16(indices.iter().map(|&i| remap[i as usize] as u16).collect())
@@ -135,5 +155,21 @@ impl Packed {
         };
         let bounds = positions.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
         Some(Packed { positions: pos, normals: nor, weights: [wei, wei2], indexes, bounds })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sun_and_torch_share_a_byte_and_come_apart() {
+        for (s, t) in (0..=15).flat_map(|s| (0..=15).map(move |t| (s, t))) {
+            let p = Packed { positions: vec![[0.0; 3]], normals: vec![[0; 4]], weights: [vec![[0; 4]], vec![[0, 0, 0, sun_torch(s, t)]]], indexes: Indexes::U16(Vec::new()), bounds: (Vec3::ZERO, Vec3::ZERO) };
+            assert_eq!((p.sun(0), p.torch(0)), (s, t));
+        }
+        for s in 0..=sun::FULL {
+            assert_eq!(sun::steps(s as f32 / sun::FULL as f32), s);
+        }
     }
 }

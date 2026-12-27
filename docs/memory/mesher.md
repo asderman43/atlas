@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/mesh]
 ---
 
@@ -12,12 +12,13 @@ Reasoning: `docs/design/flying-edges.md`, `docs/design/transvoxel-face-ambiguity
 
 ## Two ways, one mesh
 
-- **The game builds with `chunk::mesh(buffer, masks, sky)`** (`crates/mesh/src/chunk/`): a `Packed`, the graphics card's format. `terrain_mesh` in `render/terrain/material.rs` only moves it into Bevy's `Mesh`. Buffers of 64³ only.
-- **`flying_edges` is the plain way**, to read and to test against: `Packed::of_surface(&mesh_chunk(buffer), light)` is the same mesh, every corner of every triangle to the bit, in the same order; only vertices are numbered otherwise. Change one, change both: `chunk/tests.rs` compares them.
+- **The game builds with `chunk::mesh(buffer, masks, sky, sun)`** (`crates/mesh/src/chunk/`): a `Packed`, the graphics card's format. `terrain_mesh` in `render/terrain/material.rs` only moves it into Bevy's `Mesh`. Buffers of 64³ only.
+- **`flying_edges` is the plain way**, to read and to test against: `Packed::of_surface(&mesh_chunk(buffer), light, sun)` is the same mesh, every corner of every triangle to the bit, in the same order; only vertices are numbered otherwise. Change one, change both: `chunk/tests.rs` compares them.
 - **How the fast one goes:** `count` (sizes, from the solid bits), `walk` (numbers for cut edges, triangles of cut cells, a layer at a time, from bits alone), `vertices`, `shading` (which are flat; a rock vertex beside other material may be there twice: with its own normal and flat), `light`. The `eight.rs` files need AVX2, BMI and popcnt (`able`); without them their plain twins run, and the tests run both.
 - **`Masks`** hold two bits a sample: solid, and solid of a flat-shaded material.
 - **`Sky`** (`sky.rs`): sky light, spread 64 samples at once. `atlas_world::light` is its plain twin, for tests only.
-- **Caps** (`caps.rs`, `caps/lines.rs`): a chunk's rock closed off on a face, from its own samples alone. `Outline::of` is what a build keeps of a face (bits, and four bytes a vertex), `Outline::cap` the mesh, `wall` that of a chunk all rock. A chunk's mesh and its six caps are a closed body, corner for corner (`a_chunk_and_its_caps_are_closed`); so a cap must cut its cells and place its crossings exactly as the mesher does. Lines run along x where they can, unlike a `Sheet`'s.
+- **`Sun`** (`sun.rs`): `s`, how much sun reaches a vertex: the land's share (a closure the caller gives, points in the buffer; the game's is `LandCache`, through `BoundsCache`) times that of the chunk's own rock, swept a row at a time. In the low four bits of the second weights' last byte, torch light (0 so far) in the high ones; moss, the channel that was there, is what the other seven leave of 1. Rays leaving the buffer count as lit, so chunks may differ at a border (not yet measured).
+- **Caps** (`caps.rs`, `caps/lines.rs`): a chunk's rock closed off on a face, from its own samples alone. `Outline::of` is what a build keeps of a face (bits, and four bytes a vertex: ends, material and `s` in one, sky light), `Outline::cap` the mesh, `wall` that of a chunk all rock. A chunk's mesh and its six caps are a closed body, corner for corner (`a_chunk_and_its_caps_are_closed`); so a cap must cut its cells and place its crossings exactly as the mesher does. Lines run along x where they can, unlike a `Sheet`'s.
 - **Patches** (`transition/`): out of use since caps; code and tests kept until the user decides. `packed_patch` is `add_patch` packed; `Packed::light` lights it after.
 - `cargo test` builds without optimisation don't show speed; `mesh_speed -- steps` and `-- floor` time the steps and the least possible.
 

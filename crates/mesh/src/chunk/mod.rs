@@ -11,7 +11,8 @@
 //! 3. [`vertices`]: place, material and normal of each, from the samples.
 //! 4. [`shading`]: which vertices are flat, as `of_surface` decides it. Where rock meets
 //!    something else a vertex may be needed twice.
-//! 5. [`light`]: only for vertices that aren't in the same light as all others.
+//! 5. [`light`]: sky light only for vertices that aren't in the same as all others; then how
+//!    much sun reaches each ([`Sun`]).
 //!
 //! What is done to each of many is done to eight at a time where the processor can (AVX2):
 //! the `eight` files, each held to its plain twin by the tests.
@@ -30,7 +31,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::{VoxelBuffer, APRON};
 
-use crate::{packed::Indexes, sky::{Sky, FULL}, Masks, Packed};
+use crate::{packed::Indexes, sky::{Sky, FULL}, sun::Sun, Masks, Packed};
 
 /// Samples a side of the chunks this meshes.
 const N: usize = 64;
@@ -126,13 +127,13 @@ thread_local!(static SCRATCH: RefCell<Scratch> = RefCell::default());
 ///
 /// # Panics
 /// If the buffer isn't 64 a side.
-pub fn mesh(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky) -> Option<Packed> {
-    mesh_by(buffer, masks, sky, able(), &mut || {})
+pub fn mesh(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun) -> Option<Packed> {
+    mesh_by(buffer, masks, sky, sun, able(), &mut || {})
 }
 
 /// [`mesh`], calling `lap` as each step ends: count, walk, vertices, shading, light, twice.
-pub fn mesh_timed(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, lap: &mut impl FnMut()) -> Option<Packed> {
-    mesh_by(buffer, masks, sky, able(), lap)
+pub fn mesh_timed(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun, lap: &mut impl FnMut()) -> Option<Packed> {
+    mesh_by(buffer, masks, sky, sun, able(), lap)
 }
 
 /// Whether this processor can do eight at a time.
@@ -144,7 +145,7 @@ fn able() -> bool {
 }
 
 /// `eight`: eight at a time, which the processor must be [`able`] to.
-fn mesh_by(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, eight: bool, lap: &mut impl FnMut()) -> Option<Packed> {
+fn mesh_by(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun, eight: bool, lap: &mut impl FnMut()) -> Option<Packed> {
     assert_eq!(buffer.size(), N, "chunks are {N} samples a side");
     let counts = count::count(masks, eight);
     lap();
@@ -154,16 +155,17 @@ fn mesh_by(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, eight: bool, lap: &mu
     SCRATCH.with_borrow_mut(|s| {
         // A vertex may be there twice.
         if 2 * counts.edges <= u16::MAX as usize {
-            let (vertices, indexes) = build::<u16>(buffer, masks, sky, &counts, s, eight, lap);
+            let (vertices, indexes) = build::<u16>(buffer, masks, sky, sun, &counts, s, eight, lap);
             return Some(vertices.with(Indexes::U16(indexes)));
         }
-        let (vertices, indexes) = build::<u32>(buffer, masks, sky, &counts, s, eight, lap);
+        let (vertices, indexes) = build::<u32>(buffer, masks, sky, sun, &counts, s, eight, lap);
         let few = vertices.positions.len() <= u16::MAX as usize + 1;
         Some(vertices.with(if few { Indexes::U16(indexes.iter().map(|&i| i as u16).collect()) } else { Indexes::U32(indexes) }))
     })
 }
 
-fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, counts: &count::Counts, s: &mut Scratch, eight: bool, lap: &mut impl FnMut()) -> (vertices::Out, Vec<I>) {
+#[allow(clippy::too_many_arguments)]
+fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun, counts: &count::Counts, s: &mut Scratch, eight: bool, lap: &mut impl FnMut()) -> (vertices::Out, Vec<I>) {
     let mut indexes = walk::walk(masks, counts, s, eight);
     lap();
     let mut out = vertices::vertices(buffer, sky.even().unwrap_or(FULL), &mut s.vertices, eight);
@@ -171,6 +173,7 @@ fn build<I: Index>(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, counts: &coun
     shading::shade(&mut out, &indexes, s, eight);
     lap();
     light::dim(&mut out, masks, sky, s, eight);
+    light::shine(&mut out, masks, sun, s);
     lap();
     shading::twice(&mut out, &mut indexes, s);
     lap();

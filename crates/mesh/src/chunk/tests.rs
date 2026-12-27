@@ -4,7 +4,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::{Material, Sample, VoxelBuffer};
 
-use crate::{flying_edges::mesh_chunk, sky::Sky, test_maps, Masks, Packed};
+use crate::{flying_edges::mesh_chunk, sky::Sky, sun::Sun, test_maps, Masks, Packed};
 
 /// Every corner of every triangle, in order, with all that is known of it; and how many
 /// vertices there are, each used.
@@ -26,14 +26,17 @@ fn assert_same(name: &str, got: &Option<Packed>, want: &Option<Packed>) {
 
 fn check(name: &str, buffer: &VoxelBuffer) {
     let masks = Masks::of_buffer(buffer);
+    // All steps of the sun, changing fast.
+    let land = |p: Vec3| ((p.x + 3.0 * p.z) * 0.07).fract();
+    let sun = Sun::of(&masks, &land);
     for open_top in [false, true] {
         let sky = Sky::of(&masks, open_top);
-        let want = Packed::of_surface(&mesh_chunk(buffer), |p| sky.at(&masks, p));
+        let want = Packed::of_surface(&mesh_chunk(buffer), |p| sky.at(&masks, p), |p| sun.at(&masks, p));
         for eight in [false, true] {
             if eight && !super::able() {
                 continue;
             }
-            assert_same(&format!("{name}, open top {open_top}, eight at a time {eight}"), &super::mesh_by(buffer, &masks, &sky, eight, &mut || {}), &want);
+            assert_same(&format!("{name}, open top {open_top}, eight at a time {eight}"), &super::mesh_by(buffer, &masks, &sky, &sun, eight, &mut || {}), &want);
         }
     }
 }

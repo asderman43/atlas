@@ -11,7 +11,7 @@
 //! show the cap (`TerrainLod::update_caps`).
 //!
 //! **When.** A build only takes an [`Outline`] of each face, some 3 KB: its solid samples as bits,
-//! and four bytes a vertex. The cap is made of that when it is to be shown, which takes
+//! and four bytes a vertex (its sun among them). The cap is made of that when it is to be shown, which takes
 //! microseconds. Most never are.
 //!
 //! **How**, as the mesher goes: vertices and triangles counted from the bits, then written
@@ -29,7 +29,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::{crossing_t, Material, Sample, VoxelBuffer, APRON};
 
-use crate::{packed::{light, Indexes}, sky::{self, Sky}, Masks, Packed};
+use crate::{packed::{light, sun_torch, Indexes}, sky::{self, Sky}, sun::{self, Sun}, Masks, Packed};
 
 use lines::{count, each, kinds, Line, SIDE};
 
@@ -121,22 +121,25 @@ pub struct Outline {
 struct Mark {
     /// The densities its edge goes between; both that of the sample, for a corner.
     ends: [u8; 2],
-    /// The channel of its material, [`NONE`] without.
-    channel: u8,
+    /// In the low four bits the channel of its material, [`NONE`] without; in the high ones its
+    /// sun `s`.
+    kind: u8,
     light: i8,
 }
 
-const NONE: u8 = u8::MAX;
+const NONE: u8 = 15;
 
 impl Mark {
-    fn of(solid: Sample, ends: [Sample; 2], level: u8) -> Mark {
-        Mark { ends: ends.map(|s| s.density()), channel: solid.material().channel().map_or(NONE, |c| c as u8), light: light(level as f32 / sky::FULL as f32) }
+    /// `sun` is `s`, 0 to 1.
+    fn of(solid: Sample, ends: [Sample; 2], level: u8, sun: f32) -> Mark {
+        let channel = solid.material().channel().map_or(NONE, |c| c as u8);
+        Mark { ends: ends.map(|s| s.density()), kind: channel | sun::steps(sun) << 4, light: light(level as f32 / sky::FULL as f32) }
     }
 }
 
 impl Outline {
     /// Of face `face` (`-x, +x, -y, +y, -z, +z`) of a chunk; `None` where that is all air.
-    pub fn of(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, face: usize) -> Option<Outline> {
+    pub fn of(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky, sun: &Sun, face: usize) -> Option<Outline> {
         let size = buffer.size();
         let n = size - 2 * APRON + 1;
         let plane = Plane::of(face, size);
@@ -158,14 +161,19 @@ impl Outline {
             marks.extend(each(line.points).map(|u| {
                 let at = plane.index(u as usize, v);
                 let lightest = even.unwrap_or_else(|| [at - du, at + du, at - dv, at + dv].map(|at| sky.level(at)).into_iter().fold(0, u8::max));
-                Mark::of(samples[at], [samples[at]; 2], lightest)
+                let p = plane.position((u as usize + APRON) as f32, (v + APRON) as f32);
+                Mark::of(samples[at], [samples[at]; 2], lightest, sun.beside(masks, [at - du, at + du, at - dv, at + dv], p))
             }));
-            // A crossing has the material of its solid end and the light of its open one.
-            for (cut, step) in [(line.along, du), (line.across, dv)] {
+            // A crossing has the material of its solid end and the light of its open one; its sun
+            // is that of the chunk's vertex there.
+            for (cut, step, axis) in [(line.along, du, 0), (line.across, dv, 1)] {
                 marks.extend(each(cut).map(|u| {
                     let at = plane.index(u as usize, v);
                     let ends = [samples[at], samples[at + step]];
-                    if ends[0].is_solid() { Mark::of(ends[0], ends, level(at + step)) } else { Mark::of(ends[1], ends, level(at)) }
+                    let mut on = [(u as usize + APRON) as f32, (v + APRON) as f32];
+                    on[axis] += crossing_t(ends[0].density(), ends[1].density());
+                    let s = sun.at(masks, plane.position(on[0], on[1]));
+                    if ends[0].is_solid() { Mark::of(ends[0], ends, level(at + step), s) } else { Mark::of(ends[1], ends, level(at), s) }
                 }));
             }
         }
@@ -216,14 +224,14 @@ impl Outline {
     }
 }
 
-/// The cap of a chunk that is all rock, of one material, in the dark.
+/// The cap of a chunk that is all rock, of one material, in the dark: no sky light, no sun.
 pub fn wall(size: usize, face: usize, material: Material) -> Packed {
     let plane = Plane::of(face, size);
     let (lo, hi) = (APRON as f32, (size - APRON) as f32);
     let mut out = Writer::with_room(4, 6, &plane);
     let rock = Sample::new(u8::MAX, material);
     for (u, v) in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)] {
-        out.vertex(plane.position(u, v), &Mark::of(rock, [rock, rock], 0));
+        out.vertex(plane.position(u, v), &Mark::of(rock, [rock, rock], 0, 0.0));
     }
     out.triangle([0, 1, 2]);
     out.triangle([0, 2, 3]);
@@ -309,9 +317,11 @@ impl Writer {
         let [x, y, z] = self.outward;
         m.normals.push([x, y, z, -mark.light]);
         let mut weights = [[0; 4]; 2];
-        if mark.channel != NONE {
-            weights[mark.channel as usize / 4][mark.channel as usize % 4] = 255;
+        let channel = (mark.kind & 15) as usize;
+        if mark.kind & 15 != NONE {
+            weights[channel / 4][channel % 4] = 255;
         }
+        weights[1][3] = sun_torch(mark.kind >> 4, 0);
         m.weights[0].push(weights[0]);
         m.weights[1].push(weights[1]);
     }

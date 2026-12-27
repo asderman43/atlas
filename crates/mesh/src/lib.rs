@@ -16,6 +16,7 @@ pub mod flying_edges;
 pub mod masks;
 pub mod packed;
 pub mod sky;
+pub mod sun;
 pub mod tables;
 pub mod test_maps;
 pub mod transition;

@@ -45,7 +45,8 @@ struct TerrainVertex {
     @location(1) normal: vec4<f32>,
     // Channels 0-3: grass, dirt, sand, stone.
     @location(2) weights: vec4<f32>,
-    // Channels 4-7: deep stone, snow, gravel, moss.
+    // Channels 4-6: deep stone, snow, gravel. w is no weight: moss, channel 7, is what the
+    // others leave of 1; the byte is the two lights of `sun_torch`.
     @location(3) weights2: vec4<f32>,
 };
 
@@ -139,6 +140,13 @@ fn ihash(v: u32) -> u32 {
     return (n >> 22u) ^ n;
 }
 
+// The two lights a vertex has in one byte (`atlas_mesh::packed`), each 0 to 1: x, how much of
+// the sun reaches it (the low four bits); y, torch light (the high ones).
+fn sun_torch(byte: f32) -> vec2<f32> {
+    let b = u32(byte * 255.0 + 0.5);
+    return vec2(f32(b & 15u), f32(b >> 4u)) / 15.0;
+}
+
 @vertex
 fn vertex(v: TerrainVertex) -> Varying {
     var out: Varying;
@@ -151,6 +159,8 @@ fn vertex(v: TerrainVertex) -> Varying {
     out.weights = v.weights;
     out.slope = v.normal.xz;
     out.rest = vec4(v.weights2.xyz, v.normal.y);
+    // Not used yet.
+    let lights = sun_torch(v.weights2.w);
     @if(TERRAIN_LIT) {
         // Nodes are only moved and scaled evenly: normals keep their direction.
         // Not normalised: a flat vertex's is zero.

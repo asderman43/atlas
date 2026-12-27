@@ -1,4 +1,4 @@
-//! The light of vertices that aren't in full light.
+//! The light of vertices: sky light for those that aren't in full light, and the sun for all.
 //!
 //! A vertex takes the light of its edge's cell, from the edge's first sample on: of the open
 //! ones of its eight corners, the nearer the more ([`Sky::at`]). Where all of these have full
@@ -6,7 +6,7 @@
 
 use bevy_math::Vec3;
 
-use crate::{packed, sky::Sky, Masks};
+use crate::{packed, sky::Sky, sun::{self, Sun}, Masks};
 
 use super::{vertices::Out, Scratch, FIRST, LAST, N};
 
@@ -40,5 +40,21 @@ pub(super) fn dim(out: &mut Out, masks: &Masks, sky: &Sky, s: &mut Scratch, eigh
     }
     for &v in &s.dim {
         put(&mut out.normals[v as usize], packed::light(sky.at(masks, Vec3::from(out.positions[v as usize]))));
+    }
+}
+
+/// Puts `s` into each vertex's byte of it ([`packed::sun_torch`]). Before any vertex is there
+/// twice: each is still the one of its edge.
+pub(super) fn shine(out: &mut Out, masks: &Masks, sun: &Sun, s: &Scratch) {
+    let mut kinds = [[0u64; 2]; N * N];
+    for z in FIRST..=LAST {
+        for (i, kind) in kinds.iter_mut().enumerate().take(N * z + LAST + 1).skip(N * z + FIRST) {
+            *kind = sun.cells(masks, i);
+        }
+    }
+    let [_, second] = &mut out.weights;
+    for ((w, p), &e) in second.iter_mut().zip(&out.positions).zip(&s.vertices.edges[..s.vertices.total]) {
+        let e = e as usize;
+        w[3] = packed::sun_torch(sun::steps(sun.in_cell(masks, kinds[e / N], e % N, Vec3::from(*p))), 0);
     }
 }

@@ -13,7 +13,7 @@ mod places;
 
 use std::{hint::black_box, time::Instant};
 
-use atlas_mesh::{chunk, sky::Sky, transition::{packed_patch, Sheet}, Masks, Packed, Surface};
+use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::{packed_patch, Sheet}, Masks, Packed, Surface};
 use places::{Chunk, KINDS};
 
 /// The app's allocator, so the numbers match what the app pays.
@@ -83,7 +83,8 @@ fn old_seams(c: &Chunk, light: &[u8]) -> Vec<Option<Packed>> {
 fn new(c: &Chunk) -> (Option<Packed>, Masks, Sky) {
     let masks = Masks::of_buffer(&c.buffer);
     let sky = Sky::of(&masks, c.open_top);
-    (chunk::mesh(&c.buffer, &masks, &sky), masks, sky)
+    let land = |p| c.land.sun(c.key.to_world(p));
+    (chunk::mesh(&c.buffer, &masks, &sky, &Sun::of(&masks, &land)), masks, sky)
 }
 
 fn new_seams(c: &Chunk, masks: &Masks, sky: &Sky) -> Vec<Option<Packed>> {
@@ -96,13 +97,15 @@ fn new_seams(c: &Chunk, masks: &Masks, sky: &Sky) -> Vec<Option<Packed>> {
 }
 
 /// Everything about every corner of every triangle, in order, and the number of vertices. But for
-/// the slope kept beside a flat corner's face since then (`Surface::gradients`).
+/// the slope kept beside a flat corner's face since then (`Surface::gradients`), and the sun in the
+/// place of the last weight (`Packed::sun`).
 fn digest(meshes: &[Option<Packed>]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut add = |v: u32| h = (h ^ v as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
     for m in meshes.iter().flatten() {
         for i in m.indexes.iter() {
             let mut v = m.vertex(i);
+            v[5] &= 0x00ff_ffff;
             if m.normals[i][3] < 0 {
                 v[3] &= 0xff00_0000;
             }
@@ -144,10 +147,12 @@ fn compare(chunks: &[Chunk]) {
 }
 
 /// What each step of the new way costs.
-fn new_steps(c: &Chunk) -> [[f64; 2]; 4] {
+fn new_steps(c: &Chunk) -> [[f64; 2]; 5] {
     let masks = Masks::of_buffer(&c.buffer);
     let sky = Sky::of(&masks, c.open_top);
-    [time(|| Masks::of_buffer(&c.buffer)), time(|| Sky::of(&masks, c.open_top)), time(|| chunk::mesh(&c.buffer, &masks, &sky)), time(|| new_seams(c, &masks, &sky))]
+    let land = |p| c.land.sun(c.key.to_world(p));
+    let sun = Sun::of(&masks, &land);
+    [time(|| Masks::of_buffer(&c.buffer)), time(|| Sky::of(&masks, c.open_top)), time(|| Sun::of(&masks, &land)), time(|| chunk::mesh(&c.buffer, &masks, &sky, &sun)), time(|| new_seams(c, &masks, &sky))]
 }
 
 /// The least any way takes, beside a hundredth of the old one's time.
@@ -204,7 +209,7 @@ fn main() {
         println!();
     }
     println!("the new way");
-    let mut sums = vec![[[0.0; 2]; 4]; KINDS.len()];
+    let mut sums = vec![[[0.0; 2]; 5]; KINDS.len()];
     for c in &chunks {
         let k = KINDS.iter().position(|k| *k == c.kind).unwrap();
         let n = chunks.iter().filter(|o| o.kind == c.kind).count() as f64;
@@ -212,7 +217,7 @@ fn main() {
             *sum = [sum[0] + t[0] / n, sum[1] + t[1] / n];
         }
     }
-    for (i, step) in ["masks", "sky light", "mesh", "seams"].iter().enumerate() {
+    for (i, step) in ["masks", "sky light", "sun sweep", "mesh", "seams"].iter().enumerate() {
         print!("{step:<12}");
         sums.iter().for_each(|s| print!("{:>16}", format!("{:.1} / {:.1}", s[i][0], s[i][1])));
         println!();

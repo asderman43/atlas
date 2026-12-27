@@ -8,7 +8,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::VoxelBuffer;
 
-use crate::{packed::{smooth, Indexes, FULL, SAME}, Packed};
+use crate::{packed::{smooth, sun_torch, Indexes, FULL, SAME}, sun, Packed};
 
 use super::{each_triangle, Sheet};
 
@@ -51,9 +51,10 @@ pub fn packed_patch(buffer: &VoxelBuffer, face: usize, coarse: &Sheet) -> Option
                 if let Some(c) = channel {
                     weights[c] = 255;
                 }
-                let [a, b, c, d, e, f, g, h] = weights;
+                // (The last is no weight but the light; patches are out of use: in full sun.)
+                let [a, b, c, d, e, f, g, _] = weights;
                 out.weights[0].push([a, b, c, d]);
-                out.weights[1].push([e, f, g, h]);
+                out.weights[1].push([e, f, g, sun_torch(sun::FULL, 0)]);
             }
         });
     });
@@ -131,7 +132,7 @@ mod tests {
                 let coarse = coarse_of(other, face);
                 let mut surface = Surface::default();
                 add_patch(&mut surface, fine, face, &coarse);
-                let want = Packed::of_surface(&surface, |_| 1.0);
+                let want = Packed::of_surface(&surface, |_| 1.0, |_| 1.0);
                 let got = packed_patch(fine, face, &coarse);
                 assert!(got == want, "{name}, face {face}: {:?} triangles, {:?} in the plain one, or other vertices", got.map(|g| g.triangle_count()), want.map(|w| w.triangle_count()));
                 patches += got.is_some() as usize;

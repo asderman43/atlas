@@ -2,7 +2,7 @@
 
 use bevy_math::prelude::*;
 
-use atlas_mesh::{caps::Outline, chunk, packed::Indexes, sky::Sky, Masks, Packed};
+use atlas_mesh::{caps::Outline, chunk, packed::Indexes, sky::Sky, sun::Sun, Masks, Packed};
 use atlas_voxel::VoxelBuffer;
 
 use super::{codec::{decode, encode}, FarCache, FarChunk, FarSurface};
@@ -17,8 +17,11 @@ use crate::{
 fn surface(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer) -> Option<FarSurface> {
     let masks = Masks::of_buffer(buffer);
     let light = Sky::of(&masks, true);
-    let ground = chunk::mesh(buffer, &masks, &light)?;
-    let outlines = std::array::from_fn(|face| Outline::of(buffer, &masks, &light, face));
+    // A sun that differs from vertex to vertex, to be kept as it is.
+    let land = |p: Vec3| ((p.x + p.z) * 0.07).fract();
+    let sun = Sun::of(&masks, &land);
+    let ground = chunk::mesh(buffer, &masks, &light, &sun)?;
+    let outlines = std::array::from_fn(|face| Outline::of(buffer, &masks, &light, &sun, face));
     Some(FarSurface { ground, outlines, trees: place(gen, key, buffer, &Felled::default()) })
 }
 

@@ -7,8 +7,8 @@ use std::{hash::Hasher, time::Instant};
 
 use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 
-use atlas_mesh::{chunk, sky::Sky, transition::ALL_FACES, Masks};
-use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::ALL_FACES, Masks};
+use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::Footprint, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, make::faces_of, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
@@ -77,7 +77,7 @@ pub fn digest(built: &Built) -> u64 {
 }
 
 /// The phases [`phases`] times, in order.
-pub const PHASES: [&str; 11] = ["columns", "samples", "masks", "sky light", "mesh", "trees", "outlines", "grass", "foliage mesh", "pack", "sight"];
+pub const PHASES: [&str; 13] = ["columns", "samples", "masks", "sky light", "land", "sun sweep", "mesh", "trees", "outlines", "grass", "foliage mesh", "pack", "sight"];
 
 /// Milliseconds of each phase of a build with nothing cached, and of the whole build by itself;
 /// `None` for a node without a surface.
@@ -103,11 +103,17 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     lap(&mut start);
     let light = Sky::of(&masks, true);
     lap(&mut start);
-    let ground = chunk::mesh(&buffer, &masks, &light);
+    // Once a footprint: stacked chunks find it in the cache.
+    let shadow = cache.land().shadow(gen, Footprint::node(key));
+    lap(&mut start);
+    let land = |p| shadow.sun(key.to_world(p));
+    let sun = Sun::of(&masks, &land);
+    lap(&mut start);
+    let ground = chunk::mesh(&buffer, &masks, &light, &sun);
     lap(&mut start);
     let trees = if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, &Felled::default()) };
     lap(&mut start);
-    std::hint::black_box(faces_of(&buffer, &masks, &light, ground.is_none()));
+    std::hint::black_box(faces_of(&buffer, &masks, &light, &sun, ground.is_none()));
     lap(&mut start);
     let mut tufts = Vec::new();
     if key.level == 0 && ground.is_some() {

@@ -79,30 +79,37 @@ impl Sky {
     /// The light at a point of the chunk's buffer (in samples), 0 to 1: that of the open corners
     /// of its cell, the nearer the more.
     pub fn at(&self, masks: &Masks, p: Vec3) -> f32 {
-        let top = (masks.size() - 2) as f32;
-        let q = p.clamp(Vec3::ZERO, Vec3::splat(top));
-        let c = q.floor();
-        let f = q - c;
-        let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
-        let levels = match &self.0 {
+        let levels = |x, y, z| match &self.0 {
             Kind::Even(l) => [*l; 8],
             Kind::Uneven(l) => l.cell(x, y, z),
         };
-        // The corners that are open, a bit each.
-        let open = (0..4).fold(0, |b, k| b | (!masks.row(y + (k & 1), z + (k >> 1)) >> x & 3) << (2 * k));
-        let (mut sum, mut weight) = (0.0, 0.0);
-        for (k, level) in levels.into_iter().enumerate() {
-            let (dx, dy, dz) = (k & 1, k >> 1 & 1, k >> 2 & 1);
-            let w = (if dx == 1 { f.x } else { 1.0 - f.x }) * (if dy == 1 { f.y } else { 1.0 - f.y }) * (if dz == 1 { f.z } else { 1.0 - f.z });
-            let w = if open >> k & 1 != 0 { w.max(1e-4) } else { 0.0 };
-            sum += w * level as f32;
-            weight += w;
-        }
-        if weight == 0.0 {
-            return 0.0;
-        }
-        sum / weight / FULL as f32
+        open_mean(masks, p, levels) / FULL as f32
     }
+}
+
+/// The mean of what the open corners of the cell of `p` have, the nearer the more; 0 where all
+/// are rock. `levels` gives a cell's, by its first sample: corner `k` is `k & 1` on along x,
+/// `k >> 1 & 1` along y, `k >> 2` along z.
+pub(crate) fn open_mean(masks: &Masks, p: Vec3, levels: impl FnOnce(usize, usize, usize) -> [u8; 8]) -> f32 {
+    let top = (masks.size() - 2) as f32;
+    let q = p.clamp(Vec3::ZERO, Vec3::splat(top));
+    let c = q.floor();
+    let f = q - c;
+    let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
+    // The corners that are open, a bit each.
+    let open = (0..4).fold(0, |b, k| b | (!masks.row(y + (k & 1), z + (k >> 1)) >> x & 3) << (2 * k));
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (k, level) in levels(x, y, z).into_iter().enumerate() {
+        let (dx, dy, dz) = (k & 1, k >> 1 & 1, k >> 2 & 1);
+        let w = (if dx == 1 { f.x } else { 1.0 - f.x }) * (if dy == 1 { f.y } else { 1.0 - f.y }) * (if dz == 1 { f.z } else { 1.0 - f.z });
+        let w = if open >> k & 1 != 0 { w.max(1e-4) } else { 0.0 };
+        sum += w * level as f32;
+        weight += w;
+    }
+    if weight == 0.0 {
+        return 0.0;
+    }
+    sum / weight
 }
 
 impl Levels {

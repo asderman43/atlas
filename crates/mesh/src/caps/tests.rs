@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::{chunk, test_maps};
+use crate::{chunk, sun::Sun, test_maps};
 
 type Corner = [u32; 3];
 
@@ -58,12 +58,51 @@ fn open_edges(meshes: &[Packed]) -> Vec<[[f32; 3]; 2]> {
     count.into_iter().filter(|(_, n)| *n > 0).map(|(e, _)| e.map(|p| p.map(f32::from_bits))).collect()
 }
 
+/// All the steps of the sun.
+fn land(p: Vec3) -> f32 {
+    ((p.x + 3.0 * p.y + 5.0 * p.z) * 0.07).fract()
+}
+
+/// The six caps' outlines, where there are any.
+fn outlines(buffer: &VoxelBuffer, open_top: bool) -> [Option<Outline>; 6] {
+    let masks = Masks::of_buffer(buffer);
+    let (sky, sun) = (Sky::of(&masks, open_top), Sun::of(&masks, &land));
+    std::array::from_fn(|face| Outline::of(buffer, &masks, &sky, &sun, face))
+}
+
 fn body(buffer: &VoxelBuffer) -> Vec<Packed> {
     let masks = Masks::of_buffer(buffer);
-    let sky = Sky::of(&masks, true);
-    let mut all: Vec<Packed> = (0..6).filter_map(|face| Outline::of(buffer, &masks, &sky, face).map(|o| o.cap())).collect();
-    all.extend(chunk::mesh(buffer, &masks, &sky));
+    let mut all: Vec<Packed> = outlines(buffer, true).iter().flatten().map(Outline::cap).collect();
+    all.extend(chunk::mesh(buffer, &masks, &Sky::of(&masks, true), &Sun::of(&masks, &land)));
     all
+}
+
+/// A cap's vertex on the contour is one of the chunk's: the same sun, kept on disk too.
+#[test]
+fn caps_carry_the_suns_s_of_the_chunk() {
+    // Rock with balls out of it, so that shadows and contours cross the faces.
+    let arches = VoxelBuffer::from_fn(64, |x, y, z| {
+        let air = [(2.0, 30.0, 20.0), (40.0, 40.0, 62.0), (62.0, 20.0, 30.0)].iter().any(|&(a, b, c)| Vec3::new(x as f32 - a, y as f32 - b, z as f32 - c).length() < 14.3);
+        Sample::new(if air || y > 44 { 0 } else { 255 }, Material::Moss)
+    });
+    let masks = Masks::of_buffer(&arches);
+    let mesh = chunk::mesh(&arches, &masks, &Sky::of(&masks, true), &Sun::of(&masks, &land)).expect("a surface");
+    let chunk: HashMap<Corner, u8> = (0..mesh.positions.len()).map(|v| (mesh.positions[v].map(f32::to_bits), mesh.sun(v))).collect();
+    let mut met = std::collections::HashSet::new();
+    for (face, outline) in outlines(&arches, true).into_iter().enumerate() {
+        let Some(outline) = outline else { continue };
+        let mut bytes = Vec::new();
+        outline.to_bytes(&mut bytes);
+        assert_eq!(Outline::from_bytes(&mut &bytes[..], 64, face).as_ref(), Some(&outline), "face {face}");
+        let cap = outline.cap();
+        for (v, p) in cap.positions.iter().enumerate() {
+            if let Some(&s) = chunk.get(&p.map(f32::to_bits)) {
+                assert_eq!(cap.sun(v), s, "face {face}, at {p:?}");
+                met.insert(s);
+            }
+        }
+    }
+    assert!(met.len() > 8, "only {} steps of the sun compared", met.len());
 }
 
 fn maps() -> Vec<(&'static str, VoxelBuffer)> {
@@ -107,9 +146,8 @@ fn caps_face_out_of_the_rock() {
 fn a_face_of_rock_is_two_triangles_and_one_of_air_none() {
     let rock = test_maps::filled(64, Sample::new(255, Material::Stone));
     let air = test_maps::filled(64, Sample::AIR);
-    let make = |b: &VoxelBuffer, face| {
-        let masks = Masks::of_buffer(b);
-        Outline::of(b, &masks, &Sky::of(&masks, false), face).map(|o| o.cap())
+    let make = |b: &VoxelBuffer, face: usize| {
+        outlines(b, false)[face].as_ref().map(Outline::cap)
     };
     for face in 0..6 {
         assert_eq!(make(&air, face), None);
@@ -177,9 +215,8 @@ fn real_chunks_of_two_levels_are_closed_dug_or_not() {
         });
         if let [Some(f), Some(c)] = bodies {
             met += 1;
-            let cap = |b: &VoxelBuffer, face| {
-                let masks = Masks::of_buffer(b);
-                Outline::of(b, &masks, &Sky::of(&masks, false), face).map(|o| o.cap())
+            let cap = |b: &VoxelBuffer, face: usize| {
+                outlines(b, false)[face].as_ref().map(Outline::cap)
             };
             // On one plane, each seen from the other's side.
             for (key, mesh, face) in [(fine, cap(&f, face), face), (coarse, cap(&c, face ^ 1), face ^ 1)] {

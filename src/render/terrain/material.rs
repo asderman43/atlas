@@ -27,7 +27,8 @@ use crate::render::draw::{self, DrawMode};
 pub const ATTRIBUTE_TERRAIN_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("TerrainNormal", 988_540_001, VertexFormat::Snorm8x4);
 /// Material weights, channels 0–3 (grass, dirt, sand, stone).
 pub const ATTRIBUTE_TERRAIN_WEIGHTS: MeshVertexAttribute = MeshVertexAttribute::new("TerrainWeights", 988_540_002, VertexFormat::Unorm8x4);
-/// Material weights, channels 4–7 (deep stone, snow, gravel, moss).
+/// Material weights, channels 4–6 (deep stone, snow, gravel); moss, the 8th, is what the others
+/// leave of 1. The last byte is the sun's and the torches' light ([`atlas_mesh::Packed::sun`]).
 pub const ATTRIBUTE_TERRAIN_WEIGHTS2: MeshVertexAttribute = MeshVertexAttribute::new("TerrainWeights2", 988_540_003, VertexFormat::Unorm8x4);
 
 /// A chunk's mesh or a patch for the GPU only ([`RenderAssetUsages::RENDER_WORLD`]:

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use atlas_mesh::{transition::Sheet, Masks};
 use atlas_voxel::{density_from_distance, Sample, VoxelBuffer};
-use atlas_world::{edits::Overlay, generator::WorldGen, lod::{coarse_face, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS, VIEW}, terrain::CHUNK};
+use atlas_world::{edits::Overlay, generator::WorldGen, land::{Footprint, LandShadow}, lod::{coarse_face, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS, VIEW}, terrain::CHUNK};
 use bevy_math::{IVec3, UVec3, Vec3};
 
 pub struct Chunk {
@@ -16,6 +16,8 @@ pub struct Chunk {
     pub open_top: bool,
     /// The coarser neighbour's samples on each face.
     pub coarse: Vec<Sheet>,
+    /// The land's shadow over it.
+    pub land: std::sync::Arc<LandShadow>,
 }
 
 /// The kinds, in the order they are listed.
@@ -86,7 +88,8 @@ fn chunk(key: NodeKey, gen: &WorldGen) -> Option<Chunk> {
         _ => "empty",
     };
     let coarse = if key.level + 1 < LEVELS { (0..6).map(|f| coarse_face(key, f, gen, &Overlay::default())).collect() } else { Vec::new() };
-    Some(Chunk { key, kind, buffer, open_top, coarse })
+    let land = std::sync::Arc::new(LandShadow::new(gen, Footprint::node(key), None));
+    Some(Chunk { key, kind, buffer, open_top, coarse, land })
 }
 
 /// The chunk with balls dug out of it and one laid on, as the brush does.
@@ -110,5 +113,5 @@ fn dug(c: &Chunk) -> Chunk {
             }
         }
     }
-    Chunk { key: c.key, kind: "edited", buffer, open_top: c.open_top, coarse: c.coarse.clone() }
+    Chunk { key: c.key, kind: "edited", buffer, open_top: c.open_top, coarse: c.coarse.clone(), land: c.land.clone() }
 }

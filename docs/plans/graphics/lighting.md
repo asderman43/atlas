@@ -14,7 +14,9 @@ branch: feature/vertex-lighting
 - Task 1 done. **Trial 1 is only partly met** (*measured*): 2.3 to 3.6 ms a footprint, not 2; within 0.25 of the
   march 100 and 99 % at levels 0 and 1, 96 to 86 % at 2 to 6. For the speed pass: skip far samples that no
   summit under 720 could make count.
-- Next: task 2. After the tasks: a second agent works on speed and memory.
+- Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`, not drawn yet. Trial 3
+  (a border under an arch) is not run.
+- Next: task 3. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -229,7 +231,7 @@ chunk against under 0.05 ms.
 | # | task | check |
 |---|---|---|
 | 1 ✓ | `atlas-world`: sun constant, land test, footprint cache, pure | unit tests: against a brute-force march over heights; neighbouring footprints, asked in any order, give the same `C` on shared columns |
-| 2 | `atlas-mesh`: near sweep; `s` into vertices and cap marks | tests: a wall and an overhang shade as a sample march does; `cargo test --workspace` |
+| 2 ✓ | `atlas-mesh`: near sweep; `s` into vertices and cap marks | tests: a wall and an overhang shade as a sample march does; `cargo test --workspace` |
 | 3 | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
 | 4 | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
