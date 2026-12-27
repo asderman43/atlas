@@ -19,5 +19,8 @@ mod tests {
             let line = format!("const {name}: f32 = {value:?};");
             assert!(shader.contains(&line), "terrain.wesl should say {line}");
         }
+        let [x, y, z] = atlas_world::sun::SUN_DIR.to_array();
+        let line = format!("const SUN_DIR: vec3<f32> = vec3({x:?}, {y:?}, {z:?});");
+        assert!(shader.contains(&line), "terrain.wesl should say {line}");
     }
 }

@@ -47,8 +47,8 @@ use crate::{
 pub(crate) const SKY: Color = Color::srgb(0.62, 0.77, 0.94);
 
 /// The daylight's distance fog for a view distance of `view` world units: colour, start, end. It ends
-/// inside the view, so nothing pops at the horizon. Fogged land and sky don't match exactly on screen:
-/// tone mapping is applied to the land only (`docs/memory/rendering.md`).
+/// inside the view, so nothing pops at the horizon. Fogged trees and sky don't match exactly on screen:
+/// tone mapping is applied to them and not to the sky, nor to the terrain (`docs/memory/rendering.md`).
 pub(crate) fn fog(view: f32) -> (Color, f32, f32) {
     (SKY, 260.0, view - 200.0)
 }

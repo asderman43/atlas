@@ -13,6 +13,10 @@
 //   noise (`render/terrain/broad.rs`), what the biome makes of the grass and
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
 //   many vertices as pixels, and a sample costs less than either.
+// - **Light is the vertices'** (`vertex_light`; `docs/plans/graphics/lighting.md`):
+//   a colour the texel is multiplied by, linear, before the haze. No tone
+//   mapping: in the sun the screen shows the texture times the light, and land
+//   in full haze is the sky's colour. Not with the old light (`TERRAIN_LIT`).
 
 import bevy_pbr::render::{
     mesh_functions,
@@ -21,7 +25,9 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
 };
 @if(TONEMAP_IN_SHADER)
-import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
+import bevy_core_pipeline::tonemapping::screen_space_dither;
+@if(TONEMAP_IN_SHADER && TERRAIN_LIT)
+import bevy_core_pipeline::tonemapping::tone_mapping;
 @if(TONEMAP_IN_SHADER)
 import bevy_render::maths::powsafe;
 @if(TERRAIN_LIT)
@@ -51,6 +57,7 @@ struct TerrainVertex {
 };
 
 const GRASS: u32 = 0u;
+const SAND: u32 = 2u;
 const STONE: u32 = 3u;
 const DEEP_STONE: u32 = 4u;
 const SNOW: u32 = 5u;
@@ -92,7 +99,7 @@ fn fragment(
 @if(!DRAW_FACES) {
 struct Varying {
     @builtin(position) position: vec4<f32>,
-    // 13 numbers, and no more: each costs, on a GTX 1060
+    // 16 numbers, and no more: each costs, on a GTX 1060
     // (`docs/research/terrain-texturing.md`).
     //
     // From the camera, so its derivatives stay exact near it.
@@ -104,6 +111,9 @@ struct Varying {
     @location(2) rest: vec4<f32>,
     // The smooth normal's x and z: the side a texture is seen from.
     @location(6) slope: vec2<f32>,
+    // What the texel is multiplied by (`vertex_light`).
+    @if(!TERRAIN_LIT)
+    @location(3) light: vec3<f32>,
     // xyz: normal, w: 1 if flat.
     @if(TERRAIN_LIT)
     @location(3) normal: vec4<f32>,
@@ -140,11 +150,31 @@ fn ihash(v: u32) -> u32 {
     return (n >> 22u) ^ n;
 }
 
+// The light, as multipliers of a texel in linear light. White in the shade is blue, in the
+// sun warm; torch light is orange, and reads as itself where there is no other.
+const SUN_COLOUR: vec3<f32> = vec3(1.15, 0.95, 0.55);
+const SHADE_COLOUR: vec3<f32> = vec3(0.55, 0.62, 0.80);
+const TORCH_COLOUR: vec3<f32> = vec3(1.30, 0.80, 0.42);
+// `atlas_world::sun::SUN_DIR` (a test compares them).
+const SUN_DIR: vec3<f32> = vec3(-0.57735026, 0.57735026, 0.57735026);
+
 // The two lights a vertex has in one byte (`atlas_mesh::packed`), each 0 to 1: x, how much of
 // the sun reaches it (the low four bits); y, torch light (the high ones).
 fn sun_torch(byte: f32) -> vec2<f32> {
     let b = u32(byte * 255.0 + 0.5);
     return vec2(f32(b & 15u), f32(b >> 4u)) / 15.0;
+}
+
+// A vertex's light: the shade by its sky light `a` (no floor: no sky, black), the sun by how
+// much of it reaches the vertex and how the smooth normal faces it (a flat vertex's too), and
+// the torches'. A sum, so blending it over a triangle is blending its parts.
+fn vertex_light(normal: vec4<f32>, byte: f32) -> vec3<f32> {
+    let lights = sun_torch(byte);
+    // 1 to 127: 1 is none, and comes out as 0 exactly.
+    let a = max(round(abs(normal.w) * 127.0) - 1.0, 0.0) / 126.0;
+    let n = normal.xyz * inverseSqrt(max(dot(normal.xyz, normal.xyz), 1e-8));
+    let facing = max(dot(n, SUN_DIR), 0.0);
+    return SHADE_COLOUR * a + SUN_COLOUR * (lights.x * facing) + TORCH_COLOUR * lights.y;
 }
 
 @vertex
@@ -159,8 +189,10 @@ fn vertex(v: TerrainVertex) -> Varying {
     out.weights = v.weights;
     out.slope = v.normal.xz;
     out.rest = vec4(v.weights2.xyz, v.normal.y);
-    // Not used yet.
-    let lights = sun_torch(v.weights2.w);
+    @if(!TERRAIN_LIT)
+    {
+        out.light = vertex_light(v.normal, v.weights2.w);
+    }
     @if(TERRAIN_LIT) {
         // Nodes are only moved and scaled evenly: normals keep their direction.
         // Not normalised: a flat vertex's is zero.
@@ -335,10 +367,21 @@ fn sample_at(p: Place, channel: u32, blend: bool) -> vec4<f32> {
     return mix(other, texel, clamp(0.5 + 0.5 * higher / BLEND_DEPTH, 0.0, 1.0));
 }
 
+// The snow's and the sand's textures are over the ceiling the light leaves room for
+// (`#cad1df`, `docs/plans/graphics/art-guide.md`) and burn out in the sun: brought down here,
+// the sand by one number, so that its hue stays.
+const SNOW_TONE: vec3<f32> = vec3(0.70, 0.73, 0.79);
+const SAND_TONE: f32 = 0.85;
+
 // A material as it is here: its texture's colour, and what the place makes of it.
 fn look(channel: u32, colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>) -> vec3<f32> {
     if (channel == GRASS) { return grass(colour, world, slow); }
     if (channel == STONE || channel == DEEP_STONE) { return rock(colour, world, slow, channel == STONE); }
+    @if(!TERRAIN_LIT)
+    {
+        if (channel == SNOW) { return colour * SNOW_TONE; }
+        if (channel == SAND) { return colour * SAND_TONE; }
+    }
     return colour;
 }
 
@@ -363,7 +406,7 @@ fn finish(colour: vec3<f32>, world: vec3<f32>, position: vec4<f32>) -> vec4<f32>
     var out = vec4(colour, 1.0);
     @if(DISTANCE_FOG)
     out = apply_fog(fog, out, world, view.world_position, position.xy);
-    @if(TONEMAP_IN_SHADER)
+    @if(TONEMAP_IN_SHADER && TERRAIN_LIT)
     out = tone_mapping(out, view.color_grading);
     @if(TONEMAP_IN_SHADER && DEBAND_DITHER)
     out = vec4(powsafe(powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(position.xy), 2.2), out.a);
@@ -506,6 +549,9 @@ fn fragment(in: Varying) -> @location(0) vec4<f32> {
     // Where two sides are blended: red, the more the nearer to halves.
     @if(EXP_BAND)
     colour = mix(colour, vec3(0.9, 0.05, 0.05), select(0.0, 0.3 + side.share, near && side.share > 0.004));
+    @if(!TERRAIN_LIT) {
+        colour *= in.light;
+    }
     @if(TERRAIN_LIT)
     colour = lit(in, world, normalize(select(face, -face, dot(face, offset) > 0.0)), colour);
     return finish(colour, world, in.position);

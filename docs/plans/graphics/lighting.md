@@ -16,7 +16,10 @@ branch: feature/vertex-lighting
   summit under 720 could make count.
 - Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`, not drawn yet. Trial 3
   (a border under an arch) is not run.
-- Next: task 3. After the tasks: a second agent works on speed and memory.
+- Task 3 done: the terrain draws the light, without tone mapping; GPU 0.06 ms more (*measured*, best of 3, a
+  mountain view). Trees and grass wait for task 6. Sky light stops at chunk borders until 5c: a dug pit is
+  black below the border.
+- Next: task 4. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -232,7 +235,7 @@ chunk against under 0.05 ms.
 |---|---|---|
 | 1 ✓ | `atlas-world`: sun constant, land test, footprint cache, pure | unit tests: against a brute-force march over heights; neighbouring footprints, asked in any order, give the same `C` on shared columns |
 | 2 ✓ | `atlas-mesh`: near sweep; `s` into vertices and cap marks | tests: a wall and an overhang shade as a sample march does; `cargo test --workspace` |
-| 3 | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
+| 3 ✓ | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
 | 4 | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 2 of 255; trials 5 and 7 |
