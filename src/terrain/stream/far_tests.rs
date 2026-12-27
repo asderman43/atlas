@@ -102,3 +102,27 @@ fn an_edited_node_leaves_no_file_and_reads_none() {
     assert_eq!(drawn(&world.build(&edits)), drawn(&edited), "read from disk, not built with its edit");
     std::fs::remove_dir_all(world.dir).unwrap();
 }
+
+/// Edits outside the node change its light only from toward the sun.
+#[test]
+fn edits_toward_the_sun_keep_a_node_off_the_cache_and_others_dont() {
+    let world = World::new("sunward");
+    let terrain = Terrain::new(atlas_world::generator::WINDOW_CHUNKS);
+    let origin = world.key.sample_origin();
+    let across = CHUNK as i32 * world.key.step();
+    let store = |at: IVec3| {
+        let mut edits = EditStore::default();
+        edits.set(at, Sample::new(250, Material::Stone));
+        edits
+    };
+    let sunward = store(origin + IVec3::new(-100, 100, across + 100));
+    assert!(world.lod.source(world.key, &terrain, &sunward).disk.is_none(), "edited 100 toward the sun");
+    world.build(&sunward);
+    assert!(!world.dir.exists(), "a node lit by an edit was written");
+    for down in [IVec3::new(across + 200, 100, 0), IVec3::new(0, 100, -200), IVec3::new(-200, 100, 0)] {
+        assert!(world.lod.source(world.key, &terrain, &store(origin + down)).disk.is_some(), "an edit at {down} doesn't reach");
+    }
+    world.build(&store(origin + IVec3::new(across + 200, 100, 0)));
+    world.saved();
+    std::fs::remove_dir_all(world.dir).unwrap();
+}

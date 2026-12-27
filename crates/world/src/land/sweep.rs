@@ -158,7 +158,7 @@ pub(super) fn shadow(heights: &Heights, f: Footprint, dug: Option<&DugTops>) -> 
 
     // The same columns with the dug ones at their new tops, for those within reach.
     let lowered = dug.map(|dug| {
-        let lower = |c: IVec2, h: f32| dug(f.world(c)).map_or(h, |top| top.min(h));
+        let lower = |c: IVec2, h: f32| dug(f.world(c), h).map_or(h, |top| top.min(h));
         let mut lowered = lines.clone();
         for (d, line) in (area.d_first..).zip(&mut lowered) {
             for (u, h) in (line.first..).zip(&mut line.height) {

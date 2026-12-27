@@ -4,7 +4,7 @@
 //! The sun is at `(-1, +1, +1)`, so the ray from a sample toward it goes from sample to sample,
 //! and whole rows of them are swept at once, from the top plane down:
 //! `dark(y, z) = (solid(y + 1, z + 1) | dark(y + 1, z + 1)) << 1`. A ray that leaves the buffer
-//! counts as lit: the land test is for what is outside.
+//! counts as lit: the land test is for what is outside, and [`Sun::shaded`] for edits there.
 
 use bevy_math::Vec3;
 
@@ -44,6 +44,14 @@ impl<'a> Sun<'a> {
             here[n * z..][..n - 1].iter_mut().zip(&rows[from..from + n - 1]).zip(&above[1..n]).for_each(|((out, rock), dark)| *out = (rock | dark) << 1);
         }
         Sun { dark, land }
+    }
+
+    /// Also shades the samples whose bit is set in `beyond`, a row per `y + n z` as in
+    /// [`Masks`]: rock outside the buffer that the caller knows of. The land's share stays.
+    pub fn shaded(mut self, beyond: &[u64]) -> Self {
+        debug_assert_eq!(beyond.len(), self.dark.len(), "a row per (y, z)");
+        self.dark.iter_mut().zip(beyond).for_each(|(dark, more)| *dark |= more);
+        self
     }
 
     /// `s` at a point of the buffer, 0 to 1: the share of the open corners of its cell that the

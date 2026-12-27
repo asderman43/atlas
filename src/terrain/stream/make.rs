@@ -2,11 +2,11 @@
 //! node's is kept on disk (`far`), and this file is part of the key it is kept under
 //! (`build.rs`).
 
-use std::cell::LazyCell;
+use std::{cell::LazyCell, sync::Arc};
 
 use atlas_mesh::{caps::Outline, chunk, sky::Sky, sun::Sun, Masks, Packed};
 use atlas_voxel::VoxelBuffer;
-use atlas_world::{foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::Footprint, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
 use bevy::math::Vec3;
 
 use super::caps::Faces;
@@ -19,8 +19,9 @@ pub(super) struct Made {
     pub(super) faces: Faces,
 }
 
-/// Of `buffer`, the samples of node `key`.
-pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, cache: &BoundsCache, felled: &Felled) -> Made {
+/// Of `buffer`, the samples of node `key`. `sunward` holds the edits its light can see
+/// ([`edited::light_box`]).
+pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: &Overlay, cache: &BoundsCache, felled: &Felled) -> Made {
     // Its solid samples as bits, once: the mesher and the culling read them.
     let masks = {
         span!("node: masks");
@@ -34,10 +35,18 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, cache: &B
         span!("node: sky light");
         Sky::of(&masks, open_top).occluding(occlusion_of(key.level))
     };
-    let land = land_of(key, gen, cache);
+    let edits = (!sunward.is_empty()).then(|| {
+        span!("node: edit bits");
+        EditBits::of(sunward)
+    });
+    let land = land_of(key, gen, cache, edits.as_ref());
     let sun = {
         span!("node: sun sweep");
-        Sun::of(&masks, &land)
+        let sun = Sun::of(&masks, &land);
+        match edits.as_ref().and_then(|e| edited::shaded(e, key.sample_origin(), key.step(), CHUNK)) {
+            Some(beyond) => sun.shaded(&beyond),
+            None => sun,
+        }
     };
     // The whole node, always: what of it can be seen is not asked here.
     let ground = {
@@ -68,11 +77,16 @@ pub(super) fn occlusion_of(level: u8) -> f32 {
 const OCCLUSION: f32 = 1.5;
 
 /// What the land lets past at a point of node `key`'s buffer. The footprint's shadow is worked
-/// out (or found) when first asked: not for a node without a vertex.
-fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache) -> impl Fn(Vec3) -> f32 + 'a {
+/// out (or found) when first asked: not for a node without a vertex. With edits in reach it
+/// is worked out afresh, from the dug columns' new tops; the cache holds untouched land only.
+fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: Option<&'a EditBits>) -> impl Fn(Vec3) -> f32 + 'a {
     let shadow = LazyCell::new(move || {
         span!("node: land");
-        cache.land().shadow(gen, Footprint::node(key))
+        let footprint = Footprint::node(key);
+        match edits {
+            Some(edits) => Arc::new(LandShadow::new(gen, footprint, Some(&|column, height| edited::dug_top(edits, column, height)))),
+            None => cache.land().shadow(gen, footprint),
+        }
     });
     move |p| shadow.sun(key.to_world(p))
 }

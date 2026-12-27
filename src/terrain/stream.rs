@@ -29,7 +29,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, land::edited, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -160,6 +160,8 @@ struct Source {
     window: Option<VoxelBuffer>,
     /// The edits in reach: laid over the generated buffer.
     edits: Overlay,
+    /// The edits its light can see, from toward the sun too (`land::edited`).
+    sunward: Overlay,
     /// Where it is read from and saved to: of a far node with no edits in reach.
     disk: Option<Arc<FarCache>>,
 }
@@ -378,9 +380,11 @@ impl TerrainLod {
 
     fn source(&self, key: NodeKey, terrain: &Terrain, edits: &EditStore) -> Source {
         let window = self.window.owns(key).then(|| terrain.chunk_buffer(self.window.local(key)));
-        let edits = edits_for(key, edits);
-        let disk = self.far_cache.clone().filter(|_| is_far(key) && edits.is_empty());
-        Source { window, edits, disk }
+        let (lo, hi) = edited::light_box(key);
+        let sunward = edits.overlay(lo, hi);
+        // Edits toward the sun change its light: it is then neither read nor saved.
+        let disk = self.far_cache.clone().filter(|_| is_far(key) && sunward.is_empty());
+        Source { window, edits: edits_for(key, edits), sunward, disk }
     }
 
     /// Moves the window. The chunks it owned and now owns have the same
@@ -931,7 +935,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     }) else {
         return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
-    let make::Made { masks, ground, trees, faces } = make::make(key, gen, &buffer, cache, felled);
+    let make::Made { masks, ground, trees, faces } = make::make(key, gen, &buffer, &source.sunward, cache, felled);
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
@@ -1258,7 +1262,7 @@ mod tests {
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
         let cache = BoundsCache::default();
         let buffer = node_buffer(key, &gen, &Overlay::default(), &cache).expect("a node with a surface");
-        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), disk: None }, &cache, ALL_FACES, &Felled::default(), None, 1);
+        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), sunward: Overlay::default(), disk: None }, &cache, ALL_FACES, &Felled::default(), None, 1);
         let ground: Vec<&BuiltPart> = built.parts.iter().filter(|p| p.seam.is_none()).collect();
         assert_eq!(ground.len(), 1);
         assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());

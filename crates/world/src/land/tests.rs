@@ -148,7 +148,7 @@ fn a_dug_column_counts_up_to_120_steps_sunward() {
     for (k, seen) in [(20, true), (120, true), (124, false)] {
         let peak = at + IVec2::new(-k, k);
         let tall = move |p: Vec2| if p.as_ivec2() == peak { 400.0 } else { 0.0 };
-        let dug = move |p: IVec2| (p == peak).then_some(0.0);
+        let dug = move |p: IVec2, _| (p == peak).then_some(0.0);
         let before = over(tall, f, None).caster(IVec2::ZERO);
         let after = over(tall, f, Some(&dug)).caster(IVec2::ZERO);
         assert_eq!(before, 400.0 - k as f32);
@@ -172,5 +172,5 @@ fn dug_tops_ask_for_the_same_columns() {
         );
         places.into_inner()
     };
-    assert_eq!(asked(None), asked(Some(&|_| Some(0.0))));
+    assert_eq!(asked(None), asked(Some(&|_, _| Some(0.0))));
 }

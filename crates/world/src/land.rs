@@ -8,6 +8,7 @@
 //! ground is seen here: overhangs and builds are the mesher's test.
 
 mod cache;
+pub mod edited;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -30,8 +31,9 @@ pub const EDIT_REACH: f32 = 120.0;
 /// meshes dip under it.
 const RAISED_FROM: u8 = 3;
 
-/// New ground heights of dug columns, by world `(x, z)`: `None` where nothing was dug.
-pub type DugTops<'a> = dyn Fn(IVec2) -> Option<f32> + 'a;
+/// New ground heights of dug columns, asked by world `(x, z)` and the generator's height
+/// there: `None` where nothing was dug ([`edited::dug_top`]).
+pub type DugTops<'a> = dyn Fn(IVec2, f32) -> Option<f32> + 'a;
 
 /// A rectangle of one level's columns. Column `c` is at world `APRON + c · 2^level`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

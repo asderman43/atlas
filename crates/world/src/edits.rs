@@ -8,6 +8,8 @@
 //! anywhere lay the store over the generator, and a window coming back
 //! regenerates with it.
 
+pub mod bits;
+
 use std::sync::Arc;
 
 use bevy_math::prelude::*;

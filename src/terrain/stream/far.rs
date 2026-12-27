@@ -71,7 +71,7 @@ fn generate(key: NodeKey, gen: &WorldGen, source: &Source, bounds: &BoundsCache)
     let Some(buffer) = buffer else {
         return if bounds.known_uniform(key).unwrap_or(false) { FarChunk::Rock } else { FarChunk::Air };
     };
-    let Made { ground, trees, faces, .. } = make(key, gen, &buffer, bounds, &Felled::default());
+    let Made { ground, trees, faces, .. } = make(key, gen, &buffer, &source.sunward, bounds, &Felled::default());
     match (ground, faces) {
         (Some(ground), Faces::Outlines(outlines)) => FarChunk::Surface(Box::new(FarSurface { ground, outlines: *outlines, trees })),
         (_, Faces::Rock) => FarChunk::Rock,
