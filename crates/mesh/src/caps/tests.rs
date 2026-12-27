@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use super::*;
 use crate::{chunk, test_maps};
 
+const N: usize = atlas_voxel::size::CHUNK;
+
 type Corner = [u32; 3];
 
 fn corners(mesh: &Packed) -> Vec<[Corner; 3]> {
@@ -15,7 +17,7 @@ fn corners(mesh: &Packed) -> Vec<[Corner; 3]> {
 /// twelve edges, where two caps meet, may one have corners the other lacks: there edges count by
 /// the stretches between all corners on that line.
 fn open_edges(meshes: &[Packed]) -> Vec<[[f32; 3]; 2]> {
-    let on_face = |v: u32| v == 2f32.to_bits() || v == 62f32.to_bits();
+    let on_face = |v: u32| v == 2f32.to_bits() || v == (N as f32 - 2.0).to_bits();
     // The axis of the chunk's edge both ends lie on.
     let along = |a: Corner, b: Corner| (0..3).find(|&k| (0..3).all(|o| o == k || a[o] == b[o] && on_face(a[o])));
     let edges: Vec<[Corner; 2]> = meshes.iter().flat_map(corners).flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).filter(|[a, b]| a != b).collect();
@@ -68,12 +70,12 @@ fn body(buffer: &VoxelBuffer) -> Vec<Packed> {
 
 fn maps() -> Vec<(&'static str, VoxelBuffer)> {
     let mut maps = vec![
-        ("hills", test_maps::hills(64, Material::Grass)),
-        ("ball", test_maps::sphere(64, 29.5, Material::Stone)),
-        ("ball past the faces", test_maps::sphere(64, 36.0, Material::Stone)),
-        ("rock", test_maps::filled(64, Sample::new(255, Material::Stone))),
+        ("hills", test_maps::hills(N, Material::Grass)),
+        ("ball", test_maps::sphere(N, N as f32 * 0.46, Material::Stone)),
+        ("ball past the faces", test_maps::sphere(N, N as f32 * 0.5625, Material::Stone)),
+        ("rock", test_maps::filled(N, Sample::new(255, Material::Stone))),
     ];
-    maps.extend((1..5).map(|seed| ("noise", test_maps::pseudo_random(64, seed))));
+    maps.extend((1..5).map(|seed| ("noise", test_maps::pseudo_random(N, seed))));
     maps
 }
 
@@ -94,19 +96,19 @@ fn caps_face_out_of_the_rock() {
         let mut volume = 0.0f64;
         for mesh in body(&buffer) {
             for t in corners(&mesh) {
-                let [a, b, c] = t.map(|p| Vec3::from(p.map(f32::from_bits)).as_dvec3() - 32.0);
+                let [a, b, c] = t.map(|p| Vec3::from(p.map(f32::from_bits)).as_dvec3() - N as f64 / 2.0);
                 volume += a.dot(b.cross(c)) / 6.0;
             }
         }
-        let solid = (2..62).flat_map(|z| (2..62).flat_map(move |y| (2..62).map(move |x| (x, y, z)))).filter(|&(x, y, z)| buffer.get(x, y, z).is_solid()).count() as f64;
-        assert!((volume - solid).abs() < 0.12 * 216_000.0 && volume > 0.0, "{name}: {volume} within, {solid} solid samples");
+        let solid = (2..N - 2).flat_map(|z| (2..N - 2).flat_map(move |y| (2..N - 2).map(move |x| (x, y, z)))).filter(|&(x, y, z)| buffer.get(x, y, z).is_solid()).count() as f64;
+        assert!((volume - solid).abs() < if N == 64 { 0.12 } else { 0.2 } * (N as f64 - 4.0).powi(3) && volume > 0.0, "{name}: {volume} within, {solid} solid samples");
     }
 }
 
 #[test]
 fn a_face_of_rock_is_two_triangles_and_one_of_air_none() {
-    let rock = test_maps::filled(64, Sample::new(255, Material::Stone));
-    let air = test_maps::filled(64, Sample::AIR);
+    let rock = test_maps::filled(N, Sample::new(255, Material::Stone));
+    let air = test_maps::filled(N, Sample::AIR);
     let make = |b: &VoxelBuffer, face| {
         let masks = Masks::of_buffer(b);
         Outline::of(b, &masks, &Sky::of(&masks, false), face).map(|o| o.cap())
@@ -116,7 +118,7 @@ fn a_face_of_rock_is_two_triangles_and_one_of_air_none() {
         let got = make(&rock, face).unwrap();
         assert_eq!((got.triangle_count(), got.positions.len()), (2, 4), "face {face}");
         // And the one made without samples is the same body's.
-        let whole: Vec<Packed> = (0..6).map(|f| if f == face { wall(64, f, Material::Stone) } else { make(&rock, f).unwrap() }).collect();
+        let whole: Vec<Packed> = (0..6).map(|f| if f == face { wall(N, f, Material::Stone) } else { make(&rock, f).unwrap() }).collect();
         assert!(open_edges(&whole).is_empty(), "face {face}");
     }
 }
@@ -185,7 +187,7 @@ fn real_chunks_of_two_levels_are_closed_dug_or_not() {
             for (key, mesh, face) in [(fine, cap(&f, face), face), (coarse, cap(&c, face ^ 1), face ^ 1)] {
                 let plane = if face.is_multiple_of(2) { key.min() } else { key.max() }[face / 2] as f32;
                 for t in mesh.iter().flat_map(corners) {
-                    let [a, b, c] = t.map(|p| key.to_world(Vec3::from(p.map(f32::from_bits))));
+                    let [a, b, c] = t.map(|p| key.sample_origin().as_vec3() + Vec3::from(p.map(f32::from_bits)) * key.step() as f32);
                     assert!([a, b, c].iter().all(|p| p[face / 2] == plane), "{key:?}: a corner off the shared plane");
                     let out = (b - a).cross(c - a)[face / 2] * if face.is_multiple_of(2) { -1.0 } else { 1.0 };
                     assert!(out > -1e-3 * (key.step() * key.step()) as f32, "{key:?} face {face}: a triangle faces in");

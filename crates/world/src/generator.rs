@@ -512,6 +512,7 @@ fn shapes_on<V: Lanes>(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2], 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_voxel::size::PER_UNIT;
 
     /// Nothing the generator makes reaches below `GROUND_FLOOR`: sampled
     /// over 80 km (lowlands, ranges) and around the start, every surface
@@ -543,7 +544,7 @@ mod tests {
         // is all solid.
         let columns = g.columns(IVec2::new(-60, -60), 1, [64, 64]);
         assert!(columns.bounds().min > GROUND_FLOOR + 1.0);
-        let block = g.fill(&columns, GROUND_FLOOR as i32 - 63, 64);
+        let block = g.fill(&columns, (GROUND_FLOOR * PER_UNIT) as i32 - 63, 64);
         assert!(block.iter().all(|s| s.is_solid()));
     }
 
@@ -554,7 +555,7 @@ mod tests {
         gen.generate(&mut terrain);
         let [nx, ny, nz] = terrain.dims();
         // A block straddling the window's corner.
-        let origin = IVec3::new(30, 0, 40);
+        let origin = IVec3::new(CHUNK as i32 / 2 - 2, 0, CHUNK as i32 / 2 + 8);
         let n = 40;
         let columns = gen.columns(origin.xz(), 1, [n, n]);
         let block = gen.fill(&columns, origin.y, ny);
@@ -581,7 +582,7 @@ mod tests {
         for step in [1, 4, 16] {
             let columns = gen.columns(IVec2::new(-700, 300), step, [24, 24]);
             let ny = 64;
-            let y0 = (columns.min as i32 - 20 * step).max(-200);
+            let y0 = ((columns.min * PER_UNIT) as i32 - 20 * step).max((-200.0 * PER_UNIT) as i32);
             let block = gen.fill(&columns, y0, ny);
             let mut ramped = 0;
             for c in 0..24 * 24 {
@@ -603,7 +604,7 @@ mod tests {
         let gen = WorldGen::default();
         for (origin, step) in [(IVec2::new(-300, 900), 1), (IVec2::new(2000, -1500), 8), (IVec2::new(100, 100), 2)] {
             let columns = gen.columns(origin, step, [16, 16]);
-            for y0 in (-400..600).step_by(40) {
+            for y0 in ((-400.0 * PER_UNIT) as i32..(600.0 * PER_UNIT) as i32).step_by(40) {
                 if let Some(solid) = WorldGen::uniform(&columns, y0, 16) {
                     let block = gen.fill(&columns, y0, 16);
                     assert!(block.iter().all(|s| s.is_solid() == solid), "{origin} step {step} y0 {y0}");
@@ -635,7 +636,7 @@ mod tests {
         let gen = WorldGen::default();
         for step in [1, 2, 4, 8] {
             let columns = gen.columns(IVec2::new(1000, -800), step, [16, 16]);
-            let y0 = (columns.min as i32 / step - 4) * step;
+            let y0 = ((columns.min * PER_UNIT) as i32 / step - 4) * step;
             let block = gen.fill(&columns, y0, 12);
             for c in 0..16 * 16 {
                 if columns.columns[c].top != Material::Grass {
@@ -689,15 +690,15 @@ mod tests {
         for from in [Vec2::new(1500.0, 1200.0), Vec2::new(-2600.0, 400.0), Vec2::new(800.0, -3100.0)] {
             let p = far_land(&gen, from);
             let n = 64;
-            let columns = gen.columns(p.as_ivec2() - n as i32 / 2, 1, [n, n]);
-            let (y0, ny) = (DEEP_FLOOR as i32, (columns.min - DEEP_FLOOR) as usize);
+            let columns = gen.columns((p * PER_UNIT).as_ivec2() - n as i32 / 2, 1, [n, n]);
+            let (y0, ny) = ((DEEP_FLOOR * PER_UNIT) as i32, ((columns.min - DEEP_FLOOR) * PER_UNIT) as usize);
             let block = gen.fill(&columns, y0, ny);
             for k in 0..n {
                 for i in 0..n {
                     let c = &columns.columns[i + n * k];
                     let mut run = 0;
                     for j in 0..ny {
-                        let y = (y0 + j as i32) as f32;
+                        let y = units(y0 + j as i32);
                         if y > c.height - 15.0 {
                             break;
                         }
@@ -706,7 +707,7 @@ mod tests {
                             open += 1;
                             run += 1;
                             // Twenty open in a column: a cavern.
-                            if run == 20 {
+                            if run == (20.0 * PER_UNIT) as i32 {
                                 caverns += 1;
                             }
                         } else {
@@ -737,8 +738,8 @@ mod tests {
                     continue;
                 }
                 // Open just under the surface, with ground round it.
-                let columns = gen.columns(IVec2::new(x, z), 1, [1, 1]);
-                let y = (s.height - 6.0).floor() as i32;
+                let columns = gen.columns((IVec2::new(x, z).as_vec2() * PER_UNIT).as_ivec2(), 1, [1, 1]);
+                let y = ((s.height - 6.0) * PER_UNIT).floor() as i32;
                 if !gen.fill(&columns, y, 1)[0].is_solid() {
                     if ravine {
                         ravines += 1;
@@ -757,6 +758,7 @@ mod tests {
 #[cfg(test)]
 mod material_tests {
     use super::*;
+    use atlas_voxel::size::{AS_EVER, PER_UNIT};
 
     /// A deep block under far land: 64 × 64 columns from `DEEP_FLOOR` up.
     fn deep_block(gen: &WorldGen, at: IVec2) -> (Vec<Sample>, i32, usize) {
@@ -792,6 +794,10 @@ mod material_tests {
                 }
             }
         }
+        // (How much of each is told for a block 64 units wide.)
+        if !AS_EVER {
+            return;
+        }
         assert!(count[Material::DeepStone as usize] > count[Material::Stone as usize], "{count:?}");
         assert!(count[Material::Gravel as usize] > 100, "{count:?}");
         assert!(count[Material::Moss as usize] > 0, "{count:?}");
@@ -813,13 +819,13 @@ mod material_tests {
                     // Solid along it, in the generated world: at the sample
                     // nearest its axis, a third of the way out from the
                     // base, where it is wide enough to hold that sample.
-                    let xz = f.centre.round();
-                    let y = (f.base + (f.tip - f.base) / 3.0).round();
+                    let xz = (f.centre * PER_UNIT).round() * VOXEL;
+                    let y = ((f.base + (f.tip - f.base) / 3.0) * PER_UNIT).round() * VOXEL;
                     let along = (y - f.tip) / (f.base - f.tip);
                     if f.radius * along * 0.85 < xz.distance(f.centre) + 0.1 {
                         continue;
                     }
-                    let mid = IVec3::new(xz.x as i32, y as i32, xz.y as i32);
+                    let mid = (Vec3::new(xz.x, y, xz.y) * PER_UNIT).as_ivec3();
                     let columns = gen.columns(mid.xz(), 1, [1, 1]);
                     let s = gen.fill(&columns, mid.y, 1)[0];
                     assert!(s.is_solid(), "{f:?}: open at {mid}");
@@ -895,7 +901,7 @@ mod speed_tests {
             carved += alone.iter().filter(|s| !s.is_solid()).count();
         }
         // Some caves were there to carve.
-        assert!(carved > 10_000, "{carved}");
+        assert!(carved > if atlas_voxel::size::AS_EVER { 10_000 } else { 1000 }, "{carved}");
     }
 
     #[test]

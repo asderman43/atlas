@@ -1,62 +1,71 @@
 ---
-status: proposed
+status: agreed
 updated: 2026-12-27
 ---
 
-# Plan: chunk size and LOD from YAML
+# Plan: chunk size, voxel size and LOD levels from YAML
 
-The user, 2026-12-27: "make chunks configurable size, LODs etc easily using yaml files". **Not built.** Generation and
-materials come first ([yaml-world](yaml-world.md)); this uses the same kind of table.
+The user, 2026-12-27: "do chunk size, voxel resolution, number of LOD levels all configurable, however a big question is that
+would these in anyway affect performance if constant or yaml file".
 
-## What there is
+## Now
 
-| Value | Now | Where | To make it a setting |
-|---|---|---|---|
-| levels | 7 | `lod::LEVELS` | sizes arrays in `visibility/grid.rs`, compared in `fan/eight/cross.rs` |
-| split distance, hysteresis | 1.0, 1.25 | `lod::SPLIT`, `MERGE` | easy: `select` alone reads them |
-| view distance | 8 km | `--view-distance` | is one |
-| first far level | 4 | `src/visibility/far.rs` | easy |
-| shadows, trees' shadows | 3, 2 | `src/terrain/stream.rs` | easy |
-| builds at once, ms a frame to put in place | 12, 3 | `src/terrain/stream.rs` | easy |
-| window | 4 × 2 × 4 chunks | `generator::WINDOW_CHUNKS` | in the save file, which refuses another |
-| when the window moves | 90 units, 16 up | `lod::FOLLOW`, `BAND_MARGIN` | easy, but bound to the window's size |
-| chunk size | 64 samples, 60 owned | `terrain::CHUNK`, `STRIDE` | hard, below |
+- Built on `feature/yaml-world`: `assets/world/chunks.yaml`. Not pushed, no PR yet.
 
-**Why the chunk size is hard.** A row of samples is one 64-bit word: masks, mesher, sky light, caps and the culling's `Words`
-all count on it, and their AVX2 code is written for exactly 64 (`mesh/src/chunk/mod.rs` `N`, `masks.rs` `rows_of_64`,
-`visibility/src/words.rs`, `fan/eight/wide.rs`). So 64 is also the largest. Region files hold chunks of 60³, and so do the
-far cache's meshes.
+## The answer
 
-## The design
+**Yes, for the chunk size; so the file is read when the game is compiled.** It becomes constants (`crates/voxel/build.rs`,
+`src/size.rs`): no cost while playing. After an edit, `cargo run` builds again by itself, about a minute for the workspace's crates.
 
-`assets/world/lod.yaml`, read once at the start into a `Layout` that is passed on, never a global.
+Measured, a size known at compile time against one read at run time:
 
-1. **The easy ones** (a small task): split, hysteresis, first far level, shadow levels, builds at once, install budget.
-   `Layout` goes into `TerrainLod`; `select` takes it as it takes `view`.
-2. **Levels, 4 to 8.** Arrays stay sized for the most (8), and the count becomes a value.
-3. **The window.** 2 to 8 chunks a side, 1 to 4 high; `FOLLOW` from its size. The save records it only to refuse another.
-   Chunks are saved by themselves, so a world can be loaded into another window; that check goes, and a test takes its place.
-4. **Chunk size: 32 or 64, nothing between.** 32 is the only other size whose rows fit whole registers. Buffers of 32 own 28.
-   - The slow, plain code already takes any size up to 64. So first 32 runs on that alone, and is **measured**.
-   - Only if it is worth having is the AVX2 code written for 32, by a const parameter (`<const N: usize>`), so that
-     64 loses nothing.
-   - Regions stay 60³ on disk. A world of another chunk size reads them through the edit store, which is by sample.
+| Part | Runtime takes |
+|---|---|
+| rows of bits (masks) | 1.37 to 1.44 times as long |
+| slopes | 1.8 to 2.0 times |
+| cut cells | 1.1 times |
 
-**Recommended:** 1 to 3, then the measurement of 4 before anything more. An eighth of the samples a chunk means about nine times
-as many chunks: more draws and more seams for the same land, against quicker remeshing after a dig (*estimated*).
+The number of levels alone would cost almost nothing at run time; it is in the same file because the array sizes, the far plane
+and the smallest count that will do hang on the other two.
 
-## Checks
+The generator's values (`generation.yaml`) are read at the start, and that is nearly free: samples take 2.3 % longer than with
+constants in the code, a whole chunk 1.6 % (best of 5 runs each, alternating, `chunk_speed -- time`).
 
-- The digest of `chunk_speed` is the same with the default file.
-- `leaves_sharing_a_face_are_at_most_a_level_apart` and the swap tests over a few layouts.
-- A world saved with one window loads with another, every edit in its place.
-- Flights with each layout: late chunks, frame times, memory.
+## The settings
 
-## Risks
+| Name | Takes | Default |
+|---|---|---|
+| `chunk_size` | 32, 64: rows that fill whole registers | 64 |
+| `voxel_size` | 0.25, 0.5, 1, 2: powers of two, so places on the lattice are exact | 1 |
+| `levels` | 4 to 8; too few for the other two is an error when building | 7 |
 
-- **Wrong values are slow, not broken:** split 3 draws many times the triangles. The ranges keep to what was tried.
-- **`LEVELS` and the view distance hang together:** too few levels with 12 km means thousands of nodes. Checked together.
+- **The defaults give the same world and meshes, bit for bit** (the digest of `chunk_speed`).
+- **The land is the same at every voxel size:** the generator works in world units, and its surface lies at the same height.
+- What is bound to a distance (shadows, cards, far chunks, grass) keeps it: `level_as_wide`.
+- **A saved world opens only with its own sizes.** The slot is held, neither loaded nor saved over.
 
-## Open
+## What each does to the picture
 
-- Is a chunk of 32 wanted for the look or feel of something, or only to be able to try it?
+The same view (`--view "60,100,85,22,48,30"`), release build; 1 unit = 1 m. Same world, finer or coarser.
+
+| Sizes (chunk, voxel, levels) | Terrain triangles in view | Terrain parts drawn |
+|---|---|---|
+| 64, 1, 7 (default) | 321 k | 754 |
+| 64, 1, 5 | 307 k | 1205 |
+| 64, 0.25, 8 | 954 k | 1088 |
+| 64, 0.5, 8 | 528 k | 1013 |
+| 64, 2, 6 | 180 k | 682 |
+| 32, 1, 8 | 99 k | 1009 |
+
+- **A chunk's level goes by its distance in chunk widths** (`lod::SPLIT`). So chunks of 32 are not "the same, in smaller pieces":
+  detail falls off at half the distance. For the same detail raise `SPLIT` as well, which takes several times the chunks (not measured).
+- **Small voxels are fine only near by**, for the same reason.
+- Fewer levels leave the far land in finer chunks: more to draw, nothing gained.
+- Chunks of small voxels have more slivers that the culling's lines can miss (`docs/memory/culling.md`): seen once in the
+  tests, at 32 and 0.5, four columns of samples 75 units off.
+
+## Left out
+
+- Split distance, builds at once, shadow levels as settings: nobody asked, and they are one constant each.
+- Reading a world saved with other sizes: its regions would have to be sampled anew.
+- 128: a row is one 64-bit word.

@@ -14,7 +14,7 @@ use atlas_voxel::size::level_as_wide;
 use atlas_world::lod::NodeKey;
 
 /// The finest level that is far.
-const FROM_LEVEL: u8 = level_as_wide(4);
+pub(crate) const FROM_LEVEL: u8 = level_as_wide(4);
 
 pub(crate) fn is_far(key: NodeKey) -> bool {
     key.level >= FROM_LEVEL

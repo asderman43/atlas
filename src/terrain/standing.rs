@@ -17,7 +17,7 @@ use bevy::{
 use std::{collections::VecDeque, time::Instant};
 
 use atlas_visibility::objects::{lists::EVERYTHING, reach::reaching_into, Group, Kind};
-use atlas_world::{edits::EditStore, foliage::{reaching, NEAR, Tree as Plant}, lod::NodeKey};
+use atlas_world::{edits::EditStore, foliage::{reaching, is_near, Tree as Plant}, lod::NodeKey};
 
 use super::stream::{despawn, edits_for, node_transform, Part, TerrainLod};
 use crate::{
@@ -247,7 +247,7 @@ impl TerrainLod {
             self.replace_trees(handles, culling, old);
             let shown = self.is_shown(key);
             let parts = self.spawn_trees(commands, meshes, culling, key, groups, None, shown);
-            if key.level <= NEAR {
+            if is_near(key.level) {
                 self.trees.insert(key, trees);
             }
             self.standing.groves.insert(key, Grove { parts, asked: Some(asked), without: Vec::new(), thinned: now, stale, near: now });

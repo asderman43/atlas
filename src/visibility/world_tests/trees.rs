@@ -98,7 +98,7 @@ fn trees_in_sight_are_drawn_whatever_hides_their_ground() {
     gone(&app, first);
     let second = nearest(&app);
     assert!(second.1.cell != first.1.cell);
-    dig_far(&mut app, (second.1.root * atlas_voxel::size::PER_UNIT).as_ivec3(), 4);
+    dig_far(&mut app, (second.1.root * PER_UNIT).as_ivec3(), (4.0 * PER_UNIT) as i32);
     rest(&mut app, "dug");
     gone(&app, second);
     check_trees(&mut app, "dug");

@@ -7,6 +7,7 @@ use atlas_voxel::{Material, Sample};
 use atlas_world::{edits::EditStore, lod::Window, terrain::{Terrain, CHUNK}};
 
 use super::*;
+use crate::visibility::far::FROM_LEVEL;
 use crate::terrain::stream::{build_mesh, Built, TerrainLod};
 
 /// A world with a cache in a folder of its own, and a far node in it with trees.
@@ -26,7 +27,7 @@ impl World {
         let mut lod = TerrainLod::new(gen, Window::at_origin(atlas_world::generator::WINDOW_CHUNKS), Handle::default());
         let cache = Arc::new(FarCache::new(dir.clone(), lod.gen.seed, "0123456789abcdef", lod.gen.fingerprint()));
         lod.far_cache = Some(cache.clone());
-        World { lod, cache, dir, key: NodeKey { level: 4, index: IVec3::ZERO } }
+        World { lod, cache, dir, key: NodeKey { level: FROM_LEVEL, index: IVec3::ZERO } }
     }
 
     fn build(&self, edits: &EditStore) -> Built {

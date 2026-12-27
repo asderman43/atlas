@@ -7,6 +7,17 @@
 
 include!(concat!(env!("OUT_DIR"), "/sizes.rs"));
 
+/// What in the text of a `chunks.yaml` is not as it was built in: an edit shows only once the game is
+/// built again.
+pub fn not_built_in(text: &str) -> Vec<&'static str> {
+    let built = [("chunk_size", CHUNK as f32), ("voxel_size", VOXEL), ("levels", LEVELS as f32)];
+    let said = |name: &str| {
+        let line = text.lines().find_map(|l| l.trim().strip_prefix(name)?.trim_start().strip_prefix(':'))?;
+        line.split('#').next()?.trim().parse::<f32>().ok()
+    };
+    built.into_iter().filter(|(name, v)| said(name).is_some_and(|s| s != *v)).map(|b| b.0).collect()
+}
+
 /// Samples to a world unit.
 pub const PER_UNIT: f32 = 1.0 / VOXEL;
 
@@ -32,4 +43,17 @@ pub const fn level_as_wide(level: u8) -> u8 {
         (voxel, out) = (voxel * 0.5, out - 1);
     }
     if out < 0 { 0 } else { out as u8 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_not_built_in_is_told() {
+        let text = |levels: u8| format!("# levels: 3\nchunk_size: {CHUNK}\nvoxel_size: {VOXEL} # as built\nlevels : {levels}\n");
+        assert_eq!(not_built_in(&text(LEVELS)), Vec::<&str>::new());
+        assert_eq!(not_built_in(&text(LEVELS + 1)), ["levels"]);
+        assert!(not_built_in("").is_empty());
+    }
 }

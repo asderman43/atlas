@@ -8,7 +8,7 @@ use crate::{
     lod::NodeKey,
     noise::{hash, perlin2},
 };
-use atlas_voxel::{crossing_t, Material, VoxelBuffer};
+use atlas_voxel::{crossing_t, size::VOXEL, Material, VoxelBuffer};
 
 /// Glowing mushroom spacing, in world units.
 pub const SHROOM: f32 = 2.5;
@@ -77,6 +77,11 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             }
             let t = crossing_t(s.density(), buffer.get(i, y + 1, k).density());
             let root = Vec3::new(p.x, origin.y + y as f32 * step + t * step, p.y);
+            // The block's middle can lie well over a chunk that is in the open here, on a cliff.
+            let roofed = (y + 2..n).any(|y| buffer.get(i, y, k).is_solid());
+            if !roofed && root.y >= gen.shape(p.x, p.y).height - VOXEL.min(1.0) {
+                continue;
+            }
             if root.y < min.y || root.y >= max.y {
                 continue;
             }

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/world/src/lod.rs, crates/mesh/src/caps.rs, src/terrain/stream.rs, src/terrain/stream]
 ---
 
@@ -13,6 +13,7 @@ Reasoning: `docs/design/world-and-lod.md`, `docs/research/lod-seams.md`. What is
 ## Nodes and seams
 
 - **LOD** (`world/lod.rs`, pure, tested; `terrain/stream.rs`, ECS).
+  - **Two spaces.** `NodeKey::min`, `max`, `size`, `step`, `sample_origin` and edits count samples; `low`, `high`, `width`, `spacing`, `place`, `at`, `distance` and everything with a camera are in world units. They are the same numbers at a voxel size of 1 only ([voxel.md](voxel.md)).
   - `NodeKey { level, index }`: a 64³ buffer at step `2^L`, owned cells starting at `index·60·2^L + APRON`, so children tile parents and level 0 is the window layout.
   - `select` splits by distance (`SPLIT`, `MERGE` hysteresis) and always splits nodes touching the window to level 0; `balance` then splits leaves until face neighbours are at most one level apart (`leaves_sharing_a_face_are_at_most_a_level_apart`). Nothing farther than the view distance is selected (`--view-distance`, 2 to 12 km; `VIEW`, 8000, is its default, and what tests pass); level 4 comes from about 1 km, 5 from 2 km, 6 from 4 km. Level 4 and up are "far": all built, none hidden (`culling.md`). Roots are two rows (y index 0 and −1); `below_ground` (owned top ≤ `GROUND_FLOOR`) skips solid nodes unbuilt. `swap` retires old nodes only once all overlapping wanted nodes are there (built, or a stand-in for one out of sight), and shows new ones only once no old overlapping node remains. `swap_risen` (`stream/order.rs`) wraps it: an old node that is drawn (its ground, or trees on it) also waits for a wanted stand-in in its place that is being built, as a line got to it; one that draws nothing doesn't, or it would keep hidden what is ready. Known sky and rock go in at once, however many builds are under way. Finished builds are installed up to `INSTALL_BUDGET` (3 ms) a frame; the rest wait, still holding their `IN_FLIGHT` (12) slots.
   - **Build order** (`build_order` in `stream/order.rs`, `Sight::rank`): what is in view with nothing there; what is in view but another level of it is drawn, and every far chunk in view; the same two out of view; the rest. The nodes in the place of an old one go one after another, ranked by the old one as a whole, as it leaves only when all are there. Old is what `is_drawn` says, for building, going and hiding alike: ground, or trees with or without it. Where only trees are left and a line gets to the ground, that counts as nothing there. How late chunks come, and why: `--chunk-log` and `chunk_speed -- late` (`docs/research/chunk-speed.md`).

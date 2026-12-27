@@ -338,9 +338,9 @@ mod tests {
         assert_eq!(torches, vec![Vec3::new(1.5, 20.0, -3.0)], "torches come back");
         assert_eq!(felled, w.felled, "felled trees stay felled");
         std::fs::remove_dir_all(&regions.dir).unwrap();
-        assert_eq!(chunks.len(), 32);
+        assert_eq!(chunks.len(), WINDOW_CHUNKS.element_product() as usize);
         // Kept whole, marked by whether they hold edits; nothing compared.
-        assert_eq!(edits.saved().len(), 32);
+        assert_eq!(edits.saved().len(), chunks.len());
         assert_eq!(edits.samples().count(), 0);
         let marked: HashSet<IVec3> = edits.saved().keys().filter(|c| edits.saved().edited(*c)).collect();
         assert_eq!(marked, w.edits.chunks().into_iter().collect());
@@ -380,8 +380,9 @@ mod tests {
         assert!(SaveGame::from_bytes(&bytes[..bytes.len() - 3]).is_err());
         assert!(SaveGame::from_bytes(b"nope").is_err());
         let mut huge = bytes.clone();
-        // A felled count far beyond the file: after the 60-byte header.
-        huge[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+        // A felled count far beyond the file: after the header, which is longer when it says the sizes.
+        let at = if AS_EVER { 60 } else { 68 };
+        huge[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(SaveGame::from_bytes(&huge).is_err());
         let other = WorldGen { seed: 8, ..WorldGen::default() };
         let none = Regions { dir: std::env::temp_dir().join("atlas-no-regions") };

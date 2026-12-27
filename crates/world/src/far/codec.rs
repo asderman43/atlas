@@ -147,7 +147,7 @@ fn tree(t: &Tree, out: &mut Vec<u8>) {
 
 /// Whether a tree may be node `key`'s: rooted in it, and no larger than trees grow.
 fn fits(t: &Tree, key: NodeKey) -> bool {
-    let inside = t.root.cmpge(key.min().as_vec3()).all() && t.root.cmple(key.max().as_vec3()).all();
+    let inside = t.root.cmpge(key.low()).all() && t.root.cmple(key.high()).all();
     inside && t.scale > 0.0 && t.scale <= LARGEST && t.lean.abs().max_element() <= 1.0
 }
 

@@ -29,7 +29,7 @@ use bevy::{
 
 use atlas_voxel::{size::{level_as_wide, PER_UNIT}, VoxelBuffer};
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft, NEAR}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, is_near, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -936,7 +936,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     // well before it ends.
     let tufts = {
         span!("node: grass");
-        if key.level <= NEAR && ground.is_some() {
+        if is_near(key.level) && ground.is_some() {
             let mut tufts = grass(gen, key, &buffer);
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
@@ -986,7 +986,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
             BuiltPart { seam: None, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
-    let trees = if key.level <= NEAR { trees } else { Vec::new() };
+    let trees = if is_near(key.level) { trees } else { Vec::new() };
     Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
 }
 
@@ -1312,7 +1312,7 @@ mod tests {
     #[test]
     fn a_node_split_before_it_was_looked_at_is_not_let_go() {
         let mut lod = lod();
-        let old = NodeKey { level: 2, index: IVec3::new(3, -1, 3) };
+        let old = NodeKey { level: level_as_wide(2), index: IVec3::new(3, -1, 3) };
         assert!(old.children().iter().all(|k| is_buried(*k, &lod.gen)));
         lod.wanted = old.children().into_iter().collect();
         lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });
@@ -1328,7 +1328,7 @@ mod tests {
     #[test]
     fn a_far_node_split_waits_for_its_parts_under_the_ground() {
         let mut lod = lod();
-        let old = NodeKey { level: 4, index: IVec3::new(3, -1, 3) };
+        let old = NodeKey { level: crate::visibility::far::FROM_LEVEL, index: IVec3::new(3, -1, 3) };
         assert!(old.children().iter().all(|k| is_buried(*k, &lod.gen)));
         lod.wanted = old.children().into_iter().collect();
         lod.resident.insert(old, Resident { entity: Some(Entity::PLACEHOLDER), shown: true, faces: ALL_FACES });

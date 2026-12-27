@@ -277,10 +277,11 @@ mod tests {
     #[test]
     fn a_brush_over_the_edge_does_not_fit() {
         let terrain = Terrain::new(UVec3::new(1, 1, 1));
-        assert!(brush_fits(&terrain, Vec3::splat(5.0), 3.0) && brush_fits(&terrain, Vec3::splat(58.0), 3.0));
+        let last = (CHUNK - 1) as f32;
+        assert!(brush_fits(&terrain, Vec3::splat(5.0), 3.0) && brush_fits(&terrain, Vec3::splat(last - 5.0), 3.0));
         for axis in 0..3 {
-            for at in [4.5, 58.5] {
-                let mut c = Vec3::splat(30.0);
+            for at in [4.5, last - 4.5] {
+                let mut c = Vec3::splat(last / 2.0);
                 c[axis] = at;
                 assert!(!brush_fits(&terrain, c, 3.0), "{c}");
             }
@@ -302,12 +303,12 @@ mod tests {
             }
         }
         // A pit across the seam between chunks.
-        let (min, max) = brush(&mut terrain, Vec3::new(60.0, 8.0, 30.0), 3.0, true, Material::Stone, S_MAX as f32);
+        let (min, max) = brush(&mut terrain, Vec3::new(STRIDE as f32, 8.0, 15.0), 3.0, true, Material::Stone, S_MAX as f32);
         let chunks = terrain.chunks_containing(min, max);
         assert!(chunks.len() >= 2, "{chunks:?}");
         for c in &chunks {
             assert!(!atlas_mesh::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
         }
-        assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
+        assert!(!terrain.get(STRIDE, 8, 15).is_solid(), "the pit wasn't dug");
     }
 }

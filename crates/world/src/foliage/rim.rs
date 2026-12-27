@@ -93,7 +93,7 @@ fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, m
 mod tests {
     use super::*;
     use crate::{edits::EditStore, lod::{node_buffer, BoundsCache}};
-    use atlas_voxel::Sample;
+    use atlas_voxel::{size::{level_as_wide, units, PER_UNIT}, Sample};
 
     /// What a node's few columns say is what the whole node says, dug ground too: every tree
     /// found is one of its own, and each that stands near a side is found.
@@ -102,15 +102,16 @@ mod tests {
         let gen = WorldGen::default();
         let mut edits = EditStore::default();
         // A trench through the woods, a unit or two under the grass.
-        for x in -1000..-600 {
-            for z in -200..-190 {
-                let y = gen.shape(x as f32, z as f32).height as i32;
-                (y - 1..y + 3).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
+        let samples = |v: i32| (v as f32 * PER_UNIT) as i32;
+        for x in samples(-1000)..samples(-600) {
+            for z in samples(-200)..samples(-190) {
+                let y = samples(gen.shape(units(x), units(z)).height as i32);
+                (y - samples(1)..y + samples(3)).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
             }
         }
         let (mut near, mut all) = (0, 0);
-        for level in 0..3u8 {
-            let at = NodeKey::holding(IVec3::new(-795, gen.shape(-795.0, -194.0).height as i32, -194), level);
+        for level in 0..=level_as_wide(2) {
+            let at = NodeKey::at(Vec3::new(-795.0, gen.shape(-795.0, -194.0).height, -194.0), level);
             for i in 0..27 {
                 let key = NodeKey { level, index: at.index + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1 };
                 let lo = key.sample_origin();

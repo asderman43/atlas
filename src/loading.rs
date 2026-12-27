@@ -120,6 +120,15 @@ fn load_textures(shape: Shape) -> Layers {
     layers
 }
 
+/// Says so if the game's `chunks.yaml` was changed since it was built (`atlas_voxel::size`).
+fn check_sizes() {
+    let path = crate::asset_dir().join("world/chunks.yaml");
+    let changed = atlas_voxel::size::not_built_in(&std::fs::read_to_string(&path).unwrap_or_default());
+    if !changed.is_empty() {
+        warn!("{}: {} not as the game was built, which goes on as it was: `cargo run` builds it again", path.display(), changed.join(", "));
+    }
+}
+
 /// How the world is made: the game's file, or the one of `--generation`.
 fn generation() -> atlas_world::generator::Params {
     let path = config().generation.clone().unwrap_or_else(|| crate::asset_dir().join("world/generation.yaml"));
@@ -132,6 +141,7 @@ fn generation() -> atlas_world::generator::Params {
 /// terrain node around the camera.
 pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
+    check_sizes();
     let mut generator = WorldGen::new(generation());
     // The last save, if there is one to load.
     let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));

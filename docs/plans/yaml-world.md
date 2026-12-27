@@ -11,7 +11,8 @@ input": the choices below are ours. Chunk size and LOD are a plan of their own, 
 ## Now
 
 - Built on `feature/yaml-world`, reviewed by an agent, its findings fixed. Not pushed, no PR yet.
-- Next: the PR into `dev` (`finish-feature`). Then [yaml-chunks](yaml-chunks.md), once agreed.
+- [yaml-chunks](yaml-chunks.md) is built on the same branch.
+- Next: the world lab (its own branch) merged in here, then the PR into `dev` (`finish-feature`).
 
 ## What there was
 

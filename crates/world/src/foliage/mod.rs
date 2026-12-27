@@ -39,6 +39,11 @@ pub const CELL: i32 = 6;
 /// wide (level 0, by default), or the finest there are.
 pub const NEAR: u8 = level_as_wide(0);
 
+/// Whether a chunk of `level` has grass and mushrooms ([`NEAR`]).
+pub const fn is_near(level: u8) -> bool {
+    level < NEAR + 1
+}
+
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

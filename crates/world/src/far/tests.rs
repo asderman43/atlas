@@ -3,7 +3,7 @@
 use bevy_math::prelude::*;
 
 use atlas_mesh::{caps::Outline, chunk, packed::Indexes, sky::Sky, Masks, Packed};
-use atlas_voxel::VoxelBuffer;
+use atlas_voxel::{size::{level_as_wide, units}, VoxelBuffer};
 
 use super::{codec::{decode, encode}, FarCache, FarChunk, FarSurface};
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     foliage::{place, Felled, Kind, Tree},
     generator::WorldGen,
     lod::{node_buffer, BoundsCache, NodeKey},
-    terrain::CHUNK,
+    terrain::{CHUNK, STRIDE},
 };
 
 fn surface(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer) -> Option<FarSurface> {
@@ -40,7 +40,8 @@ pub(super) fn small() -> FarSurface {
     let outline = Outline::from_bytes(&mut &bytes[..], CHUNK, 0).expect("a corner of rock");
     let mut outlines: [Option<Outline>; 6] = Default::default();
     outlines[0] = Some(outline);
-    let root = Vec3::new(-1500.0, 20.0, 3000.0);
+    // In chunk (-2, 0, 3) of level 4.
+    let root = Vec3::new(-1500.0, 20.0, 3000.0) * (units(STRIDE as i32) / 60.0);
     let tree = Tree { cell: IVec2::new(-4, 8), root, kind: Kind::Acacia, scale: 1.2, yaw: 0.5, lean: Vec2::splat(0.02), tint: -0.3, dry: 0.4, autumn: 0.1 };
     FarSurface { ground, outlines, trees: vec![tree] }
 }
@@ -52,7 +53,7 @@ fn what_is_read_back_is_what_was_made() {
     let cache = FarCache::new(dir.clone(), gen.seed, "0123456789abcdef", gen.fingerprint());
     let (mut trees, mut surfaces) = (0, 0);
     for index in [IVec3::ZERO, IVec3::new(1, 0, -1), IVec3::new(-2, 0, 1)] {
-        let key = NodeKey { level: 4, index };
+        let key = NodeKey { level: level_as_wide(4), index };
         let buffer = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()).expect("ground at sea level");
         let Some(made) = surface(key, &gen, &buffer) else { continue };
         surfaces += 1;

@@ -827,8 +827,9 @@ mod tests {
     fn the_cache_knows_the_sky_is_empty() {
         let gen = WorldGen::default();
         let cache = BoundsCache::default();
-        let ground = NodeKey { level: 0, index: IVec3::new(-8, 0, 10) };
-        let sky = NodeKey { level: 0, index: IVec3::new(-8, 6, 10) };
+        let on = Vec3::new(-450.0, gen.shape(-450.0, 630.0).height, 630.0);
+        let ground = NodeKey::at(on, 0);
+        let sky = NodeKey::at(on + Vec3::Y * 340.0, 0);
         assert!(!cache.known_empty(sky));
         assert!(node_buffer(ground, &gen, &Overlay::default(), &cache).is_some());
         assert!(cache.known_empty(sky) && !cache.known_empty(ground));

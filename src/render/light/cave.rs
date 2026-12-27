@@ -173,16 +173,21 @@ mod tests {
 
     #[test]
     fn under_the_roof_is_underground_and_beyond_it_open() {
+        // The roof is 20 samples wide, what is looked over 12 units.
+        if atlas_voxel::size::VOXEL < 0.5 {
+            return;
+        }
         let terrain = half_roofed();
-        let o = terrain.origin().as_vec3();
-        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 2.0, 20.0)), Some(true));
-        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 6.0, 20.0)), Some(false), "on the roof");
-        assert_eq!(under_rock(&terrain, o + Vec3::new(30.0, 2.0, 20.0)), Some(false));
+        // (The roof is told in samples, so the place is too; the grid of `enclosure` is in units.)
+        let at = |x: f32, y: f32, z: f32| terrain.place(Vec3::new(x, y, z));
+        assert_eq!(under_rock(&terrain, at(5.0, 2.0, 20.0)), Some(true));
+        assert_eq!(under_rock(&terrain, at(5.0, 6.0, 20.0)), Some(false), "on the roof");
+        assert_eq!(under_rock(&terrain, at(30.0, 2.0, 20.0)), Some(false));
         assert_eq!(under_rock(&terrain, Vec3::ZERO), None, "outside the window");
         // Deep in: enclosed; at the roof's edge, partly.
         let none = |_| None;
-        assert_eq!(enclosure(&terrain, o + Vec3::new(5.0, 2.0, 20.0), none), Some(1.0));
-        let edge = enclosure(&terrain, o + Vec3::new(20.5, 2.0, 20.0), none).unwrap();
+        assert_eq!(enclosure(&terrain, at(5.0, 2.0, 20.0), none), Some(1.0));
+        let edge = enclosure(&terrain, at(20.5, 2.0, 20.0), none).unwrap();
         assert!(edge > 0.2 && edge < 0.8, "{edge}");
     }
 

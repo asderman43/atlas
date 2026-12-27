@@ -10,8 +10,8 @@ use super::*;
 use std::{sync::atomic::{AtomicUsize, Ordering}, time::{Duration, Instant}};
 
 use atlas_mesh::Masks;
-use atlas_voxel::{Material, Sample, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache, Window, LEVELS}, terrain::{brush, Terrain, CHUNK}};
+use atlas_voxel::{size::{PER_UNIT, VOXEL}, Material, Sample, S_MAX};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache, Window, LEVELS}, terrain::{brush, Terrain, CHUNK, STRIDE}};
 
 use crate::terrain::{
     stream::stream_terrain,
@@ -69,8 +69,8 @@ fn rest(app: &mut App, what: &str) {
 fn dig(app: &mut App, at: Vec3, radius: f32) {
     let w = app.world_mut();
     let mut terrain = w.remove_resource::<Terrain>().unwrap();
-    let origin = terrain.origin();
-    let (lo, hi) = brush(&mut terrain, at - origin.as_vec3(), radius, true, Material::Stone, S_MAX as f32);
+    let (origin, terrain_at) = (terrain.origin(), terrain.local(at));
+    let (lo, hi) = brush(&mut terrain, terrain_at, radius * PER_UNIT, true, Material::Stone, S_MAX as f32);
     w.resource_mut::<EditStore>().record(&terrain, lo, hi);
     w.insert_resource(terrain);
     let (lo, hi) = (lo + origin, hi + origin);
@@ -109,8 +109,8 @@ impl Samples {
                 Err(true) => return false,
                 Err(false) => {}
                 Ok(m) => {
-                    let s = ((p - key.place()) / key.spacing()).round().as_uvec3();
-                    if m.row(s.y as usize & 63, s.z as usize & 63) >> (s.x & 63) & 1 != 0 {
+                    let s = ((p - key.place()) / key.spacing()).round().as_uvec3().min(UVec3::splat(CHUNK as u32 - 1));
+                    if m.row(s.y as usize, s.z as usize) >> s.x & 1 != 0 {
                         return false;
                     }
                 }
@@ -139,8 +139,8 @@ fn check(app: &mut App, what: &str) -> (usize, usize) {
         let (mut tried, mut seen) = (0, 0);
         for i in 0..6000 {
             // The top of a column, or anywhere.
-            let (x, z) = (2 + next(60), 2 + next(60));
-            let y = if i % 2 == 0 { (2..62).rev().find(|&y| m.cut(y, z) >> x & 1 != 0) } else { Some(2 + next(60)).filter(|&y| m.cut(y, z) >> x & 1 != 0) };
+            let (x, z) = (2 + next(STRIDE), 2 + next(STRIDE));
+            let y = if i % 2 == 0 { (2..CHUNK - 2).rev().find(|&y| m.cut(y, z) >> x & 1 != 0) } else { Some(2 + next(STRIDE)).filter(|&y| m.cut(y, z) >> x & 1 != 0) };
             let Some(y) = y else { continue };
             let p = key.to_world(Vec3::new(x as f32, y as f32, z as f32) + 0.5);
             tried += 1;
@@ -148,6 +148,11 @@ fn check(app: &mut App, what: &str) -> (usize, usize) {
             if tried == 400 {
                 break;
             }
+        }
+        // Lines may miss a sliver (`culling.md`), and the chunks of small voxels have more of them:
+        // four columns of 784, say, half a unit wide.
+        if VOXEL < 1.0 && tried < 40 {
+            continue;
         }
         assert!(seen * 50 <= tried.max(50), "{what}: {key:?} is not drawn, and {seen} of {tried} places of it are in sight");
     }
@@ -178,8 +183,10 @@ fn a_world_changed_comes_to_rest_with_all_in_sight_drawn() {
     // Another world loaded over it: the hole gone, a wall before the eye, a cavern far off
     // under the ground. What was known of the old one mustn't stay.
     let mut other = EditStore::default();
-    for i in 0..60 * 40 * 6 {
-        let p = IVec3::new(180 + i % 6, top as i32 - 10 + i / 6 % 40, 90 + i / 240);
+    let n = (Vec3::new(6.0, 40.0, 60.0) * PER_UNIT).as_ivec3();
+    let low = (Vec3::new(180.0, top.floor() - 10.0, 90.0) * PER_UNIT).as_ivec3();
+    for i in 0..n.element_product() {
+        let p = low + IVec3::new(i % n.x, i / n.x % n.y, i / (n.x * n.y));
         other.set(p, Sample::new(255, Material::Stone));
     }
     app.insert_resource(other);

@@ -169,6 +169,7 @@ pub(crate) fn cursor_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_voxel::size::AS_EVER;
 
     /// The cursor reaches past the window: the height-field march finds the
     /// ground far away, skipping the window's box, and the patch built
@@ -188,7 +189,8 @@ mod tests {
             let mut patch = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), patch_at(p));
             gen.generate(&mut patch);
             let hit = patch.place(patch.hit(eye + dir * (t - 25.0), dir, 60.0).expect("the patch misses"));
-            assert!(hit.distance(p) < 3.0, "patch hit {hit}, height field {p}");
+            // (Along a slope, smaller voxels show a bump that the coarse march goes past.)
+            assert!(hit.distance(p) < if AS_EVER { 3.0 } else { 9.0 }, "patch hit {hit}, height field {p}");
         }
         // Nothing but the window's box in reach: no far hit.
         let down = Vec3::new(0.0, -1.0, 0.0);

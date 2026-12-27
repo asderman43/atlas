@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isosurface_bench/culling]
 ---
 
@@ -16,7 +16,7 @@ One rule for caves, hills and mountains, up to level 3 (about 1 km; further: "Fa
 
 ## Far chunks (`src/visibility/far.rs`)
 
-`is_far`: level 4 and up, which `select` gives no nearer than 960 units. Why: `docs/decisions/2026-12-26-far-chunks.md`.
+`is_far`: chunks as wide as those of level 4 by default, and wider (`level_as_wide`), which `select` gives no nearer than 960 units. Why: `docs/decisions/2026-12-26-far-chunks.md`.
 
 - **To the fan each is open air**, from the pass its key is first in the list of chunks until it leaves it (`Sight::turn` sends `Learned(Air)` and `Forget`). Lines go through to what is behind, and never ask for one. Not left out of the list: a line that finds no chunk ends there.
 - `Sight::learned` and `forget` keep `known`, `air` and `rock` true for a far chunk, but send the fan nothing about it.
@@ -28,6 +28,8 @@ One rule for caves, hills and mountains, up to level 3 (about 1 km; further: "Fa
 - Tests: `src/visibility/world_tests/far.rs` (all there and drawn), `sight.rs` (rank; no line meets or asks for one).
 
 ## The lines (`crates/visibility`)
+
+**All of the fan, `Grid` and `Words` count in samples**, the eye and its speed too: `Sight::turn` multiplies by `PER_UNIT`. `objects` is in world units.
 
 - **`fan/`**: `Fan::look` chooses some 500 lines a pass, by what earlier passes met, then `Fan::follow` follows them all and writes down what they found. Following changes nothing (`&self`). What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A chunk no line gets to costs nothing.
 - **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.

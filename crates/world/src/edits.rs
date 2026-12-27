@@ -307,7 +307,9 @@ mod tests {
         assert_eq!(store.samples().count(), 3);
 
         // A window at an offset picks up only its own.
-        let mut terrain = Terrain::new_at(UVec3::new(1, 1, 1), IVec3::new(1, 0, 1));
+        let p = IVec3::new(70, 16, 91);
+        let chunk = p.div_euclid(IVec3::splat(STRIDE as i32)) * IVec3::new(1, 0, 1);
+        let mut terrain = Terrain::new_at(UVec3::new(1, 1, 1), chunk);
         store.apply(&mut terrain);
         let o = terrain.origin();
         // The others are outside it: nothing else changed.
