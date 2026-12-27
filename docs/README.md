@@ -48,6 +48,8 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
 - [far-chunks](plans/far-chunks.md): far chunks to 5 km, drawn without the culling (agreed)
+- [yaml-world](plans/yaml-world.md): generation, textures and materials from YAML files (agreed)
+- [yaml-chunks](plans/yaml-chunks.md): chunk size and LOD from a YAML file (proposed)
 - [ideas](plans/ideas.md): blending textures by a mask (proposed); far chunks on disk (built)
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
