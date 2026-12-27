@@ -17,7 +17,7 @@ use bevy::{
 
 use crate::dev::config::config;
 use crate::render::{terrain::material::TerrainMaterial, MainCamera};
-use atlas_world::generator::WorldGen;
+use atlas_world::generator::{Biome, Climate, WorldGen};
 use crate::terrain::stream::TerrainLod;
 
 /// Texels per side.
@@ -58,21 +58,10 @@ pub struct Tint {
 /// A tint's channels are held as shares of this.
 pub(crate) const TINT_MAX: f32 = 2.0;
 
-/// The grass's tint and the share of badlands in a climate (`docs/design/biomes.md`, the
-/// same weights as `WorldGen`'s biomes).
-pub fn tint(heat: f32, moist: f32) -> (Tint, f32) {
-    let step = |lo: f32, hi: f32, v: f32| {
-        let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let desert = step(0.56, 0.66, heat) * step(0.49, 0.39, moist);
-    let tundra = step(0.36, 0.27, heat);
-    let savanna = step(0.6, 0.68, heat) * (1.0 - desert);
-    let temperate = 1.0 - (desert + savanna + tundra).min(1.0);
-    let lush = step(0.6, 0.7, moist) * temperate;
-    let plains = step(0.42, 0.33, moist) * temperate;
-    // Under autumn woods: olive, toward gold.
-    let autumn = step(0.47, 0.41, heat) * (1.0 - tundra) * step(0.4, 0.5, moist);
+/// The grass's tint and the share of badlands where the biomes are so (`docs/design/biomes.md`).
+pub fn tint(biome: Biome) -> (Tint, f32) {
+    // (Under autumn woods the grass is olive, toward gold.)
+    let Biome { desert, savanna, tundra, lush, plains, autumn } = biome;
     let mut out = Tint { keep: 1.0, tint: Vec3::ZERO };
     // Toward each biome's colour at the grass's own brightness.
     for (colour, by) in [
@@ -89,11 +78,11 @@ pub fn tint(heat: f32, moist: f32) -> (Tint, f32) {
 }
 
 /// The two textures of a baked map: the grass's tint (RGB of [`TINT_MAX`], A `keep`), and badlands.
-pub fn textures(map: &[u8]) -> [Image; 2] {
+pub fn textures(gen: &WorldGen, map: &[u8]) -> [Image; 2] {
     let (mut tints, mut badlands) = (Vec::with_capacity(map.len()), Vec::with_capacity(map.len() / 4));
     let unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     for t in map.as_chunks::<4>().0 {
-        let (tint, bad) = tint(t[0] as f32 / 255.0, t[1] as f32 / 255.0);
+        let (tint, bad) = tint(gen.biome(Climate { heat: t[0] as f32 / 255.0, moist: t[1] as f32 / 255.0 }));
         let [r, g, b] = (tint.tint / TINT_MAX).to_array().map(unorm);
         tints.extend([r, g, b, unorm(tint.keep)]);
         badlands.push(unorm(bad));
@@ -104,8 +93,8 @@ pub fn textures(map: &[u8]) -> [Image; 2] {
 }
 
 /// The start's climate everywhere, in one texel, to bind before the first bake lands.
-pub fn neutral_images() -> [Image; 2] {
-    textures(&[128, 128, 0, 255])
+pub fn neutral_images(gen: &WorldGen) -> [Image; 2] {
+    textures(gen, &[128, 128, 0, 255])
 }
 
 impl ClimateMap {
@@ -172,7 +161,7 @@ pub fn follow_climate(
     let gen = lod.gen.clone();
     map.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         let started = std::time::Instant::now();
-        let map = textures(&bake(&gen, origin, texel));
+        let map = textures(&gen, &bake(&gen, origin, texel));
         info!("climate map made in {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
         (origin, map)
     }));
@@ -185,6 +174,7 @@ mod tests {
     /// The start's grass is the texture's own, and a savanna's is straw: more red than green.
     #[test]
     fn the_start_tints_nothing_and_a_savanna_much() {
+        let tint = |heat, moist| tint(WorldGen::default().biome(Climate { heat, moist }));
         let (start, bad) = tint(128.0 / 255.0, 128.0 / 255.0);
         assert_eq!((start, bad), (Tint { keep: 1.0, tint: Vec3::ZERO }, 0.0));
         let (savanna, bad) = tint(0.8, 0.6);

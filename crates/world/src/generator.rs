@@ -100,8 +100,15 @@ impl WorldGen {
         WorldGen { seed: params.world.seed, window: Vec2::new(w.x, w.z), rules: Arc::new(rules) }
     }
 
-    /// The values it is made by. Its seed is [`Self::seed`], not theirs: a saved world keeps
-    /// its own.
+    /// The same with another seed: a saved world keeps its own.
+    pub fn with_seed(&self, seed: u32) -> Self {
+        let mut params = *self.params();
+        params.world.seed = seed;
+        WorldGen { window: self.window, ..WorldGen::new(params) }
+    }
+
+    /// The values it is made by. Its seed is [`Self::seed`], which a test may
+    /// set alone.
     #[inline(always)]
     pub fn params(&self) -> &Params {
         &self.rules.params

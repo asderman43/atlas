@@ -73,6 +73,8 @@ pub struct Config {
     pub save: Option<PathBuf>,
     /// `ATLAS_FRESH`: neither load nor save. Set by `ATLAS_REPLAY` too.
     pub fresh: bool,
+    /// `--generation`: how the world is made, instead of the game's own file (`settings::generation`).
+    pub generation: Option<PathBuf>,
     /// `ATLAS_REPLAY=dir`: play a recording back (`dev/replay.rs`): its
     /// camera path and keys, on a fresh world; exits at its end.
     pub replay: Option<PathBuf>,
@@ -181,6 +183,7 @@ impl Config {
             }),
             save: get("ATLAS_SAVE").filter(|p| !p.is_empty()).map(PathBuf::from),
             fresh: set("ATLAS_FRESH") || set("ATLAS_REPLAY"),
+            generation: get("generation").map(PathBuf::from),
             replay: get("ATLAS_REPLAY").map(PathBuf::from),
             debug: set("ATLAS_DEBUG"),
             commands: get("ATLAS_CMD").map_or_else(Vec::new, |c| c.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),

@@ -19,6 +19,8 @@ pub struct Row {
     pub section: &'static str,
     pub name: &'static str,
     pub help: &'static str,
+    /// What it takes: `0.0 to 40.0`.
+    pub range: &'static str,
     /// The value in `Params`, as the file has it.
     pub get: fn(&Params) -> String,
     /// Reads a value into `Params`; else what was expected, and nothing is changed.
@@ -91,11 +93,15 @@ macro_rules! params {
         #[derive(Clone, Copy, Debug, Default, PartialEq)]
         pub struct Params { $(pub $section: $Section,)* }
 
+        /// The sections, and what each is about.
+        pub const SECTIONS: &[(&str, &str)] = &[$((stringify!($section), concat!($($about, "\n"),*)),)*];
+
         /// Every line of the file, in its order.
         pub const ROWS: &[Row] = &[$($(Row {
             section: stringify!($section),
             name: stringify!($name),
             help: $help,
+            range: concat!(stringify!($lo), " to ", stringify!($hi)),
             get: |p| Value::write(p.$section.$name),
             set: |p, text| {
                 p.$section.$name = <$kind as Value>::read(text, $default, $lo, $hi)?;
@@ -150,7 +156,7 @@ params! {
         peak_height: f32 = 400.0, 0.0 to 800.0;
         /// Size of a peak.
         peak_size: f32 = 380.0, 60.0 to 3000.0;
-        /// Where massifs are terraced: from where, and where wholly. Lower for more; -1 to 1.
+        /// Where massifs are terraced: from where, and where wholly. Lower for more.
         mesa: Pair = (0.2, 0.26), -1.0 to 1.0;
         /// Height of a terrace, at the least and at the most.
         terrace: Pair = (4.5, 8.0), 1.5 to 60.0;
@@ -250,7 +256,7 @@ params! {
         crawl_widen: f32 = 0.04, 0.0 to 0.4;
         /// Size of their windings.
         crawl_size: f32 = 24.0, 10.0 to 300.0;
-        /// Where tunnels break through the surface: from where, and where wholly. Lower for more; -1 to 1.
+        /// Where tunnels break through the surface: from where, and where wholly. Lower for more.
         entrances: Pair = (0.42, 0.58), -1.0 to 1.0;
         /// Where there are ravines, likewise.
         ravines: Pair = (0.15, 0.4), -1.0 to 1.0;

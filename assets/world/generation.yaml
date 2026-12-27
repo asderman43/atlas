@@ -1,0 +1,191 @@
+# How the world is made. Read when atlas starts; another file for one run: --generation FILE.
+# A line left out takes its default, and one that won't do is said in the log.
+# Lengths are in units: a tree is about 8 tall. In brackets: the least and the most a line takes.
+#
+# A change shows in a world you have too, wherever you haven't been yet: chunks you have
+# visited stay as they are saved, with a step at their edge. `cargo run -- --fresh` shows
+# it all new, and saves nothing.
+
+# The world as a whole.
+world:
+  # Which world. A world already saved keeps its own. (0 to 4294967295)
+  seed: 7
+
+# Lowlands and hills. Sizes are in units, one hill or bay to the next.
+land:
+  # Height of the lowlands. The lowest ground is 11 under it, inland ground starts 7 over it. (6 to 100)
+  base_level: 17.3
+  # Size of the continents. (500 to 100000)
+  continent_size: 9000
+  # How much is inland: more for less lowland, 0 for about half. (-0.6 to 0.6)
+  inland: 0.1
+  # How high hills rise and dip. (0 to 40)
+  hill_height: 8
+  # Size of the hills. (30 to 2000)
+  hill_size: 190
+  # The smaller bumps on them. (0 to 15)
+  bump_height: 2.5
+  # Size of the bumps. (12 to 500)
+  bump_size: 45
+  # Size of the regions that are gentle or wild. (500 to 100000)
+  wild_size: 7000
+  # Hills in gentle regions and in wild ones, as a share of their height. (0 to 4)
+  roughness: [0.45, 1.7]
+  # How far all shapes are pushed about, so that none is round. (0 to 400)
+  warp: 90
+  # Size of those pushes. (100 to 5000)
+  warp_size: 420
+
+# Mountains, terraces and meadows. Summits ease off above 600: none reaches 690.
+mountains:
+  # Size of the regions between mountain chains. (500 to 100000)
+  range_size: 6000
+  # Height of the massifs far from the start, over those near it (40). (0 to 800)
+  massif_height: 330
+  # Size of a massif. (100 to 10000)
+  massif_size: 950
+  # Size of the ridges on it. (40 to 3000)
+  ridge_size: 330
+  # How much the great peaks add along the chains. (0 to 800)
+  peak_height: 400
+  # Size of a peak. (60 to 3000)
+  peak_size: 380
+  # Where massifs are terraced: from where, and where wholly. Lower for more. (-1 to 1)
+  mesa: [0.2, 0.26]
+  # Height of a terrace, at the least and at the most. (1.5 to 60)
+  terrace: [4.5, 8]
+  # Height of the high meadows, at the least and at the most. (20 to 500)
+  meadow: [150, 250]
+  # Size of the regions with meadows. (300 to 50000)
+  meadow_size: 3500
+
+# Climate. Heat and moisture run from 0 to 1. A pair is where a biome begins and where it
+# is whole. The start is 0.5 and 0.5, whatever is set.
+biomes:
+  # Size of hot and cold regions. (300 to 100000)
+  heat_size: 5200
+  # Size of wet and dry regions. (300 to 100000)
+  moisture_size: 3900
+  # The world's heat: more for a hotter world. (0 to 1)
+  heat: 0.5
+  # The world's moisture: more for a wetter world. (0 to 1)
+  moisture: 0.5
+  # How far heat and moisture go to both sides. (0 to 2)
+  contrast: 0.75
+  # Heat of deserts. (0.51 to 2)
+  desert_heat: [0.56, 0.66]
+  # Moisture of deserts. (-1 to 2)
+  desert_moisture: [0.49, 0.39]
+  # Heat of the savanna. (0.51 to 2)
+  savanna_heat: [0.6, 0.68]
+  # Heat of the tundra. (-1 to 0.49)
+  tundra_heat: [0.36, 0.27]
+  # Moisture of closed, wet forest. (0.51 to 2)
+  lush_moisture: [0.6, 0.7]
+  # Moisture of open plains. (-1 to 0.49)
+  plains_moisture: [0.42, 0.33]
+  # Heat of autumn woods. (-1 to 0.49)
+  autumn_heat: [0.47, 0.41]
+  # Height of the dunes, at the least and at the most. (0 to 40)
+  dune_height: [3, 9]
+  # From one dune to the next. (15 to 500)
+  dune_size: 42
+
+# Snow and what lies under the ground's surface.
+ground:
+  # Snow lies above this height. (0 to 700)
+  snow_line: 300
+  # How far that line wanders up and down. (0 to 200)
+  snow_waver: 30
+  # The steepest slope snow holds on (1 is 45 degrees). (0 to 3)
+  snow_slope: 0.75
+  # How much higher the line is on slopes in the sun, and lower on the others. (0 to 200)
+  snow_sun: 45
+  # How deep under grass dirt begins, and stone. (0.5 to 40)
+  soil: [1.5, 5]
+  # How deep snow lies on the stone. (0.5 to 40)
+  snow_depth: 1.5
+  # How deep sand lies on it. (0.5 to 40)
+  sand_depth: 3
+  # How deep dirt lies on it, where dirt is the surface. (0.5 to 40)
+  dirt_depth: 4
+  # Deep stone begins below this height. (-120 to 300)
+  deep_stone: -10
+  # Half the height in which it takes over. (0.5 to 60)
+  deep_stone_blend: 8
+  # How far cliffs are hollowed and lean out. (0 to 8)
+  cliff_roughness: 3
+  # Size of those hollows. (8 to 200)
+  cliff_size: 22
+
+# Caves. None but the shallow ones within 300 of the start. The deepest close at -116.
+caves:
+  # Radius of the shallow tunnels, in the noise's units; 0 for none. (0 to 0.5)
+  shallow_width: 0.11
+  # Size of their windings. (12 to 400)
+  shallow_size: 45
+  # How rare caverns are: 0.4 for very many, 1.2 for none. (0.35 to 1.5)
+  cavern_rarity: 0.6
+  # Width of a cavern. (20 to 600)
+  cavern_size: 90
+  # Height of a cavern. (12 to 200)
+  cavern_height: 45
+  # No cavern is nearer the surface than this. (6 to 100)
+  cavern_cover: 12
+  # How rare pillars are in them: 0 for very many, 1 for none. (-0.5 to 1.5)
+  pillar_rarity: 0.45
+  # From one pillar to the next. (8 to 200)
+  pillar_size: 16
+  # Percent of places in caverns where stalactites or stalagmites may stand. (0 to 100)
+  stalactites: 80
+  # Radius of the long tunnels, in the noise's units; 0 with tunnel_widen 0 for none. (0 to 0.4)
+  tunnel_width: 0.05
+  # How much wider they get. (0 to 0.4)
+  tunnel_widen: 0.07
+  # Size of their windings. (16 to 600)
+  tunnel_size: 70
+  # Radius of the narrow crawlways; 0 with crawl_widen 0 for none. (0 to 0.4)
+  crawl_width: 0.08
+  # How much wider they get. (0 to 0.4)
+  crawl_widen: 0.04
+  # Size of their windings. (10 to 300)
+  crawl_size: 24
+  # Where tunnels break through the surface: from where, and where wholly. Lower for more. (-1 to 1)
+  entrances: [0.42, 0.58]
+  # Where there are ravines, likewise. (-1 to 1)
+  ravines: [0.15, 0.4]
+  # Half a ravine's width at the top, at the least and at the most. (0 to 60)
+  ravine_width: [4, 10]
+  # A ravine's depth, at the least and at the most. (2 to 130)
+  ravine_depth: [30, 80]
+  # How rare moss is on cave walls: -1 for everywhere, 1 for none. (-1 to 1)
+  moss_rarity: 0.4
+  # Size of its patches. (10 to 400)
+  moss_size: 40
+
+# Trees, grass, flowers and mushrooms.
+plants:
+  # Size of wooded and open regions. (100 to 20000)
+  forest_size: 900
+  # Where a forest begins and is closed. Lower for more forest. (-1 to 2)
+  forest: [0.5, 0.56]
+  # Share of the places in a closed forest that have a tree. (0 to 1)
+  forest_density: 0.9
+  # Size of clearings. (30 to 3000)
+  clearing_size: 150
+  # Share of the places in open country that have a tree. (0 to 1)
+  lone_trees: 0.012
+  # The same on the savanna, added. (0 to 1)
+  savanna_trees: 0.03
+  # Share of the places in a desert that have a cactus. (0 to 1)
+  cacti: 0.035
+  # Heights at which trees get fewer, and end. (0 to 690)
+  tree_line: [95, 160]
+  # How much of the grass there is: 0 for none, 1 for all, up to 1.5 for no gaps on flat ground. (0 to 1.5)
+  grass: 1
+  # Share of the tufts that are flowers. (0 to 1)
+  flowers: 0.035
+  # The same on plains, added. (0 to 1)
+  plains_flowers: 0.14
+  # Share of places in a patch on a cave's floor that have mushrooms. (0 to 1)
+  mushrooms: 0.55

@@ -14,11 +14,11 @@ use crate::dev::span;
 
 /// The cache under `data`, tidied in the background; `None` with `--experiment nofarcache`, or
 /// `nopatches` (chunks then have no outlines to save).
-pub(crate) fn open(data: &Path, seed: u32) -> Option<Arc<FarCache>> {
+pub(crate) fn open(data: &Path, gen: &WorldGen) -> Option<Arc<FarCache>> {
     if crate::dev::exp("nofarcache") || crate::dev::exp("nopatches") {
         return None;
     }
-    let cache = Arc::new(FarCache::new(data.join("cache/far"), seed, env!("ATLAS_FAR_SOURCES")));
+    let cache = Arc::new(FarCache::new(data.join("cache/far"), gen.seed, env!("ATLAS_FAR_SOURCES"), gen.fingerprint()));
     let tidied = cache.clone();
     IoTaskPool::get().spawn(async move { tidied.tidy() }).detach();
     Some(cache)
