@@ -49,7 +49,17 @@ fn worlds_of_other_values_hold_too() {
                 }
             }
         }
-        let gen = WorldGen::new(params);
+        // Layers of any kind anywhere, and half of the worlds without some of the land's terms.
+        for i in 0..next(4) {
+            let mut layer = params::Layer::new(&format!("layer {i}"));
+            (layer.kind, layer.place) = (params::Noise::ALL[next(4) as usize].0, params::Where::ALL[next(11) as usize].0);
+            (layer.size, layer.height, layer.pattern) = (12.0 + next(900) as f32, next(401) as f32 - 200.0, next(1001));
+            params.layers.push(layer);
+        }
+        for row in params::ROWS.iter().filter(|r| r.section == "terms") {
+            (row.set)(&mut params, if next(4) == 0 { "off" } else { "on" }).unwrap();
+        }
+        let gen = WorldGen::new(params.clone());
         assert_ne!(gen.fingerprint(), WorldGen::default().fingerprint());
         for i in 0..4000 {
             let p = Vec2::new((i * 7919 % 40_009) as f32 - 20_000.0, (i * 104_729 % 40_013) as f32 - 20_000.0);
@@ -69,6 +79,20 @@ fn worlds_of_other_values_hold_too() {
 fn bounds_hold_on_the_roughest_cliffs() {
     let mut params = Params::default();
     params.ground.cliff_roughness = 8.0;
+    bounds_hold(params);
+}
+
+/// The same with layers steeper than any land of its own.
+#[test]
+fn bounds_hold_with_steep_layers() {
+    let mut params = Params::default();
+    for (name, kind, size, height) in [("crags", params::Noise::Ridges, 60.0, 120.0), ("pits", params::Noise::Plateaus, 90.0, -80.0)] {
+        params.layers.push(params::Layer { kind, size, height, ..params::Layer::new(name) });
+    }
+    bounds_hold(params);
+}
+
+fn bounds_hold(params: Params) {
     let gen = WorldGen::new(params);
     let mut steep = 0;
     // Footprints among the great mountains, and the few samples next to what is not known uniform.
@@ -102,12 +126,45 @@ fn are_alike(gen: &WorldGen) {
 
 #[test]
 fn eight_shapes_are_one_after_another() {
-    let gen = WorldGen::default();
+    let mut layered = Params::default();
+    for (i, (kind, ..)) in params::Noise::ALL.iter().enumerate() {
+        layered.layers.push(params::Layer { kind: *kind, place: params::Where::ALL[i * 2].0, ..params::Layer::new("one") });
+    }
+    for gen in [WorldGen::default(), WorldGen::new(layered)] {
+        eight_are_one_after_another(&gen);
+    }
+}
+
+/// Layers do what they say: one under 0 digs, one that isn't active or is for other land does
+/// nothing, and leaving out a term changes the world.
+#[test]
+fn layers_and_terms_change_the_land_they_are_for() {
+    let plain = WorldGen::default();
+    let at: Vec<Vec2> = (0..4000).map(|i| Vec2::new((i * 7919 % 40_009) as f32 - 20_000.0, (i * 104_729 % 40_013) as f32 - 20_000.0)).collect();
+    let before = plain.shapes_at(&at);
+    let with = |layer: params::Layer| WorldGen::new(Params { layers: vec![layer], ..Params::default() }).shapes_at(&at);
+    let layer = params::Layer { kind: params::Noise::Ridges, height: -20.0, place: params::Where::Desert, ..params::Layer::new("pits") };
+    let mut dug = 0;
+    for (a, b) in with(layer.clone()).iter().zip(&before) {
+        assert!(a.height <= b.height && a.height >= b.height - 20.01 && (b.biome.desert > 0.0 || a.height == b.height));
+        dug += (a.height < b.height - 1.0) as usize;
+    }
+    assert!(dug > 50, "{dug}");
+    assert!(with(params::Layer { active: false, ..layer }).iter().zip(&before).all(|(a, b)| a.height == b.height));
+    for row in params::ROWS.iter().filter(|r| r.section == "terms") {
+        let mut params = Params::default();
+        (row.set)(&mut params, "off").unwrap();
+        let changed = WorldGen::new(params).shapes_at(&at).iter().zip(&before).filter(|(a, b)| a.height != b.height).count();
+        assert!(changed > 10, "{}: {changed}", row.name);
+    }
+}
+
+fn eight_are_one_after_another(gen: &WorldGen) {
     for (origin, step) in [(IVec2::new(-40, -40), 9), (IVec2::new(-2000, 1000), 61), (IVec2::new(3500, 2500), 7), (IVec2::new(-60_000, 30_000), 997)] {
         let n = [21, 20];
         let (mut quick, mut portable) = (Vec::new(), Vec::new());
-        shapes(&gen, origin, step, n, &mut quick);
-        shapes_on::<Eight>(&gen, origin, step, n, &mut portable);
+        shapes(gen, origin, step, n, &mut quick);
+        shapes_on::<Eight>(gen, origin, step, n, &mut portable);
         for (i, s) in quick.iter().enumerate().take(n[0] * n[1]) {
             let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2();
             let one = gen.shape(p.x, p.y);

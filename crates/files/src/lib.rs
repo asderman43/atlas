@@ -1,9 +1,9 @@
 //! The YAML files a world is made by, for the game and for the lab: read, checked against the
 //! tables, and written back.
 //!
-//! - [`generation`]: `assets/world/generation.yaml`, into the generator's `Params`;
-//! - [`materials`]: `assets/textures/terrain/materials.yaml`;
-//! - [`nested`]: YAML with a table in each line, as both have it.
+//! - [`generation`], `assets/world/generation.yaml`, into the generator's `Params`;
+//! - [`materials`], `assets/textures/terrain/materials.yaml`;
+//! - [`nested`], YAML with a table in each line, as both have it.
 //!
 //! What a file says never stops a program: a value that won't do is a warning with its line, and
 //! the default. No engine here, and no log: whoever reads says the warnings.
@@ -27,6 +27,12 @@ pub fn on_off(v: &str) -> Option<bool> {
         "off" | "false" | "no" => Some(false),
         _ => None,
     }
+}
+
+/// `text` as YAML reads it back, in quotes if it holds what could mean something else.
+fn word(text: &str) -> String {
+    let plain = text.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) && text.starts_with(|c: char| c.is_ascii_alphabetic());
+    if plain { text.into() } else { format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")) }
 }
 
 /// The candidate nearest to what was typed, if one is near enough to be meant: each is what to

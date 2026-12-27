@@ -45,7 +45,7 @@ impl ClimateView {
                 self.stale();
             }
         });
-        let Some(rules) = rules else { return None };
+        let rules = rules?;
         let side = (ui.available_width() - 22.0).clamp(120.0, 340.0);
         let (all, _) = ui.allocate_exact_size(vec2(side + 20.0, side + 18.0), Sense::hover());
         let rect = Rect::from_min_size(all.min + vec2(18.0, 0.0), vec2(side, side));

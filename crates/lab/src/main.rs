@@ -14,6 +14,7 @@ mod cut;
 mod cut_view;
 mod doc;
 mod kinds;
+mod layers_view;
 mod map;
 mod map_view;
 mod materials_view;
@@ -41,6 +42,10 @@ impl eframe::App for Window {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{}", shot::HELP);
+        return Ok(());
+    }
     let shot = match shot::Shot::parse(std::env::args().skip(1)) {
         Ok(shot) => shot,
         Err(e) => {

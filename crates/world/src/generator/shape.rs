@@ -4,7 +4,7 @@
 //! worked out only where its weight isn't 0, so a new region or biome costs nothing elsewhere.
 //! [`WorldGen::shape`] is one column of it.
 
-use super::{params, *};
+use super::{layers::Land, params, *};
 use crate::{lanes::Lanes, noise::{fbm2_of as fbm2, ridged2_of as ridged2}};
 
 /// [`Shape`], of [`Lanes::N`] columns.
@@ -110,7 +110,7 @@ impl WorldGen {
     #[inline(always)]
     pub(super) fn shapes<V: Lanes>(&self, x: V, z: V) -> Shapes<V> {
         let s = self.seed;
-        let Params { land: l, mountains: m, biomes: b, caves: k, .. } = self.params();
+        let Params { land: l, mountains: m, terms: t, biomes: b, caves: k, .. } = self.params();
         let c = V::all;
         let (one, half, zero) = (c(1.0), c(0.5), c(0.0));
         let (qx, qz) = self.warped(x, z);
@@ -145,12 +145,12 @@ impl WorldGen {
         let massif_noise = q.slow(m.massif_size, 3, 11);
         let lone = step(-0.05, 0.35, massif_noise);
         let regional = (range * step(-0.35, 0.15, massif_noise)).max(c(0.35) * lone * wild);
-        let massif = lerp(regional, lone, near) * land;
+        let massif = if t.massifs { lerp(regional, lone, near) * land } else { zero };
         let tall = c(40.0) + c(m.massif_height) * step(250.0, 1400.0, from_window);
         let massif = where_over_0!(massif, massif * tall * ridged2(qx / c(m.ridge_size), qz / c(m.ridge_size), 5, s + 23).each(|r| r.powf(1.3)));
         // A narrow transition: half-terraced hills grow risers that are
         // neither cliff nor slope.
-        let mesa = where_over_0!(massif, {
+        let mesa = where_over_0!(if t.terraces { massif } else { zero }, {
             let mesa = step(m.mesa.0, m.mesa.1, q.slow(700.0, 2, 41));
             where_over_0!(mesa, mesa * lerp(step(0.0, 0.2, q.slow(4000.0, 2, 79)), one, near))
         });
@@ -172,7 +172,7 @@ impl WorldGen {
         // where a range runs high and the massif noise agrees, far from the
         // start only. Added after the terraces: peaks aren't mesas.
         let far = step(1200.0, 2400.0, from_window);
-        let peak_mask = step(0.3, 0.8, range) * step(-0.25, 0.25, massif_noise) * land * far;
+        let peak_mask = if t.peaks { step(0.3, 0.8, range) * step(-0.25, 0.25, massif_noise) * land * far } else { zero };
         let peaks = where_over_0!(peak_mask, {
             // Broad bodies (a slow noise) with ridged crests on them: a
             // sharp ridged noise alone made a forest of needles.
@@ -184,7 +184,7 @@ impl WorldGen {
         // Meadows: high grassy plateaus between the ranges, on a gentle
         // swell of their own; the land ramps up to them over a few hundred
         // units.
-        let meadow = where_over_0!(far, step(0.25, 0.5, q.slow(m.meadow_size, 2, 167)) * (one - range) * land * far);
+        let meadow = where_over_0!(if t.meadows { far } else { zero }, step(0.25, 0.5, q.slow(m.meadow_size, 2, 167)) * (one - range) * land * far);
         let on = meadow.gt(zero);
         let base = if V::any(on) {
             let plateau = c(m.meadow.0) + c(m.meadow.1 - m.meadow.0) * (half + half * q.slow(900.0, 2, 169)) + hills;
@@ -196,7 +196,7 @@ impl WorldGen {
         // Biomes (`docs/design/biomes.md`): deserts grow dunes, long ridges
         // across a prevailing wind, wobbled so they curve and break.
         let biome = biomes(b, self.climates(qx, qz, near));
-        let on = biome.desert.gt(zero);
+        let on = if t.dunes { biome.desert } else { zero }.gt(zero);
         let base = if V::any(on) {
             let u = (qx * c(0.8) + qz * c(0.6)) / c(b.dune_size) + c(1.6) * q.slow(260.0, 2, 185);
             let crest = half + half * (u * c(std::f32::consts::TAU)).each(f32::sin);
@@ -207,8 +207,9 @@ impl WorldGen {
             base
         };
 
-        // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let raised = base + mountain;
+        let raised = if self.params().layers.is_empty() { raised } else { raised + self.layered(qx, qz, Land { inland: land, mountain, biome: &biome }) };
+        // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let on = raised.gt(c(600.0));
         let height = if V::any(on) { V::pick(on, c(600.0) + c(90.0) * ((raised - c(600.0)) / c(90.0)).each(f32::tanh), raised) } else { raised };
         let height = height.max(c(LOWEST));

@@ -73,10 +73,7 @@ impl MaterialsView {
 
 fn edit(ui: &mut Ui, name: &str, look: &mut Look, textures: &Textures) {
     let line = |ui: &mut Ui, title: &str, about: &str, add: &mut dyn FnMut(&mut Ui)| {
-        ui.horizontal(|ui| {
-            ui.add_sized([112.0, 18.0], egui::Label::new(title).halign(egui::Align::LEFT)).on_hover_text(about);
-            add(ui);
-        });
+        controls::titled(ui, title, about, |ui| add(ui));
     };
     line(ui, "texture", "The folder with its files, in assets/textures/terrain", &mut |ui| {
         egui::ComboBox::from_id_salt((name, "texture")).selected_text(look.texture.clone()).show_ui(ui, |ui| {

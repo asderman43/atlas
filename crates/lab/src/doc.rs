@@ -6,10 +6,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// The values of a text and what to warn of, or why it can't be read at all.
+type Read<T> = Result<(T, Vec<String>), String>;
+
 /// How a kind of file is read and written.
 pub struct Format<T> {
-    /// The values and what to warn of, or why it can't be read at all.
-    pub parse: fn(&str) -> Result<(T, Vec<String>), String>,
+    pub parse: fn(&str) -> Read<T>,
     pub write: fn(&T) -> String,
 }
 

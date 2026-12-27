@@ -20,6 +20,7 @@
 mod caves;
 mod cones;
 mod fill;
+mod layers;
 pub mod params;
 mod rows;
 mod shape;
@@ -105,13 +106,13 @@ impl WorldGen {
     pub fn new(params: Params) -> Self {
         // (The text has every value: another value, another text.)
         let fingerprint = format!("{params:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-        let rules = Rules { params, fields: caves::fields(&params), fingerprint };
-        WorldGen { seed: params.world.seed, window: START, rules: Arc::new(rules) }
+        let (seed, fields) = (params.world.seed, caves::fields(&params));
+        WorldGen { seed, window: START, rules: Arc::new(Rules { params, fields, fingerprint }) }
     }
 
     /// The same with another seed: a saved world keeps its own.
     pub fn with_seed(&self, seed: u32) -> Self {
-        let mut params = *self.params();
+        let mut params = self.params().clone();
         params.world.seed = seed;
         WorldGen { window: self.window, ..WorldGen::new(params) }
     }

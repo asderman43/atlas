@@ -12,7 +12,8 @@ to meet, so basically a special tooling for creating biomes." The choices below 
 
 ## Now
 
-- In progress: the tool, then the layers.
+- Built on `claude/world-lab-080c31`, not pushed: the tool, the layers and the terms. What the checks gave is at the end.
+- Open: a 3D patch, and biomes as data (new ones, not only their limits). Neither is begun.
 
 ## Choices
 
@@ -49,7 +50,7 @@ A list in `generation.yaml`, empty in the game's own:
 
 ```yaml
 layers:
-  crags: { kind: ridges, size: 300, height: 40, where: mountains, pattern: 1, on: on }
+  crags: { kind: ridges, size: 300, height: 40, where: mountains, pattern: 1, active: on }
 ```
 
 Each is a noise times a height times how much the place is of `where`, added to the land's height before the summits' easing

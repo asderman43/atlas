@@ -2,7 +2,7 @@
 //! value there is a new control here.
 
 use atlas_world::generator::{params::{Row, ROWS, SECTIONS}, Params};
-use eframe::egui::{self, Color32, DragValue, RichText, Slider, Ui};
+use eframe::egui::{self, vec2, Color32, DragValue, RichText, Slider, Ui};
 
 /// What a row takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +27,7 @@ fn takes(row: &Row, value: &str) -> Takes {
 }
 
 /// `v` with no more digits than a slider means: four that count.
-fn tidy(v: f32, lo: f32, hi: f32) -> f32 {
+pub fn tidy(v: f32, lo: f32, hi: f32) -> f32 {
     let size = v.abs().max((hi - lo) * 0.01).max(1e-6);
     let step = 10f64.powi(size.log10().floor() as i32 - 3);
     // (By a division, so that 0.35 is 0.35 and not 0.35000002.)
@@ -84,17 +84,28 @@ pub fn some(ui: &mut Ui, names: &[&str], params: &mut Params, saved: &Params) {
     }
 }
 
+/// A line with its name at the left, which tells `about`, and what `add` puts beside it.
+pub fn titled<T>(ui: &mut Ui, name: impl Into<RichText>, about: &str, add: impl FnOnce(&mut Ui) -> T) -> T {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(vec2(112.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(112.0);
+            ui.add(egui::Label::new(name.into()).truncate()).on_hover_text(about);
+        });
+        add(ui)
+    })
+    .inner
+}
+
 fn control(ui: &mut Ui, row: &Row, params: &mut Params, saved: &Params, explain: bool) {
     let value = (row.get)(params);
     let default = (row.get)(&Params::default());
     let mut new = None;
-    ui.horizontal(|ui| {
-        let mut name = RichText::new(row.name.replace('_', " "));
-        if value != (row.get)(saved) {
-            name = name.strong().color(Color32::from_rgb(240, 180, 70));
-        }
-        let about = format!("{}\n\nFrom {}. Default: {default}. In the file: {}", row.help, row.range, (row.get)(saved));
-        ui.add_sized([112.0, 18.0], egui::Label::new(name).truncate().halign(egui::Align::LEFT)).on_hover_text(about);
+    let mut name = RichText::new(row.name.replace('_', " "));
+    if value != (row.get)(saved) {
+        name = name.strong().color(Color32::from_rgb(240, 180, 70));
+    }
+    let about = format!("{}\n\nFrom {}. Default: {default}. In the file: {}", row.help, row.range, (row.get)(saved));
+    titled(ui, name, &about, |ui| {
         new = editor(ui, takes(row, &value), &value);
         if ui.add_enabled(value != default, egui::Button::new("⟲").small()).on_hover_text(format!("Back to the default, {default}")).clicked() {
             new = Some(default.clone());

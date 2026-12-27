@@ -18,6 +18,7 @@ use crate::{
     cut_view::{shares, CutView},
     doc::{Doc, Format},
     kinds::Kind,
+    layers_view,
     map::Cell,
     map_view::{MapView, Marks},
     materials_view::MaterialsView,
@@ -143,7 +144,10 @@ impl Lab {
         self.answers();
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top(ui));
         egui::SidePanel::left("settings").default_width(355.0).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.controls.ui(ui, &mut self.world.value, &self.world.saved));
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                layers_view::ui(ui, &mut self.world.value, &self.world.saved);
+                self.controls.ui(ui, &mut self.world.value, &self.world.saved);
+            });
         });
         let mut go = None;
         egui::SidePanel::right("pages").default_width(385.0).show(ctx, |ui| go = self.pages(ui));

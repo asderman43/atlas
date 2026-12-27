@@ -7,7 +7,7 @@ use std::path::Path;
 
 use atlas_voxel::CHANNELS;
 
-use super::{nearest, nested, on_off, Line};
+use super::{nearest, nested, on_off, word, Line};
 
 /// The materials' names, by channel.
 pub const NAMES: [&str; CHANNELS] = ["grass", "dirt", "sand", "stone", "deep_stone", "snow", "gravel", "moss"];
@@ -135,11 +135,8 @@ pub fn text(looks: &[Look; CHANNELS]) -> String {
     let mut out = String::from(ABOUT);
     for (name, look) in NAMES.iter().zip(looks) {
         let Look { texture, units, tint: [r, g, b], brightness, height, patches } = look;
-        // (A folder's name may hold what YAML reads as something else.)
-        let plain = texture.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) && texture.starts_with(|c: char| c.is_ascii_alphabetic());
-        let texture = if plain { texture.clone() } else { format!("\"{}\"", texture.replace('\\', "\\\\").replace('"', "\\\"")) };
         let patches = if *patches { "on" } else { "off" };
-        let (name, texture) = (format!("{name}:"), format!("{texture},"));
+        let (name, texture) = (format!("{name}:"), format!("{},", word(texture)));
         out += &format!("{name:<11} {{ texture: {texture:<12} units: {units}, tint: [{r}, {g}, {b}], brightness: {brightness}, height: {height}, patches: {patches} }}\n");
     }
     out

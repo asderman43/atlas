@@ -7,9 +7,9 @@
 
 use std::path::Path;
 
-use atlas_world::generator::params::{Params, ROWS, SECTIONS};
+use atlas_world::generator::params::{Layer, Params, MOST_LAYERS, ROWS, SECTIONS};
 
-use super::{nearest, nested, Line};
+use super::{nearest, nested, word, Line};
 
 /// The values of the file at `path`, the default for each it doesn't say, and what to warn of.
 pub fn read(path: &Path) -> (Params, Vec<String>) {
@@ -31,9 +31,18 @@ fn params(lines: Vec<Line>) -> (Params, Vec<String>) {
     let (mut params, mut warnings, mut said) = (Params::default(), Vec::new(), Vec::new());
     let name = |r: &atlas_world::generator::params::Row| format!("{}.{}", r.section, r.name);
     for line in lines {
+        if let Some(of) = line.name.strip_prefix("layers.") {
+            if said.contains(&line.name) {
+                warnings.push(format!("line {}: {} is there twice; the first counts", line.at, line.name));
+            } else if let Err(e) = layer(&mut params.layers, of, &line.value) {
+                warnings.push(format!("line {}: {}: {e}", line.at, line.name));
+            }
+            said.push(line.name);
+            continue;
+        }
         let Some(row) = ROWS.iter().find(|r| name(r) == line.name) else {
             // `caves:` with nothing in it is all of its defaults.
-            let empty = matches!(line.value.as_str(), "" | "~" | "null") && ROWS.iter().any(|r| r.section == line.name);
+            let empty = matches!(line.value.as_str(), "" | "~" | "null") && (line.name == "layers" || ROWS.iter().any(|r| r.section == line.name));
             if !empty {
                 let near = nearest(&line.name, ROWS.iter().map(|r| (name(r), name(r))));
                 warnings.push(format!("line {}: unknown value {}{}", line.at, line.name, near.map_or(String::new(), |n| format!("; did you mean {n}?"))));
@@ -50,6 +59,45 @@ fn params(lines: Vec<Line>) -> (Params, Vec<String>) {
         said.push(line.name);
     }
     (params, warnings)
+}
+
+/// Reads `name.value` of a layer, which is made when it is first named.
+fn layer(layers: &mut Vec<Layer>, of: &str, text: &str) -> Result<(), String> {
+    let Some((name, value)) = of.rsplit_once('.') else {
+        return Err("expected a table, such as { kind: ridges, size: 300, height: 40, where: mountains }".into());
+    };
+    if !Layer::VALUES.iter().any(|(v, ..)| *v == value) {
+        let near = nearest(value, Layer::VALUES.map(|(v, ..)| (v.into(), v.into())));
+        return Err(format!("unknown value{}", near.map_or(String::new(), |n| format!("; did you mean {n}?"))));
+    }
+    let i = layers.iter().position(|l| l.name == name).unwrap_or(layers.len());
+    if i == MOST_LAYERS {
+        return Err(format!("there are {MOST_LAYERS} layers already, the most"));
+    }
+    if i == layers.len() {
+        layers.push(Layer::new(name));
+    }
+    layers[i].set(value, text).map_err(|expected| format!("\"{text}\" won't do: {expected}. Using {}", layers[i].get(value)))
+}
+
+/// The end of the file: the layers, and how one is written.
+fn layers_text(layers: &[Layer]) -> String {
+    let mut out = String::from(
+        "\n# Noises of your own, added to the land's height one on another: a name for each, and\n\
+         #   crags: { kind: ridges, size: 300, height: 40, where: mountains, pattern: 1, active: on }\n",
+    );
+    for (value, help, takes) in Layer::VALUES {
+        out += &format!("# {value}: {help}. ({takes})\n");
+    }
+    if layers.is_empty() {
+        return out + "layers: {}\n";
+    }
+    out += "layers:\n";
+    for layer in layers {
+        let values: Vec<String> = Layer::VALUES.iter().map(|(v, ..)| format!("{v}: {}", layer.get(v))).collect();
+        out += &format!("  {}: {{ {} }}\n", word(&layer.name), values.join(", "));
+    }
+    out
 }
 
 /// The file with the values of `params`: every line, with what the table says of it.
@@ -70,15 +118,16 @@ pub fn text(params: &Params) -> String {
         for r in ROWS.iter().filter(|r| r.section == *section) {
             let value = (r.get)(params);
             let value = if value.contains(',') { format!("[{value}]") } else { value };
-            out += &format!("  #{} ({})\n  {}: {value}\n", r.help, r.range.replace(".0 ", " ").trim_end_matches(".0"), r.name);
+            out += &format!("  #{} ({})\n  {}: {value}\n", r.help, r.range.replace("false to true", "on or off").replace(".0 ", " ").trim_end_matches(".0"), r.name);
         }
     }
-    out
+    out + &layers_text(&params.layers)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_world::generator::params::{Noise, Where};
 
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/world/generation.yaml");
 
@@ -125,6 +174,23 @@ mod tests {
         assert!(warnings[0].starts_with("line 2") && warnings[0].contains("0 to 40") && warnings[0].contains("Using 8"), "{warnings:#?}");
         assert!(warnings[1].contains("did you mean land.hill_height?") && warnings[2].contains("twice"), "{warnings:#?}");
         assert!(warnings[3].contains("the smaller first") && warnings[5].contains("line 8"), "{warnings:#?}");
+    }
+
+    #[test]
+    fn layers_are_read_and_written() {
+        let (params, warnings) = of("layers:\n  crags: { kind: ridges, size: 300, height: 40, where: mountains, pattern: 1 }\n  \"my pits\": { height: -12.5, active: off }\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let crags = Layer { kind: Noise::Ridges, size: 300.0, height: 40.0, place: Where::Mountains, pattern: 1, ..Layer::new("crags") };
+        assert_eq!(params.layers, [crags, Layer { height: -12.5, active: false, ..Layer::new("my pits") }]);
+        assert_eq!(of(&text(&params)), (params, vec![]));
+        for (none, warned) in [("layers:\n", 0), ("layers: {}\n", 0), ("layers: []\n", 0), ("layers: 3\n", 1), ("layers: { a: 3 }\n", 1)] {
+            let (params, warnings) = of(none);
+            assert_eq!((params, warnings.len()), (Params::default(), warned), "{none:?}: {warnings:?}");
+        }
+        let (params, warnings) = of("layers: { a: { kind: spikes, hieght: 3, size: 5 } }\nterms: { peaks: off, dunes: maybe }\n");
+        assert_eq!((params.layers.as_slice(), params.terms.peaks, params.terms.dunes), (&[Layer::new("a")][..], false, true));
+        assert_eq!(warnings.len(), 4, "{warnings:#?}");
+        assert!(warnings[0].contains("ridges") && warnings[1].contains("did you mean height?") && warnings[2].contains("12 to 20000"), "{warnings:#?}");
     }
 
     #[test]

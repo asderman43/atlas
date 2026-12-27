@@ -109,6 +109,14 @@ fn the_window_works() {
     screen.click("Undo all");
     assert_eq!(screen.lab.world.value.world.seed, seed);
 
+    // A layer put in, and out again.
+    screen.click("ridges");
+    assert_eq!(screen.lab.world.value.layers.len(), 1);
+    assert!(!screen.lab.settled());
+    screen.settle();
+    screen.click("Remove");
+    assert!(!screen.lab.world.changed());
+
     // A place where two biomes meet.
     screen.lab.page = Page::Meetings;
     screen.settle();
