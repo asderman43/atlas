@@ -28,10 +28,10 @@ pub fn reaching(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32,
         return Vec::new();
     }
     let mut buffer = VoxelBuffer::new(CHUNK);
-    let (origin, step) = (key.sample_origin(), key.step());
+    let step = key.step();
     for p in at {
-        let l = ((p - origin.xz().as_vec2()) / step as f32).floor().as_ivec2();
-        let from = origin + IVec3::new(l.x, 0, l.y) * step;
+        let l = ((p - key.place().xz()) / key.spacing()).floor().as_ivec2();
+        let from = key.sample_origin() + IVec3::new(l.x, 0, l.y) * step;
         let mut block = gen.fill(&gen.columns(from.xz(), step, [2, 2]), from.y, CHUNK);
         if edits.lays(step) {
             edits.lay_over_block(&mut block, from, [2, CHUNK, 2], step);
@@ -47,9 +47,9 @@ pub fn reaching(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32,
 /// `place` would keep on level ground (a slope only thins them).
 fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, margin: f32, felled: &Felled) -> Vec<Vec2> {
     let plants = &gen.params().plants;
-    let (min, max) = (key.min().as_vec3(), key.max().as_vec3());
+    let (min, max) = (key.low(), key.high());
     // `place` keeps no tree whose ground is further from the generator's.
-    let off = 1.5 + key.step() as f32;
+    let off = 1.5 + key.spacing();
     let thin = thinning(key.level);
     let lattice = (CELL * thin) as f32;
     let (c0, c1) = ((min.xz() / lattice).floor().as_ivec2() - 1, (max.xz() / lattice).floor().as_ivec2() + 1);
@@ -117,7 +117,7 @@ mod tests {
                 let over = edits.overlay(lo, lo + CHUNK as i32 * key.step());
                 let Some(buffer) = node_buffer(key, &gen, &over, &BoundsCache::default()) else { continue };
                 let whole = place(&gen, key, &buffer, &Felled::default());
-                let (min, max) = (key.min().as_vec3(), key.max().as_vec3());
+                let (min, max) = (key.low(), key.high());
                 let beside = [(max.with_y(min.y).with_z(min.z), max + 60.0)];
                 let got = reaching(&gen, key, &beside, 1.0, 0.0, &over, &Felled::default());
                 assert!(got.iter().all(|t| whole.contains(t)), "{key:?} has no such tree");

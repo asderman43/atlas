@@ -8,12 +8,12 @@ use crate::{
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
-use atlas_voxel::{Material, VoxelBuffer};
+use atlas_voxel::{size::level_as_wide, Material, VoxelBuffer};
 
 /// How much of the candidate lattice a node at `level` keeps: every
-/// `thin`th cell each way.
+/// `thin`th cell each way. All up to chunks 240 units wide (level 2, by default).
 pub fn thinning(level: u8) -> i32 {
-    1 << level.saturating_sub(2)
+    1 << level.saturating_sub(level_as_wide(2))
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -42,31 +42,31 @@ pub fn forest(gen: &WorldGen, p: Vec2, height: f32, slope: f32, rock: f32) -> (f
 /// The trees standing in node `key`, whose buffer (generator + edits) is
 /// `buffer`: those whose root lies in its owned cells.
 pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled) -> Vec<Tree> {
-    let (min, max) = (key.min(), key.max());
-    let (origin, step) = (key.sample_origin(), key.step());
+    let (min, max) = (key.low(), key.high());
+    let (origin, step) = (key.place(), key.spacing());
     let thin = thinning(key.level);
-    let lattice = CELL * thin;
+    let lattice = (CELL * thin) as f32;
     let n = buffer.size();
     let (seed, plants) = (gen.seed, &gen.params().plants);
     // Those that may stand, before the generator is asked, and what is known of them: the
     // cell's hash, its root's height, the ground there and its slope.
     let (mut places, mut may) = (Vec::new(), Vec::new());
     // The cells on the lattice whose jittered points can fall in the node.
-    let (c0, c1) = (min.xz().div_euclid(IVec2::splat(lattice)) - 1, max.xz().div_euclid(IVec2::splat(lattice)) + 1);
+    let (c0, c1) = ((min.xz() / lattice).floor().as_ivec2() - 1, (max.xz() / lattice).floor().as_ivec2() + 1);
     for cz in c0.y..=c1.y {
         for cx in c0.x..=c1.x {
             let cell = IVec2::new(cx, cz) * thin;
             let h = cell_hash(cell, seed, 0x51ed);
             let jitter = Vec2::new(unit(h), unit(hash(h ^ 0x9e37))) * 0.7 + 0.15;
             let p = cell.as_vec2() * CELL as f32 + jitter * CELL as f32;
-            if p.x < min.x as f32 || p.x >= max.x as f32 || p.y < min.z as f32 || p.y >= max.z as f32 {
+            if p.x < min.x || p.x >= max.x || p.y < min.z || p.y >= max.z {
                 continue;
             }
             if felled.contains(cell) {
                 continue;
             }
             // The ground: the four buffer columns round it.
-            let l = (p - origin.xz().as_vec2()) / step as f32;
+            let l = (p - origin.xz()) / step;
             let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
             if i + 1 >= n || k + 1 >= n {
                 continue;
@@ -83,11 +83,11 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             let f = l - Vec2::new(i as f32, k as f32);
             let y = |j: usize| tops[j].0;
             let local = (y(0) * (1.0 - f.x) + y(1) * f.x) * (1.0 - f.y) + (y(2) * (1.0 - f.x) + y(3) * f.x) * f.y;
-            let root_y = origin.y as f32 + local * step as f32;
-            if root_y < min.y as f32 || root_y >= max.y as f32 {
+            let root_y = origin.y + local * step;
+            if root_y < min.y || root_y >= max.y {
                 continue;
             }
-            // Rise per unit (buffer units are steps both ways).
+            // Rise per unit (`tops` are in steps, and a step apart).
             let gx = (y(1) - y(0) + y(3) - y(2)) / 2.0;
             let gz = (y(2) - y(0) + y(3) - y(1)) / 2.0;
             let slope = (gx * gx + gz * gz).sqrt();
@@ -104,7 +104,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
     for ((shape, p), (cell, h, root_y, ground, slope)) in gen.shapes_at(&places).into_iter().zip(places).zip(may) {
         let r = unit(hash(h ^ 0x2545));
         // The generator's surface: not a cave floor, not what was built.
-        if (root_y - shape.height).abs() > 1.5 + step as f32 {
+        if (root_y - shape.height).abs() > 1.5 + step {
             continue;
         }
         let b = shape.biome;

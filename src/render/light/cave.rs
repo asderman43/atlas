@@ -24,7 +24,7 @@ const FADE: f32 = 1.2;
 /// Whether world point `p` is under rock: a solid sample over it in its
 /// column, up to the window's top. `None` outside the window.
 pub fn under_rock(terrain: &Terrain, p: Vec3) -> Option<bool> {
-    let local = (p - terrain.origin().as_vec3()).floor().as_ivec3();
+    let local = terrain.local(p).floor().as_ivec3();
     let [nx, ny, nz] = terrain.dims().map(|d| d as i32);
     if local.cmplt(IVec3::ZERO).any() || local.x >= nx || local.z >= nz {
         return None;

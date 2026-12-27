@@ -11,9 +11,9 @@ use atlas_world::{generator::WorldGen, lod::{swap, NodeKey}};
 /// Whether a node lies under the generated ground, by the ground at 25 places over it. (Wrong
 /// for a pit between them: then it is made once a line gets there.)
 pub(super) fn is_buried(key: NodeKey, gen: &WorldGen) -> bool {
-    let (from, quarter) = (key.min().as_vec3(), key.size() as f32 / 4.0);
+    let (from, quarter) = (key.low(), key.width() / 4.0);
     let at: [Vec2; 25] = std::array::from_fn(|i| from.xz() + Vec2::new((i % 5) as f32, (i / 5) as f32) * quarter);
-    gen.shapes_at(&at).iter().all(|s| s.height > key.max().y as f32 + 4.0)
+    gen.shapes_at(&at).iter().all(|s| s.height > key.high().y + 4.0)
 }
 
 /// `todo` in the order to build it: by `rank` (lowest first; whether an old node is drawn in
@@ -78,7 +78,7 @@ mod tests {
     fn what_lies_under_the_ground_is_buried() {
         let gen = WorldGen::default();
         let ground = gen.shape(150.0, 120.0).height;
-        let at = |y: f32| NodeKey::holding(Vec3::new(150.0, y, 120.0).floor().as_ivec3(), 0);
+        let at = |y: f32| NodeKey::at(Vec3::new(150.0, y, 120.0), 0);
         assert!(is_buried(at(ground - 200.0), &gen));
         assert!(!is_buried(at(ground), &gen), "the ground runs through it");
         assert!(!is_buried(at(ground + 200.0), &gen));
@@ -99,7 +99,7 @@ mod tests {
             (false, false) => 2,
             (false, true) => 3,
         };
-        let eye = OLD.min().as_vec3();
+        let eye = OLD.low();
         let order = build_order(todo.clone(), &[OLD, far], &HashSet::default(), eye, rank);
         assert_eq!(set(&order[..8]), set(&kids));
         assert_eq!(build_order(todo.clone(), &[OLD, far], &set(&far.children()[..1]), eye, rank), order, "no gap, so not urgent");

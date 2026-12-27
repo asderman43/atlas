@@ -27,9 +27,9 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, ComputeTaskPool, Task},
 };
 
-use atlas_voxel::VoxelBuffer;
+use atlas_voxel::{size::{level_as_wide, PER_UNIT}, VoxelBuffer};
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft, NEAR}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -49,11 +49,11 @@ const ALL_IN_FLIGHT: usize = 16;
 
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
-const SHADOW_LEVELS: u8 = 3;
+const SHADOW_LEVELS: u8 = level_as_wide(3);
 
 /// Trees at this level and coarser cast no shadow (many small shapes are
 /// what the cascades pay for).
-const TREE_SHADOW_LEVELS: u8 = 2;
+const TREE_SHADOW_LEVELS: u8 = level_as_wide(2);
 
 /// A tree mesh's `MeshTag` for a crossfade starting now: the start in ms of
 /// the shaders' (wrapped) time plus 1, bit 31 set when fading out.
@@ -75,7 +75,7 @@ pub struct Resident {
 
 /// Where a node's mesh, built in buffer-local cells, goes.
 pub fn node_transform(key: NodeKey) -> Transform {
-    Transform::from_translation(key.sample_origin().as_vec3()).with_scale(Vec3::splat(key.step() as f32))
+    Transform::from_translation(key.place()).with_scale(Vec3::splat(key.spacing()))
 }
 
 /// The node a terrain entity draws: a parent (shown or hidden by the swap)
@@ -434,7 +434,7 @@ impl TerrainLod {
     pub fn tree_hit(&self, origin: Vec3, dir: Vec3, reach: f32) -> Option<(NodeKey, Plant, f32)> {
         let mut best: Option<(NodeKey, Plant, f32)> = None;
         for (&key, trees) in &self.trees {
-            let (lo, hi) = (key.min().as_vec3() - 20.0, key.max().as_vec3() + 20.0);
+            let (lo, hi) = (key.low() - 20.0, key.high() + 20.0);
             if !ray_meets_box(origin, dir, reach, lo, hi) {
                 continue;
             }
@@ -464,8 +464,8 @@ impl TerrainLod {
         if !self.felled.insert(tree.cell) {
             return false;
         }
-        let r = IVec3::splat(4);
-        let p = tree.root.as_ivec3();
+        let r = IVec3::splat((4.0 * PER_UNIT).ceil() as i32);
+        let p = (tree.root * PER_UNIT).as_ivec3();
         self.edited(p - r, p + r);
         true
     }
@@ -814,7 +814,7 @@ impl TerrainLod {
         let TerrainLod { wanted, touched, resident, beyond, pending, bounds, gen, buried, parts, standing, .. } = self;
         touched.retain(|k, _| wanted.contains(k));
         buried.retain(|k, _| wanted.contains(k));
-        let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
+        let home = NodeKey::at(eye, 0);
         let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
             // No line says anything of a far one: all are there.
@@ -932,11 +932,11 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
     let make::Made { masks, ground, trees, faces } = make::make(key, gen, &buffer, cache, felled);
-    // Grass and cave mushrooms at level 0 only; the shader fades them out
+    // Grass and cave mushrooms close by only; the shader fades them out
     // well before it ends.
     let tufts = {
         span!("node: grass");
-        if key.level == 0 && ground.is_some() {
+        if key.level <= NEAR && ground.is_some() {
             let mut tufts = grass(gen, key, &buffer);
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
@@ -973,8 +973,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
     // Its box, the trees' too.
     let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));
     for aabb in grass.iter().map(|g| &g.1).chain(groups.iter().map(|g| &g.aabb)) {
-        let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
-        let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
+        let (lo, hi) = (key.to_world(aabb.min().into()), key.to_world(aabb.max().into()));
         bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
     }
     // (Not known of a node read from disk: a far one, which casts no shadow whatever this says.)
@@ -987,7 +986,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
             BuiltPart { seam: None, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
-    let trees = if key.level == 0 { trees } else { Vec::new() };
+    let trees = if key.level <= NEAR { trees } else { Vec::new() };
     Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
 }
 
@@ -1263,7 +1262,7 @@ mod tests {
         assert_eq!(ground.len(), 1);
         assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());
         let (lo, hi) = built.bounds.unwrap();
-        assert!(lo.cmpge(key.min().as_vec3() - 1.0).all() && hi.cmpge(lo).all());
+        assert!(lo.cmpge(key.low() - 1.0).all() && hi.cmpge(lo).all());
     }
     fn lod() -> TerrainLod {
         TerrainLod::new(WorldGen::default(), Window::at_origin(atlas_world::generator::WINDOW_CHUNKS), Handle::default())

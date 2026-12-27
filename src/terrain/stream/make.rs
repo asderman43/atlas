@@ -3,7 +3,7 @@
 //! (`build.rs`).
 
 use atlas_mesh::{caps::Outline, chunk, sky::Sky, Masks, Packed};
-use atlas_voxel::VoxelBuffer;
+use atlas_voxel::{size::units, VoxelBuffer};
 use atlas_world::{foliage::{place, Felled, Tree as Plant}, generator::WorldGen, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::caps::Faces;
@@ -25,7 +25,7 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, cache: &B
     };
     // Sky light: a node wholly under its footprint's lowest ground has no
     // sky over its top face.
-    let top = (key.sample_origin().y + (CHUNK as i32 - 1) * key.step()) as f32;
+    let top = units(key.sample_origin().y + (CHUNK as i32 - 1) * key.step());
     let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
     let light = {
         span!("node: sky light");

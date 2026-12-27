@@ -13,7 +13,7 @@
 //! stands on what is drawn: dig under it and it goes; a tree needs grass at
 //! its root and the generator's surface there (no trees on cave floors or
 //! on what you built). Coarse nodes keep a lattice subset of the
-//! candidates, at most `(60·4/CELL)²` per node: the same trees as near,
+//! candidates, at most `(240/CELL)²` per node: the same trees as near,
 //! fewer, drawn wider.
 
 mod forest;
@@ -30,10 +30,14 @@ pub use tree::{Felled, Kind, Tree};
 use bevy_math::prelude::*;
 
 use super::noise::hash;
-use atlas_voxel::{crossing_t, Material, VoxelBuffer};
+use atlas_voxel::{crossing_t, size::level_as_wide, Material, VoxelBuffer};
 
 /// Candidate cell size, in world units.
 pub const CELL: i32 = 6;
+
+/// The coarsest level with grass and mushrooms, and whose trees can be felled: chunks up to 60 units
+/// wide (level 0, by default), or the finest there are.
+pub const NEAR: u8 = level_as_wide(0);
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);

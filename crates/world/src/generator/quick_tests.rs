@@ -54,7 +54,7 @@ fn worlds_of_other_values_hold_too() {
         for i in 0..4000 {
             let p = Vec2::new((i * 7919 % 40_009) as f32 - 20_000.0, (i * 104_729 % 40_013) as f32 - 20_000.0);
             let h = gen.shape(p.x, p.y).height;
-            assert!((LOWEST..crate::lod::WORLD_TOP as f32 - 20.0).contains(&h), "world {world}: ground at {h}, {p}: {params:?}");
+            assert!((LOWEST..crate::lod::WORLD_TOP - 20.0).contains(&h), "world {world}: ground at {h}, {p}: {params:?}");
         }
         are_alike(&gen);
         for i in 0..400 {

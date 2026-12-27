@@ -3,12 +3,14 @@
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use atlas_voxel::APRON;
+use atlas_voxel::{size::VOXEL, APRON};
 use atlas_world::{lod::{NodeKey, LEVELS}, terrain::STRIDE};
 
 /// Chunks a side, of each level, round the eye. A chunk is drawn at a level only
-/// within about four of its sizes, so this holds them all with room to move.
-pub(crate) const SIDE: i32 = 16;
+/// within about four of its sizes, so this holds them all with room to move; the coarsest, as
+/// far as the view goes (12 km).
+pub(crate) const SIDE: i32 = if (STRIDE << (LEVELS - 1)) as f32 * VOXEL * 7.0 >= 12_000.0 { 16 } else { 32 };
+pub(crate) const SIDE_BITS: i32 = SIDE.trailing_zeros() as i32;
 pub(crate) const NONE: u16 = u16::MAX;
 
 /// A chunk found: its place in the list the grid was made from.

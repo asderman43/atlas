@@ -17,6 +17,7 @@ use bevy::{
 
 use atlas_mesh::Masks;
 use atlas_visibility::{fan::{Eyes, Fan, Known, HOLD}};
+use atlas_voxel::size::PER_UNIT;
 use atlas_world::lod::{ancestor, NodeKey};
 
 use super::far::is_far;
@@ -147,8 +148,8 @@ impl Sight {
     /// Whether some of a chunk's box may be where the camera looks (a wide cone).
     pub(crate) fn in_view(&self, key: NodeKey) -> bool {
         let (eye, Some(ahead)) = self.view else { return true };
-        let half = key.size() as f32 * 0.5;
-        let to = key.min().as_vec3() + half - eye;
+        let half = key.width() * 0.5;
+        let to = key.low() + half - eye;
         // Its ball against a cone of 50 degrees to each side.
         to.dot(ahead) > to.length() * 0.64 - half * 1.74
     }
@@ -222,6 +223,8 @@ impl Sight {
             self.chunks = chunks;
         }
         let events = std::mem::take(&mut self.events);
+        // The fan counts in samples.
+        let (eye, velocity) = (eye * PER_UNIT, velocity * PER_UNIT);
         // Not on the async pool: there it waits behind every build under way, and what it
         // says is a quarter of a second old.
         self.task = Some(ComputeTaskPool::get().spawn(async move {

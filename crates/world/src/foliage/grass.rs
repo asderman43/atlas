@@ -2,7 +2,7 @@
 
 use bevy_math::prelude::*;
 
-use super::{cell_hash, column_top, smoothstep, unit, CELL};
+use super::{cell_hash, column_top, smoothstep, unit, CELL, NEAR};
 use crate::{
     generator::{Biome, WorldGen},
     lod::NodeKey,
@@ -31,16 +31,16 @@ pub struct Tuft {
     pub glow: Option<u8>,
 }
 
-/// The grass tufts of level-0 node `key` (buffer `buffer`, generator +
+/// The grass tufts of near node `key` (up to level [`NEAR`]) (buffer `buffer`, generator +
 /// edits): on grass ground, the denser where the ground
 /// is flatter, with a few flowers. Near the camera only (the window and
 /// the ring round it).
 pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
-    if key.level != 0 {
+    if key.level > NEAR {
         return Vec::new();
     }
-    let (min, max) = (key.min(), key.max());
-    let origin = key.sample_origin();
+    let (min, max) = (key.low(), key.high());
+    let (origin, step) = (key.place(), key.spacing());
     let n = buffer.size();
     let (seed, plants) = (gen.seed, &gen.params().plants);
     // The ground's top per buffer column, once.
@@ -48,16 +48,16 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
     // The biome per 6-unit block (the generator is slow per tuft).
     let mut biomes: bevy_platform::collections::HashMap<IVec2, Biome> = Default::default();
     let mut tufts = Vec::new();
-    let (c0, c1) = ((min.xz().as_vec2() / TUFT).floor().as_ivec2(), (max.xz().as_vec2() / TUFT).ceil().as_ivec2());
+    let (c0, c1) = ((min.xz() / TUFT).floor().as_ivec2(), (max.xz() / TUFT).ceil().as_ivec2());
     for cz in c0.y..c1.y {
         for cx in c0.x..c1.x {
             let cell = IVec2::new(cx, cz);
             let h = cell_hash(cell, seed, 0x9a55);
             let p = (cell.as_vec2() + Vec2::new(unit(h), unit(hash(h ^ 0x77))) * 0.9 + 0.05) * TUFT;
-            if p.x < min.x as f32 || p.x >= max.x as f32 || p.y < min.z as f32 || p.y >= max.z as f32 {
+            if p.x < min.x || p.x >= max.x || p.y < min.z || p.y >= max.z {
                 continue;
             }
-            let l = p - origin.xz().as_vec2();
+            let l = (p - origin.xz()) / step;
             let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
             if i + 1 >= n || k + 1 >= n {
                 continue;
@@ -68,8 +68,8 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
                 continue;
             }
             let f = l - Vec2::new(i as f32, k as f32);
-            let y = (t00.0 * (1.0 - f.x) + t10.0 * f.x) * (1.0 - f.y) + (t01.0 * (1.0 - f.x) + t11.0 * f.x) * f.y + origin.y as f32;
-            if y < min.y as f32 || y >= max.y as f32 {
+            let y = ((t00.0 * (1.0 - f.x) + t10.0 * f.x) * (1.0 - f.y) + (t01.0 * (1.0 - f.x) + t11.0 * f.x) * f.y) * step + origin.y;
+            if y < min.y || y >= max.y {
                 continue;
             }
             let slope = Vec2::new(t10.0 - t00.0 + t11.0 - t01.0, t01.0 - t00.0 + t11.0 - t10.0).length() / 2.0;

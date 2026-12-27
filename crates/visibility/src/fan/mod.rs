@@ -21,6 +21,7 @@ use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
 use atlas_mesh::Masks;
+use atlas_voxel::size::PER_UNIT;
 use atlas_world::lod::NodeKey;
 
 use crate::{crests::Crests, grid::Grid, words::Words, CELLS};
@@ -79,7 +80,7 @@ const AIMED: usize = 4;
 #[derive(Clone, Copy, Debug)]
 pub struct Eyes {
     pub now: Vec3,
-    /// Units a second.
+    /// Samples a second.
     pub velocity: Vec3,
     /// Where it looks, and how far to each side (the tangent of the angle): half the
     /// lines go there. All round otherwise.
@@ -90,16 +91,16 @@ impl Eyes {
     /// What is in sight from here in this many seconds is drawn already.
     const SOON: f32 = 0.15;
     /// The eye may be anywhere on its way within this many seconds, or this far off it.
-    const CLOSE: (f32, f32) = (0.6, 3.0);
+    const CLOSE: (f32, f32) = (0.6, 3.0 * PER_UNIT);
     /// What is in sight from the way ahead, this many seconds on and at most so many
     /// units, and from this far round the eye, is kept or built.
-    const AHEAD: (f32, f32) = (2.0, 200.0);
-    pub const ROUND: f32 = 16.0;
+    const AHEAD: (f32, f32) = (2.0, 200.0 * PER_UNIT);
+    pub const ROUND: f32 = 16.0 * PER_UNIT;
     /// And this far up: from higher most comes into sight at once.
-    const UP: f32 = 40.0;
+    const UP: f32 = 40.0 * PER_UNIT;
     /// While the eye rests, chunks not known are asked for from this far round it: what is
     /// known is built when it comes into view, not one after another as each is seen past.
-    const WIDER: f32 = 90.0;
+    const WIDER: f32 = 90.0 * PER_UNIT;
 }
 
 /// What a line is for.
@@ -116,6 +117,10 @@ enum For {
     /// Whether the way is free.
     Way,
 }
+
+/// How far on a line steps so as to be past a chunk's side. As much more for small voxels as places
+/// far off have more samples before the point, and so fewer digits behind it.
+const HAIR: f32 = 1e-3 * if PER_UNIT > 1.0 { PER_UNIT } else { 1.0 };
 
 /// Directions that found something new, kept to look beside.
 const LEADS: usize = 64;
@@ -186,7 +191,7 @@ impl Default for Fan {
 
 impl Fan {
     /// The eye moved if by more than this.
-    const STILL: f32 = 0.05;
+    const STILL: f32 = 0.05 * PER_UNIT;
 
     /// The ground changed: nothing seen before counts for longer than it holds.
     pub fn changed(&mut self, now: f32) {

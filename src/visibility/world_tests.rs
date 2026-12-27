@@ -103,20 +103,19 @@ impl Samples {
         let (mut t, mut level) = (0.0, 0);
         while t < length {
             let p = a + way * t;
-            let at = p.floor().as_ivec3();
-            let Some((key, of)) = (level..LEVELS).chain(0..level).find_map(|l| self.0.get_key_value(&NodeKey::holding(at, l))) else { return true };
+            let Some((key, of)) = (level..LEVELS).chain(0..level).find_map(|l| self.0.get_key_value(&NodeKey::at(p, l))) else { return true };
             level = key.level;
             match of {
                 Err(true) => return false,
                 Err(false) => {}
                 Ok(m) => {
-                    let s = ((p - key.sample_origin().as_vec3()) / key.step() as f32).round().as_uvec3();
+                    let s = ((p - key.place()) / key.spacing()).round().as_uvec3();
                     if m.row(s.y as usize & 63, s.z as usize & 63) >> (s.x & 63) & 1 != 0 {
                         return false;
                     }
                 }
             }
-            t += key.step() as f32 * 0.5;
+            t += key.spacing() * 0.5;
         }
         true
     }
@@ -145,7 +144,7 @@ fn check(app: &mut App, what: &str) -> (usize, usize) {
             let Some(y) = y else { continue };
             let p = key.to_world(Vec3::new(x as f32, y as f32, z as f32) + 0.5);
             tried += 1;
-            seen += samples.clear(eye, p, 1.5 * key.step() as f32) as usize;
+            seen += samples.clear(eye, p, 1.5 * key.spacing()) as usize;
             if tried == 400 {
                 break;
             }

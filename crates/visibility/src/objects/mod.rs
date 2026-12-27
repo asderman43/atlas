@@ -93,7 +93,7 @@ impl Object {
             return None;
         }
         // Most lie well inside their chunk.
-        let inside = (lo - sway).cmpge(owner.min().as_vec3()).all() && (hi + sway).cmplt(owner.max().as_vec3()).all();
+        let inside = (lo - sway).cmpge(owner.low()).all() && (hi + sway).cmplt(owner.high()).all();
         let touches = if inside { vec![owner] } else { touch::at_every_level(cells(), owner) };
         Some(Object { kind, at, owner, touches, top: hi.y + sway })
     }

@@ -11,13 +11,18 @@
 //! folder of its own here. `--save w.bvs`, a path to a file, still means the layout
 //! before: that file with `w.regions/` beside it.
 
-use std::path::{Path, PathBuf};
+use std::{io::Read, path::{Path, PathBuf}};
 
-use atlas_world::regions::Regions;
+use atlas_voxel::size::{AS_EVER, CHUNK, VOXEL};
+use atlas_world::{regions::Regions, save::other_sizes};
 
 /// How a world's folder is laid out. Raise it when a game that knows only this one would read a
 /// folder wrongly or lose part of it by saving into it.
-pub(crate) const FORMAT: u32 = 1;
+pub(crate) const FORMAT: u32 = 2;
+
+/// What a save writes: 1 with the chunk and voxel size there was before they could be chosen, so
+/// that older games go on reading it.
+const WRITTEN: u32 = if AS_EVER { 1 } else { FORMAT };
 
 /// A saved world's files.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,9 +69,16 @@ impl WorldFiles {
         }
     }
 
-    /// `Err` if a newer game wrote it: not to be loaded, and not to be saved over. A `world.yaml`
-    /// that is missing or can't be made out stops nothing.
+    /// `Err` if a newer game wrote it, or one built with another chunk or voxel size: not to be
+    /// loaded, and not to be saved over. A `world.yaml` that is missing or can't be made out stops
+    /// nothing.
     pub(crate) fn known(&self) -> Result<(), String> {
+        // Its first bytes say it.
+        let mut head = Vec::new();
+        let read = std::fs::File::open(self.state()).and_then(|f| f.take(16).read_to_end(&mut head));
+        if let Some(why) = read.ok().and_then(|_| other_sizes(&head)) {
+            return Err(format!("{} was {why}", self.path().display()));
+        }
         let WorldFiles::Folder(dir) = self else { return Ok(()) };
         // By its line alone: a newer game may write more here than `pairs` reads.
         let text = std::fs::read_to_string(dir.join("world.yaml")).unwrap_or_default();
@@ -86,7 +98,7 @@ impl WorldFiles {
     pub(crate) fn describe_as(&self, name: &str, seed: u32, saved: &str) -> Result<(), String> {
         let WorldFiles::Folder(dir) = self else { return Ok(()) };
         let name = name.replace('\\', "\\\\").replace('"', "\\\"");
-        let text = format!("# Written by atlas at every save.\nname: \"{name}\"\n# How this folder is laid out.\nformat: {FORMAT}\nseed: {seed}\n# In UTC.\nsaved: {saved}\n");
+        let text = format!("# Written by atlas at every save.\nname: \"{name}\"\n# How this folder is laid out.\nformat: {WRITTEN}\nseed: {seed}\n# In UTC.\nsaved: {saved}\n# As in assets/world/chunks.yaml when it was made.\nchunk_size: {CHUNK}\nvoxel_size: {VOXEL}\n");
         let (path, tmp) = (dir.join("world.yaml"), dir.join("world.yaml.tmp"));
         std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -167,7 +179,7 @@ mod tests {
         // One it can't make out is no reason to refuse a world.
         std::fs::write(world.path().join("world.yaml"), "format: \"\n").unwrap();
         assert_eq!(world.known(), Ok(()));
-        std::fs::write(world.path().join("world.yaml"), "format: 2\nmore: [1]\n").unwrap();
+        std::fs::write(world.path().join("world.yaml"), "format: 3\nmore: [1]\n").unwrap();
         assert!(world.known().unwrap_err().contains("newer"));
         std::fs::remove_dir_all(root).unwrap();
     }

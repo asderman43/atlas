@@ -14,7 +14,7 @@ use crate::render::MainCamera;
 
 use bevy::{prelude::*, window::CursorOptions};
 
-use atlas_voxel::{Material, CHANNELS};
+use atlas_voxel::{size::{PER_UNIT, VOXEL}, Material, CHANNELS};
 use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, brush_fits, Terrain}};
 use crate::{render::light::torches::{Torches, TAKE_REACH}, terrain::stream::TerrainLod};
 
@@ -85,8 +85,7 @@ pub(crate) fn show_brush(
         .then(|| cursor_ray(&windows, &cameras))
         .flatten()
         .and_then(|(origin, dir)| {
-            let o = terrain.origin().as_vec3();
-            terrain.raycast(origin - o, dir, 400.0).map(|h| h + o)
+            terrain.hit(origin, dir, 400.0).map(|h| terrain.place(h))
         });
     let Some(hit) = hit else {
         shown.set_if_neq(Visibility::Hidden);
@@ -168,7 +167,8 @@ pub(crate) fn edit(
         if let Some((origin, ray)) = cursor_ray(&windows, &cameras) {
             let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| hit.world(&terrain, &patch).distance(origin));
             if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
-                if lod.fell(&tree) {
+                // A coarser chunk of it is built again in the background.
+                if lod.fell(&tree) && key.level == 0 {
                     dirty.0.insert(key);
                 }
                 return;
@@ -177,11 +177,11 @@ pub(crate) fn edit(
     }
     let Some((hit, _)) = found else { return };
     // At the window's edge, wait the moment until the patch round it is in.
-    if matches!(hit, CursorHit::Window(h) if !brush_fits(&terrain, h, LARGEST_BRUSH)) {
+    if matches!(hit, CursorHit::Window(h) if !brush_fits(&terrain, h, LARGEST_BRUSH * PER_UNIT)) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
-    let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * dt);
+    let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * PER_UNIT * dt);
     // Never build into the camera: held, R grows a column
     // toward the eye until the camera sits inside it.
     if action == KeyCode::KeyR {
@@ -197,7 +197,7 @@ pub(crate) fn edit(
     // The touched box, in world samples.
     let (min, max) = match hit {
         CursorHit::Window(hit) => {
-            let (min, max) = brush(&mut terrain, hit, radius, dig, build.0, strength);
+            let (min, max) = brush(&mut terrain, hit, radius * PER_UNIT, dig, build.0, strength);
             edits.record(&terrain, min, max);
             let o = terrain.origin();
             // The far patch's copy of these samples follows.
@@ -209,7 +209,7 @@ pub(crate) fn edit(
         CursorHit::Far(hit) => {
             let Some(far) = patch.0.as_mut() else { return };
             let po = far.origin();
-            let (min, max) = brush(far, hit, radius, dig, build.0, strength);
+            let (min, max) = brush(far, hit, radius * PER_UNIT, dig, build.0, strength);
             edits.record(far, min, max);
             let (min, max) = (min + po, max + po);
             // Any of it inside the window: the window takes it too.
@@ -220,7 +220,7 @@ pub(crate) fn edit(
     dirty.0.extend(NodeKey::level_zero_reading(min, max));
     lod.edited(min, max);
     // Torches go with the ground dug from under them (respawned only if one did).
-    if dig && torches.bypass_change_detection().take_in(min.as_vec3() - 0.5, max.as_vec3() + 0.5) {
+    if dig && torches.bypass_change_detection().take_in(min.as_vec3() * VOXEL - 0.5, max.as_vec3() * VOXEL + 0.5) {
         torches.set_changed();
     }
     if let Some(job) = &mut moving.0 {

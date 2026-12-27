@@ -1,11 +1,11 @@
 //! A chunk's solid samples as a tree of words, four a side at each step: exact, and only
 //! where rock and air mix.
 //!
-//! The 64³ samples split into 4³ blocks of 16, those into 4³ of 4, those into 4³
+//! 64³ samples split into 4³ blocks of 16, those into 4³ of 4, those into 4³
 //! samples. A block has a bit for each of its 64 parts: all rock; and one: some of
 //! each. Only parts with some of each go on. All rock and all air cost nothing below the
 //! block they are in, so a chunk costs what its surface does: 8 bytes for each 4³ samples
-//! it passes through.
+//! it passes through. A chunk of 32³ is the first 2³ of the blocks, and the others are air.
 //!
 //! A line steps by the largest block that is all air. It stops in the first sample that
 //! is solid, taken as a cube round it: half a cell from the mesh at most.
@@ -43,8 +43,11 @@ pub struct Words {
     leaves: Box<[u64]>,
 }
 
-/// The 4³ samples from `lo` on.
+/// The 4³ samples from `lo` on; past the chunk's, air.
 fn leaf(masks: &Masks, lo: [usize; 3]) -> u64 {
+    if lo.iter().any(|v| *v >= masks.size()) {
+        return 0;
+    }
     let mut out = 0;
     for i in 0..16 {
         out |= (masks.row(lo[1] + (i & 3), lo[2] + (i >> 2)) >> lo[0] & 15) << (4 * i);

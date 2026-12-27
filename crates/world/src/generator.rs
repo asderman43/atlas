@@ -40,7 +40,7 @@ use super::{
 pub use cones::{Formation, Formations};
 pub use params::Params;
 use shape::step as smoothstep_between;
-use atlas_voxel::{density_from_distance, APRON, Material, Sample};
+use atlas_voxel::{density_from_distance, size::{units, VOXEL}, APRON, Material, Sample};
 
 /// No generated surface lies below this: the ground ends at [`LOWEST`], and
 /// the deepest caves stop at [`DEEP_FLOOR`]. Below it the
@@ -49,8 +49,16 @@ pub const GROUND_FLOOR: f32 = -124.0;
 /// The deep caves (caverns, tunnels, crawlways) close above this.
 pub const DEEP_FLOOR: f32 = -116.0;
 
-/// Chunks in the dense, editable window.
-pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
+/// Chunks in the dense, editable window: 240 units wide and half as high, by default. Its samples
+/// are as many for voxels of 2, so it is wider; and no more than eight times as many for small ones.
+pub const WINDOW_CHUNKS: UVec3 = {
+    let times = if CHUNK < 64 { 2 } else { 1 } * if VOXEL < 1.0 { 2 } else { 1 };
+    UVec3::new(4 * times, 2 * times, 4 * times)
+};
+
+/// The start's extent in x and z, from the world's origin: the land is upland there, and grows
+/// wilder away from it. (The window's by default; the land mustn't change with that.)
+pub const START: Vec2 = Vec2::splat(244.0);
 
 /// No ground is lower, whatever the land's values are: `lod::below_ground` and the deep caves'
 /// floor need rock under it.
@@ -71,7 +79,7 @@ const FORM_CELL: f32 = 8.0;
 #[derive(Clone, Debug)]
 pub struct WorldGen {
     pub seed: u32,
-    /// The window's extent in x and z, in samples, from the origin.
+    /// The start's extent in x and z, from the origin ([`START`]).
     pub window: Vec2,
     pub(crate) rules: Arc<Rules>,
 }
@@ -93,11 +101,10 @@ impl Default for WorldGen {
 impl WorldGen {
     /// The world of `params`, by their seed.
     pub fn new(params: Params) -> Self {
-        let w = (WINDOW_CHUNKS * STRIDE as u32).as_vec3() + 2.0 * APRON as f32;
         // (The text has every value: another value, another text.)
         let fingerprint = format!("{params:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let rules = Rules { params, fields: caves::fields(&params), fingerprint };
-        WorldGen { seed: params.world.seed, window: Vec2::new(w.x, w.z), rules: Arc::new(rules) }
+        WorldGen { seed: params.world.seed, window: START, rules: Arc::new(rules) }
     }
 
     /// The same with another seed: a saved world keeps its own.
@@ -222,16 +229,16 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    /// Whether `ny` samples up from `y0` are all one side of the surface:
+    /// Whether `ny` samples up from sample `y0` are all one side of the surface:
     /// `Some(solid)` if so.
     pub fn uniform(self, y0: i32, ny: usize) -> Option<bool> {
-        let step = self.step as f32;
-        let top = y0 as f32 + (ny as f32 - 1.0) * step;
+        let (step, y0) = (units(self.step), units(y0));
+        let top = y0 + (ny as f32 - 1.0) * step;
         let margin = self.rough + 2.0 * step + 1.0;
         let caves = if self.caves { CAVE_DEPTH.1 } else { 0.0 }.max(self.ravine);
         // Deep caves can be anywhere above their floor.
         let floor = if self.deep { DEEP_FLOOR } else { f32::INFINITY };
-        if y0 as f32 > self.max + margin {
+        if y0 > self.max + margin {
             Some(false)
         } else if top < (self.min - margin - caves).min(floor - margin) {
             Some(true)
@@ -343,12 +350,12 @@ impl ColumnCache {
 }
 
 impl WorldGen {
-    /// The window's centre in x and z.
+    /// The start's centre in x and z.
     pub fn window_centre(&self) -> Vec2 {
         self.window * 0.5
     }
 
-    /// The shape of column `(x, z)`, in world samples.
+    /// The shape of the column at `(x, z)`, in world units.
     pub fn shape(&self, x: f32, z: f32) -> Shape {
         let mut out = [Shape::default()];
         self.shapes(x, z).store(&mut out);
@@ -360,7 +367,7 @@ impl WorldGen {
         shapes_among(self, at)
     }
 
-    /// The columns of a block whose sample `(i, k)` sits at world
+    /// The columns of a block whose sample `(i, k)` is the world's sample
     /// `origin + (i, k) · step`.
     pub fn columns(&self, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
         // One extra column each side, for the slope.
@@ -391,8 +398,8 @@ impl WorldGen {
         for k in 1..=n[1] {
             for i in 1..=n[0] {
                 let shape = shapes[at(i, k)];
-                let gx = (h(i + 1, k) - h(i - 1, k)) / (2 * step) as f32;
-                let gz = (h(i, k + 1) - h(i, k - 1)) / (2 * step) as f32;
+                let gx = (h(i + 1, k) - h(i - 1, k)) / units(2 * step);
+                let gz = (h(i, k + 1) - h(i, k - 1)) / units(2 * step);
                 let slope = (gx * gx + gz * gz).sqrt();
                 // Facing the sun: the downhill direction is −∇h.
                 let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
@@ -493,7 +500,7 @@ fn shapes_among_on<V: Lanes>(gen: &WorldGen, at: &[Vec2]) -> Vec<Shape> {
 #[inline(always)]
 fn shapes_on<V: Lanes>(gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2], out: &mut Vec<Shape>) {
     let count = n[0] * n[1];
-    let at = |j: usize| (origin + IVec2::new((j % n[0]) as i32, (j / n[0]) as i32) * step).as_vec2();
+    let at = |j: usize| (origin + IVec2::new((j % n[0]) as i32, (j / n[0]) as i32) * step).as_vec2() * VOXEL;
     if out.len() < count.next_multiple_of(V::N) {
         out.resize(count.next_multiple_of(V::N), Shape::default());
     }
@@ -854,7 +861,7 @@ mod mountain_tests {
             }
         }
         eprintln!("top {top} near {highest}, over 450: {over_450}, meadow-high soil {meadows} of {n}");
-        assert!(top < WORLD_TOP as f32 - 20.0, "peak at {top}");
+        assert!(top < WORLD_TOP - 20.0, "peak at {top}");
         assert!(top > 520.0, "highest peak only {top}");
         assert!(over_450 > 20, "{over_450} columns over 450");
         assert!(meadows > 200, "{meadows} high grassy columns");

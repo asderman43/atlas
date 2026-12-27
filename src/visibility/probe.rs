@@ -141,7 +141,7 @@ pub(crate) fn show_probe(mut commands: Commands, mut probe: ResMut<Probe>, mut a
     }
     if chunks {
         for key in lod.wanted().iter().filter(|k| lod.is_beyond(**k)) {
-            cuboid(key.min().as_vec3() + 1.0, key.max().as_vec3() - 1.0).for_each(|(a, b)| lines.line(a, b, UNBUILT));
+            cuboid(key.low() + 1.0, key.high() - 1.0).for_each(|(a, b)| lines.line(a, b, UNBUILT));
         }
     }
     let counts = format!(
@@ -187,7 +187,7 @@ pub(crate) fn aim_probe(mut probe: ResMut<Probe>, culling: Res<Culling>, lod: Re
     let triangles = parts.iter().map(|p| p.triangles).sum::<usize>() / 1000;
     let says = if culling.hides(key) {
         "hidden: no line from the eye meets it"
-    } else if key.contains(NodeKey::holding(eye.floor().as_ivec3(), 0)) {
+    } else if key.contains(NodeKey::at(eye, 0)) {
         "drawn: the eye is in it"
     } else {
         "drawn: a line from the eye met it, or it is new"

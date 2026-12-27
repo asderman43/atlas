@@ -15,6 +15,7 @@ use bevy_math::Vec3;
 
 pub mod buffer;
 pub mod material;
+pub mod size;
 
 pub use buffer::{Sample, VoxelBuffer};
 pub use material::{Material, CHANNELS};

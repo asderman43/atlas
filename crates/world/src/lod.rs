@@ -1,10 +1,14 @@
 //! LOD: which chunks to draw at which sampling step, and how to build one.
 //!
-//! A node at level `L` is a chunk of the usual 64³ buffer sampled every
-//! `2^L` samples, so it covers `60 · 2^L` per axis. Its owned cells start
+//! A node at level `L` is a chunk of the usual buffer ([`CHUNK`]³) sampled every
+//! `2^L` samples, so it covers `STRIDE · 2^L` per axis. Its owned cells start
 //! exactly at its nominal origin, so a node's 8 children tile it exactly; at
 //! `L = 0` the layout is the dense window's chunk layout. See
 //! `docs/design/world-and-lod.md`.
+//!
+//! Two spaces: whole numbers count the world's samples ([`NodeKey::min`], [`NodeKey::step`]);
+//! places in it, `f32`, are in world units ([`NodeKey::low`], [`NodeKey::distance`]), which are
+//! [`VOXEL`](atlas_voxel::size::VOXEL) to a sample.
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -22,10 +26,9 @@ use atlas_mesh::{
     transition::{plane_axes, Sheet},
     Surface,
 };
-use atlas_voxel::{VoxelBuffer, APRON};
+use atlas_voxel::{size::{units, PER_UNIT, VOXEL}, VoxelBuffer, APRON};
 
-/// Levels `0..LEVELS`; the top level's nodes are 3840 samples across.
-pub const LEVELS: u8 = 7;
+pub use atlas_voxel::size::LEVELS;
 
 /// A node splits when the camera is within `SPLIT` times its size of it:
 /// about 18–27 px per triangle at 1280–1920 px across. 1.5 drew 9 M
@@ -44,7 +47,7 @@ pub const VIEW: f32 = 8000.0;
 
 /// No terrain reaches this high (the great peaks top out near 650), so no
 /// node above it is selected.
-pub const WORLD_TOP: i32 = 720;
+pub const WORLD_TOP: f32 = 720.0;
 
 /// A chunk at some level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +72,31 @@ impl NodeKey {
         NodeKey { level, index: (p - APRON as i32).div_euclid(IVec3::splat(STRIDE as i32 * (1 << level))) }
     }
 
+    /// The node of `level` that holds place `p`, in world units.
+    pub fn at(p: Vec3, level: u8) -> NodeKey {
+        NodeKey::holding((p * PER_UNIT).floor().as_ivec3(), level)
+    }
+
+    /// The lowest corner of its owned box, in world units.
+    pub fn low(self) -> Vec3 {
+        self.min().as_vec3() * VOXEL
+    }
+
+    /// The highest corner of its owned box, in world units.
+    pub fn high(self) -> Vec3 {
+        self.max().as_vec3() * VOXEL
+    }
+
+    /// How wide it is, in world units.
+    pub fn width(self) -> f32 {
+        units(self.size())
+    }
+
+    /// World units from one of its samples to the next.
+    pub fn spacing(self) -> f32 {
+        units(self.step())
+    }
+
     /// Samples covered per axis.
     pub fn size(self) -> i32 {
         STRIDE as i32 * self.step()
@@ -84,15 +112,20 @@ impl NodeKey {
         self.min() + self.size()
     }
 
-    /// World position of buffer sample 0.
+    /// The world's sample that is buffer sample 0.
     pub fn sample_origin(self) -> IVec3 {
         self.min() - APRON as i32 * self.step()
     }
 
     /// A point of the node's mesh, built in buffer-local cells, in the world:
-    /// moved to [`sample_origin`](Self::sample_origin), scaled by the step.
+    /// moved to [`place`](Self::place), scaled by [`spacing`](Self::spacing).
     pub fn to_world(self, local: Vec3) -> Vec3 {
-        self.sample_origin().as_vec3() + local * self.step() as f32
+        self.place() + local * self.spacing()
+    }
+
+    /// Where buffer sample 0 is, in world units.
+    pub fn place(self) -> Vec3 {
+        self.sample_origin().as_vec3() * VOXEL
     }
 
     pub fn children(self) -> [NodeKey; 8] {
@@ -131,7 +164,7 @@ impl NodeKey {
 
     /// Distance from `p` to the node's box.
     pub fn distance(self, p: Vec3) -> f32 {
-        let (lo, hi) = (self.min().as_vec3(), self.max().as_vec3());
+        let (lo, hi) = (self.low(), self.high());
         (lo - p).max(p - hi).max(Vec3::ZERO).length()
     }
 }
@@ -178,13 +211,21 @@ impl Window {
 
     /// The middle of the owned box, in world units (x, z).
     pub fn centre(self) -> Vec2 {
-        (self.min() + self.max()).xz().as_vec2() * 0.5
+        (self.min() + self.max()).xz().as_vec2() * (0.5 * VOXEL)
+    }
+
+    /// How far, in world units per axis, the camera's focus may stray from the window's centre
+    /// before the window moves: three eighths of its width. With four chunks that is 1.5 of them
+    /// (90 units), so a move is at least two chunks and the focus keeps a whole chunk of edit room
+    /// on every side.
+    pub fn leash(self) -> f32 {
+        units(self.chunks.x as i32 * STRIDE as i32) * 0.375
     }
 
     /// Where the window goes for a camera looking at `focus`, or `None` to
     /// stay.
     ///
-    /// Sideways: while the focus is within [`FOLLOW`] of its centre (per
+    /// Sideways: while the focus is within [`Window::leash`] of its centre (per
     /// axis) it stays; past that it moves by whole chunks to centre on it.
     /// Up and down it moves between bands as tall as itself (origin y a
     /// multiple of its height in chunks, never below the band holding
@@ -197,15 +238,17 @@ impl Window {
     /// the band can't flicker.)
     pub fn follow(self, focus: Vec3, surface: Option<f32>) -> Option<Window> {
         let mut origin = self.origin;
-        if (focus.xz() - self.centre()).abs().max_element() > FOLLOW {
-            let half = self.chunks.xz().as_vec2() * STRIDE as f32 * 0.5;
-            let o = ((focus.xz() - APRON as f32 - half) / STRIDE as f32).round().as_ivec2();
+        // (In units, as `focus` is.)
+        let (stride, apron) = (units(STRIDE as i32), units(APRON as i32));
+        if (focus.xz() - self.centre()).abs().max_element() > self.leash() {
+            let half = self.chunks.xz().as_vec2() * stride * 0.5;
+            let o = ((focus.xz() - apron - half) / stride).round().as_ivec2();
             origin = IVec3::new(o.x, origin.y, o.y);
         }
-        let band = (self.chunks.y * STRIDE as u32) as f32;
-        let (lo, hi) = (self.min().y as f32, self.max().y as f32);
-        let lowest = ((DEEP_FLOOR - APRON as f32) / band).floor() as i32;
-        let band_of = |y: f32| (((y - APRON as f32) / band).floor() as i32).max(lowest);
+        let band = self.chunks.y as f32 * stride;
+        let (lo, hi) = (units(self.min().y), units(self.max().y));
+        let lowest = ((DEEP_FLOOR - apron) / band).floor() as i32;
+        let band_of = |y: f32| (((y - apron) / band).floor() as i32).max(lowest);
         let k = band_of(focus.y);
         let at_surface = surface.is_some_and(|s| band_of(s) == k);
         if at_surface || focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > lowest * self.chunks.y as i32) {
@@ -240,12 +283,6 @@ impl Window {
 /// window's band before it changes band.
 pub const BAND_MARGIN: f32 = 16.0;
 
-/// How far, in world units per axis, the camera's focus may stray from the
-/// window's centre before the window moves: 1.5 chunks, so a move is at
-/// least two chunks and the focus keeps 60 units of edit room on every
-/// side.
-pub const FOLLOW: f32 = 90.0;
-
 /// The nodes to draw: leaves of the split tree. `split` is the tree's inner
 /// nodes, fed back next time for hysteresis.
 #[derive(Clone, Debug, Default)]
@@ -261,8 +298,8 @@ pub struct Selection {
 pub fn select(camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKey>) -> Selection {
     let top = LEVELS - 1;
     let size = (STRIDE as i32) << top;
-    let lo = ((camera.xz() - view) / size as f32).floor().as_ivec2();
-    let hi = ((camera.xz() + view) / size as f32).floor().as_ivec2();
+    let lo = ((camera.xz() - view) / units(size)).floor().as_ivec2();
+    let hi = ((camera.xz() + view) / units(size)).floor().as_ivec2();
     let mut out = Selection::default();
     let mut roots: Vec<IVec2> = (lo.y..=hi.y).flat_map(|z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z))).collect();
     // The window is always drawn, however far the camera goes.
@@ -274,8 +311,8 @@ pub fn select(camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKe
             }
         }
     }
-    // Two rows of roots: y index 0 owns samples from 2 up, -1 the 3840
-    // below. With row 0 alone nothing under y = 2 was ever drawn beyond the
+    // Two rows of roots: y index 0 owns samples from 2 up, -1 those
+    // below, each as high as the land is or higher. With row 0 alone nothing under y = 2 was ever drawn beyond the
     // window (the seabed, anything dug or carved deeper). Solid rock below
     // the surface costs nothing: the bounds cache knows it is uniform.
     for r in roots {
@@ -290,7 +327,7 @@ pub fn select(camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKe
 /// Whether a node is drawn at all: in view and under [`WORLD_TOP`], or
 /// touching the window.
 fn in_view(key: NodeKey, camera: Vec3, window: Window, view: f32) -> bool {
-    (key.distance(camera) <= view && key.min().y < WORLD_TOP) || window.touches(key)
+    (key.distance(camera) <= view && key.low().y < WORLD_TOP) || window.touches(key)
 }
 
 fn visit(key: NodeKey, camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKey>, out: &mut Selection) {
@@ -298,7 +335,7 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, view: f32, previous: &HashS
         return;
     }
     let d = key.distance(camera);
-    let reach = SPLIT * key.size() as f32 * if previous.contains(&key) { MERGE } else { 1.0 };
+    let reach = SPLIT * key.width() * if previous.contains(&key) { MERGE } else { 1.0 };
     if key.level > 0 && (d < reach || window.touches(key)) {
         out.split.insert(key);
         for child in key.children() {
@@ -366,7 +403,7 @@ fn face_neighbours(key: NodeKey) -> impl Iterator<Item = NodeKey> {
 /// known without generating anything (edits aside). The whole row of roots
 /// under the surface row is.
 pub fn below_ground(key: NodeKey) -> bool {
-    key.max().y as f32 <= GROUND_FLOOR
+    key.high().y <= GROUND_FLOOR
 }
 
 /// Column bounds by footprint (level, x and z index): see [`Bounds`]; and
@@ -440,7 +477,7 @@ pub fn node_buffer(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &Bounds
 
 /// The samples the node a level coarser than `key` has on `key`'s face
 /// `face` (`-x, +x, -y, +y, -z, +z`), over `key`'s owned face: on every
-/// other sample of `key`'s, 31 a side. A transition patch
+/// other sample of `key`'s, `STRIDE / 2 + 1` a side. A transition patch
 /// (`atlas_mesh::transition`) needs them; generated at the coarse step, the
 /// edits laid on as that node lays them (`edits`: `key`'s, which reach its
 /// faces), so they are that node's buffer's samples there
@@ -511,7 +548,7 @@ pub fn swap<R>(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, R>) -> (Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::Sample;
+    use atlas_voxel::{size::AS_EVER, Sample};
 
     use crate::{edits::EditStore, generator::WINDOW_CHUNKS, terrain::Terrain};
 
@@ -527,7 +564,7 @@ mod tests {
     #[test]
     fn edits_remesh_the_chunks_that_read_them() {
         let terrain = Terrain::new(WINDOW_CHUNKS);
-        for (min, max) in [(IVec3::new(0, 0, 0), IVec3::new(5, 5, 5)), (IVec3::new(100, 59, 61), IVec3::new(121, 64, 64))] {
+        for (min, max) in [(IVec3::new(0, 0, 0), IVec3::new(5, 5, 5)), (IVec3::new(40, STRIDE as i32 - 1, STRIDE as i32 + 1), IVec3::new(121, CHUNK as i32, CHUNK as i32))] {
             let mut want: Vec<UVec3> = terrain.chunks_containing(min, max);
             want.sort_by_key(|c| c.to_array());
             let mut got: Vec<UVec3> = NodeKey::level_zero_reading(min, max)
@@ -598,7 +635,7 @@ mod tests {
                         checked += 1;
                     }
                 }
-                assert_eq!(checked, 31 * 31);
+                assert_eq!(checked, (STRIDE / 2 + 1).pow(2));
             }
         }
     }
@@ -618,7 +655,7 @@ mod tests {
     #[test]
     fn leaves_sharing_a_face_are_at_most_a_level_apart() {
         let centre = WINDOW.centre();
-        let mid = (WINDOW.min().y + WINDOW.max().y) as f32 * 0.5;
+        let mid = units(WINDOW.min().y + WINDOW.max().y) * 0.5;
         // Round the window (where its forced splits meet the distance
         // rule), and far from it.
         for dx in [-90.0, -45.0, 0.0, 45.0, 90.0] {
@@ -663,7 +700,7 @@ mod tests {
         // Detail falls off with distance.
         for k in &selection.leaves {
             if k.level > 0 && !WINDOW.touches(*k) {
-                assert!(k.distance(camera) >= SPLIT * k.size() as f32, "{k:?} too coarse at {}", k.distance(camera));
+                assert!(k.distance(camera) >= SPLIT * k.width(), "{k:?} too coarse at {}", k.distance(camera));
             }
         }
     }
@@ -675,13 +712,13 @@ mod tests {
             check(&s, camera);
             // Two rows of roots: about half the leaves are solid rock below
             // the surface, known uniform and never built.
-            assert!(s.leaves.len() < 1600, "{} leaves", s.leaves.len());
+            assert!(!AS_EVER || s.leaves.len() < 1600, "{} leaves", s.leaves.len());
         }
         // Near the camera, level 0.
         let camera = Vec3::new(-700.0, 40.0, 900.0);
         let s = select(camera, WINDOW, VIEW, &HashSet::default());
         assert!(s.leaves.iter().any(|k| k.level == 0 && k.distance(camera) == 0.0));
-        assert!(s.leaves.iter().any(|k| k.level >= 4));
+        assert!(s.leaves.iter().any(|k| k.level >= LEVELS - 3));
     }
 
     /// The view distance only says where the drawing ends: within it, all is there, and a
@@ -695,15 +732,14 @@ mod tests {
             for view in [2000.0, NEAR, VIEW, 12_000.0] {
                 let s = select(camera, WINDOW, view, &HashSet::default());
                 for k in &s.leaves {
-                    assert!(WINDOW.touches(*k) || (k.distance(camera) <= view && k.min().y < WORLD_TOP), "view {view}: {k:?} at {} from {camera}", k.distance(camera));
+                    assert!(WINDOW.touches(*k) || (k.distance(camera) <= view && k.low().y < WORLD_TOP), "view {view}: {k:?} at {} from {camera}", k.distance(camera));
                 }
                 // Every top node in reach has something drawn in it. The rim is `APRON` short:
                 // the roots are counted from sample 0 and start at `APRON`.
-                let rim = APRON as f32;
+                let rim = units(APRON as i32);
                 let top = LEVELS - 1;
-                let size = (STRIDE as i32) << top;
-                let reach = (view / size as f32) as i32 + 2;
-                let centre = NodeKey::holding(camera.as_ivec3(), top).index;
+                let reach = (view / units((STRIDE as i32) << top)) as i32 + 2;
+                let centre = NodeKey::at(camera, top).index;
                 for z in -reach..=reach {
                     for x in -reach..=reach {
                         let root = NodeKey { level: top, index: IVec3::new(centre.x + x, 0, centre.z + z) };
@@ -723,13 +759,13 @@ mod tests {
         let camera = Vec3::new(-2000.0, 50.0, 300.0);
         let first = select(camera, WINDOW, VIEW, &HashSet::default());
         // A node split by distance (not by the window, nor by `balance`, which has no hysteresis).
-        let by_distance = |k: &&NodeKey| k.distance(camera) < SPLIT * k.size() as f32;
+        let by_distance = |k: &&NodeKey| k.distance(camera) < SPLIT * k.width();
         let key = *first.split.iter().filter(by_distance).find(|k| k.level == 3 && !WINDOW.touches(**k)).unwrap();
         // Move the camera to just past where it would merge without hysteresis.
-        let c = (key.min() + key.max()).as_vec3() * 0.5;
-        let reach = SPLIT * key.size() as f32;
+        let c = (key.low() + key.high()) * 0.5;
+        let reach = SPLIT * key.width();
         let away = Vec3::new(-1.0, 0.0, 0.0);
-        let mut camera = c + away * (key.size() as f32 * 0.5 + reach * 1.1);
+        let mut camera = c + away * (key.width() * 0.5 + reach * 1.1);
         camera.y = c.y;
         assert!(key.distance(camera) > reach);
         assert!(select(camera, WINDOW, VIEW, &first.split).split.contains(&key));
@@ -743,22 +779,22 @@ mod tests {
         gen.generate(&mut terrain);
         // Carve something the generator doesn't know about, and record it.
         for z in 0..6 {
-            for y in 20..40 {
+            for y in 10..25 {
                 for x in 0..6 {
                     terrain.set(x, y, z, Sample::AIR);
                 }
             }
         }
         let mut store = EditStore::default();
-        store.record(&terrain, IVec3::new(0, 20, 0), IVec3::new(5, 39, 5));
+        store.record(&terrain, IVec3::new(0, 10, 0), IVec3::new(5, 24, 5));
         let key = NodeKey { level: 0, index: IVec3::new(-1, 0, 0) };
         assert!(!WINDOW.owns(key));
         let lo = key.sample_origin();
         let buffer = node_buffer(key, &gen, &store.overlay(lo, lo + CHUNK as i32), &BoundsCache::default()).unwrap();
-        // Buffer x 60..64 is world x 0..4: the window's (carved) samples.
+        // The buffer's last four x are world x 0..4: the window's (carved) samples.
         for y in 0..CHUNK {
             for z in 0..CHUNK {
-                for x in 60..CHUNK {
+                for x in STRIDE..CHUNK {
                     let w = key.sample_origin() + IVec3::new(x as i32, y as i32, z as i32);
                     assert_eq!(buffer.get(x, y, z), terrain.get(w.x as usize, w.y as usize, w.z as usize));
                 }
@@ -806,6 +842,10 @@ mod tests {
     /// crossing a horizontal face.
     #[test]
     fn patches_close_the_seams_between_levels() {
+        // (The slope and the levels that meet there are those of the default sizes.)
+        if !AS_EVER {
+            return;
+        }
         use atlas_mesh::transition::add_patch;
         let gen = WorldGen::default();
         let window = Window { chunks: WINDOW_CHUNKS, origin: IVec3::new(-11, 4, -16) };
@@ -926,23 +966,24 @@ mod tests {
     fn the_window_follows_the_focus_by_whole_chunks() {
         let w = WINDOW;
         let c = w.centre();
-        assert_eq!(c, Vec2::splat(122.0));
+        assert!(!AS_EVER || c == Vec2::splat(122.0));
+        let leash = w.leash();
         // Inside the dead zone: stays.
-        assert_eq!(w.follow(Vec3::new(c.x + FOLLOW, 40.0, c.y - FOLLOW), None), None);
+        assert_eq!(w.follow(Vec3::new(c.x + leash, 40.0, c.y - leash), None), None);
         // Past it: moves, keeps its size and height, centres on the focus.
-        let focus = Vec3::new(c.x + FOLLOW + 1.0, 40.0, c.y - 500.0);
+        let focus = Vec3::new(c.x + leash + 1.0, 40.0, c.y - 500.0);
         let moved = w.follow(focus, None).unwrap();
         assert_eq!(moved.chunks, w.chunks);
         assert_eq!(moved.origin.y, w.origin.y);
-        assert_eq!(moved.origin.x, 2);
+        assert!(!AS_EVER || moved.origin.x == 2);
         let off = (focus.xz() - moved.centre()).abs();
-        assert!(off.max_element() <= STRIDE as f32 / 2.0, "{off}");
+        assert!(off.max_element() <= units(STRIDE as i32) / 2.0, "{off}");
         // And then stays.
         assert_eq!(moved.follow(focus, None), None);
         // Far into negative coordinates too.
         let far = Vec3::new(-5000.0, 0.0, -7321.0);
         let m = w.follow(far, None).unwrap();
-        assert!((far.xz() - m.centre()).abs().max_element() <= STRIDE as f32 / 2.0);
+        assert!((far.xz() - m.centre()).abs().max_element() <= units(STRIDE as i32) / 2.0);
     }
 
     /// A moved window's chunks (generator plus edits, densely) are sample
@@ -961,7 +1002,7 @@ mod tests {
         let window = Window { chunks, origin };
         // An edit across the window's middle chunk boundaries.
         let mut edits = EditStore::default();
-        let centre = window.min() + IVec3::new(58, 30, 61);
+        let centre = window.min() + IVec3::new(STRIDE as i32 - 2, 14, STRIDE as i32 + 1);
         for z in -5..=5 {
             for y in -5..=5 {
                 for x in -5..=5 {
@@ -996,24 +1037,27 @@ mod tests {
         let w = WINDOW;
         let c = w.centre();
         let at = |y: f32| Vec3::new(c.x, y, c.y);
+        // The band's chunks, its top and height.
+        let (n, top, high) = (w.chunks.y as i32, units(w.max().y), units(w.max().y - w.min().y));
         // Inside its band and just past it: stays.
-        assert_eq!(w.follow(at(100.0), None), None);
-        assert_eq!(w.follow(at(122.0 + BAND_MARGIN), None), None);
+        assert_eq!(w.follow(at(top - 22.0), None), None);
+        assert_eq!(w.follow(at(top + BAND_MARGIN), None), None);
         // Up a band, a whole band of chunks.
-        let up = w.follow(at(122.0 + BAND_MARGIN + 1.0), None).unwrap();
-        assert_eq!(up.origin, IVec3::new(0, 2, 0));
-        assert_eq!(up.min().y, 122);
+        let up = w.follow(at(top + BAND_MARGIN + 1.0), None).unwrap();
+        assert_eq!(up.origin, IVec3::new(0, n, 0));
+        assert_eq!(up.min().y, w.max().y);
         // Back down only past the margin below it.
-        assert_eq!(up.follow(at(122.0 - BAND_MARGIN), None), None);
-        assert_eq!(up.follow(at(100.0), None).unwrap().origin.y, 0);
+        assert_eq!(up.follow(at(top - BAND_MARGIN), None), None);
+        assert_eq!(up.follow(at(top - 22.0), None).unwrap().origin.y, 0);
         // Straight to a high peak; down into the deep caves, but never
         // below the band that holds their floor.
-        assert_eq!(w.follow(at(390.0), None).unwrap().origin.y, 6);
+        assert_eq!(w.follow(at(top + 2.0 * high + BAND_MARGIN + 1.0), None).unwrap().origin.y, 3 * n);
         assert_eq!(w.follow(at(-2.0 + BAND_MARGIN), None), None);
         let down = w.follow(at(-50.0), None).unwrap();
-        assert_eq!(down.origin.y, -2);
-        assert!(down.min().y as f32 <= DEEP_FLOOR);
-        assert_eq!(down.follow(at(-400.0), None), None);
+        assert!(down.origin.y < 0 && down.origin.y % n == 0);
+        let lowest = w.follow(at(-400.0), None).unwrap();
+        assert!(units(lowest.min().y) <= DEEP_FLOOR && (!AS_EVER || lowest == down));
+        assert_eq!(lowest.follow(at(-400.0), None), None);
     }
 
     /// In the band holding the surface over it, the focus takes that band

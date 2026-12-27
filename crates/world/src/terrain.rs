@@ -2,10 +2,11 @@
 
 use bevy_math::prelude::*;
 
+use atlas_voxel::size::{PER_UNIT, VOXEL};
 use atlas_voxel::{chunk_stride, density_from_distance, Material, Sample, VoxelBuffer, APRON, CROSSING, ISO};
 
 /// Samples per axis of a chunk buffer, apron included.
-pub const CHUNK: usize = 64;
+pub use atlas_voxel::size::CHUNK;
 
 /// Sample stride between chunk buffers: each chunk owns this many cells per
 /// axis.
@@ -16,7 +17,7 @@ pub const STRIDE: usize = chunk_stride(CHUNK);
 /// The window spans `chunks * STRIDE + 2 * APRON` samples per axis, from
 /// world sample [`origin`](Self::origin) (a whole number of chunks). Its
 /// methods take window-local coordinates: local chunk `c` meshes the buffer
-/// starting at local sample `c * STRIDE`. One world unit per sample.
+/// starting at local sample `c * STRIDE`. [`local`](Self::local) and [`place`](Self::place) go from world units and back.
 #[cfg_attr(feature = "ecs", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug)]
 pub struct Terrain {
@@ -142,6 +143,22 @@ impl Terrain {
             sum += w * self.get_i(b + o).map_or(0.0, |s| s.density() as f32);
         }
         sum
+    }
+
+    /// A place in the world (world units) in this terrain's local samples.
+    pub fn local(&self, place: Vec3) -> Vec3 {
+        place * PER_UNIT - self.origin().as_vec3()
+    }
+
+    /// A place in local samples in the world, in world units.
+    pub fn place(&self, local: Vec3) -> Vec3 {
+        (local + self.origin().as_vec3()) * VOXEL
+    }
+
+    /// [`Terrain::raycast`] for a ray in world units, up to `max` of them along it: the hit is in
+    /// local samples.
+    pub fn hit(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Vec3> {
+        self.raycast(self.local(origin), dir, max * PER_UNIT)
     }
 
     /// The first point along a ray where the field turns solid, refined to

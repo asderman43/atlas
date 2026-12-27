@@ -51,7 +51,7 @@ pub fn tree_groups(key: NodeKey, trees: &[Tree], cards: Option<&[Vec2; KINDS.len
         .filter_map(|(group, members)| {
             let mine: Vec<Tree> = members.into_iter().map(|i| of[i]).collect();
             let (mesh, aabb, triangles) = match cards {
-                Some(extents) => cards_mesh(&mine, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents)?,
+                Some(extents) => cards_mesh(&mine, key.place(), key.spacing(), widening(key.level), extents)?,
                 None => foliage_mesh(key, &mine, &[])?,
             };
             Some(TreeGroup { group, mesh, aabb, triangles })
@@ -78,7 +78,7 @@ mod tests {
         for level in 0..LEVELS {
             for kind in KINDS {
                 let tree = Tree { cell: IVec2::ZERO, root: Vec3::new(20.0, 20.0, 20.0), kind, scale: 1.35, yaw: 0.8, lean: Vec2::splat(0.0425), tint: 0.0, dry: 0.0, autumn: 0.0 };
-                let key = NodeKey::holding(tree.root.as_ivec3(), level);
+                let key = NodeKey::at(tree.root, level);
                 assert!(tree_object(key, &tree, None).is_some(), "{kind:?} at level {level}");
                 assert!(tree_object(key, &tree, Some(&extents)).is_some(), "{kind:?} at level {level}, a card");
             }
@@ -93,7 +93,7 @@ mod tests {
         let extents = bake().extents;
         let (mut out, mut all) = (0, 0);
         for (n, level) in [0, 0, 1, 2, 4].into_iter().enumerate() {
-            let at = NodeKey::holding(IVec3::new(-795, gen.shape(-795.0, -194.0).height as i32, -194), level);
+            let at = NodeKey::at(Vec3::new(-795.0, gen.shape(-795.0, -194.0).height, -194.0), level);
             for i in 0..18 {
                 let key = NodeKey { level, index: at.index + IVec3::new(i % 3 - 1 + 3 * n as i32, i / 9 - 1, i / 3 % 3 - 1) };
                 let Some(buffer) = node_buffer(key, &gen, &Overlay::default(), &BoundsCache::default()) else { continue };
@@ -106,7 +106,7 @@ mod tests {
                 // Into each chunk beside it, of its own level.
                 for side in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
                     let into = NodeKey { level, index: key.index + side };
-                    let found = reaching(&gen, key, &[(into.min().as_vec3(), into.max().as_vec3())], widening(level), 0.4, &Overlay::default(), &Felled::default());
+                    let found = reaching(&gen, key, &[(into.low(), into.high())], widening(level), 0.4, &Overlay::default(), &Felled::default());
                     for t in trees.iter().filter(|t| tree_object(key, t, cards).unwrap().touches.contains(&into)) {
                         assert!(found.contains(t), "{key:?}: {t:?} reaches into {into:?} and isn't found");
                         out += 1;

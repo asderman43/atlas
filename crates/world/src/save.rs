@@ -7,11 +7,15 @@
 //! binary:
 //!
 //! ```text
-//! "BVSV" version:u32 seed:u32 chunks:3×u32 origin:3×i32 camera:6×f32
+//! "BVSV" version:u32 [chunk:u32 voxel:f32] seed:u32 chunks:3×u32 origin:3×i32 camera:6×f32
 //! felled:u32   (x:i32 z:i32)*      felled trees' cells
 //! torches:u32  (x:f32 y:f32 z:f32)*  torches' feet
 //! time:f32     the time of day, 0..1 (unused: the day cycle was removed)
 //! ```
+//!
+//! `chunk` and `voxel`, the sizes in `assets/world/chunks.yaml`, are there in version 15 only: that is
+//! written where they aren't 64 and 1. Samples of other sizes can't be laid in this world
+//! ([`other_sizes`]).
 //!
 //! Writes go to a temporary file renamed over the old one, so a crash mid
 //! save never leaves a broken file.
@@ -20,6 +24,8 @@ use std::path::Path;
 
 use bevy_math::{IVec2, IVec3, UVec3, Vec3};
 use bevy_platform::collections::HashSet;
+
+use atlas_voxel::size::{AS_EVER, CHUNK, VOXEL};
 
 use super::{
     edits::EditStore,
@@ -70,6 +76,23 @@ const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
 const VERSION: u32 = 14;
+/// The same, with the chunk and voxel size.
+const VERSION_SIZED: u32 = 15;
+
+/// Of the bytes of a save, why its samples can't be in this world: it was made with another chunk
+/// or voxel size than the game is built with.
+pub fn other_sizes(bytes: &[u8]) -> Option<String> {
+    let mut r = Reader { bytes, at: 0 };
+    if r.take(4).ok()? != MAGIC {
+        return None;
+    }
+    let (chunk, voxel) = match r.u32().ok()? {
+        VERSION => (64, 1.0),
+        VERSION_SIZED => (r.u32().ok()?, r.f32().ok()?),
+        _ => return None,
+    };
+    ((chunk, voxel) != (CHUNK as u32, VOXEL)).then(|| format!("made with chunk_size {chunk} and voxel_size {voxel}, and this game is built with {CHUNK} and {VOXEL} (assets/world/chunks.yaml)"))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -131,7 +154,12 @@ impl SaveGame {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64 + self.felled.len() * 8 + self.torches.len() * 12);
         out.extend_from_slice(MAGIC);
-        for v in [VERSION, self.seed, self.chunks.x, self.chunks.y, self.chunks.z] {
+        out.extend_from_slice(&if AS_EVER { VERSION } else { VERSION_SIZED }.to_le_bytes());
+        if !AS_EVER {
+            out.extend_from_slice(&(CHUNK as u32).to_le_bytes());
+            out.extend_from_slice(&VOXEL.to_le_bytes());
+        }
+        for v in [self.seed, self.chunks.x, self.chunks.y, self.chunks.z] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         for v in self.origin.to_array() {
@@ -162,8 +190,14 @@ impl SaveGame {
             return Err("not a atlas save".into());
         }
         let version = r.u32()?;
-        if version != VERSION {
-            return Err(format!("save version {version}, expected {VERSION}"));
+        if ![VERSION, VERSION_SIZED].contains(&version) {
+            return Err(format!("save version {version}, expected {VERSION} or {VERSION_SIZED}"));
+        }
+        if let Some(why) = other_sizes(bytes) {
+            return Err(why);
+        }
+        if version == VERSION_SIZED {
+            r.take(8)?;
         }
         let seed = r.u32()?;
         let chunks = UVec3::new(r.u32()?, r.u32()?, r.u32()?);

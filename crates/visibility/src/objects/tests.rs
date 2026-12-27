@@ -89,7 +89,7 @@ fn things(chunks: &[NodeKey], random: &mut Random, n: usize) -> Vec<(Object, Sha
             1 => (Kind::Building, building(i / 3, at, random.within(12.0, 240.0))),
             _ => (Kind::Hanging, cone(at, at - Vec3::Y * random.within(4.0, 162.0), random.within(1.0, 9.0))),
         };
-        let owner = (0..LEVELS).map(|l| NodeKey::holding(at.floor().as_ivec3(), l)).find(|k| there.contains(k));
+        let owner = (0..LEVELS).map(|l| NodeKey::at(at, l)).find(|k| there.contains(k));
         out.extend(owner.map(|k| (Object::new(kind, k, at, shape.iter().copied()).expect("no longer than its kind may be"), shape)));
     }
     out
@@ -105,7 +105,7 @@ fn an_object_lists_the_chunks_it_touches() {
         for (o, shape) in things(&chunks, &mut random, 400) {
             for k in &chunks {
                 // A hair inside: what ends at a side doesn't reach over it.
-                let (lo, hi) = (k.min().as_vec3() + 2e-3, k.max().as_vec3() - 2e-3);
+                let (lo, hi) = (k.low() + 2e-3, k.high() - 2e-3);
                 let (is, listed) = (shape.iter().any(|t| cut(*t, lo, hi)), o.touches.contains(k));
                 assert!(listed || !is, "{:?} at {} touches {k:?} and doesn't list it", o.kind, o.at);
                 touched += is as usize;
@@ -188,7 +188,7 @@ fn a_group_is_of_objects_that_touch_the_same() {
 fn what_hangs_through_a_whole_chunk_is_found() {
     let hall = NodeKey { level: 0, index: IVec3::ZERO };
     let at = Vec3::new(30.0, 190.5, 30.0);
-    let owner = NodeKey::holding(at.as_ivec3(), 0);
+    let owner = NodeKey::at(at, 0);
     let lamp = |long: f32| Object::new(Kind::Hanging, owner, at, cone(at, at - Vec3::Y * long, 2.0).into_iter());
     assert!(owner.index.y == 3 && lamp(140.0).unwrap().touches.contains(&hall));
     assert!(lamp(200.0).is_none(), "farther than anything is looked for");

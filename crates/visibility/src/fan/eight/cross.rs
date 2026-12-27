@@ -6,9 +6,9 @@ use atlas_voxel::APRON;
 use atlas_world::{lod::LEVELS, terrain::STRIDE};
 use bevy_math::prelude::*;
 
-use crate::{grid::{NONE, SIDE}, words::Root, CELLS};
+use crate::{grid::{NONE, SIDE, SIDE_BITS}, words::Root, CELLS};
 
-use super::{super::{line::{Event, Ray, What}, Fan, Here}, wide::*, Lanes, AIR, SURFACE};
+use super::{super::{line::{Event, Ray, What}, Fan, Here, HAIR}, wide::*, Lanes, AIR, SURFACE};
 
 impl Fan {
     /// The lanes between chunks go into the next one, and through it if it is air.
@@ -19,7 +19,7 @@ impl Fan {
         let (o, d, inverse) = (three!(x => f(&l.o[x])), three!(x => f(&l.d[x])), three!(x => f(&l.inverse[x])));
         let going = mask_of(*between);
         // As `Grid::find`: at its level, then one coarser.
-        let ahead = _mm256_add_ps(t, _mm256_set1_ps(2e-3));
+        let ahead = _mm256_add_ps(t, _mm256_set1_ps(2.0 * HAIR));
         let (whole, rest) = self.grid.split();
         let fine: [__m256i; 3] = three!(x => {
             let p = _mm256_floor_ps(_mm256_add_ps(o[x], _mm256_mul_ps(d[x], ahead)));
@@ -34,7 +34,7 @@ impl Fan {
             let j: [__m256i; 3] = three!(x => _mm256_sub_epi32(_mm256_srav_epi32(fine[x], level), _mm256_permutevar8x32_epi32(first[x], level)));
             let past = _mm256_and_si256(_mm256_or_si256(j[0], _mm256_or_si256(j[1], j[2])), _mm256_set1_epi32(!(SIDE - 1)));
             let fits = _mm256_and_si256(_mm256_cmpeq_epi32(past, _mm256_setzero_si256()), _mm256_cmpgt_epi32(_mm256_set1_epi32(LEVELS as i32), level));
-            let slot = _mm256_add_epi32(j[0], _mm256_slli_epi32::<4>(_mm256_add_epi32(j[1], _mm256_slli_epi32::<4>(_mm256_add_epi32(j[2], _mm256_slli_epi32::<4>(level))))));
+            let slot = _mm256_add_epi32(j[0], _mm256_slli_epi32::<SIDE_BITS>(_mm256_add_epi32(j[1], _mm256_slli_epi32::<SIDE_BITS>(_mm256_add_epi32(j[2], _mm256_slli_epi32::<SIDE_BITS>(level))))));
             // SAFETY: a slot that fits is in the list, which has one more behind the last.
             let id = unsafe { _mm256_mask_i32gather_epi32::<2>(_mm256_set1_epi32(NONE as i32), ids.as_ptr().cast(), slot, _mm256_and_si256(fits, going)) };
             _mm256_and_si256(id, _mm256_set1_epi32(0xffff))
@@ -56,7 +56,7 @@ impl Fan {
             rest &= rest - 1;
             let (t, d) = (l.t.0[k], rays[l.ray[k] as usize].d);
             let o = Vec3::new(l.o[0].0[k], l.o[1].0[k], l.o[2].0[k]);
-            if let Some(c) = self.grid.find(o + d * (t + 2e-3), l.level.0[k] as u8) {
+            if let Some(c) = self.grid.find(o + d * (t + 2.0 * HAIR), l.level.0[k] as u8) {
                 l.id.0[k] = c.id as i32;
                 continue;
             }
@@ -93,7 +93,7 @@ impl Fan {
             out = _mm256_min_ps(out, _mm256_blendv_ps(to, _mm256_set1_ps(f32::INFINITY), _mm256_cmp_ps::<_CMP_EQ_OQ>(d[x], zero)));
         }
         let limit = f(&l.limit);
-        let out = _mm256_min_ps(_mm256_max_ps(out, _mm256_add_ps(t, _mm256_set1_ps(1e-3))), limit);
+        let out = _mm256_min_ps(_mm256_max_ps(out, _mm256_add_ps(t, _mm256_set1_ps(HAIR))), limit);
         set_i(&mut l.level, level, going);
         set(&mut l.out, out, going);
         set(&mut l.size, size, going);

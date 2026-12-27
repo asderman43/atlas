@@ -9,6 +9,7 @@
 
 use super::{caves::{Exact, Field, Fields, Noise, Row, COUNT}, WorldGen};
 use crate::{lanes::{flat, flat_mut, on_lanes, Eight, Lanes, Whole}, noise::{fade_of, gradients_of, lattice_seed, LATTICE}};
+use atlas_voxel::size::units;
 
 /// How far a value may be from [`perlin3`](crate::noise::perlin3)'s. Worked out: a corner's sum
 /// rounds twice (under 2, so 1.5e-7 off), each of three blends adds up to 3.5e-7 (a difference
@@ -19,8 +20,8 @@ pub(super) const NEAR: f32 = 2e-6;
 /// Lattice points a table may have: more are not worth making for the samples that ask.
 const MOST: usize = 40_000;
 
-/// The samples a block's rows run through: `n` a row at `step` from `x0`, heights `ys`, planes
-/// from `z0`.
+/// The samples a block's rows run through: `n` a row at `step` from sample `x0`, heights `ys` in
+/// units, planes from sample `z0`.
 pub(super) struct Block {
     pub seed: u32,
     pub fields: Fields,
@@ -86,8 +87,8 @@ impl Block {
             (floor as i32, v - floor, fade_of(v - floor))
         };
         let along = |axis: usize, v: f32| split(field.along(axis, v));
-        let x = |i: usize| along(0, (self.x0 + i as i32 * self.step) as f32);
-        let z = |k: usize| along(2, (self.z0 + k as i32 * self.step) as f32);
+        let x = |i: usize| along(0, units(self.x0 + i as i32 * self.step));
+        let z = |k: usize| along(2, units(self.z0 + k as i32 * self.step));
         let last = self.starts[self.starts.len() - 1] + 7;
         // Eight samples and the point after them must lie in one register of points.
         let reach = self.starts.iter().map(|&s| x(s + 7).0 - x(s).0).max().unwrap();
@@ -196,8 +197,8 @@ fn read_on<V: Lanes>(block: &mut Block, field: usize, first: usize, heights: &[u
         return false;
     }
     if t.plane != k + 1 {
-        let first = f.along(2, block.z0 as f32).floor();
-        let z = f.along(2, (block.z0 + k as i32 * block.step) as f32);
+        let first = f.along(2, units(block.z0)).floor();
+        let z = f.along(2, units(block.z0 + k as i32 * block.step));
         let past = z - z.floor();
         t.blend::<V>((z.floor() - first) as usize, past, fade_of(past));
         t.plane = k + 1;
