@@ -11,6 +11,7 @@ pub mod lod;
 pub mod noise;
 pub mod regions;
 pub mod save;
+pub mod shadow_map;
 pub mod terrain;
 #[cfg(test)]
 mod golden;
