@@ -7,7 +7,6 @@ use std::{cell::LazyCell, sync::Arc};
 use atlas_mesh::{caps::Outline, chunk, sky::Sky, sun::Sun, Masks, Packed};
 use atlas_voxel::VoxelBuffer;
 use atlas_world::{around::loss, edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, trees, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
-use bevy::math::Vec3;
 
 use super::caps::Faces;
 use crate::dev::span;
@@ -19,11 +18,14 @@ pub(super) struct Made {
     pub(super) ground: Option<Packed>,
     pub(super) trees: Vec<Plant>,
     pub(super) faces: Faces,
+    /// The land's shadow over it, if it has a surface.
+    pub(super) land: Option<Arc<LandShadow>>,
 }
 
 /// Of `buffer`, the samples of node `key`. `sunward` holds the edits its light can see
-/// ([`edited::light_box`]).
-pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: &Overlay, cache: &BoundsCache, felled: &Felled) -> Made {
+/// ([`edited::light_box`]). `beyond`: the samples natural rock in other chunks shades
+/// ([`atlas_world::land::rim::shade`]); the game has none here, as the graphics card adds that.
+pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: &Overlay, cache: &BoundsCache, felled: &Felled, beyond: Option<&[u64]>) -> Made {
     // Its solid samples as bits, once: the mesher and the culling read them.
     let masks = {
         span!("node: masks");
@@ -41,15 +43,14 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
         span!("node: edit bits");
         EditBits::of(sunward)
     });
-    let land_at = land_of(key, gen, cache, edits.as_ref());
+    let shadow = land_of(key, gen, cache, edits.as_ref());
+    let land_at = |p| shadow.sun(p);
     let land = |p| land_at(key.to_world(p));
     let sun = {
         span!("node: sun sweep");
         let sun = Sun::of(&masks, &land);
-        match edits.as_ref().and_then(|e| edited::shaded(e, key.sample_origin(), key.step(), CHUNK)) {
-            Some(beyond) => sun.shaded(&beyond),
-            None => sun,
-        }
+        let edited = edits.as_ref().and_then(|e| edited::shaded(e, key.sample_origin(), key.step(), CHUNK));
+        edited.as_deref().into_iter().chain(beyond).fold(sun, |sun, dark| sun.shaded(dark))
     };
     // The whole node, always: what of it can be seen is not asked here.
     let ground = {
@@ -62,13 +63,14 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
     };
     {
         span!("node: tree light");
-        trees::light(&mut trees, key, gen, &masks, edits.as_ref().unwrap_or(&EditBits::default()), &land_at);
+        trees::light(&mut trees, key, gen, &masks, edits.as_ref().unwrap_or(&EditBits::default()), land_at);
     }
     let faces = {
         span!("node: outlines");
         if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(buffer, &masks, &light, &sun, ground.is_none()) }
     };
-    Made { masks, sky: light, ground, trees, faces }
+    let land = ground.is_some().then(|| LazyCell::force(&shadow).clone());
+    Made { masks, sky: light, ground, trees, faces, land }
 }
 
 /// How strongly ambient occlusion takes the sky light of a node of this level
@@ -83,19 +85,17 @@ pub(super) fn occlusion_of(level: u8) -> f32 {
 
 const OCCLUSION: f32 = 1.5;
 
-/// What the land lets past at a world point over node `key`. The footprint's shadow is worked
-/// out (or found) when first asked: not for a node without a vertex. With edits in reach it
+/// The land's shadow over node `key`. It is worked out (or found) when first asked: not for a node without a vertex. With edits in reach it
 /// is worked out afresh, from the dug columns' new tops; the cache holds untouched land only.
-fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: Option<&'a EditBits>) -> impl Fn(Vec3) -> f32 + 'a {
-    let shadow = LazyCell::new(move || {
+fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: Option<&'a EditBits>) -> LazyCell<Arc<LandShadow>, impl FnOnce() -> Arc<LandShadow> + 'a> {
+    LazyCell::new(move || {
         span!("node: land");
         let footprint = Footprint::node(key);
         match edits {
             Some(edits) => Arc::new(LandShadow::new(gen, footprint, Some(&|column, height| edited::dug_top(edits, column, height)))),
             None => cache.land().shadow(gen, footprint),
         }
-    });
-    move |p| shadow.sun(p)
+    })
 }
 
 /// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the

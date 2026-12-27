@@ -3,7 +3,7 @@
 
 use atlas_mesh::{Masks, Packed};
 use atlas_world::{edits::EditStore, foliage::Felled, land::edited::light_box, lod::{node_buffer, BoundsCache, NodeKey}};
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{platform::collections::{HashMap, HashSet}, prelude::*};
 
 use super::{super::{caps::Faces, edits_for, make::{make, Made}}, Chunk, TerrainLod};
 
@@ -25,7 +25,7 @@ impl TerrainLod {
     /// they are now.
     pub(crate) fn light_sources(&self, edits: &EditStore) -> HashMap<NodeKey, Result<Masks, bool>> {
         let cache = BoundsCache::default();
-        let known = self.relight.borders.sources();
+        let known: HashSet<NodeKey> = self.relight.borders.sources().into_iter().chain(self.relight.suns.sources()).collect();
         let of = |key: NodeKey| match node_buffer(key, &self.gen, &edits_for(key, edits), &cache) {
             Some(buffer) => Ok(Masks::of_buffer(&buffer)),
             None => Err(cache.known_uniform(key).unwrap()),
@@ -38,9 +38,10 @@ impl TerrainLod {
         self.relight.borders.sources_of(key)
     }
 
-    /// The same meshes of a chunk built now, from nothing but the edits.
-    pub(crate) fn built_afresh(&self, key: NodeKey, edits: &EditStore) -> (Packed, [Option<Packed>; 6]) {
-        let made = self.made_afresh(key, edits);
+    /// The same meshes of a chunk built now, from nothing but the edits, with the samples `beyond` in
+    /// the shade of others.
+    pub(crate) fn built_afresh(&self, key: NodeKey, edits: &EditStore, beyond: &[u64]) -> (Packed, [Option<Packed>; 6]) {
+        let made = self.made_afresh(key, edits, Some(beyond));
         let caps = match made.faces {
             Faces::Outlines(o) => o.map(|o| o.map(|o| o.cap())),
             _ => [const { None }; 6],
@@ -49,10 +50,10 @@ impl TerrainLod {
     }
 
     /// All a build of it gives now.
-    pub(super) fn made_afresh(&self, key: NodeKey, edits: &EditStore) -> Made {
+    pub(super) fn made_afresh(&self, key: NodeKey, edits: &EditStore, beyond: Option<&[u64]>) -> Made {
         let cache = BoundsCache::default();
         let buffer = node_buffer(key, &self.gen, &edits_for(key, edits), &cache).expect("a chunk with a surface");
         let (lo, hi) = light_box(key);
-        make(key, &self.gen, &buffer, &edits.overlay(lo, hi), &cache, &Felled::default())
+        make(key, &self.gen, &buffer, &edits.overlay(lo, hi), &cache, &Felled::default(), beyond)
     }
 }

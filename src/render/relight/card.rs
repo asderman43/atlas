@@ -3,7 +3,8 @@
 //! - **Always, for the chunks there of levels 0 and 1:** their solid bits, 32 KB each, in one
 //!   buffer. Any job may so read any chunk's: light that crosses borders does ([`super::spread`]).
 //! - **From the first edit on:** the solid bits of edited bricks with rock, 512 bytes each, and
-//!   the table to find them by. For a frame's jobs, `C` of their footprints and 64 bytes each.
+//!   the table to find them by. For a frame's jobs, `C` of their footprints, 1.5 KB of
+//!   shade from other chunks where there is any, and 80 bytes each.
 //!
 //! A mesh is looked up in Bevy's buffers when its job runs, as they are moved when they grow.
 
@@ -36,12 +37,15 @@ const BRICK: u64 = 2 * ROWS as u64;
 /// Bytes and words of a vertex.
 pub(super) const VERTEX: u64 = 24;
 /// The shader's `Job`, in words; each at a multiple of what a uniform's place must be of.
-const JOB: usize = 16;
+const JOB: usize = 20;
 const JOB_APART: usize = 256;
+/// No shade from other chunks.
+const NONE: u32 = u32::MAX;
 
-/// Vertices relit in a frame, at most (but always a mesh): some 2 ms on a GTX 1060. The rest
-/// wait for the next.
+/// Vertices relit in a frame, at most (but always a mesh), some 2 ms on a GTX 1060; and with those of
+/// chunks never drawn yet, that they are lit before they are. The rest wait for the next.
 const A_FRAME: u32 = 60_000;
+const WITH_NEW: u32 = 200_000;
 /// Frames a job waits for its mesh to be in Bevy's buffers. It is a frame late at most; one
 /// that went meanwhile never comes.
 const PATIENCE: u32 = 30;
@@ -117,7 +121,10 @@ impl Card {
             for (b, bits) in bricks {
                 sent += self.put_brick(b, &bits[..], device, queue);
             }
-            self.jobs.extend(jobs.into_iter().map(|j| (j, 0)));
+            for job in jobs {
+                let at = if job.first { self.jobs.iter().position(|(j, _)| !j.first) } else { None };
+                self.jobs.insert(at.unwrap_or(self.jobs.len()), (job, 0));
+            }
         }
         // (One may have come and gone.)
         solid.retain(|slot, _| self.slots.is_taken(*slot));
@@ -152,7 +159,7 @@ impl Card {
             match meshes.mesh_vertex_slice(&job.mesh) {
                 Some(slice) => {
                     let count = slice.range.end - slice.range.start;
-                    if vertices > 0 && vertices + count > A_FRAME {
+                    if vertices > 0 && vertices + count > if job.first { WITH_NEW } else { A_FRAME } {
                         self.jobs.push_front((job, waited));
                         break;
                     }
@@ -229,6 +236,8 @@ pub(super) fn relight(
             lands.push((job.land.clone(), at));
             at
         });
+        let beyond = job.beyond.as_ref().map_or(NONE, |_| land.len() as u32);
+        land.extend(job.beyond.iter().flat_map(|planes| planes.iter().flatten()).flat_map(|row| [*row as u32, (*row >> 32) as u32]));
         let mesh = range.start as u64 * VERTEX..range.end as u64 * VERTEX;
         let bound = stretch(buffer.size(), limits.max_storage_buffer_binding_size, limits.min_storage_buffer_offset_alignment as u64, mesh.clone());
         let count = range.end - range.start;
@@ -240,6 +249,7 @@ pub(super) fn relight(
         params.extend([int(lo.x), int(lo.y), int(lo.z), ((mesh.start - bound.start) / 4) as u32]);
         params.extend([int(hi.x), int(hi.y), int(hi.z), count]);
         params.extend([slot * (SOLID / 4) as u32, at, job.across.map_or(3, |a| a as u32), card.table.entries().len().max(1) as u32 - 1]);
+        params.extend([beyond, job.lowers as u32, 0, 0]);
         runs.push((*buffer, bound, count));
         vertices += count;
     }
@@ -283,6 +293,6 @@ pub(super) fn relight(
     if crate::dev::exp("relightlog") {
         let [kept, edits] = card.video_bytes();
         let took = started.elapsed().as_secs_f64() * 1e6;
-        info!("relit {} meshes, {vertices} vertices, {} footprints: {took:.0} us, {sent} bytes sent; on the card {} KB of chunks, {} KB of edits; {} jobs wait", runs.len(), lands.len(), kept / 1024, edits / 1024, card.jobs.len());
+        info!("relit {} meshes ({} before their first frame, {} such wait), {vertices} vertices, {} footprints: {took:.0} us, {sent} bytes sent; on the card {} KB of chunks, {} KB of edits; {} jobs wait", runs.len(), jobs.iter().filter(|j| j.0.first).count(), card.jobs.iter().filter(|j| j.0.first).count(), lands.len(), kept / 1024, edits / 1024, card.jobs.len());
     }
 }

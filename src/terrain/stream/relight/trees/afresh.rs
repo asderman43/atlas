@@ -23,7 +23,7 @@ impl TerrainLod {
     pub(crate) fn check_trees(&self, edits: &EditStore, what: &str, had: &mut Had) -> Trees {
         let mut found = Trees::default();
         for (&key, trees) in self.trees.iter().filter(|(k, _)| !self.is_beyond(**k) || !self.standing.is_stale(**k)) {
-            let want = self.made_afresh(key, edits).trees;
+            let want = self.made_afresh(key, edits, None).trees;
             let count = if self.is_beyond(key) {
                 for got in trees.iter() {
                     let want = want.iter().find(|t| t.cell == got.cell).unwrap_or_else(|| panic!("{what}: {key:?} has no {got:?}")).light;

@@ -1,7 +1,8 @@
 // Sun light written anew into the vertices of a chunk, or of a cap of it, after an edit
 // (`render/relight/card.rs`; `docs/plans/graphics/lighting.md`). What a build works out on the
 // CPU, by the same rules: the land's shadow (`atlas_world::land`) times the chunk's own rock
-// (`atlas_mesh::sun`) and edited rock beyond it (`land/edited.rs`). There a sweep of rows, here
+// (`atlas_mesh::sun`), edited rock beyond it (`land/edited.rs`), and what a build doesn't see: the
+// natural rock of other chunks (`land/beyond.rs`). There a sweep of rows, here
 // a march from each vertex; `render/relight/tests.rs` compares the two.
 //
 // One invocation a vertex, and a vertex's words are its own: no two write the same.
@@ -10,7 +11,8 @@
 @group(0) @binding(0) var<storage, read_write> vertices: array<u32>;
 // Chunks' solid samples: 64 rows of 64 rows of 64 bits each, along x, y, z.
 @group(0) @binding(1) var<storage, read> solid: array<u32>;
-// `C` of the jobs' footprints, 61 x 61 columns of 16 bits (`land::relight::packed`).
+// `C` of the jobs' footprints, 61 x 61 columns of 16 bits (`land::relight::packed`), and the shade
+// that comes into chunks from others (`land::rim::Planes`).
 @group(0) @binding(2) var<storage, read> land: array<u32>;
 // Edited bricks: 16 rows of 16 rows of 16 bits, and where each is (`table.rs`).
 @group(0) @binding(3) var<storage, read> bricks: array<u32>;
@@ -35,6 +37,11 @@ struct Job {
     across: u32,
     // Of `places`, a power of two less one.
     mask: u32,
+    // Where in `land` the shade from other chunks is; NONE: there is none.
+    beyond: u32,
+    // 1: never lighter than it is.
+    lowers: u32,
+    pad: vec2<u32>,
 };
 
 // An edit's reach toward the sun, in world units along an axis (`land::EDIT_REACH`).
@@ -42,6 +49,7 @@ const REACH: i32 = 120;
 // Dark this far under `C` (`land::SOFT`).
 const SOFT: f32 = 3.0;
 const COLUMNS: u32 = 61u;
+const NONE: u32 = 0xffffffffu;
 // Toward the sun, a sample a step (`atlas_world::sun::SUN`).
 const SUN: vec3<i32> = vec3(-1, 1, 1);
 
@@ -82,8 +90,19 @@ fn find(b: vec3<i32>) -> i32 {
     return -1;
 }
 
+// Whether rock in another chunk shades sample `e`, the last of the chunk on its way to the sun
+// (`land::rim::place`).
+fn is_shaded_by_others(e: vec3<i32>) -> bool {
+    var at = vec3(0, e.z, e.y);
+    if e.x > 0 {
+        at = select(vec3(2, e.y, e.x), vec3(1, e.z, e.x), e.y == 63);
+    }
+    let word = job.beyond + u32(2 * (64 * at.x + at.y) + (at.z >> 5u));
+    return ((land[word] >> u32(at.z & 31)) & 1u) != 0u;
+}
+
 // Whether the ray toward the sun from sample `q` of the chunk meets rock: the chunk's own as
-// far as the chunk goes, then edited rock within an edit's reach.
+// far as the chunk goes, then natural rock of others, then edited rock within an edit's reach.
 fn is_dark(q: vec3<i32>) -> bool {
     let inside = min(q.x, min(63 - q.y, 63 - q.z));
     var p = q;
@@ -92,6 +111,9 @@ fn is_dark(q: vec3<i32>) -> bool {
         if is_solid(p) {
             return true;
         }
+    }
+    if job.beyond != NONE && is_shaded_by_others(p) {
+        return true;
     }
     let start = job.origin + q * job.step;
     // The steps that lie in the box with all the edited rock.
@@ -182,6 +204,10 @@ fn relight(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     // The low half of the last byte; the high one is torch light.
-    let word = vertices[first + 5u] & ~(15u << 24u);
-    vertices[first + 5u] = word | (u32(floor(s * 15.0 + 0.5)) << 24u);
+    let had = vertices[first + 5u];
+    var steps = u32(floor(s * 15.0 + 0.5));
+    if job.lowers == 1u {
+        steps = min(steps, (had >> 24u) & 15u);
+    }
+    vertices[first + 5u] = (had & ~(15u << 24u)) | (steps << 24u);
 }

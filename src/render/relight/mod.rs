@@ -1,7 +1,7 @@
 //! New sun light in chunks already on the graphics card, written there: a compute pass that
 //! rewrites the four bits of `s` in each vertex of a chunk, in Bevy's own vertex buffers
 //! (`docs/plans/graphics/lighting.md`, "Relighting after an edit"). No vertex is kept in RAM, and
-//! nothing is meshed.
+//! nothing is meshed. So is shade from rock in other chunks, for new chunks before they are drawn.
 //!
 //! Sky light over the borders of chunks, and torch light, are spread and written by a pass of their
 //! own ([`spread`]), for new chunks before they are drawn too.
@@ -24,7 +24,7 @@ mod tests;
 
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
-use atlas_world::{around::Around, edits::bits::ROWS, lod::NodeKey};
+use atlas_world::{around::Around, edits::bits::ROWS, land::rim::Planes, lod::NodeKey};
 use bevy::{
     prelude::*,
     render::{
@@ -79,6 +79,12 @@ pub(crate) struct Job {
     pub(crate) land: Arc<[u32]>,
     /// The world box of the edited rock that may shade it.
     pub(crate) rock: Option<(IVec3, IVec3)>,
+    /// The shade that comes in from other chunks.
+    pub(crate) beyond: Option<Arc<Planes>>,
+    /// Take the darker of this and what is there: not all rock is known to the job.
+    pub(crate) lowers: bool,
+    /// It was never drawn yet: before those that were.
+    pub(crate) first: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

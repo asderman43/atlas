@@ -7,7 +7,7 @@ impl TerrainLod {
     pub(super) fn relight_by(&mut self, support: Support) {
         let had = std::mem::replace(&mut self.relight.support, support);
         if had == Support::Card && support == Support::Rebuild {
-            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).chain(self.relight.borders.written()).collect();
+            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).chain(self.relight.borders.written()).chain(self.relight.suns.shaded()).collect();
             // Every torch is news to the builds.
             self.relight.torches_changed(&[]);
             self.make_stale(relit);

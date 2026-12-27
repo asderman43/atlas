@@ -73,7 +73,7 @@ branch: feature/vertex-lighting
   - **Not done:** torches don't light trees; natural rock in the chunk above a tree isn't seen; trees of level 2 and
     up wait for their next build after an edit, as their ground does.
 - **Trials run last** (*measured*, 2026-12-27, same machine, release, Vulkan):
-  - **Trial 3, not met: steps are seen.** `chunk_speed -- borders`, 14 places and four with arches or tunnels put
+  - **Trial 3, not met by the builds alone: steps are seen** (met with task 5d, below). `chunk_speed -- borders`, 14 places and four with arches or tunnels put
     across borders. Off by over a quarter: level 0 0.13 % of 850,000 shared vertices, level 1 0.05 %. But most of those lie
     in dark caves; of the ones with sun on either side it is **1.8 and 0.9 %**, up to 3.8 at the start. Arches and
     tunnels add none at level 0, as edited rock is seen across borders. A straight edge of shade shows on grass
@@ -83,9 +83,6 @@ branch: feature/vertex-lighting
       near: at level 0 93 % of it within 16 samples, nearly all within 32.
     - **Level 0 beside 1** (nearest vertex within a unit): 0 to 0.9 % where there are deep caves, 3.8 to 5.6 at the start; of the
       sunny up to 16, on mountains. This has the two levels' different shapes in it too.
-    - **A fix, not built:** the fed-in dark bits. A build doesn't have its neighbours' samples, and making them costs
-      a good part of a build each. The card has them at levels 0 and 1 (`around`'s region, 16 samples each way), so the
-      pass for light over borders could march the sun through them; chunks would then need it for sun too.
   - **Trial 5, met**, the time only by an estimate. A tower (leaning, its height not measured) with its shadow over a chunk border, saved and loaded: the picture
     is the live one but for up to 4 of 255 in 0.3 % of it, the same with the tower dug away. Dug away, only the hole's rim
     differs from untouched ground; loaded back (F9), at most 3 of 255 but for five pixels.
@@ -100,7 +97,31 @@ branch: feature/vertex-lighting
   - **Trees going from mesh to card** were as few before trees had light (`cb1b688`), in the same places, and tasks 1
     to 5 touched no file of the foliage: the thinning by level, not the light.
 - Task 7 done: the memory docs.
-- Next: task 5d, the fallback of trial 3. After the tasks: a second agent works on speed and memory.
+- Task 5d done: natural rock shades over chunk borders, levels 0 and 1, caps too
+  ([rendering](../../memory/rendering.md), "Shade from other chunks"). *Measured*, same machine, release:
+  - **Built as:** the fed-in dark bits. A build leaves the lines its rock stops (3 bytes each); the CPU follows them into the
+    other chunks and hands 1.5 KB of bits to the relight pass. Not a march through the neighbours' bits on the card: whether a chunk needs
+    it has to be known on the CPU anyway, and from that the bits follow.
+  - **Trial 3, met.** `chunk_speed -- borders`, of the vertices with sun on either side: level 0 from 1.77 to **0.02 %**, level 1 from 0.89 to
+    **0.01 %**; at most 0.12 % at a place. That is the CPU's twin of it. Read back from the card after edits and at four places flown
+    to: 0 of 5,800 to 11,600. The steps at `(486, 66, 542)`, `(467, 62, 511)`, `(182, 43, 16)` and `(3842, 456, 2937)` are gone.
+  - **Level 0 beside 1** is hardly better (mountains 16.2 to 17.0 % of the sunny, the start 6.6 to 5.5): mostly the two levels' shapes.
+  - **Equal to a march** through the joined world, every vertex and cap, on Vulkan and DX12: none more than 1 of 15 off, at most
+    364 of 2.6 million off at all (DX12). Two holes dug in that shade, saved and loaded: the live picture but for the FPS counter;
+    loaded with F9, 200 pixels.
+  - **Who needs it:** 18 % of chunks at level 0 and 24 % at level 1 over all places, 1 to 4 % and 9 to 20 % on hills,
+    meadows and desert; 69 and 60 % of those get other light. On a flight at 43 units a second over mountains 162 of 421 new chunks (38 %), and 334 jobs for chunks asked again.
+  - **The card:** 0.15 to 0.21 ms a pass of 31,000 vertices, three meshes (Vulkan, as the frame log has it). In the test 0.52 ms for
+    10,000 vertices (DX12 1.06), **over the 0.5 of trial 7**; 5b measured 0.39 and 0.19. Perhaps a low clock, not looked into; edits' and these jobs are not told apart.
+  - **The frame's thread:** 0.11 ms in the middle of the frames with anything to do, 0.36 at 99 %, 0.38 at most (once 1.7); 20 us a chunk. Frames
+    held 60 a second as before; without that cap not measured. Builds take 0.11 ms more, on the pool.
+  - **Memory:** video 0.13 to 0.19 MB; main 0.5 MB of lines and some 1.5 MB of land kept packed (*estimated*). Sent: 6.4 KB a mesh.
+  - **Before the first frame:** all but one mesh in one frame of the flight, which waited for the next.
+    But a chunk whose sunward neighbour comes later is drawn without its shade until then.
+  - **Not done:** trees don't have it; level 2 and up see their own rock only.
+  - **Seen, not solved:** by `(458, 60, 506)` a hard edge stands on a rock wall, inside one chunk. It is the one of task 5c's last point: two vertices 0.05
+    apart beside a solid sample, one lit, one not. The shade that now falls there shows it.
+- After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -187,7 +208,7 @@ sampled steps `k` toward the sun.
   0.08 ms *measured*).
 - A vertex takes the share of its cell's open corners that are not dark, as `Sky::at` does.
 - It finds overhangs, arches, boulders and builds. Rays leaving the chunk count as lit: test 1
-  covers what is outside.
+  covers what is outside, and task 5d other chunks' natural rock.
 
 ## Ambient occlusion and seams
 
@@ -304,7 +325,7 @@ chunk against under 0.05 ms.
 
 | shortcoming | mitigation |
 |---|---|
-| Overhangs shade only as far as their chunk, edits 120 units | accepted at first; the fallbacks |
+| From level 2 on overhangs shade only as far as their chunk; nearer 120 units, as edits do | far off |
 | Level 2 and coarser are not relit until built again; grass may seem to glow in shade | far off; judge from pictures |
 | Outside the chunk the ground lacks rock noise and caves: edges up to 3 units off | soft ramp |
 | A thin crest can fall between far steps | finer steps (trial 1) |
@@ -321,7 +342,7 @@ chunk against under 0.05 ms.
 | 5a ✓ | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b ✓ | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 1 of 15; trials 5 and 7 |
 | 5c ✓ | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
-| 5d | The fallback of trial 3: dark bits over chunk borders, from natural rock in the neighbours | trial 3: under 1 % of the shared vertices with sun on either side differ in `s` by more than 0.25, no step seen |
+| 5d ✓ | The fallback of trial 3: dark bits over chunk borders, from natural rock in the neighbours | trial 3: under 1 % of the shared vertices with sun on either side differ in `s` by more than 0.25, no step seen |
 | 6 ✓ | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 ✓ | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 

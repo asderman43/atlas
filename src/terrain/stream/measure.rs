@@ -3,14 +3,14 @@
 //! Not used by the game. It lives under `stream` so that it runs the game's own build
 //! ([`super::build_mesh`]) and not a copy.
 
-use std::{hash::Hasher, time::Instant};
+use std::{hash::Hasher, sync::Arc, time::Instant};
 
 use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 
 use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::ALL_FACES, Masks};
-use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::{trees, Footprint}, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::{rim::{shade, Planes, Rim}, trees, Footprint}, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
-use super::{build_mesh, make::{faces_of, occlusion_of}, Built, Faces, Source};
+use super::{build_mesh, make::{faces_of, make, occlusion_of}, relight::Kept, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::{terrain_mesh, ATTRIBUTE_TERRAIN_WEIGHTS2}};
 
 /// The cards' extents, as if the atlas were baked.
@@ -31,6 +31,22 @@ pub fn suns(built: &Built) -> Vec<(Vec3, u8)> {
         at.iter().zip(light).map(|(p, l)| (Vec3::from(*p), l[3] & 15)).collect::<Vec<_>>()
     };
     ground.flat_map(|p| of(&p.mesh)).collect()
+}
+
+/// What a build tells of shade over the borders of chunks.
+pub fn rim(built: &Built) -> Option<Arc<Rim>> {
+    match &built.relight {
+        Some(Kept::Ground { sun, .. }) => Some(sun.rim.clone()),
+        _ => None,
+    }
+}
+
+/// [`suns`] once the graphics card has added the shade that comes in by `beyond`.
+pub fn suns_shaded(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache, beyond: &Planes) -> Vec<(Vec3, u8)> {
+    let buffer = node_buffer(key, gen, edits, cache).expect("a chunk with a surface");
+    let made = make(key, gen, &buffer, edits, cache, &Felled::default(), Some(&shade(beyond)));
+    let ground = made.ground.expect("a chunk with a surface");
+    ground.positions.iter().enumerate().map(|(i, p)| (Vec3::from(*p), (ground.vertex(i)[5] >> 24 & 15) as u8)).collect()
 }
 
 /// FNV-1a, 64 bits.

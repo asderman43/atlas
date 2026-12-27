@@ -7,6 +7,7 @@
 
 mod borders;
 mod plain;
+mod shade;
 mod world;
 
 use atlas_world::{edits::EditStore, terrain::CHUNK};
@@ -39,12 +40,18 @@ struct Found {
     /// Vertices torches light, and those with other sky light than their chunk alone gives them.
     torch_lit: usize,
     over_borders: usize,
+    /// Vertices two chunks of a level share on a face, in the sun of either, and those of them whose
+    /// `s` is off by over a quarter.
+    seams: (usize, usize),
+    /// Chunks other chunks shade.
+    shaded: usize,
 }
 
 impl Found {
     /// Panics if any light is off by more than rounding.
     fn check(&self, what: &str) {
         assert!(self.more_off == 0 && self.one_off * 1000 < self.vertices, "{what}, the sun: {self:?}");
+        assert!(self.seams.1 * 100 <= self.seams.0, "{what}, the sun over borders: {self:?}");
         assert!(self.sky_off.1 <= 1 && self.sky_off.0 * 1000 < self.vertices, "{what}, the sky: {self:?}");
         assert!(self.torch_off.1 <= 1 && self.torch_off.0 * 1000 < self.vertices, "{what}, torches: {self:?}");
         assert!(self.cap_sky_off.1 <= 40, "{what}, caps: {self:?}");
@@ -70,16 +77,20 @@ fn compare(app: &App, what: &str, last: &mut Suns) -> Found {
     let ids: Vec<AssetId<Mesh>> = chunks.iter().flat_map(|c| c.2.iter().map(|m| m.1)).collect();
     let mut on_card = read_back(app, &ids).into_iter();
     let samples = lod.light_sources(edits);
+    let rock = lod.relight.suns.sources();
+    // Per level and place, `s` of vertices on chunks' faces.
+    let mut on_faces: HashMap<(u8, [u32; 3]), (NodeKey, u8)> = HashMap::default();
     let torches = app.world().get_resource::<Torches>().map_or(&[][..], |t| &t.0);
     let lighting = Lighting { gen: &lod.gen, world: &samples, torches };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let one = |key: NodeKey| {
-        let (mut ground, caps) = lod.built_afresh(key, edits);
+        let shade = shade::from_others(&samples, &rock, key);
+        let (mut ground, caps) = lod.built_afresh(key, edits, &shade);
         let alone: Vec<i8> = ground.normals.iter().map(|n| n[3]).collect();
         let levels = lighting.levels(key, &lod.light_sources_of(key));
         ground.light_by(samples[&key].as_ref().unwrap(), [1.5, 0.75][key.level as usize], |p| levels.at(&levels.sky, p) / 15.0);
         let over = ground.normals.iter().zip(alone).filter(|(n, a)| n[3].abs_diff(*a) > 1).count();
-        (ground, caps, levels, over)
+        (ground, caps, levels, over, shade.iter().any(|row| *row != 0))
     };
     let fresh: HashMap<NodeKey, _> = std::thread::scope(|s| {
         let work = || std::iter::from_fn(|| chunks.get(next.fetch_add(1, Ordering::Relaxed))).map(|c| (c.0, one(c.0))).collect::<Vec<_>>();
@@ -89,8 +100,9 @@ fn compare(app: &App, what: &str, last: &mut Suns) -> Found {
     let mut found = Found::default();
     let mut told = 0;
     for (key, build, meshes) in &chunks {
-        let (ground, caps, levels, over) = &fresh[key];
+        let (ground, caps, levels, over, shaded) = &fresh[key];
         found.over_borders += over;
+        found.shaded += *shaded as usize;
         for (face, _) in meshes {
             let got = on_card.next().unwrap();
             let want = face.map_or(ground, |f| caps[f].as_ref().expect("a cap where there is one"));
@@ -114,6 +126,14 @@ fn compare(app: &App, what: &str, last: &mut Suns) -> Found {
                 let (sky_want, torch_want) = lights[v].unwrap_or((sky, torch));
                 let off = (sun.abs_diff((want[5] >> 24 & 15) as u8), sky.abs_diff(sky_want), torch.abs_diff(torch_want));
                 found.vertices += 1;
+                let p = [0, 1, 2].map(|i| f32::from_bits(got[i]));
+                if face.is_none() && p.iter().any(|v| *v == 2.0 || *v == 62.0) {
+                    let (other, had) = *on_faces.entry((key.level, key.to_world(p.into()).to_array().map(f32::to_bits))).or_insert((*key, sun));
+                    if other != *key {
+                        found.seams.0 += (sun > 0 || had > 0) as usize;
+                        found.seams.1 += (sun.abs_diff(had) > 3) as usize;
+                    }
+                }
                 found.one_off += (off.0 == 1) as usize;
                 found.more_off += (off.0 > 1) as usize;
                 note(if face.is_some() { &mut found.cap_sky_off } else { &mut found.sky_off }, off.1);
@@ -168,7 +188,7 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
     let gen = app.world().resource::<TerrainLod>().gen.clone();
     let video = |app: &App| app.sub_app(RenderApp).world().resource::<card::Card>().video_bytes();
     let [solid, edits] = video(&app);
-    assert!(solid > 0 && edits == 0, "before any edit: {solid} bytes of chunks, {edits} of edits");
+    assert!(solid > 0 && edits < 1 << 20, "before any edit: {solid} bytes of chunks, {edits} of edits and shade");
     let mut suns = Suns::default();
     compare(&app, "built", &mut suns).check("built");
     let mut wood = Had::default();
@@ -234,6 +254,8 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
             assert!((long - 57.0).abs() <= 8.0 && chunks > 1, "a shadow {long} long, over {chunks} chunks");
         }
     }
+    let s = &app.world().resource::<TerrainLod>().relight.suns;
+    eprintln!("{} chunks built, {} of them shaded by others, {} chunks again", s.built, s.lit_new, s.lit_again);
     let [solid, edits] = video(&app);
     eprintln!("on the card: {} KB of chunks, {} KB of edits", solid / 1024, edits / 1024);
     assert!(solid + edits < 15 << 20, "{solid} and {edits} bytes on the card");

@@ -66,7 +66,7 @@ impl Work {
 #[derive(Clone, Debug)]
 pub struct Relit {
     pub key: NodeKey,
-    /// `C` as [`packed`], two columns a word, x first; chunks of one footprint share it.
+    /// `C` as [`packed_land`]; chunks of one footprint share it.
     pub land: Arc<[u32]>,
     /// The world box `lo..hi` of the edited rock that may shade it, if any.
     pub rock: Option<(IVec3, IVec3)>,
@@ -176,7 +176,7 @@ impl Relighter {
             }
             let near = self.rock.iter().map(|b| (b * BRICK, b * BRICK + BRICK - 1)).filter(|&(a, b)| shades(a, b, ask.bounds, ask.key.step()));
             let near = near.fold(None, |all: Option<(IVec3, IVec3)>, (a, b)| Some(all.map_or((a, b + 1), |(lo, hi)| (lo.min(a), hi.max(b + 1)))));
-            let land = lands.entry(f).or_insert_with(|| two_a_word(self.land[&f].shadow.casters()));
+            let land = lands.entry(f).or_insert_with(|| packed_land(self.land[&f].shadow.casters()));
             plan.relit.push(Relit { key: ask.key, land: land.clone(), rock: near });
         }
         plan.trees = trees.into_iter().filter_map(|ask| self.relit_trees(ask)).collect();
@@ -252,7 +252,8 @@ impl Relighter {
     }
 }
 
-fn two_a_word(casters: &[f32]) -> Arc<[u32]> {
+/// `C` over a footprint ([`super::LandShadow::casters`]) as [`packed`], two columns a word.
+pub fn packed_land(casters: &[f32]) -> Arc<[u32]> {
     casters.chunks(2).map(|c| packed(c[0]) as u32 | (c.get(1).map_or(0, |c| packed(*c)) as u32) << 16).collect()
 }
 

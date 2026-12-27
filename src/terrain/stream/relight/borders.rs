@@ -227,6 +227,7 @@ impl Relight {
     pub(in crate::terrain::stream) fn plain(&mut self, key: NodeKey, solid: bool, news: bool) {
         if self.support == Support::Card {
             self.borders.plain(key, solid, news, &mut self.out.changes);
+            self.suns.plain(key);
         }
     }
 

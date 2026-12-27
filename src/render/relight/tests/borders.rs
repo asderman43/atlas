@@ -119,13 +119,15 @@ fn a_relit_chunk_has_the_light_of_the_joined_world() {
     assert_eq!(found.torch_lit, 0);
 
     // Elsewhere and back: chunks go, and come in whatever order they are built.
-    for (i, (dx, dz)) in [(500.0, 0.0), (120.0, 260.0), (0.0, 0.0)].into_iter().enumerate() {
+    for (i, (dx, dz)) in [(500.0, 0.0), (120.0, 260.0), (336.0, 422.0), (0.0, 0.0)].into_iter().enumerate() {
         let eye = Vec3::new(150.0 + dx, ground(150.0 + dx, 120.0 + dz) + 15.0, 120.0 + dz);
         let mut camera = app.world_mut().query_filtered::<(&mut Transform, &mut GlobalTransform), With<Camera3d>>();
         for (mut t, mut g) in camera.iter_mut(app.world_mut()) {
             (*t, *g) = (Transform::from_translation(eye), GlobalTransform::from_translation(eye));
         }
-        check(&mut app, &format!("flown to place {i}"));
+        let found = check(&mut app, &format!("flown to place {i}"));
+        // Overhangs by the borders of chunks.
+        assert!(i != 2 || found.shaded > 10, "{found:?}");
     }
 
     let passes = &app.sub_app(RenderApp).world().resource::<spread::Lights>().passes;
@@ -134,6 +136,8 @@ fn a_relit_chunk_has_the_light_of_the_joined_world() {
     let times: Vec<f64> = app.world().resource::<DiagnosticsStore>().iter().filter(|d| *d.path() == DiagnosticPath::from_components(["render", "light", "elapsed_gpu"])).flat_map(|d| d.values().copied()).collect();
     let of: usize = passes.iter().rev().take(times.len()).map(|p| p.0).sum();
     eprintln!("the card took {:.1} ms for the last {} passes of {of} jobs: {:.2} ms a job", times.iter().sum::<f64>(), times.len(), times.iter().sum::<f64>() / of as f64);
+    let s = &app.world().resource::<TerrainLod>().relight.suns;
+    eprintln!("{} chunks built, {} of them shaded by others, {} chunks again", s.built, s.lit_new, s.lit_again);
     let b = &app.world().resource::<TerrainLod>().relight.borders;
     eprintln!("{} chunks built, {} of them lit by the card, {} chunks again", b.built, b.lit_new, b.lit_again);
 }

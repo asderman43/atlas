@@ -4,7 +4,8 @@
 //! The sun is at `(-1, +1, +1)`, so the ray from a sample toward it goes from sample to sample,
 //! and whole rows of them are swept at once, from the top plane down:
 //! `dark(y, z) = (solid(y + 1, z + 1) | dark(y + 1, z + 1)) << 1`. A ray that leaves the buffer
-//! counts as lit: the land test is for what is outside, and [`Sun::shaded`] for edits there.
+//! counts as lit: the land test is for what is outside, and [`Sun::shaded`] for edits there. Natural
+//! rock of other chunks the graphics card adds (`atlas_world::land::beyond`).
 
 use bevy_math::Vec3;
 

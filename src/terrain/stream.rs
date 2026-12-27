@@ -959,7 +959,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     }) else {
         return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
-    let make::Made { masks, sky, mut ground, trees, faces } = make::make(key, gen, &buffer, &source.sunward, cache, felled);
+    let make::Made { masks, sky, mut ground, trees, faces, land } = make::make(key, gen, &buffer, &source.sunward, cache, felled, None);
     if let Some(ground) = ground.as_mut().filter(|_| !source.torches.is_empty()) {
         let light = torch_light(&buffer, &source.torches, loss(key.level));
         ground.torch_by(|p| light_at(&light, &buffer, p));
@@ -981,7 +981,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         // The fan never asks what a far chunk's surface is like.
         if is_far(key) && ground.is_some() { Learned::far_surface() } else { Learned::of(Ok(&masks)) }
     };
-    let relight = relight::Kept::of(key, gen, cache, ground.as_ref(), masks, &sky, source.sunward.stamp());
+    let relight = relight::Kept::of(key, gen, cache, land, masks, &sky, &source.sunward);
     Built { relight, ..assemble(key, cache, cards, Contents { ground, trees, tufts, faces, learned }) }
 }
 

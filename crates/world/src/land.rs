@@ -5,12 +5,15 @@
 //! `C` is worked out on the columns of a level (step `2^level`, the columns its nodes' samples
 //! are at) and is a pure function of world position and level, so footprints agree wherever
 //! they share a column. Which columns are asked is in `land/sweep.rs`. Only the generator's
-//! ground is seen here: overhangs and builds are the mesher's test.
+//! ground is seen here: overhangs and builds are the mesher's test, and those in other chunks
+//! [`beyond`]'s.
 
+pub mod beyond;
 mod cache;
 pub mod edited;
 mod kept;
 pub mod relight;
+pub mod rim;
 mod sweep;
 pub mod trees;
 #[cfg(test)]

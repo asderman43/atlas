@@ -122,8 +122,8 @@ atlas --all-chunks                          # build and keep every chunk, in sig
 atlas --tree-cards off                      # far trees as meshes, not impostor cards (docs/design/far-trees.md)
 atlas --tree-fade 20                        # tree crossfade seconds (default 0.4): long, to see the dither
 atlas --experiment sightlog                 # log every pass of the culling's lines, and what is wanted and not built yet (docs/memory/culling.md)
-atlas --experiment relightlog               # log what each edit relights, what light crosses borders for, and each pass of both on the graphics card: chunks, bytes, times (docs/memory/rendering.md)
-atlas --experiment norelight                # build the chunks an edit shades or a torch lights again instead of relighting them, as on a card that can't; light then stops at the borders of chunks
+atlas --experiment relightlog               # log what each edit relights, what light and shade cross borders for, and each pass of both on the graphics card: chunks, bytes, times (docs/memory/rendering.md)
+atlas --experiment norelight                # build the chunks an edit shades or a torch lights again instead of relighting them, as on a card that can't; light and natural shade then stop at the borders of chunks
 atlas --experiment lit                      # the old lighting (it is off: docs/memory/rendering.md)
 atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) and noshadows (both only with `lit`) noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog), bandterrain (red where a texture is blended from two sides); nobc (textures as on a graphics card without BC7); nofarcache (far chunks neither read from `data/cache/far` nor saved)
 ```
