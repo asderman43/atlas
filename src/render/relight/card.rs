@@ -17,14 +17,14 @@ use bevy::{
         render_resource::{
             binding_types::{storage_buffer_read_only_sized, storage_buffer_sized, uniform_buffer_sized},
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindingResource, Buffer, BufferId, BufferUsages,
-            CachedComputePipelineId, CachedPipelineState, ComputePassDescriptor, ComputePipelineDescriptor, PipelineCache, ShaderStages,
+            CachedComputePipelineId, ComputePassDescriptor, ComputePipelineDescriptor, PipelineCache, ShaderStages,
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
     },
 };
 use std::{collections::VecDeque, num::NonZeroU64, sync::atomic::Ordering, sync::Arc};
 
-use super::{room::{bytes_of, part, stretch, Room}, slots::Slots, table::{self, Table}, Change, Failed, Job, ToCard};
+use super::{is_broken, room::{bytes_of, part, stretch, Room}, slots::Slots, table::{self, Table}, Change, Failed, Job, ToCard};
 
 /// Storage buffers the shader has.
 pub(super) const STORAGE_BUFFERS: u32 = 5;
@@ -197,7 +197,7 @@ pub(super) fn relight(
     }
     let started = std::time::Instant::now();
     let mut sent = card.read_news(&device, &queue);
-    if let CachedPipelineState::Err(_) = cache.get_compute_pipeline_state(pipeline.id) {
+    if is_broken(&cache, pipeline.id) {
         failed.0.store(true, Ordering::Relaxed);
         card.jobs.clear();
         return;

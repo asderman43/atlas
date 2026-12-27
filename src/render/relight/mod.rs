@@ -29,10 +29,11 @@ use bevy::{
     prelude::*,
     render::{
         mesh::allocator::MeshAllocatorSettings,
-        render_resource::{BufferUsages, DownlevelFlags},
+        render_resource::{BufferUsages, CachedComputePipelineId, CachedPipelineState, DownlevelFlags, PipelineCache},
         renderer::{RenderAdapter, RenderDevice, RenderGraph, RenderGraphSystems},
         ExtractSchedule, MainWorld, RenderApp, RenderStartup,
     },
+    shader::ShaderCacheError,
 };
 
 use crate::terrain::stream::{relight::{relight_terrain, relight_trees}, stream_terrain, TerrainLod};
@@ -154,6 +155,12 @@ fn lacks(device: &RenderDevice, adapter: &RenderAdapter) -> Option<&'static str>
     ]
     .into_iter()
     .find_map(|(has, what)| (!has).then_some(what))
+}
+
+/// Whether a pipeline's shader will never do. One not loaded yet, or whose import isn't, is an
+/// error too as Bevy has it, for a frame or more until it tries again.
+fn is_broken(cache: &PipelineCache, id: CachedComputePipelineId) -> bool {
+    matches!(cache.get_compute_pipeline_state(id), CachedPipelineState::Err(ShaderCacheError::ProcessShaderError(_) | ShaderCacheError::CreateShaderModule(_)))
 }
 
 fn heed_failure(failed: Res<Failed>, mut support: ResMut<Support>) {

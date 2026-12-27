@@ -16,14 +16,14 @@ use bevy::{
         mesh::allocator::MeshAllocator,
         render_resource::{
             binding_types::{storage_buffer_read_only_sized, storage_buffer_sized, uniform_buffer_sized},
-            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferUsages, CachedComputePipelineId, CachedPipelineState,
+            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferUsages, CachedComputePipelineId,
             ComputePassDescriptor, ComputePipelineDescriptor, PipelineCache, ShaderStages,
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
     },
 };
 
-use super::{card::{Card, VERTEX}, room::{bytes_of, part, stretch, Room}, Failed, Light, LightJob};
+use super::{card::{Card, VERTEX}, room::{bytes_of, part, stretch, Room}, is_broken, Failed, Light, LightJob};
 
 /// Jobs spread at once, each with 450 KB of scratch memory.
 const LANES: usize = 4;
@@ -173,7 +173,7 @@ pub(super) fn light(
         return;
     }
     let started = std::time::Instant::now();
-    if pipelines.ids.iter().any(|id| matches!(cache.get_compute_pipeline_state(*id), CachedPipelineState::Err(_))) {
+    if pipelines.ids.iter().any(|id| is_broken(&cache, *id)) {
         failed.0.store(true, Ordering::Relaxed);
         lights.jobs.clear();
         return;
