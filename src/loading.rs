@@ -3,7 +3,7 @@
 //! with [`WorldReady`] saying since when.
 
 use crate::app::FAR;
-use crate::app::FOG;
+use crate::app::fog;
 use crate::app::SUN;
 use crate::dev::config::config;
 use crate::dev::dig_override;
@@ -180,6 +180,7 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     info!("waited {:.3} ms for the terrain textures", waited.elapsed().as_secs_f64() * 1e3);
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
+    lod.far_cache = crate::terrain::stream::far::open(&config().data, generator.seed);
     let culling = crate::visibility::Culling::default();
     World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, held, eye, focus }
 }
@@ -294,6 +295,7 @@ pub(crate) fn finish_loading(
     lod.start_all(eye);
     commands.insert_resource(culling);
     commands.insert_resource(Starting);
+    let (colour, start, end) = fog(crate::dev::config::config().view_distance);
     let mut camera = commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { far: FAR, fov: crate::dev::config::config().fov.to_radians(), ..default() }),
@@ -302,8 +304,8 @@ pub(crate) fn finish_loading(
         Transform::from_translation(eye).looking_at(focus, Vec3::Y),
         NoclipCamera::from_transform(&Transform::from_translation(eye).looking_at(focus, Vec3::Y)),
         DistanceFog {
-            color: FOG.0,
-            falloff: FogFalloff::Linear { start: FOG.1, end: FOG.2 },
+            color: colour,
+            falloff: FogFalloff::Linear { start, end },
             ..default()
         },
     ));

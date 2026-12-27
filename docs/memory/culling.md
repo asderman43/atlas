@@ -12,7 +12,20 @@ What was tried, and measured: `docs/research/culling-metadata.md`. The ones befo
 
 **The goal: nothing in sight is lost, before exactness.** Some over-draw is fine; time comes last. Why, and which special cases mend what: `docs/decisions/2026-12-25-culling-lessons.md`. Not met yet: flying, chunks still come late (why, and what was done: `docs/research/chunk-speed.md`). What to try next: `docs/research/culling-next-datatypes.md`.
 
-One rule for caves, hills and mountains, at every level: **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule), its grass with it. Trees go by a rule of their own ("Objects", below).
+One rule for caves, hills and mountains, up to level 3 (about 1 km; further: "Far chunks", below): **a chunk is there if a line from the eye gets to it.** What no line gets to has no mesh and no samples, only its `Words`. (The edit window keeps its samples: `window-edits.md`.) A chunk is drawn or hidden whole (the user's rule), its grass with it. Trees go by a rule of their own ("Objects", below).
+
+## Far chunks (`src/visibility/far.rs`)
+
+`is_far`: level 4 and up, which `select` gives no nearer than 960 units. Why: `docs/decisions/2026-12-26-far-chunks.md`.
+
+- **To the fan each is open air**, from the pass its key is first in the list of chunks until it leaves it (`Sight::turn` sends `Learned(Air)` and `Forget`). Lines go through to what is behind, and never ask for one. Not left out of the list: a line that finds no chunk ends there.
+- `Sight::learned` and `forget` keep `known`, `air` and `rock` true for a far chunk, but send the fan nothing about it.
+- **A far chunk makes no `Words`** (`Learned::far_surface`): nothing is made of its samples for the fan, and one read from disk has none (`saves.md`).
+- **All are built, and none is hidden** (`out_of_sight`, `cull_terrain`), those under the ground too. Bevy leaves out what is outside the camera, depth what is behind a hill.
+- **Don't leave far chunks under the ground out by the ground's height:** ravines and cave mouths run down into most of them, and they show as holes.
+- **One that splits** has all its finer parts built, those under the ground too (`Culling::gets_to`): no line can say which are seen.
+- In view, a far chunk is built after the near ones in sight that have nothing drawn (`Sight::rank`: 1).
+- Tests: `src/visibility/world_tests/far.rs` (all there and drawn), `sight.rs` (rank; no line meets or asks for one).
 
 ## The lines (`crates/visibility`)
 
@@ -45,10 +58,10 @@ Trees now; buildings and hanging things fit the type, and have tests with made s
 
 - The fan lives in a task on the *compute* pool. On the async pool it waits behind the builds, and its answer is a quarter of a second old.
 - `Sight::turn` each frame: take the answer, send the next pass with what was built, dropped or changed meanwhile. The frame never waits.
-- `TerrainLod::out_of_sight` says which wanted chunks aren't there: stand-ins in `beyond`. A new chunk in the place of one that is drawn, or whose trees are, is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
+- `TerrainLod::out_of_sight` says which wanted chunks aren't there (never a far one): stand-ins in `beyond`. A new chunk in the place of one that is drawn, or whose trees are, is built whatever the lines say, and the old one waits for it; but not one under the ground (`is_buried`) where no line got to that eighth of the old one (`Culling::gets_to`). An old one built less than `FRESH` ago and not looked at yet counts as got to everywhere, or it could go with nothing in its place.
 - **Whoever changes samples must make the fan forget.** A chunk that is built again teaches it (`Culling::node_built`). For a stand-in nothing is built: `TerrainLod::edited` and `rebuild_all` put it in `unlearned`; and one that goes away before it was built again is unlearned in `stream_terrain`.
 - A chunk just built is drawn for `FRESH` seconds, whether a line met it or not.
-- Few builds at once (`IN_FLIGHT`), what is in sight before the camera first (`Sight::rank`).
+- Few builds at once (`IN_FLIGHT`), what is in sight before the camera first, then far chunks in view (`Sight::rank`).
 
 ## Comparing pictures
 
@@ -56,6 +69,6 @@ Everything there: `--all-chunks --command "culling off"`. Then `image_diff a.png
 
 ## The harness (`examples/isosurface_bench/culling/`)
 
-`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs` or the generator changes). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
+`-- replay` is the fan alone with nothing left to chance: its time, and a digest that stays the same while the answers do (20 s; it keeps the scenes in `target/culling-replay`: delete that when `scenes.rs`, the generator or `VIEW` changes; past level 3 it scores the fan, which the game doesn't ask there). How fast a pass can be, and what was tried: `docs/research/culling-speed.md`.
 
 21 scenes (`scenes.rs`), and a truth that shares no code with any method (`truth.rs`: a line a pixel through the drawn triangles, cell by cell), kept in `target/culling-truth`. The scenes may only be made harder; then every method runs again. A new method is a `Method` in `mod.rs`. `scene=`, `method=`, `lines=`, `side=`, `why=1` (what was missed, and what the method knew of it).
