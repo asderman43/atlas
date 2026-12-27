@@ -4,7 +4,7 @@ use bevy_math::prelude::*;
 
 use super::{cell_hash, column_top, smoothstep, unit, Felled, Kind, Tree, CELL};
 use crate::{
-    generator::WorldGen,
+    generator::{Shape, WorldGen},
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
@@ -39,6 +39,39 @@ pub fn forest(gen: &WorldGen, p: Vec2, height: f32, slope: f32, rock: f32) -> (f
     (f, conifer)
 }
 
+/// How trees stand at a place.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    /// The forest's, 0 to 1.
+    pub density: f32,
+    /// The share of conifers in it.
+    pub conifer: f32,
+    /// 0 under the tree line to 1 where trees end.
+    high: f32,
+    /// The share of places that have a tree, lone ones too: one place per [`CELL`] units square.
+    pub keep: f32,
+}
+
+/// How trees stand at `p`, on ground that takes them (grass, a desert's sand, the tundra's
+/// snow), of this height and slope.
+pub fn stand(gen: &WorldGen, p: Vec2, height: f32, slope: f32, shape: &Shape) -> Stand {
+    let (plants, b) = (&gen.params().plants, shape.biome);
+    let (density, conifer) = forest(gen, p, height, slope, shape.rock);
+    let high = smoothstep(plants.tree_line.0, plants.tree_line.1, height);
+    let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
+    // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
+    // country closes into forest, the tundra keeps a thin taiga,
+    // the desert only cacti.
+    let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
+    let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
+    let density = lerp(density, 0.22 * flat, b.tundra);
+    // Lone trees in the meadows, where the forest field is low;
+    // more on the savanna, cacti in the desert.
+    let lone = (plants.lone_trees + plants.savanna_trees * b.savanna) * flat * (1.0 - b.desert) + plants.cacti * b.desert * flat;
+    let keep = density * plants.forest_density + lone;
+    Stand { density, conifer, high, keep }
+}
+
 /// The trees standing in node `key`, whose buffer (generator + edits) is
 /// `buffer`: those whose root lies in its owned cells.
 pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled) -> Vec<Tree> {
@@ -47,7 +80,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
     let thin = thinning(key.level);
     let lattice = (CELL * thin) as f32;
     let n = buffer.size();
-    let (seed, plants) = (gen.seed, &gen.params().plants);
+    let seed = gen.seed;
     // Those that may stand, before the generator is asked, and what is known of them: the
     // cell's hash, its root's height, the ground there and its slope.
     let (mut places, mut may) = (Vec::new(), Vec::new());
@@ -113,19 +146,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             Material::Snow if b.tundra < 0.5 => continue,
             _ => {}
         }
-        let (density, conifer) = forest(gen, p, root_y, slope, shape.rock);
-        let high = smoothstep(plants.tree_line.0, plants.tree_line.1, root_y);
-        let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
-        // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
-        // country closes into forest, the tundra keeps a thin taiga,
-        // the desert only cacti.
-        let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
-        let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
-        let density = lerp(density, 0.22 * flat, b.tundra);
-        // Lone trees in the meadows, where the forest field is low;
-        // more on the savanna, cacti in the desert.
-        let lone = (plants.lone_trees + plants.savanna_trees * b.savanna) * flat * (1.0 - b.desert) + plants.cacti * b.desert * flat;
-        let keep = density * plants.forest_density + lone;
+        let Stand { density, conifer, high, keep } = stand(gen, p, root_y, slope, &shape);
         if r >= keep {
             continue;
         }
