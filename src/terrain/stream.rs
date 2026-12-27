@@ -34,6 +34,7 @@ use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
         foliage::groups::{tree_groups, TreeGroup},
         foliage::trees::{foliage_mesh, tree_fade, TreeMaterial},
+        foliage::far_grass,
         foliage::impostors::{CardMaterial, ATTRIBUTE_CARD, CARD_LEVEL, KINDS},
     };
 
@@ -130,6 +131,8 @@ pub struct Built {
     buried: bool,
     /// Its grass and mushrooms as one mesh (`render/foliage/trees.rs`): mesh, box, triangles.
     grass: Option<(Mesh, Aabb, usize)>,
+    /// Experiment: its far grass records, and what it holds a square unit.
+    far: Option<(atlas_world::foliage::Records, f32)>,
     /// Its trees, a mesh a group (cards from [`CARD_LEVEL`] on).
     groups: Vec<TreeGroup>,
     /// What to close it off with, where detail changes.
@@ -146,7 +149,7 @@ impl Built {
 
     /// Nothing built: out of sight.
     fn stand_in() -> Built {
-        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, grass: None, groups: Vec::new(), faces: Faces::Unknown, trees: Vec::new() }
+        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, grass: None, far: None, groups: Vec::new(), faces: Faces::Unknown, trees: Vec::new() }
     }
 }
 
@@ -530,7 +533,7 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
-        let Built { parts, bounds, learned, buried, grass, groups, faces, trees } = built;
+        let Built { parts, bounds, learned, buried, grass, far, groups, faces, trees } = built;
         // A stand-in: the ground goes, the trees may stay.
         let leaves = learned.is_none();
         let was_built = self.resident.contains_key(&key) && !self.beyond.contains(&key);
@@ -604,6 +607,13 @@ impl TerrainLod {
                     let bytes = bytes_of(&mesh);
                     let child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, Transform::IDENTITY, self.foliage_visibility(true), MeshMaterial3d(self.tree_material.clone()), ChildOf(e)));
                     parts.push(Part { entity: child.id(), triangles, bytes, tree: false, grass: true, object: None, seam: None });
+                }
+                if let Some((records, keep)) = far.filter(|_| foliage) {
+                    let bytes = records.records.len() * 8;
+                    // The mesh hangs below the part: what goes with a part loses its mesh.
+                    let holder = commands.spawn((Transform::IDENTITY, self.foliage_visibility(true), ChildOf(e))).id();
+                    commands.spawn((Transform::IDENTITY, Visibility::Inherited, far_grass::PendingGrass(records, key, keep), ChildOf(holder)));
+                    parts.push(Part { entity: holder, triangles: 0, bytes, tree: false, grass: true, object: None, seam: None });
                 }
                 if foliage {
                     parts.extend(self.spawn_trees(commands, meshes, culling, key, groups, Some(e), true));
@@ -942,7 +952,12 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     let tufts = {
         span!("node: grass");
         if key.level == 0 && ground.is_some() {
-            let mut tufts = grass(gen, key, &buffer);
+            let started = std::time::Instant::now();
+            let mut tufts = if far_grass::on() || crate::dev::exp("nograss") { Vec::new() } else { grass(gen, key, &buffer) };
+            if !tufts.is_empty() {
+                far_grass::OLD_NS.fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+                far_grass::OLD_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             tufts.extend(mushrooms(gen, key, &buffer));
             tufts
         } else {
@@ -953,10 +968,30 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
     let (grass, groups) = {
         span!("node: foliage mesh");
-        (foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, cards.as_ref()))
+        let started = std::time::Instant::now();
+        let grass = foliage_mesh(key, &[], &tufts);
+        if grass.is_some() && !far_grass::on() {
+            far_grass::OLD_NS.fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        (grass, tree_groups(key, &trees, cards.as_ref()))
     };
+    let far = far_grass::held(key).filter(|_| far_grass::on() && ground.is_some()).map(|keep| {
+        use std::sync::atomic::Ordering::Relaxed;
+        let started = std::time::Instant::now();
+        let records = atlas_world::foliage::scatter(gen, key, &buffer, far_grass::full(), keep);
+        let l = key.level as usize;
+        far_grass::BUILD_NS[l].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
+        far_grass::BUILDS[l].fetch_add(1, Relaxed);
+        far_grass::RECORDS[l].fetch_add(records.records.len() as u64, Relaxed);
+        (records, keep)
+    });
     // Its box, the trees' too.
     let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));
+    if let Some((r, _)) = far.as_ref().filter(|(r, _)| !r.records.is_empty()) {
+        let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
+        let (lo, hi) = (o + r.min * step, o + r.max * step + Vec3::Y * 2.0);
+        bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+    }
     for aabb in grass.iter().map(|g| &g.1).chain(groups.iter().map(|g| &g.aabb)) {
         let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
         let (lo, hi) = (o + Vec3::from(aabb.min()) * step, o + Vec3::from(aabb.max()) * step);
@@ -976,7 +1011,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         span!("node: sight");
         Learned::of(Ok(&masks))
     };
-    Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
+    Built { parts, bounds, learned: Some(learned), buried, grass, far, groups, faces, trees }
 }
 
 /// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the
