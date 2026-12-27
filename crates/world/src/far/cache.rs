@@ -16,7 +16,7 @@ use super::{codec, FarChunk};
 use crate::lod::NodeKey;
 
 /// Raised when the files are laid out or read another way.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAGIC: &[u8; 8] = b"atlasfar";
 /// Bytes of files kept: past it nothing more is written.
 const LIMIT: u64 = 2 << 30;

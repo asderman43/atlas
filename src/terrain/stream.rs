@@ -30,7 +30,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{around::loss, generator::WorldGen, light::{light_at, torch_light}, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, land::edited, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{around::loss, generator::WorldGen, light::{light_at, torch_light}, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, land::{edited, relight::LEVEL as RELIT}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -138,7 +138,7 @@ pub struct Built {
     groups: Vec<TreeGroup>,
     /// What to close it off with, where detail changes.
     faces: Faces,
-    /// The trees themselves, kept for level 0 (felling).
+    /// The trees themselves, of the levels they are kept for ([`TerrainLod::trees`]).
     trees: Vec<Plant>,
     /// What writing its light anew takes ([`relight`]), of the levels that get it.
     relight: Option<relight::Kept>,
@@ -198,8 +198,9 @@ pub struct TerrainLod {
     /// Trees felled: gone for good (saved). Change it through
     /// [`Self::fell`].
     pub felled: Felled,
-    /// Level-0 nodes' trees, for felling.
-    pub(super) trees: HashMap<NodeKey, Vec<Plant>>,
+    /// The trees of nodes of the levels that are relit, whether their ground is there or not:
+    /// for felling, and for new light after an edit.
+    pub(super) trees: HashMap<NodeKey, Arc<[Plant]>>,
     split: HashSet<NodeKey>,
     pub(super) wanted: HashSet<NodeKey>,
     resident: HashMap<NodeKey, Resident>,
@@ -419,6 +420,7 @@ impl TerrainLod {
         self.outdated.extend(self.pending.keys().filter(reads).copied());
         self.unlearned.extend(self.beyond.iter().filter(reads).copied());
         self.standing.changed(|k| reads(&k));
+        self.standing.light_changed(min, max);
         self.relight.edited(min, max);
     }
 
@@ -448,12 +450,12 @@ impl TerrainLod {
     /// and canopies are upright cylinders.
     pub fn tree_hit(&self, origin: Vec3, dir: Vec3, reach: f32) -> Option<(NodeKey, Plant, f32)> {
         let mut best: Option<(NodeKey, Plant, f32)> = None;
-        for (&key, trees) in &self.trees {
+        for (&key, trees) in self.trees.iter().filter(|t| t.0.level == 0) {
             let (lo, hi) = (key.min().as_vec3() - 20.0, key.max().as_vec3() + 20.0);
             if !ray_meets_box(origin, dir, reach, lo, hi) {
                 continue;
             }
-            for tree in trees {
+            for tree in trees.iter() {
                 if self.felled.contains(tree.cell) {
                     continue;
                 }
@@ -570,7 +572,7 @@ impl TerrainLod {
             self.trees.remove(&key);
         }
         if !trees.is_empty() {
-            self.trees.insert(key, trees);
+            self.trees.insert(key, trees.into());
         }
         let was_stale = self.stale.remove(&key);
         self.urgent.remove(&key);
@@ -1018,7 +1020,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
             BuiltPart { seam: None, bytes: bytes_of(&mesh), mesh, aabb: Aabb::from_min_max(lo, hi), triangles }
         })
         .collect();
-    let trees = if key.level == 0 { trees } else { Vec::new() };
+    let trees = if key.level <= RELIT { trees } else { Vec::new() };
     Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees, relight: None }
 }
 

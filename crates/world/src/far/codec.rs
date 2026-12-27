@@ -7,14 +7,14 @@ use atlas_mesh::{caps::Outline, packed::Indexes, Packed};
 
 use super::{FarChunk, FarSurface};
 use crate::{
-    foliage::{Kind, Tree},
+    foliage::{Kind, Tree, TreeLight},
     lod::NodeKey,
     terrain::CHUNK,
 };
 
 /// Bytes of a vertex, and of a tree.
 const VERTEX: usize = 12 + 4 + 4 + 4;
-const TREE: usize = 8 + 12 + 1 + 4 * 7;
+const TREE: usize = 8 + 12 + 1 + 4 * 7 + 3;
 /// The largest a tree grows (`forest::place`), with room to spare.
 const LARGEST: f32 = 1.36;
 
@@ -143,6 +143,7 @@ fn tree(t: &Tree, out: &mut Vec<u8>) {
     out.extend(t.root.to_array().iter().flat_map(|v| v.to_le_bytes()));
     out.push(number(t.kind));
     out.extend([t.scale, t.yaw, t.lean.x, t.lean.y, t.tint, t.dry, t.autumn].iter().flat_map(|v| v.to_le_bytes()));
+    out.extend([t.light.near, t.light.sun, t.light.sky]);
 }
 
 /// Whether a tree may be node `key`'s: rooted in it, and no larger than trees grow.
@@ -156,7 +157,8 @@ fn read_tree(r: &mut Reader, key: NodeKey) -> Option<Tree> {
     let root = r.vec3()?;
     let kind = kind_of(r.u8()?)?;
     let [scale, yaw, x, z, tint, dry, autumn] = [r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?];
-    let tree = Tree { cell, root, kind, scale, yaw, lean: Vec2::new(x, z), tint, dry, autumn };
+    let light = TreeLight { near: r.u8()?, sun: r.u8()?, sky: r.u8()? };
+    let tree = Tree { cell, root, kind, scale, yaw, lean: Vec2::new(x, z), tint, dry, autumn, light };
     fits(&tree, key).then_some(tree)
 }
 

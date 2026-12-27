@@ -6,7 +6,7 @@ use std::{cell::LazyCell, sync::Arc};
 
 use atlas_mesh::{caps::Outline, chunk, sky::Sky, sun::Sun, Masks, Packed};
 use atlas_voxel::VoxelBuffer;
-use atlas_world::{around::loss, edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{around::loss, edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, trees, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
 use bevy::math::Vec3;
 
 use super::caps::Faces;
@@ -41,7 +41,8 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
         span!("node: edit bits");
         EditBits::of(sunward)
     });
-    let land = land_of(key, gen, cache, edits.as_ref());
+    let land_at = land_of(key, gen, cache, edits.as_ref());
+    let land = |p| land_at(key.to_world(p));
     let sun = {
         span!("node: sun sweep");
         let sun = Sun::of(&masks, &land);
@@ -55,10 +56,14 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
         span!("node: mesh");
         chunk::mesh(buffer, &masks, &light, &sun)
     };
-    let trees = {
+    let mut trees = {
         span!("node: trees");
         if ground.is_none() { Vec::new() } else { place(gen, key, buffer, felled) }
     };
+    {
+        span!("node: tree light");
+        trees::light(&mut trees, key, gen, &masks, edits.as_ref().unwrap_or(&EditBits::default()), &land_at);
+    }
     let faces = {
         span!("node: outlines");
         if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(buffer, &masks, &light, &sun, ground.is_none()) }
@@ -78,7 +83,7 @@ pub(super) fn occlusion_of(level: u8) -> f32 {
 
 const OCCLUSION: f32 = 1.5;
 
-/// What the land lets past at a point of node `key`'s buffer. The footprint's shadow is worked
+/// What the land lets past at a world point over node `key`. The footprint's shadow is worked
 /// out (or found) when first asked: not for a node without a vertex. With edits in reach it
 /// is worked out afresh, from the dug columns' new tops; the cache holds untouched land only.
 fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: Option<&'a EditBits>) -> impl Fn(Vec3) -> f32 + 'a {
@@ -90,7 +95,7 @@ fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: O
             None => cache.land().shadow(gen, footprint),
         }
     });
-    move |p| shadow.sun(key.to_world(p))
+    move |p| shadow.sun(p)
 }
 
 /// What closes a chunk off: its faces' outlines, or that it is all rock (its cells, whatever the

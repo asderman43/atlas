@@ -14,8 +14,8 @@ use std::sync::{Arc, OnceLock};
 use bevy_math::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
 
-use super::{edited::light_box, Footprint, KeptShadow, EDIT_REACH, SOFT};
-use crate::{edits::{bits::{BrickBits, EditBits, ROWS}, Overlay, BRICK}, generator::WorldGen, lod::NodeKey, terrain::STRIDE};
+use super::{edited::light_box, trees::Shade, Footprint, KeptShadow, EDIT_REACH, SOFT};
+use crate::{edits::{bits::{BrickBits, EditBits, ROWS}, Overlay, BRICK}, foliage::Tree, generator::WorldGen, lod::NodeKey, terrain::STRIDE};
 use atlas_voxel::APRON;
 
 /// The coarsest level relit: chunks over it wait to be built again.
@@ -35,6 +35,13 @@ pub struct Ask {
     pub always: bool,
 }
 
+/// The trees of a chunk that may need new light, whether the chunk is there or not.
+#[derive(Clone, Debug)]
+pub struct TreeAsk {
+    pub key: NodeKey,
+    pub trees: Arc<[Tree]>,
+}
+
 /// Edits, and the chunks they may shade. All of `edits` in [`Work::reach`].
 #[derive(Default)]
 pub struct Work {
@@ -42,12 +49,13 @@ pub struct Work {
     /// The world boxes `lo..=hi` edited since the last work.
     pub changed: Vec<(IVec3, IVec3)>,
     pub asks: Vec<Ask>,
+    pub trees: Vec<TreeAsk>,
 }
 
 impl Work {
     /// The world box `lo..hi` whose edits a work must bring.
-    pub fn reach(changed: &[(IVec3, IVec3)], asks: &[Ask]) -> (IVec3, IVec3) {
-        let boxes = changed.iter().map(|&(lo, hi)| (lo, hi + 1)).chain(asks.iter().map(|a| light_box(a.key)));
+    pub fn reach(changed: &[(IVec3, IVec3)], asks: &[Ask], trees: &[TreeAsk]) -> (IVec3, IVec3) {
+        let boxes = changed.iter().map(|&(lo, hi)| (lo, hi + 1)).chain(asks.iter().map(|a| a.key).chain(trees.iter().map(|a| a.key)).map(light_box));
         let (lo, hi) = boxes.fold((IVec3::MAX, IVec3::MIN), |(a, b), (lo, hi)| (a.min(lo), b.max(hi)));
         // Whole bricks; and whole columns, as chunks under one another share their footprint.
         (lo.with_y(-4096) - BRICK, hi.with_y(4096) + BRICK)
@@ -70,6 +78,8 @@ pub struct Plan {
     /// The solid bits of bricks not as they were, row `y + 16 z`, two rows a word.
     pub bricks: Vec<(IVec3, Box<[u32; ROWS / 2]>)>,
     pub relit: Vec<Relit>,
+    /// The trees asked of that have other light now, all of their chunk's.
+    pub trees: Vec<TreeAsk>,
     /// Footprints asked of the generator (3 ms each), and those only brought up to date.
     pub made: usize,
     pub renewed: usize,
@@ -111,9 +121,9 @@ impl Relighter {
 
     /// `each(f, n)` calls `f` with 0 to `n - 1`, at once if it can.
     pub fn plan(&mut self, work: Work, each: impl Fn(&(dyn Fn(usize) + Sync), usize)) -> Plan {
-        let Work { edits, changed, asks } = work;
+        let Work { edits, changed, asks, trees } = work;
         let mut plan = Plan::default();
-        if asks.is_empty() && changed.is_empty() {
+        if asks.is_empty() && trees.is_empty() && changed.is_empty() {
             return plan;
         }
         self.clock += 1;
@@ -129,7 +139,7 @@ impl Relighter {
         if !strays.is_empty() {
             self.land.clear();
         }
-        plan.made = self.make_land(asks.iter().map(|a| Footprint::node(a.key)), each);
+        plan.made = self.make_land(asks.iter().map(|a| a.key).chain(trees.iter().map(|a| a.key)).map(Footprint::node), each);
 
         // The edits go in: bits first, then the columns under them.
         let mut boxes = Vec::new();
@@ -169,8 +179,16 @@ impl Relighter {
             let land = lands.entry(f).or_insert_with(|| two_a_word(self.land[&f].shadow.casters()));
             plan.relit.push(Relit { key: ask.key, land: land.clone(), rock: near });
         }
+        plan.trees = trees.into_iter().filter_map(|ask| self.relit_trees(ask)).collect();
         self.forget_land();
         plan
+    }
+
+    /// The trees as a build would light them now, if any has other light than it had.
+    fn relit_trees(&self, TreeAsk { key, trees }: TreeAsk) -> Option<TreeAsk> {
+        let (shade, land) = (Shade::over(key, &self.gen, &self.bits), &self.land[&Footprint::node(key)].shadow);
+        let lit: Arc<[Tree]> = trees.iter().map(|t| Tree { light: shade.light(t, land.sun(t.lit_at())), ..*t }).collect();
+        (lit != trees).then_some(TreeAsk { key, trees: lit })
     }
 
     /// Takes in the edits of saved chunks met for the first time. Bricks `touched` now are taken

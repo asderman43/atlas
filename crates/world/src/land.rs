@@ -12,6 +12,7 @@ pub mod edited;
 mod kept;
 pub mod relight;
 mod sweep;
+pub mod trees;
 #[cfg(test)]
 mod tests;
 
@@ -70,6 +71,25 @@ impl Footprint {
     pub fn world(self, c: IVec2) -> IVec2 {
         APRON as i32 + c * self.step()
     }
+
+    /// What `v`, a value a column with x first, is at a world point over the footprint.
+    fn between(self, v: &[f32], world: Vec3) -> f32 {
+        let at = (world.xz() - APRON as f32) / self.step() as f32 - self.min.as_vec2();
+        let last = (self.n - 1).as_vec2();
+        debug_assert!(at.cmpge(Vec2::splat(-0.01)).all() && at.cmple(last + 0.01).all(), "{world} is outside {self:?}");
+        let at = at.clamp(Vec2::ZERO, last);
+        let low = at.floor().min(last - 1.0).max(Vec2::ZERO);
+        let t = at - low;
+        let low = low.as_ivec2();
+        let high = (low + 1).min(self.n.as_ivec2() - 1);
+        let row = |z: i32| v[self.index(IVec2::new(low.x, z))].lerp(v[self.index(IVec2::new(high.x, z))], t.x);
+        row(low.y).lerp(row(high.y), t.y)
+    }
+
+    fn index(self, local: IVec2) -> usize {
+        debug_assert!(local.cmpge(IVec2::ZERO).all() && local.cmplt(self.n.as_ivec2()).all(), "column {local} of {self:?}");
+        local.x as usize + self.n.x as usize * local.y as usize
+    }
 }
 
 /// `C` over a footprint.
@@ -100,35 +120,14 @@ impl LandShadow {
 
     /// `C` of column `c` of the level, which is in the footprint.
     pub fn caster(&self, c: IVec2) -> f32 {
-        self.caster[self.index(c - self.footprint.min)]
+        self.caster[self.footprint.index(c - self.footprint.min)]
     }
 
     /// How much of the sun reaches the world point, 0 to 1. Over the footprint, between its
     /// columns.
     pub fn sun(&self, world: Vec3) -> f32 {
-        let at = (world.xz() - APRON as f32) / self.footprint.step() as f32 - self.footprint.min.as_vec2();
-        let last = (self.footprint.n - 1).as_vec2();
-        debug_assert!(
-            at.cmpge(Vec2::splat(-0.01)).all() && at.cmple(last + 0.01).all(),
-            "{world} is outside {:?}",
-            self.footprint
-        );
-        let at = at.clamp(Vec2::ZERO, last);
-        let low = at.floor().min(last - 1.0).max(Vec2::ZERO);
-        let t = at - low;
-        let low = low.as_ivec2();
-        let high = (low + 1).min(self.footprint.n.as_ivec2() - 1);
-        let between = |v: &[f32]| {
-            let row = |z: i32| v[self.index(IVec2::new(low.x, z))].lerp(v[self.index(IVec2::new(high.x, z))], t.x);
-            row(low.y).lerp(row(high.y), t.y)
-        };
-        let y = if self.ground.is_empty() { world.y } else { world.y.max(between(&self.ground)) };
-        lit(y, between(&self.caster))
-    }
-
-    fn index(&self, local: IVec2) -> usize {
-        debug_assert!(local.cmpge(IVec2::ZERO).all() && local.cmplt(self.footprint.n.as_ivec2()).all(), "column {local} of {:?}", self.footprint);
-        local.x as usize + self.footprint.n.x as usize * local.y as usize
+        let y = if self.ground.is_empty() { world.y } else { world.y.max(self.footprint.between(&self.ground, world)) };
+        lit(y, self.footprint.between(&self.caster, world))
     }
 }
 

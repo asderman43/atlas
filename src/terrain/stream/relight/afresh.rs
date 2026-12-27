@@ -5,7 +5,7 @@ use atlas_mesh::{Masks, Packed};
 use atlas_world::{edits::EditStore, foliage::Felled, land::edited::light_box, lod::{node_buffer, BoundsCache, NodeKey}};
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use super::{super::{caps::Faces, edits_for, make::make}, Chunk, TerrainLod};
+use super::{super::{caps::Faces, edits_for, make::{make, Made}}, Chunk, TerrainLod};
 
 /// The ground, then a cap's face: each a mesh.
 type Meshes = Vec<(Option<usize>, AssetId<Mesh>)>;
@@ -40,14 +40,19 @@ impl TerrainLod {
 
     /// The same meshes of a chunk built now, from nothing but the edits.
     pub(crate) fn built_afresh(&self, key: NodeKey, edits: &EditStore) -> (Packed, [Option<Packed>; 6]) {
-        let cache = BoundsCache::default();
-        let buffer = node_buffer(key, &self.gen, &edits_for(key, edits), &cache).expect("a chunk with a surface");
-        let (lo, hi) = light_box(key);
-        let made = make(key, &self.gen, &buffer, &edits.overlay(lo, hi), &cache, &Felled::default());
+        let made = self.made_afresh(key, edits);
         let caps = match made.faces {
             Faces::Outlines(o) => o.map(|o| o.map(|o| o.cap())),
             _ => [const { None }; 6],
         };
         (made.ground.expect("a surface"), caps)
+    }
+
+    /// All a build of it gives now.
+    pub(super) fn made_afresh(&self, key: NodeKey, edits: &EditStore) -> Made {
+        let cache = BoundsCache::default();
+        let buffer = node_buffer(key, &self.gen, &edits_for(key, edits), &cache).expect("a chunk with a surface");
+        let (lo, hi) = light_box(key);
+        make(key, &self.gen, &buffer, &edits.overlay(lo, hi), &cache, &Felled::default())
     }
 }

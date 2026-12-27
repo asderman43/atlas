@@ -19,6 +19,23 @@ pub const FULL: u8 = 15;
 /// What the land lets past at a point of the buffer (in samples), 0 to 1.
 pub type Land<'a> = dyn Fn(Vec3) -> f32 + 'a;
 
+/// What the chunk's own rock leaves of the sun at a point of the buffer, 0 to 1: as [`Sun::at`]
+/// where the land lets all past, but for one point, with no sweep. For trees, of which a chunk
+/// has few. A point over the buffer has none of the chunk's rock toward the sun.
+pub fn near(masks: &Masks, p: Vec3) -> f32 {
+    let n = masks.size();
+    if p.y > (n - 1) as f32 {
+        return 1.0;
+    }
+    open_mean(masks, p, |x, y, z| {
+        std::array::from_fn(|corner| {
+            let (x, y, z) = (x + (corner & 1), y + (corner >> 1 & 1), z + (corner >> 2));
+            let steps = x.min(n - 1 - y).min(n - 1 - z);
+            (1..=steps).all(|k| masks.row(y + k, z + k) >> (x - k) & 1 == 0) as u8
+        })
+    })
+}
+
 /// A chunk's sun.
 pub struct Sun<'a> {
     /// Per row, as in [`Masks`], the samples whose ray toward the sun meets rock.

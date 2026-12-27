@@ -13,7 +13,7 @@ mod tests;
 
 use bevy_math::prelude::*;
 
-use super::{edited::{dug_top_from, highest_rock}, heights, sweep::{Area, Band, EVERY, NEAR}, Footprint, EDIT_REACH, RAISED_FROM};
+use super::{edited::{dug_top_from, highest_rock}, heights, lit, sweep::{Area, Band, EVERY, NEAR}, Footprint, EDIT_REACH, RAISED_FROM};
 use crate::{edits::bits::EditBits, generator::WorldGen};
 
 /// Heights of a diagonal's columns `u = apart · (first + i)`.
@@ -106,6 +106,11 @@ impl KeptShadow {
     /// `C` of each column, x first.
     pub fn casters(&self) -> &[f32] {
         &self.caster
+    }
+
+    /// [`LandShadow::sun`](super::LandShadow::sun), to the bit.
+    pub fn sun(&self, world: Vec3) -> f32 {
+        lit(world.y, self.footprint.between(&self.caster, world))
     }
 
     /// What it takes in memory.

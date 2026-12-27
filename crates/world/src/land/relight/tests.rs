@@ -19,8 +19,8 @@ fn ask(key: NodeKey) -> Ask {
 }
 
 fn work(store: &EditStore, changed: Vec<(IVec3, IVec3)>, asks: Vec<Ask>) -> Work {
-    let (lo, hi) = Work::reach(&changed, &asks);
-    Work { edits: store.overlay(lo, hi), changed, asks }
+    let (lo, hi) = Work::reach(&changed, &asks, &[]);
+    Work { edits: store.overlay(lo, hi), changed, asks, trees: Vec::new() }
 }
 
 /// What a build of `key` would have for its light of the edits: `C`, and its shaded samples.

@@ -2,7 +2,7 @@
 
 use bevy_math::prelude::*;
 
-use super::{cell_hash, column_top, smoothstep, unit, Felled, Kind, Tree, CELL};
+use super::{cell_hash, column_top, smoothstep, unit, Felled, Kind, Tree, TreeLight, CELL};
 use crate::{
     generator::WorldGen,
     lod::NodeKey,
@@ -165,6 +165,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             tint: unit(hash(h ^ 0x0f0f)) * 2.0 - 1.0,
             dry: (b.savanna + 0.5 * b.plains).min(1.0),
             autumn: b.autumn,
+            light: TreeLight::OPEN,
         });
     }
     trees

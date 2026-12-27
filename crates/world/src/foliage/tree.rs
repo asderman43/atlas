@@ -45,6 +45,27 @@ pub struct Tree {
     pub dry: f32,
     /// How far its leaves have turned, 0 to 1 (cool, moist land).
     pub autumn: f32,
+    /// [`place`](super::place) leaves it [`OPEN`](TreeLight::OPEN): the chunk's build works it
+    /// out (`land/trees.rs`).
+    pub light: TreeLight,
+}
+
+/// The light a tree has, one for all of it, as mesh and as card, in 255ths. Worked out in
+/// `land/trees.rs` at [`Tree::lit_at`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeLight {
+    /// What its chunk's own rock leaves of the sun. Kept apart: edits outside the chunk change
+    /// `sun` and `sky`, and never this.
+    pub near: u8,
+    /// How much of the sun reaches it, all told.
+    pub sun: u8,
+    /// Sky light. At 0, with no sun, the tree is black.
+    pub sky: u8,
+}
+
+impl TreeLight {
+    /// Nothing stands in its light.
+    pub const OPEN: TreeLight = TreeLight { near: 255, sun: 255, sky: 255 };
 }
 
 impl Tree {
@@ -60,6 +81,11 @@ impl Tree {
                 Kind::Cactus => 3.6,
                 Kind::Acacia => 7.5,
             }
+    }
+
+    /// Where its light is taken, in the world: over its root, at two thirds of its height.
+    pub fn lit_at(&self) -> Vec3 {
+        self.root + Vec3::Y * (self.height() * 2.0 / 3.0)
     }
 
     /// The trunk's radius, for felling (0: none).

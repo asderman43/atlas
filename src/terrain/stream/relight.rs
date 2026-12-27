@@ -14,8 +14,12 @@ mod afresh;
 mod borders;
 mod kept;
 mod merged;
+mod support;
+pub(crate) mod trees;
 
-use atlas_world::{edits::EditStore, land::{edited::light_box, relight::{Ask, Plan, Relighter, Work}}, lod::NodeKey, terrain::CHUNK};
+use std::{collections::VecDeque, sync::Arc};
+
+use atlas_world::{edits::EditStore, foliage::Tree as Plant, land::{edited::light_box, relight::{Ask, Plan, Relighter, TreeAsk, Work}}, lod::NodeKey, terrain::CHUNK};
 use bevy::{
     camera::primitives::Aabb,
     platform::collections::HashMap,
@@ -24,6 +28,7 @@ use bevy::{
 };
 
 pub(super) use kept::Kept;
+pub(crate) use trees::relight_trees;
 use merged::merged;
 
 use super::TerrainLod;
@@ -50,7 +55,7 @@ enum What {
 
 /// The plan under way: for which build of each chunk, and what of it.
 struct UnderWay {
-    task: Task<(Box<Relighter>, Plan)>,
+    task: Task<(Box<Relighter>, Plan, Vec<trees::Lit>)>,
     asked: HashMap<NodeKey, (u32, What)>,
     /// When it started, and when the first of its edits was made.
     since: std::time::Instant,
@@ -81,6 +86,9 @@ pub(crate) struct Relight {
     /// Chunks relit, and those looked at that needn't be, ever.
     pub(crate) relit: usize,
     pub(crate) skipped: usize,
+    /// Trees a plan found new light for, to be put in place; and tree meshes made for it, ever.
+    lit: VecDeque<trees::Lit>,
+    pub(crate) tree_meshes: usize,
 }
 
 impl Relight {
@@ -144,6 +152,7 @@ impl Relight {
         self.fresh.clear();
         self.planner = None;
         self.under_way = None;
+        self.lit.clear();
         self.out.jobs.clear();
         self.out.bricks.clear();
         self.out.forget_edits = true;
@@ -159,7 +168,7 @@ impl Relight {
     /// Whether nothing is planned or waits to be.
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
-        self.edited.is_empty() && self.fresh.is_empty() && self.again.is_empty() && self.under_way.is_none() && self.borders.idle()
+        self.edited.is_empty() && self.fresh.is_empty() && self.again.is_empty() && self.under_way.is_none() && self.lit.is_empty() && self.borders.idle()
     }
 
     /// The meshes a chunk's light is in, and across which axis a cap lies.
@@ -178,13 +187,14 @@ impl Relight {
             return Vec::new();
         }
         let UnderWay { task, asked, since, edited } = self.under_way.take().unwrap();
-        let (planner, plan) = block_on(task);
+        let (planner, plan, lit) = block_on(task);
+        self.lit.extend(lit);
         self.planner = Some(planner);
         self.skipped += asked.len() - plan.relit.len();
         let told = || {
             let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
             let after = edited.map_or(String::new(), |t| format!(", {:.1} ms after the edit", ms(t)));
-            format!("{} of {} chunks, {} footprints made, {} renewed, {} bricks, planned in {:.2} ms{after}", plan.relit.len(), asked.len(), plan.made, plan.renewed, plan.bricks.len(), ms(since))
+            format!("{} of {} chunks, trees of {}, {} footprints made, {} renewed, {} bricks, planned in {:.2} ms{after}", plan.relit.len(), asked.len(), self.lit.len(), plan.made, plan.renewed, plan.bricks.len(), ms(since))
         };
         crate::dev::record::event("relight", told);
         if crate::dev::exp("relightlog") {
@@ -230,7 +240,8 @@ impl TerrainLod {
                 relight.again.insert(key, What::All);
             }
         }
-        if relight.under_way.is_some() || relight.edited.is_empty() && relight.again.is_empty() {
+        // (A plan is made of the trees that stand: the last one's have to first.)
+        if relight.under_way.is_some() || !relight.lit.is_empty() || relight.edited.is_empty() && relight.again.is_empty() {
             return;
         }
         let changed = merged(std::mem::take(&mut relight.edited));
@@ -251,8 +262,10 @@ impl TerrainLod {
                 asks.push(Ask { key, bounds: chunk.bounds, always: always.is_some() });
             }
         }
-        let (lo, hi) = Work::reach(&changed, &asks);
-        let work = Work { edits: edits.overlay(lo, hi), changed, asks };
+        let trees = trees::asks(&self.trees, &self.stale, &again, meets);
+        let (lo, hi) = Work::reach(&changed, &asks, &trees);
+        let had: HashMap<NodeKey, Arc<[Plant]>> = trees.iter().map(|TreeAsk { key, trees }| (*key, trees.clone())).collect();
+        let work = Work { edits: edits.overlay(lo, hi), changed, asks, trees };
         let mut planner = relight.planner.take().unwrap_or_else(|| Box::new(Relighter::new(self.gen.clone())));
         let task = ComputeTaskPool::get().spawn(async move {
             span!("relight plan");
@@ -261,23 +274,14 @@ impl TerrainLod {
                 ComputeTaskPool::get().scope(|s| (0..n).for_each(|i| s.spawn(async move { f(i) })));
             });
             plan.work_ms = started.elapsed().as_secs_f64() * 1000.0;
-            (planner, plan)
+            span!("relit trees");
+            let lit = std::mem::take(&mut plan.trees).into_iter().map(|t| trees::Lit::of(&had, t)).collect();
+            (planner, plan, lit)
         });
         if crate::dev::exp("relightlog") {
             info!("relight: {:.0} us of the frame to start a plan", started.elapsed().as_secs_f64() * 1e6);
         }
         relight.under_way = Some(UnderWay { task, asked, since: std::time::Instant::now(), edited: relight.edited_at.take() });
-    }
-
-    /// Who relights from now on. If the card can't after all, what it was given is built again.
-    fn relight_by(&mut self, support: Support) {
-        let had = std::mem::replace(&mut self.relight.support, support);
-        if had == Support::Card && support == Support::Rebuild {
-            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).chain(self.relight.borders.written()).collect();
-            // Every torch is news to the builds.
-            self.relight.torches_changed(&[]);
-            self.make_stale(relit);
-        }
     }
 }
 

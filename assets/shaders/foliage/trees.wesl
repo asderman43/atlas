@@ -1,7 +1,10 @@
-// Trees and grass (`render/trees.rs`): Bevy's PBR over packed vertex
-// colours, with flat faces lit from the position's derivatives (as the
-// terrain's are).
+// Trees and grass (`render/foliage/trees.rs`): packed vertex colours, with flat
+// faces from the position's derivatives.
 //
+// - **Trees have the terrain's light** (`VERTEX_LIGHT`, `daylight.wesl`), one for
+//   the whole tree, in its vertices (`atlas_world::land::trees`); no tone mapping,
+//   as the terrain. Grass has no light yet: its own colours, tone mapped. Bevy's
+//   PBR lights both with `--experiment lit` only.
 // - Wind: the colour's alpha is how much a vertex sways (trees under a
 //   half, grass over); every pass sways alike, or the depth prepass and
 //   the shadows would disagree with what is drawn. Alpha 1 (255) marks
@@ -43,6 +46,8 @@ import bevy_pbr::render::{
 // Debug draw modes (`render/draw.rs`, F7).
 @if(!PREPASS_PIPELINE)
 import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
+@if(!PREPASS_PIPELINE && VERTEX_LIGHT)
+import package::shaders::daylight::{daylight, finish};
 
 @if(FACE_PRIMITIVE_INDEX)
 enable primitive_index;
@@ -69,6 +74,9 @@ struct TreeVertex {
     @location(0) position: vec3<f32>,
     // rgb: sRGB colour; a: sway (trees 0–0.5, grass 0.5–1).
     @location(1) color: vec4<f32>,
+    // Its tree's: x, how much of the sun gets there; y, sky light.
+    @if(VERTEX_LIGHT)
+    @location(2) light: vec4<f32>,
 };
 
 // The wind's push at world `p` for a vertex swaying `w` (0 to 1).
@@ -102,7 +110,10 @@ fn vertex(v: TreeVertex) -> VertexOutput {
     // uv.x: 1 for grass, 2 glowing; uv.y: the crossfade (`fade`).
     out.uv = vec2(select(select(0.0, 1.0, grass), 2.0, glow), fade(mesh_functions::get_tag(v.instance_index)));
     @if(!PREPASS_PIPELINE) {
+        // No normal: the fragment works it out. The tree's light has its place.
         out.world_normal = vec3(0.0, 1.0, 0.0);
+        @if(VERTEX_LIGHT)
+        out.world_normal = vec3(v.light.xy, 0.0);
         out.color = vec4(pow(v.color.rgb, vec3(2.2)), 1.0);
     }
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
@@ -228,19 +239,36 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     return out;
 }
 
+// The normal of the flat face at `world`, toward the camera (blades are seen from both sides).
 @if(!PREPASS_PIPELINE && !DRAW_FACES && !DRAW_WIRE)
+fn face_at(world: vec3<f32>) -> vec3<f32> {
+    let face = normalize(cross(dpdx(world), dpdy(world)));
+    return select(face, -face, dot(face, view.world_position - world) < 0.0);
+}
+
+@if(!PREPASS_PIPELINE && !DRAW_FACES && !DRAW_WIRE && VERTEX_LIGHT)
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    // Before the discard: derivatives need the pixels beside.
+    let face = face_at(in.world_position.xyz);
+    if discarded(in) {
+        discard;
+    }
+    let light = daylight(face, in.world_normal.x, in.world_normal.y);
+    var out: FragmentOutput;
+    out.color = finish(in.color.rgb * light, in.world_position.xyz, in.position);
+    return out;
+}
+
+@if(!PREPASS_PIPELINE && !DRAW_FACES && !DRAW_WIRE && !VERTEX_LIGHT)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     if discarded(in) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // Flat faces: the normal from the position's derivatives, facing the
-    // camera (blades are seen from both sides). Grass leans to the ground's
-    // up, so a lawn shades like the ground under it.
-    let world = in.world_position.xyz;
-    var face = normalize(cross(dpdx(world), dpdy(world)));
-    face = select(face, -face, dot(face, view.world_position - world) < 0.0);
+    // Grass leans to the ground's up, so a lawn shades like the ground under it.
+    let face = face_at(in.world_position.xyz);
     let n = select(face, normalize(face * 0.35 + vec3(0.0, 1.0, 0.0)), in.uv.x > 0.5 && in.uv.x < 1.5);
     pbr_input.world_normal = n;
     pbr_input.N = n;

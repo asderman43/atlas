@@ -14,22 +14,15 @@
 //   where the badlands are (`climate.rs`). Nor per vertex: far off there are as
 //   many vertices as pixels, and a sample costs less than either.
 // - **Light is the vertices'** (`vertex_light`; `docs/plans/graphics/lighting.md`):
-//   a colour the texel is multiplied by, linear, before the haze. No tone
-//   mapping: in the sun the screen shows the texture times the light, and land
+//   a colour the texel is multiplied by, linear, before the haze (`daylight.wesl`,
+//   which trees and cards share). No tone mapping: in the sun the screen shows the texture times the light, and land
 //   in full haze is the sky's colour. Not with the old light (`TERRAIN_LIT`).
 
 import bevy_pbr::render::{
     mesh_functions,
-    mesh_view_bindings::{fog, view},
-    pbr_functions::apply_fog,
+    mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
 };
-@if(TONEMAP_IN_SHADER)
-import bevy_core_pipeline::tonemapping::screen_space_dither;
-@if(TONEMAP_IN_SHADER && TERRAIN_LIT)
-import bevy_core_pipeline::tonemapping::tone_mapping;
-@if(TONEMAP_IN_SHADER)
-import bevy_render::maths::powsafe;
 @if(TERRAIN_LIT)
 import bevy_pbr::render::{
     forward_io::VertexOutput,
@@ -38,6 +31,7 @@ import bevy_pbr::render::{
 };
 // Debug draw modes (`render/draw.rs`, F7).
 import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
+import package::shaders::daylight::{TORCH_COLOUR, daylight, finish};
 
 @if(FACE_PRIMITIVE_INDEX)
 enable primitive_index;
@@ -150,14 +144,6 @@ fn ihash(v: u32) -> u32 {
     return (n >> 22u) ^ n;
 }
 
-// The light, as multipliers of a texel in linear light. White in the shade is blue, in the
-// sun warm; torch light is orange, and reads as itself where there is no other.
-const SUN_COLOUR: vec3<f32> = vec3(1.15, 0.95, 0.55);
-const SHADE_COLOUR: vec3<f32> = vec3(0.55, 0.62, 0.80);
-const TORCH_COLOUR: vec3<f32> = vec3(1.30, 0.80, 0.42);
-// `atlas_world::sun::SUN_DIR` (a test compares them).
-const SUN_DIR: vec3<f32> = vec3(-0.57735026, 0.57735026, 0.57735026);
-
 // The two lights a vertex has in one byte (`atlas_mesh::packed`), each 0 to 1: x, how much of
 // the sun reaches it (the low four bits); y, torch light (the high ones).
 fn sun_torch(byte: f32) -> vec2<f32> {
@@ -165,16 +151,14 @@ fn sun_torch(byte: f32) -> vec2<f32> {
     return vec2(f32(b & 15u), f32(b >> 4u)) / 15.0;
 }
 
-// A vertex's light: the shade by its sky light `a` (no floor: no sky, black), the sun by how
-// much of it reaches the vertex and how the smooth normal faces it (a flat vertex's too), and
-// the torches'. A sum, so blending it over a triangle is blending its parts.
+// A vertex's light: daylight by its sky light `a`, how much of the sun reaches it and its
+// smooth normal (a flat vertex's too), and the torches'. A sum, so blending it over a triangle is blending its parts.
 fn vertex_light(normal: vec4<f32>, byte: f32) -> vec3<f32> {
     let lights = sun_torch(byte);
     // 1 to 127: 1 is none, and comes out as 0 exactly.
     let a = max(round(abs(normal.w) * 127.0) - 1.0, 0.0) / 126.0;
     let n = normal.xyz * inverseSqrt(max(dot(normal.xyz, normal.xyz), 1e-8));
-    let facing = max(dot(n, SUN_DIR), 0.0);
-    return SHADE_COLOUR * a + SUN_COLOUR * (lights.x * facing) + TORCH_COLOUR * lights.y;
+    return daylight(n, lights.x, a) + TORCH_COLOUR * lights.y;
 }
 
 @vertex
@@ -399,18 +383,6 @@ fn put(two: ptr<function, Two>, weight: f32, channel: u32) {
         (*two).weight.y = weight;
         (*two).channel.y = channel;
     }
-}
-
-// A colour in the fog, on the screen (Bevy's `main_pass_post_lighting_processing`).
-fn finish(colour: vec3<f32>, world: vec3<f32>, position: vec4<f32>) -> vec4<f32> {
-    var out = vec4(colour, 1.0);
-    @if(DISTANCE_FOG)
-    out = apply_fog(fog, out, world, view.world_position, position.xy);
-    @if(TONEMAP_IN_SHADER && TERRAIN_LIT)
-    out = tone_mapping(out, view.color_grading);
-    @if(TONEMAP_IN_SHADER && DEBAND_DITHER)
-    out = vec4(powsafe(powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(position.xy), 2.2), out.a);
-    return out;
 }
 
 @if(TERRAIN_LIT) {

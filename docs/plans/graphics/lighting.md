@@ -17,7 +17,7 @@ branch: feature/vertex-lighting
 - Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`, not drawn yet. Trial 3
   (a border under an arch) is not run.
 - Task 3 done: the terrain draws the light, without tone mapping; GPU 0.06 ms more (*measured*, best of 3, a
-  mountain view). Trees and grass wait for task 6.
+  mountain view). Trees came with task 6.
 - Task 4 done: occlusion at levels 0 and, halved, 1 (`atlas-mesh/src/occlusion.rs`). **Trial 4 is not met**
   (*measured*, `chunk_speed`, against `71ee41e`): 3.3 ms added a chunk on average, 2.6 of it the land
   columns, which this run works out afresh for every chunk and the game once a footprint and level. The
@@ -57,7 +57,24 @@ branch: feature/vertex-lighting
   - **Seen, not solved:** where light runs out, some hard edges stand on a smooth cave wall. They follow very thin
     triangles beside a solid sample: their corners are nearly in one place, but each takes the light of its own open
     samples (`open_mean`), a level or two apart. Not at chunk borders. Changing it changes the mesher's rule too.
-- Next: task 6. After the tasks: a second agent works on speed and memory.
+- Task 6 done: trees and cards have the light ([foliage](../../memory/foliage.md), "A tree has one light").
+  *Measured*, same machine, release:
+  - **The check:** the trees of a wood behind a mountain have the land test times the near test at every level; at most
+    3 in a hundred stand in the sun at levels 0 to 5 (at 5 only two trees stand there, at 6 none); pictures near by, at 500, 1,300 and, as cards, 2,100 units
+    show it dark, on Vulkan and DX12. After edits the trees with other light are those a build would change, to the bit.
+  - **Built differently:** two values a tree, not one: the sun and the sky, or a tree under a roof would glow. The
+    far chunks store both (a new version of the files). No tone mapping, as the ground has none.
+  - **From mesh to card** a sunlit wood seen against the sun goes 3 % darker (luminance 121.8 to 118.6; without light 1 %
+    brighter), its red leaves from 165 to 147: a card has less of a crown's lit top, though its baked normals are
+    turned with the camera's height now. At that place most trees go, too, as before.
+  - **Time:** 2 us a chunk at level 0, 9 at level 1, 23 to 35 from level 2 on, some 0.1 us a tree. A tree whose
+    chunk isn't there costs 40 to 110 us, off the frame: a third of what finding it takes.
+  - **Memory:** 4 bytes a vertex of a mesh (tree meshes 13 to 15 % larger: 19.4 to 22.4 MB in a dense wood), nothing in a
+    card or in main memory a tree, but level 1's trees are now kept too, 52 bytes each. On disk 3 bytes a tree.
+  - **Drawing** is 0.07 to 0.27 ms quicker (best of 3, three views), as trees do without tone mapping now.
+  - **Not done:** torches don't light trees; natural rock in the chunk above a tree isn't seen; trees of level 2 and
+    up wait for their next build after an edit, as their ground does.
+- Next: task 7. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -278,7 +295,7 @@ chunk against under 0.05 ms.
 | 5a ✓ | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b ✓ | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 1 of 15; trials 5 and 7 |
 | 5c ✓ | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
-| 6 | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
+| 6 ✓ | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 
 ## Trials (GTX 1060, 1080p, `experiment/...` branches, when coding starts)

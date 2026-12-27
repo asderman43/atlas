@@ -1,7 +1,8 @@
 // Far trees as cards (`render/impostors.rs`, `docs/design/far-trees.md`): each
 // card turns toward the camera about its upright axis, shows the two
 // atlas views nearest the camera's azimuth round the tree, blended, and is
-// lit from the baked normals with Bevy's PBR, as the tree meshes are.
+// lit from the baked normals as the tree meshes are, with the one light its
+// tree has (`daylight.wesl`; Bevy's PBR with `--experiment lit` only).
 //
 // The level-change crossfade is the trees' (`trees.wesl`): a node's
 // `MeshTag` says when it began, the two sides dither on complementary
@@ -27,12 +28,13 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 // Debug draw modes (`render/draw.rs`, F7).
 @if(!PREPASS_PIPELINE)
 import package::shaders::draw::{face_colour, face_id, position_hash, wire_colour};
+@if(!PREPASS_PIPELINE && VERTEX_LIGHT)
+import package::shaders::daylight::{daylight, finish};
 
 @if(FACE_PRIMITIVE_INDEX)
 enable primitive_index;
@@ -60,7 +62,8 @@ struct CardVertex {
     @location(0) position: vec3<f32>,
     // Half width, height (world units), the tree's yaw, its tint.
     @location(1) card: vec4<f32>,
-    // Bits 0–1: the corner (x, y); from bit 2: the kind.
+    // Bits 0–1: the corner (x, y); 2–4: the kind; 8–15: how much of the sun
+    // reaches the tree; 16–23: its sky light.
     @location(2) corner: u32,
 };
 
@@ -142,7 +145,7 @@ fn vertex(v: CardVertex) -> VertexOutput {
     let f = fract(a / TAU) * VIEWS;
     let i0 = u32(floor(f)) % u32(VIEWS);
     let i1 = (i0 + 1u) % u32(VIEWS);
-    let kind = v.corner >> 2u;
+    let kind = (v.corner >> 2u) & 7u;
     out.uv = vec2((cx + 1.0) * 0.5, 1.0 - cy);
     out.uv_b = vec2(fade(mesh_functions::get_tag(v.instance_index)), fract(f));
     // Leaves (`impostors.rs` `pack_leaves`): tint in z, dryness and autumn
@@ -156,6 +159,9 @@ fn vertex(v: CardVertex) -> VertexOutput {
     out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), tint, f32((code / 101u) % 101u + 101u * autumn));
     @if(!PREPASS_PIPELINE)
     out.world_normal = t;
+    // (The fragment works the normal out: the tree's light has its place.)
+    @if(!PREPASS_PIPELINE && VERTEX_LIGHT)
+    out.world_normal = vec3(unpack4x8unorm(v.corner).yz, 0.0);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = v.instance_index;
     return out;
@@ -249,16 +255,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if discarded(in, c.a) {
         discard;
     }
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
     // The baked normal is in card space: right, up, toward the camera.
     let n0 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.x + 0.5)).xyz;
     let n1 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.y + 0.5)).xyz;
     let nc = normalize(mix(n0, n1, in.uv_b.y) * 2.0 - 1.0);
+    // The views are baked level. From above more of a crown's top is seen: its normals
+    // are turned with the camera, as a ball's are, or the card would lack the lit tops
+    // that the mesh had.
     let t = toward(in.world_position.xyz);
     let right = vec3(t.z, 0.0, -t.x);
-    let n = normalize(right * nc.x + vec3(0.0, nc.y, 0.0) + t * nc.z);
-    pbr_input.world_normal = n;
-    pbr_input.N = n;
+    let to_eye = normalize(view.world_position - in.world_position.xyz);
+    let n = normalize(right * nc.x + cross(to_eye, right) * nc.y + to_eye * nc.z);
     // The canopy (green texels; bark is brown or white) tinted, dried and
     // turned as `trees.rs` `colours` does.
     let code = u32(in.color.w + 0.5);
@@ -266,14 +273,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (c.g > c.r * 1.05 && c.g > c.b) {
         colour = leaves(c.rgb, in.color.z, f32(code % 101u) / 100.0, f32(code / 101u) / 100.0);
     }
-    pbr_input.material.base_color = vec4(colour, 1.0);
     var out: FragmentOutput;
-    if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
-        // Lighting off (`render/light/mod.rs`).
-        out.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);
-        return out;
+    @if(VERTEX_LIGHT) {
+        out.color = finish(colour * daylight(n, in.world_normal.x, in.world_normal.y), in.world_position.xyz, in.position);
     }
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    @if(!VERTEX_LIGHT) {
+        var pbr_input = pbr_input_from_standard_material(in, is_front);
+        pbr_input.world_normal = n;
+        pbr_input.N = n;
+        pbr_input.material.base_color = vec4(colour, 1.0);
+        out.color = apply_pbr_lighting(pbr_input);
+        out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    }
     return out;
 }

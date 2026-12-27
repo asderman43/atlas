@@ -8,7 +8,7 @@ use std::{hash::Hasher, time::Instant};
 use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 
 use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::ALL_FACES, Masks};
-use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::Footprint, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::{trees, Footprint}, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, make::{faces_of, occlusion_of}, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
@@ -77,7 +77,7 @@ pub fn digest(built: &Built) -> u64 {
 }
 
 /// The phases [`phases`] times, in order.
-pub const PHASES: [&str; 13] = ["columns", "samples", "masks", "sky light", "land", "sun sweep", "mesh", "trees", "outlines", "grass", "foliage mesh", "pack", "sight"];
+pub const PHASES: [&str; 14] = ["columns", "samples", "masks", "sky light", "land", "sun sweep", "mesh", "trees", "tree light", "outlines", "grass", "foliage mesh", "pack", "sight"];
 
 /// Milliseconds of each phase of a build with nothing cached, and of the whole build by itself;
 /// `None` for a node without a surface.
@@ -111,7 +111,9 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     lap(&mut start);
     let ground = chunk::mesh(&buffer, &masks, &light, &sun);
     lap(&mut start);
-    let trees = if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, &Felled::default()) };
+    let mut trees = if ground.is_none() { Vec::new() } else { place(gen, key, &buffer, &Felled::default()) };
+    lap(&mut start);
+    trees::light(&mut trees, key, gen, &masks, &EditBits::default(), |p| shadow.sun(p));
     lap(&mut start);
     std::hint::black_box(faces_of(&buffer, &masks, &light, &sun, ground.is_none()));
     lap(&mut start);

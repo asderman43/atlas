@@ -3,6 +3,7 @@
 //! drawn, and most of the rest not there.
 
 mod far;
+mod tree_light;
 mod trees;
 
 use super::*;

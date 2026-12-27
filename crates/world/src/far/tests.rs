@@ -8,7 +8,7 @@ use atlas_voxel::VoxelBuffer;
 use super::{codec::{decode, encode}, FarCache, FarChunk, FarSurface};
 use crate::{
     edits::Overlay,
-    foliage::{place, Felled, Kind, Tree},
+    foliage::{place, Felled, Kind, Tree, TreeLight},
     generator::WorldGen,
     lod::{node_buffer, BoundsCache, NodeKey},
     terrain::CHUNK,
@@ -22,7 +22,10 @@ fn surface(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer) -> Option<FarSurf
     let sun = Sun::of(&masks, &land);
     let ground = chunk::mesh(buffer, &masks, &light, &sun)?;
     let outlines = std::array::from_fn(|face| Outline::of(buffer, &masks, &light, &sun, face));
-    Some(FarSurface { ground, outlines, trees: place(gen, key, buffer, &Felled::default()) })
+    let mut trees = place(gen, key, buffer, &Felled::default());
+    // Each with a light of its own.
+    trees.iter_mut().zip(0u8..=255).for_each(|(t, i)| t.light = TreeLight { near: i, sun: 255 - i, sky: i / 2 });
+    Some(FarSurface { ground, outlines, trees })
 }
 
 /// A surface of one triangle, a few hundred bytes: for what tries every byte.
@@ -44,7 +47,7 @@ pub(super) fn small() -> FarSurface {
     let mut outlines: [Option<Outline>; 6] = Default::default();
     outlines[0] = Some(outline);
     let root = Vec3::new(-1500.0, 20.0, 3000.0);
-    let tree = Tree { cell: IVec2::new(-4, 8), root, kind: Kind::Acacia, scale: 1.2, yaw: 0.5, lean: Vec2::splat(0.02), tint: -0.3, dry: 0.4, autumn: 0.1 };
+    let tree = Tree { cell: IVec2::new(-4, 8), root, kind: Kind::Acacia, scale: 1.2, yaw: 0.5, lean: Vec2::splat(0.02), tint: -0.3, dry: 0.4, autumn: 0.1, light: TreeLight { near: 200, sun: 90, sky: 17 } };
     FarSurface { ground, outlines, trees: vec![tree] }
 }
 

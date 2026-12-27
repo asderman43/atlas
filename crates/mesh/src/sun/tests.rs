@@ -4,7 +4,7 @@ use bevy_math::Vec3;
 
 use atlas_voxel::{Material, Sample, VoxelBuffer};
 
-use super::{steps, Sun};
+use super::{near, steps, Sun};
 use crate::{chunk, sky::Sky, test_maps, Masks};
 
 const N: usize = 64;
@@ -94,4 +94,26 @@ fn s_is_the_land_times_the_chunks_own_rock() {
     let sun = Sun::of(&masks, &half);
     assert_eq!(sun.at(&masks, Vec3::new(20.0, 9.5, 8.0)), 0.5);
     assert_eq!(sun.at(&masks, Vec3::new(40.0, 9.5, 8.0)), 0.0);
+}
+
+/// One point alone, by a march, is as the sweep has it.
+#[test]
+fn a_point_alone_has_what_the_sweep_gives() {
+    let mut random = 7u32;
+    let mut next = || {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        random >> 8
+    };
+    let buffer = VoxelBuffer::from_fn(64, |_, _, _| if next() % 60 == 0 { Sample::new(250, Material::Stone) } else { Sample::AIR });
+    let masks = Masks::of_buffer(&buffer);
+    let sun = Sun::of(&masks, &|_| 1.0);
+    let mut between = 0;
+    for _ in 0..4000 {
+        let p = Vec3::new(next() as f32, next() as f32, next() as f32) % 6200.0 / 100.0;
+        let (one, all) = (near(&masks, p), sun.at(&masks, p));
+        assert!((one - all).abs() < 1e-6, "at {p}: {one} alone, {all} swept");
+        between += (one > 0.0 && one < 1.0) as usize;
+    }
+    assert!(between > 200, "{between} half in the shade: proves little");
+    assert_eq!(near(&masks, Vec3::new(30.0, 63.5, 30.0)), 1.0, "over the buffer");
 }

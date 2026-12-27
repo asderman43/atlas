@@ -3,7 +3,9 @@
 //!
 //! - One that goes out of sight leaves its trees standing ([`Standing::keep`]).
 //! - One never built is asked for the trees that may be in sight, by the few columns under them
-//!   (`atlas_world::foliage::reaching`), in the background ([`TerrainLod::tend_standing`]).
+//!   (`atlas_world::foliage::reaching`), in the background ([`TerrainLod::tend_standing`]). Their
+//!   light is the land's and the edits' alone (`atlas_world::land::trees`), but for what was known
+//!   of the chunk's own rock.
 //!
 //! A grove goes when nothing it could reach has counted for a while, and what of it is out of sight
 //! goes before: it is found again when it is needed. A chunk that is built brings all its trees.
@@ -14,10 +16,10 @@ use bevy::{
     tasks::{block_on, AsyncComputeTaskPool, Task},
 };
 
-use std::{collections::VecDeque, time::Instant};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 use atlas_visibility::objects::{lists::EVERYTHING, reach::reaching_into, Group, Kind};
-use atlas_world::{edits::EditStore, foliage::{reaching, Tree as Plant}, lod::NodeKey};
+use atlas_world::{edits::{bits::EditBits, EditStore}, foliage::{reaching, Tree as Plant}, land::{edited::light_box, relight::LEVEL as RELIT, trees::light_alone}, lod::NodeKey};
 
 use super::stream::{despawn, edits_for, node_transform, Part, TerrainLod};
 use crate::{
@@ -105,6 +107,23 @@ impl Standing {
         self.groves.iter().flat_map(|(k, g)| g.parts.iter().map(move |p| (*k, p)))
     }
 
+    #[cfg(test)]
+    pub(super) fn is_stale(&self, key: NodeKey) -> bool {
+        self.groves.get(&key).is_none_or(|g| g.stale)
+    }
+
+    /// Hands back one of a chunk's parts, for another to take its place ([`Self::put`]).
+    pub(super) fn take_one(&mut self, key: NodeKey, which: impl Fn(&Part) -> bool) -> Option<Part> {
+        let parts = &mut self.groves.get_mut(&key)?.parts;
+        Some(parts.swap_remove(parts.iter().position(which)?))
+    }
+
+    pub(super) fn put(&mut self, key: NodeKey, new: Vec<Part>) {
+        if let Some(grove) = self.groves.get_mut(&key) {
+            grove.parts.extend(new);
+        }
+    }
+
     /// Whether a chunk's trees are being looked for.
     fn asks(&self, key: NodeKey) -> bool {
         self.tasks.iter().any(|t| t.0.contains(&key)) || self.found.iter().any(|f| f.key == key)
@@ -118,7 +137,22 @@ impl Standing {
     /// The samples or trees of these chunks changed.
     pub(super) fn changed(&mut self, which: impl Fn(&NodeKey) -> bool) {
         self.groves.iter_mut().filter(|g| which(g.0)).for_each(|g| g.1.stale = true);
-        self.outdated.extend(self.tasks.iter().flat_map(|t| &t.0).chain(self.found.iter().map(|f| &f.key)).filter(|k| which(k)));
+        self.outdated.extend(self.asked().into_iter().filter(which));
+    }
+
+    /// The samples `lo..=hi` were edited: trees being looked for may be lit without that. Those
+    /// that stand are relit (`stream/relight/trees.rs`).
+    pub(super) fn light_changed(&mut self, lo: IVec3, hi: IVec3) {
+        let in_reach = |k: &NodeKey| {
+            let (a, b) = light_box(*k);
+            a.cmple(hi).all() && b.cmpgt(lo).all()
+        };
+        self.outdated.extend(self.asked().into_iter().filter(in_reach));
+    }
+
+    /// The chunks whose trees are being looked for, or found and not in place yet.
+    fn asked(&self) -> Vec<NodeKey> {
+        self.tasks.iter().flat_map(|t| &t.0).chain(self.found.iter().map(|f| &f.key)).copied().collect()
     }
 }
 
@@ -129,9 +163,9 @@ fn a_little_lower(key: NodeKey, from: f32) -> f32 {
     if from == EVERYTHING { from } else { low + ((from - low) / band).floor() * band }
 }
 
-/// About what asking costs (`docs/research/object-visibility.md`).
+/// About what asking costs (`docs/research/object-visibility.md`), a third of it the light.
 fn cost_ms(level: u8) -> f32 {
-    [0.2, 0.7, 2.5, 2.5, 10.0][level.min(4) as usize]
+    [0.3, 1.0, 3.5, 3.0, 11.0][level.min(4) as usize]
 }
 
 impl TerrainLod {
@@ -181,14 +215,18 @@ impl TerrainLod {
             let mut batch = Vec::new();
             while let Some((key, into)) = ask.next_if(|_| ms < TASK_MS) {
                 ms += cost_ms(key.level);
-                batch.push((key, into, edits_for(key, edits)));
+                let (lo, hi) = light_box(key);
+                // What its trees had of its own rock, unless that changed.
+                let known = self.trees.get(&key).filter(|_| !self.standing.groves.get(&key).is_some_and(|g| g.stale)).cloned();
+                batch.push((key, into, edits_for(key, edits), edits.overlay(lo, hi), known));
             }
             let (gen, felled, cards) = (self.gen.clone(), self.felled.clone(), self.card_extents);
             self.standing.tasks.push((batch.iter().map(|b| b.0).collect(), AsyncComputeTaskPool::get().spawn(async move {
                 span!("find standing trees");
-                let one = |(key, asked, edits): (NodeKey, Asked, _)| {
+                let one = |(key, asked, edits, sunward, known): (NodeKey, Asked, _, _, Option<Arc<[Plant]>>)| {
                     let boxes: Vec<(Vec3, Vec3)> = asked.iter().map(|(k, from)| (k.min().as_vec3().with_y(from.max(k.min().y as f32)), k.max().as_vec3())).collect();
-                    let trees = reaching(&gen, key, &boxes, widening(key.level), MARGIN, &edits, &felled);
+                    let mut trees = reaching(&gen, key, &boxes, widening(key.level), MARGIN, &edits, &felled);
+                    light_alone(&mut trees, key, &gen, &EditBits::of(&sunward), known.as_deref().unwrap_or_default());
                     let mut groups = tree_groups(key, &trees, cards.as_ref().filter(|_| key.level >= CARD_LEVEL));
                     // Some it finds reach into none of them.
                     groups.retain(|g| g.group.chunks.iter().any(|c| asked.iter().any(|a| a.0 == *c)));
@@ -247,8 +285,10 @@ impl TerrainLod {
             self.replace_trees(handles, culling, old);
             let shown = self.is_shown(key);
             let parts = self.spawn_trees(commands, meshes, culling, key, groups, None, shown);
-            if key.level == 0 {
-                self.trees.insert(key, trees);
+            if trees.is_empty() {
+                self.trees.remove(&key);
+            } else if key.level <= RELIT {
+                self.trees.insert(key, trees.into());
             }
             self.standing.groves.insert(key, Grove { parts, asked: Some(asked), without: Vec::new(), thinned: now, stale, near: now });
         }

@@ -35,7 +35,7 @@ use bevy::{
     },
 };
 
-use crate::terrain::stream::{relight::relight_terrain, stream_terrain, TerrainLod};
+use crate::terrain::stream::{relight::{relight_terrain, relight_trees}, stream_terrain, TerrainLod};
 
 /// Who writes the light of chunks an edit shades but doesn't change.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,7 +110,7 @@ pub struct RelightPlugin;
 
 impl Plugin for RelightPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, relight_terrain.after(stream_terrain).in_set(crate::app::Step::Terrain).run_if(resource_exists::<TerrainLod>));
+        app.add_systems(Update, (relight_terrain, relight_trees).chain().after(stream_terrain).in_set(crate::app::Step::Terrain).run_if(resource_exists::<TerrainLod>));
     }
 
     /// The device is there by now, and Bevy's vertex buffers aren't yet: they are made after

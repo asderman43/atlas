@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/world/src/regions, crates/world/src/save.rs, src/persist.rs, src/persist, crates/world/src/far, src/terrain/stream/far.rs, src/terrain/stream/make.rs, build.rs]
 ---
 
@@ -20,7 +20,7 @@ A mistake here loses a player's world. A format change bumps `VERSION`.
 
 A cache, not part of any world: **safe to delete at any time**. Why: `docs/decisions/2026-12-26-far-chunks.md`.
 
-- **What.** A far chunk (level 4 and up) is made once, then read back: `<key>/<level>/<x>.<y>.<z>.bin` holds all air, all rock, or the packed ground, the six faces' outlines and the trees. No samples. Layout and file checks: `crates/world/src/far/{codec,cache}.rs`; the game's side: `src/terrain/stream/far.rs`.
+- **What.** A far chunk (level 4 and up) is made once, then read back: `<key>/<level>/<x>.<y>.<z>.bin` holds all air, all rock, or the packed ground, the six faces' outlines and the trees, each with its light. No samples. Layout and file checks: `crates/world/src/far/{codec,cache}.rs`; the game's side: `src/terrain/stream/far.rs`.
 - **Only untouched land.** A chunk with edits inside it or within 120 toward the sun (they change its light, `land::edited::light_box`) is neither read nor written (`TerrainLod::source`). Trees are saved unfelled; the felled ones are left out after reading.
 - **The key** is the seed, `VERSION` and a hash (`build.rs`) of `crates/voxel`, `crates/mesh`, `crates/world` (all files), `rust-toolchain.toml`, `Cargo.lock`, `src/terrain/stream/make.rs` and `far.rs`. Changing any of them throws the cache away: at the start every other key's folder is deleted, another seed's too.
 - **Breaks silently:** the hash doesn't see the rest. If something outside those files comes to change a far chunk (in `stream.rs`), old chunks are still read: raise `VERSION`.

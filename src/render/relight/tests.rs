@@ -17,7 +17,7 @@ use bevy::{
 };
 
 use super::*;
-use crate::render::light::torches::Torches;
+use crate::{render::light::torches::Torches, terrain::stream::relight::trees::Had};
 use plain::Lighting;
 use world::{app, edit, read_back, rest, start};
 
@@ -171,6 +171,9 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
     assert!(solid > 0 && edits == 0, "before any edit: {solid} bytes of chunks, {edits} of edits");
     let mut suns = Suns::default();
     compare(&app, "built", &mut suns).check("built");
+    let mut wood = Had::default();
+    let trees = |app: &App, what: &str, had: &mut Had| app.world().resource::<TerrainLod>().check_trees(app.world().resource::<EditStore>(), what, had);
+    trees(&app, "built", &mut wood);
 
     let builds = |app: &App| app.world().resource::<TerrainLod>().relightable().into_iter().map(|c| (c.0, c.1)).collect::<HashMap<_, _>>();
     let ground = |x: f32, z: f32| gen.shape(x, z).height;
@@ -212,6 +215,8 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
         rest(&mut app, what);
         let found = compare(&app, what, &mut suns);
         found.check(what);
+        let wood = trees(&app, what, &mut wood);
+        assert!(what != "a tower" || wood.there.1 > 0, "{what}: no tree in its shade");
         let relit = app.world().resource::<TerrainLod>().relight.relit - before;
         let now = builds(&app);
         let rebuilt: Vec<NodeKey> = now.iter().filter(|(k, b)| had.get(*k).is_some_and(|h| h != *b)).map(|(k, _)| *k).collect();

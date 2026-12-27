@@ -56,6 +56,10 @@ fn srgb(r: f32, g: f32, b: f32) -> Vec3 {
 /// the dark greens); the shader makes it linear.
 pub const ATTRIBUTE_TREE_COLOR: MeshVertexAttribute = MeshVertexAttribute::new("TreeColor", 988_540_101, VertexFormat::Unorm8x4);
 
+/// The light of the tree a vertex is of (`TreeLight`): the sun, the sky, then nothing twice. Grass
+/// has none: its mesh is without it, and its shader too.
+pub const ATTRIBUTE_TREE_LIGHT: MeshVertexAttribute = MeshVertexAttribute::new("TreeLight", 988_540_102, VertexFormat::Unorm8x4);
+
 /// Shared vertices and indices: faces are flat-shaded in the shader (from
 /// the position's derivatives, as the terrain's are), so a vertex serves
 /// every face round it.
@@ -398,10 +402,13 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     let detail = detail(key.level);
     let wide = widening(key.level);
     let origin = key.sample_origin().as_vec3();
+    debug_assert!(trees.is_empty() || tufts.is_empty(), "grass has no light of its own yet");
     let mut b = Builder::default();
+    let mut lights: Vec<[u8; 4]> = Vec::new();
     for tree in trees {
         let first = b.positions.len();
         add_tree(&mut b, tree, origin, detail, wide);
+        lights.resize(b.positions.len(), [tree.light.sun, tree.light.sky, 0, 0]);
         // Swaying more the higher up the tree.
         let (root, h) = (tree.root.y - origin.y, tree.height());
         for v in first..b.positions.len() {
@@ -423,11 +430,14 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_TREE_COLOR, VertexAttributeValues::Unorm8x4(b.colors));
+    if !trees.is_empty() {
+        mesh.insert_attribute(ATTRIBUTE_TREE_LIGHT, VertexAttributeValues::Unorm8x4(lights));
+    }
     mesh.insert_indices(if n <= 1 << 16 { Indices::U16(b.indices.iter().map(|&i| i as u16).collect()) } else { Indices::U32(b.indices) });
     Some((mesh, Aabb::from_min_max(lo, hi), triangles))
 }
 
-/// The tree material: Bevy's PBR over the vertex colours, matte, with
+/// The tree material: the vertex colours in the terrain's light (grass: as they are), with
 /// canopies dithered away right in front of the camera (`trees.wesl`).
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
@@ -480,8 +490,14 @@ impl MaterialExtension for TreeExtension {
         crate::render::draw::specialize(key.bind_group_data, descriptor);
         // Every pass reads the packed colour: its alpha is the sway, and the
         // prepasses (depth, shadows) must sway alike.
-        descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0), ATTRIBUTE_TREE_COLOR.at_shader_location(1)])?];
         let prepass = descriptor.vertex.shader_defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
+        let mut read = vec![Mesh::ATTRIBUTE_POSITION.at_shader_location(0), ATTRIBUTE_TREE_COLOR.at_shader_location(1)];
+        // Trees' meshes have a light, grass's don't.
+        let light = !prepass && !crate::render::light::lit() && layout.0.contains(ATTRIBUTE_TREE_LIGHT);
+        if light {
+            read.push(ATTRIBUTE_TREE_LIGHT.at_shader_location(2));
+        }
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&read)?];
         // The vertex output's uv marks grass (every pass), its colour the
         // colour (the main pass).
         let mut defs = vec![&mut descriptor.vertex.shader_defs];
@@ -492,6 +508,9 @@ impl MaterialExtension for TreeExtension {
             d.push("VERTEX_UVS_A".into());
             if !prepass {
                 d.push("VERTEX_COLORS".into());
+            }
+            if light {
+                d.push("VERTEX_LIGHT".into());
             }
         }
         Ok(())

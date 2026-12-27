@@ -25,7 +25,7 @@ pub use forest::{forest, place, thinning, TREE_LINE};
 pub use grass::{grass, Tuft, TUFT};
 pub use mushrooms::{mushrooms, SHROOM};
 pub use rim::reaching;
-pub use tree::{Felled, Kind, Tree};
+pub use tree::{Felled, Kind, Tree, TreeLight};
 
 use bevy_math::prelude::*;
 
