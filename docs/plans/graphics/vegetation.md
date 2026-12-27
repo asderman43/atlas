@@ -1,11 +1,14 @@
 ---
-status: proposed
-updated: 2026-12-26
+status: current
+updated: 2026-12-27
 ---
 
 # Graphics plan: trees and bushes
 
-Part of the [graphics plan](../graphics.md). No code yet. Grass, ferns, flowers and ground
+Part of the [graphics plan](../graphics.md). **Built** on `feature/graphics-art`, not as planned everywhere: cards start at about 240
+units, not 180; there is no bush lattice; cards are baked at load, not cached; there is no light
+value a tree; jungle trees and giant mushrooms are not in the game
+([foliage](../../memory/foliage.md) says how it is). Grass, ferns, flowers and ground
 mushrooms are future work: nothing about them changes now. Research:
 [trees and bushes](../../research/trees-and-bushes.md), [baseline](../../research/graphics-baseline.md),
 [objects](../../research/objects-drawing.md), and for later [grass](../../research/grass.md).

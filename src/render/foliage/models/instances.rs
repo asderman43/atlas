@@ -10,7 +10,6 @@ use bevy::{
         primitives::Aabb,
         visibility::{NoAutoAabb, RenderLayers, VisibilityRange},
     },
-    light::NotShadowCaster,
     mesh::MeshTag,
     prelude::*,
 };
@@ -112,7 +111,7 @@ pub fn grow(
             let r = model.radius + SLACK;
             let aabb = Aabb::from_min_max(Vec3::new(-r, model.bottom - SLACK, -r), Vec3::new(r, model.top + SLACK, r));
             let [full, middle] = &models.meshes[usize::from(tree.model)];
-            let mut child = |mesh: &Handle<Mesh>, range: Option<VisibilityRange>, shadow: bool| {
+            let mut child = |mesh: &Handle<Mesh>, range: Option<VisibilityRange>| {
                 let mut child = commands.spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(models.material.clone()),
@@ -129,17 +128,13 @@ pub fn grow(
                 if let Some(layers) = layers {
                     child.insert(layers.clone());
                 }
-                if !shadow {
-                    child.insert(NotShadowCaster);
-                }
             };
             let range = |start: (f32, f32), end: (f32, f32)| VisibilityRange { start_margin: start.0..start.1, end_margin: end.0..end.1, use_aabb: false };
             if tree.full {
-                child(full, Some(range((0.0, 0.0), NEAR)), true);
-                child(middle, Some(range(NEAR, (1e6, 1e6))), true);
+                child(full, Some(range((0.0, 0.0), NEAR)));
+                child(middle, Some(range(NEAR, (1e6, 1e6))));
             } else {
-                // (Level 1: trees cast shadows up to here, `stream.rs` `TREE_SHADOW_LEVELS`.)
-                child(middle, None, true);
+                child(middle, None);
             }
         }
     }
