@@ -240,7 +240,7 @@ fn main() {
 /// Tree and grass placement and meshing per node, by level.
 fn foliage(gen: &WorldGen) {
     use atlas_world::foliage::{grass, place, Felled};
-    use atlas::render::foliage::trees::foliage_mesh;
+    use atlas::render::foliage::{groups::tree_groups, trees::foliage_mesh};
     println!("-- foliage --");
     for level in [0u8, 2, 4] {
         let keys: Vec<NodeKey> = (-2..2).flat_map(|z| (-2..2).map(move |x| NodeKey { level, index: IVec3::new(x, 0, z) })).collect();
@@ -255,7 +255,7 @@ fn foliage(gen: &WorldGen) {
         let start = Instant::now();
         let mut tris = 0;
         for (i, (k, _)) in buffers.iter().enumerate() {
-            tris += foliage_mesh(*k, &trees[i], &tufts[i]).map_or(0, |m| m.2);
+            tris += foliage_mesh(*k, &tufts[i]).map_or(0, |m| m.2) + tree_groups(*k, &trees[i], None).iter().map(|g| g.triangles).sum::<usize>();
         }
         let t_mesh = start.elapsed() / buffers.len().max(1) as u32;
         metric(format!("foliage level {level}: place"), t_place);

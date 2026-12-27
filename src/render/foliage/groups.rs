@@ -1,8 +1,9 @@
 //! A node's trees as objects (`atlas_visibility::objects`), in the groups that are shown and
-//! hidden as one: those that touch the same chunks. Each group is a merged mesh, or cards.
+//! hidden as one: those that touch the same chunks. Each group is instances of the models
+//! (`models`), or far out a merged mesh of cards.
 //!
-//! This is how *trees* are drawn. Another kind may make instances of its groups; which of them show
-//! is decided elsewhere (`src/visibility/objects.rs`).
+//! This is how *trees* are drawn; which groups show is decided elsewhere
+//! (`src/visibility/objects.rs`).
 
 use bevy::{camera::primitives::Aabb, prelude::*};
 
@@ -11,31 +12,58 @@ use atlas_world::{foliage::Tree, lod::NodeKey};
 
 use super::{
     impostors::{cards_mesh, kind_index, KINDS},
-    trees::{add_tree, detail, foliage_mesh, widening, Builder},
+    models::{
+        instances::{bounds, instance},
+        library::library,
+        Instance,
+    },
+    trees::widening,
 };
 
-/// Trees shown and hidden as one, their mesh in the node's local units.
+/// What a group is drawn as.
+// (A mesh is large, and moved once: boxing it would only add an allocation.)
+#[allow(clippy::large_enum_variant)]
+pub enum Drawn {
+    /// One mesh of cards.
+    Cards(Mesh),
+    /// An entity a tree (`models::instances`).
+    Models(Vec<Instance>),
+}
+
+/// Trees shown and hidden as one.
 pub struct TreeGroup {
     pub group: Group,
-    pub mesh: Mesh,
+    pub drawn: Drawn,
+    /// Its box in the node's local units.
     pub aabb: Aabb,
+    /// Triangles when seen from afar.
     pub triangles: usize,
 }
 
 /// A tree as node `key` draws it: a card if the kinds' `cards` extents are given.
 pub fn tree_object(key: NodeKey, tree: &Tree, cards: Option<&[Vec2; KINDS.len()]>) -> Option<Object> {
     let wide = widening(key.level);
-    if let Some(extents) = cards {
+    let (lo, hi) = if let Some(extents) = cards {
         let e = extents[kind_index(tree.kind)] * tree.scale;
         let side = Vec3::new(e.x * wide, 0.0, e.x * wide);
-        return Object::boxed(Kind::Tree, key, tree.root, (tree.root - side, tree.root + side + Vec3::Y * e.y));
-    }
-    let mut b = Builder::default();
-    add_tree(&mut b, tree, Vec3::ZERO, detail(key.level), wide);
-    Object::new(Kind::Tree, key, tree.root, b.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| b.positions[i as usize])))
+        (tree.root - side, tree.root + side + Vec3::Y * e.y)
+    } else {
+        bounds(tree, library().of(tree), wide)
+    };
+    Object::boxed(Kind::Tree, key, tree.root, (lo, hi))
 }
 
-/// Node `key`'s trees in groups. Each tree is in one mesh only, whatever it touches.
+/// A group's instances, their box and their triangles.
+fn models(key: NodeKey, trees: &[Tree]) -> (Drawn, Aabb, usize) {
+    let wide = widening(key.level);
+    let (origin, step) = (key.sample_origin().as_vec3(), key.step() as f32);
+    let (lo, hi) = trees.iter().map(|t| bounds(t, library().of(t), wide)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    let instances: Vec<Instance> = trees.iter().map(|t| instance(key, t, wide)).collect();
+    let triangles = instances.iter().map(Instance::triangles).sum();
+    (Drawn::Models(instances), Aabb::from_min_max((lo - origin) / step, (hi - origin) / step), triangles)
+}
+
+/// Node `key`'s trees in groups. Each tree is in one group only, whatever it touches.
 pub fn tree_groups(key: NodeKey, trees: &[Tree], cards: Option<&[Vec2; KINDS.len()]>) -> Vec<TreeGroup> {
     let (mut objects, mut of) = (Vec::with_capacity(trees.len()), Vec::with_capacity(trees.len()));
     for tree in trees {
@@ -50,11 +78,14 @@ pub fn tree_groups(key: NodeKey, trees: &[Tree], cards: Option<&[Vec2; KINDS.len
         .into_iter()
         .filter_map(|(group, members)| {
             let mine: Vec<Tree> = members.into_iter().map(|i| of[i]).collect();
-            let (mesh, aabb, triangles) = match cards {
-                Some(extents) => cards_mesh(&mine, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents)?,
-                None => foliage_mesh(key, &mine, &[])?,
+            let (drawn, aabb, triangles) = match cards {
+                Some(extents) => {
+                    let (mesh, aabb, triangles) = cards_mesh(&mine, key.sample_origin().as_vec3(), key.step(), widening(key.level), extents)?;
+                    (Drawn::Cards(mesh), aabb, triangles)
+                }
+                None => models(key, &mine),
             };
-            Some(TreeGroup { group, mesh, aabb, triangles })
+            Some(TreeGroup { group, drawn, aabb, triangles })
         })
         .collect()
 }
@@ -76,8 +107,9 @@ mod tests {
     fn no_tree_is_larger_than_trees_may_be() {
         let extents = bake().extents;
         for level in 0..LEVELS {
-            for kind in KINDS {
-                let tree = Tree { cell: IVec2::ZERO, root: Vec3::new(20.0, 20.0, 20.0), kind, scale: 1.35, yaw: 0.8, lean: Vec2::splat(0.0425), tint: 0.0, dry: 0.0, autumn: 0.0 };
+            // (Cells enough to grow every variant.)
+            for (kind, cell) in KINDS.into_iter().flat_map(|k| (0..64).map(move |c| (k, c))) {
+                let tree = Tree { cell: IVec2::new(cell, 3 * cell), root: Vec3::new(20.0, 20.0, 20.0), kind, scale: 1.35, yaw: 0.8, lean: Vec2::splat(0.0425), tint: 0.0, dry: 0.0, autumn: 0.0 };
                 let key = NodeKey::holding(tree.root.as_ivec3(), level);
                 assert!(tree_object(key, &tree, None).is_some(), "{kind:?} at level {level}");
                 assert!(tree_object(key, &tree, Some(&extents)).is_some(), "{kind:?} at level {level}, a card");
@@ -85,7 +117,7 @@ mod tests {
         }
     }
 
-    /// Every tree is in one mesh, once; and those of a chunk never built that reach into another
+    /// Every tree is in one group, once; and those of a chunk never built that reach into another
     /// are all found by their own few columns, as they are drawn.
     #[test]
     fn trees_that_reach_out_are_found_without_building() {

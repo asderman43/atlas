@@ -1,12 +1,6 @@
-//! Tree meshes (`docs/design/foliage.md`): every tree a node holds, merged into one
-//! flat-shaded, vertex-coloured mesh, in the node's local units (its
-//! entity scales them back). Low-poly toon shapes after the art direction:
-//! chunky trunks, blob and cone canopies, flat colour per face.
-//!
-//! Detail by the node's level (its distance): full shapes up to level 1
-//! (about 360 units), simplified to level 3, then one shape per tree;
-//! coarse nodes keep fewer trees ([`thinning`]), drawn wider so forests
-//! keep their mass.
+//! Grass and mushroom meshes (`docs/design/foliage.md`): every tuft a node holds, merged into
+//! one flat-shaded, vertex-coloured mesh, in the node's local units (its entity scales them
+//! back). Trees are drawn from models (`models`).
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -19,27 +13,11 @@ use bevy::{
 };
 
 use atlas_world::{
-    foliage::{thinning, Kind, Tree, Tuft},
+    foliage::{thinning, Tuft},
     lod::NodeKey,
 };
 
 use crate::render::draw::DrawMode;
-
-/// How much shape a tree gets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Detail {
-    Full,
-    Mid,
-    Far,
-}
-
-pub(super) fn detail(level: u8) -> Detail {
-    match level {
-        0 | 1 => Detail::Full,
-        2 | 3 => Detail::Mid,
-        _ => Detail::Far,
-    }
-}
 
 /// How much wider a coarse node draws its canopies: it keeps fewer trees
 /// ([`thinning`]), and forests should keep their mass.
@@ -52,7 +30,7 @@ fn srgb(r: f32, g: f32, b: f32) -> Vec3 {
     Vec3::new(r, g, b).powf(2.2)
 }
 
-/// A tree vertex's colour, packed as sRGB (8 bits of linear would band
+/// A grass vertex's colour, packed as sRGB (8 bits of linear would band
 /// the dark greens); the shader makes it linear.
 pub const ATTRIBUTE_TREE_COLOR: MeshVertexAttribute = MeshVertexAttribute::new("TreeColor", 988_540_101, VertexFormat::Unorm8x4);
 
@@ -75,9 +53,9 @@ impl Builder {
         self.positions.len() as u32 - 1
     }
 
-    /// Sets vertex `v`'s sway, 0 to 1, in its colour's alpha: trees under
-    /// a half, grass over (the shader fades grass with distance), to 254:
-    /// 255 is [`GLOW`].
+    /// Sets vertex `v`'s sway, 0 to 1, in its colour's alpha: what stands
+    /// still under a half, grass over (the shader fades grass with
+    /// distance), to 254: 255 is [`GLOW`].
     fn sway(&mut self, v: u32, w: f32, grass: bool) {
         let a = (w.clamp(0.0, 1.0) * 126.0).round() as u8;
         self.colors[v as usize][3] = if grass { 128 + a } else { a };
@@ -134,197 +112,20 @@ impl Builder {
         }
     }
 
-    /// A blob: an icosahedron (full) or octahedron, scaled by `r` and
-    /// turned by `turn`; darker underneath.
-    fn blob(&mut self, c: Vec3, r: Vec3, turn: f32, fine: bool, color: Vec3) {
+    /// A blob: an octahedron scaled by `r` and turned by `turn`; darker
+    /// underneath.
+    fn blob(&mut self, c: Vec3, r: Vec3, turn: f32, color: Vec3) {
         let rot = Quat::from_rotation_y(turn);
         let first = self.positions.len() as u32;
-        let put = |b: &mut Self, v: Vec3| {
+        // +x, +y, +z, -x, -y, -z.
+        for v in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z] {
             let shade = 0.78 + 0.27 * (v.y * 0.5 + 0.5);
-            b.vertex(c + rot * (v * r), color * shade);
-        };
-        if fine {
-            let t = (1.0 + 5f32.sqrt()) / 2.0;
-            for v in [
-                Vec3::new(-1.0, t, 0.0),
-                Vec3::new(1.0, t, 0.0),
-                Vec3::new(-1.0, -t, 0.0),
-                Vec3::new(1.0, -t, 0.0),
-                Vec3::new(0.0, -1.0, t),
-                Vec3::new(0.0, 1.0, t),
-                Vec3::new(0.0, -1.0, -t),
-                Vec3::new(0.0, 1.0, -t),
-                Vec3::new(t, 0.0, -1.0),
-                Vec3::new(t, 0.0, 1.0),
-                Vec3::new(-t, 0.0, -1.0),
-                Vec3::new(-t, 0.0, 1.0),
-            ] {
-                put(self, v.normalize());
-            }
-            const F: [[u32; 3]; 20] = [
-                [0, 11, 5],
-                [0, 5, 1],
-                [0, 1, 7],
-                [0, 7, 10],
-                [0, 10, 11],
-                [1, 5, 9],
-                [5, 11, 4],
-                [11, 10, 2],
-                [10, 7, 6],
-                [7, 1, 8],
-                [3, 9, 4],
-                [3, 4, 2],
-                [3, 2, 6],
-                [3, 6, 8],
-                [3, 8, 9],
-                [4, 9, 5],
-                [2, 4, 11],
-                [6, 2, 10],
-                [8, 6, 7],
-                [9, 8, 1],
-            ];
-            for f in F {
-                self.tri(first + f[0], first + f[1], first + f[2]);
-            }
-        } else {
-            // +x, +y, +z, -x, -y, -z.
-            for v in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z] {
-                put(self, v);
-            }
-            let (x, y, z, nx, ny, nz) = (first, first + 1, first + 2, first + 3, first + 4, first + 5);
-            for (a, b) in [(x, z), (z, nx), (nx, nz), (nz, x)] {
-                self.tri(a, y, b);
-                self.tri(b, ny, a);
-            }
+            self.vertex(c + rot * (v * r), color * shade);
         }
-    }
-}
-
-/// Linear luminance weights.
-const LUM: Vec3 = Vec3::new(0.3, 0.59, 0.11);
-
-/// `c` at luminance 1.
-fn unit_lum(c: Vec3) -> Vec3 {
-    c / c.dot(LUM)
-}
-
-/// A canopy colour `c` (linear) tinted (-1..1: yellower to bluer), dried
-/// toward straw and turned to autumn's orange, red or gold (picked by the
-/// tint), keeping its brightness so the faces' shading stays. `cards.wesl`
-/// `leaves` is the same, for the impostors.
-pub fn leaves(c: Vec3, tint: f32, dry: f32, autumn: f32) -> Vec3 {
-    let c = c * Vec3::new(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
-    let l = c.dot(LUM);
-    let c = c.lerp(unit_lum(srgb(0.55, 0.52, 0.18)) * l * 1.6, 0.45 * dry);
-    let hue = if tint < -0.33 {
-        srgb(0.72, 0.16, 0.08)
-    } else if tint < 0.33 {
-        srgb(0.85, 0.42, 0.08)
-    } else {
-        srgb(0.88, 0.68, 0.12)
-    };
-    c.lerp(unit_lum(hue) * l * 1.3, autumn)
-}
-
-/// The tree's colours: canopy, trunk.
-fn colours(tree: &Tree) -> (Vec3, Vec3) {
-    let (canopy, trunk) = match tree.kind {
-        Kind::Broadleaf => (srgb(0.27, 0.52, 0.13), srgb(0.40, 0.27, 0.15)),
-        Kind::Conifer => (srgb(0.12, 0.34, 0.20), srgb(0.36, 0.24, 0.14)),
-        Kind::Birch => (srgb(0.52, 0.66, 0.22), srgb(0.86, 0.84, 0.78)),
-        Kind::Snag => (srgb(0.42, 0.38, 0.33), srgb(0.45, 0.40, 0.35)),
-        Kind::Bush => (srgb(0.30, 0.55, 0.15), srgb(0.40, 0.27, 0.15)),
-        Kind::Cactus => (srgb(0.24, 0.48, 0.20), srgb(0.24, 0.48, 0.20)),
-        Kind::Acacia => (srgb(0.40, 0.50, 0.14), srgb(0.42, 0.30, 0.20)),
-    };
-    // Conifers and cacti keep their green.
-    let autumn = if matches!(tree.kind, Kind::Broadleaf | Kind::Birch | Kind::Bush | Kind::Acacia) { tree.autumn } else { 0.0 };
-    (leaves(canopy, tree.tint, tree.dry, autumn), trunk)
-}
-
-/// Adds one tree, in world units relative to `origin`.
-pub(super) fn add_tree(b: &mut Builder, tree: &Tree, origin: Vec3, detail: Detail, wide: f32) {
-    let h = tree.height();
-    let root = tree.root - origin;
-    let (canopy, bark) = colours(tree);
-    let turn = tree.yaw;
-    // Up the trunk, leaning.
-    let up = |y: f32| root + Vec3::new(tree.lean.x * y, y, tree.lean.y * y);
-    let side = |a: f32, d: f32| Vec3::new((turn + a).cos(), 0.0, (turn + a).sin()) * d;
-    let r = tree.trunk();
-    match (tree.kind, detail) {
-        (Kind::Broadleaf, Detail::Full) => {
-            b.prism(up(-1.0), up(0.6 * h), r, r * 0.7, 6, turn, bark);
-            b.blob(up(0.68 * h), Vec3::new(0.34, 0.27, 0.34) * h, turn, true, canopy);
-            b.blob(up(0.55 * h) + side(0.0, 0.24 * h), Vec3::splat(0.21 * h), turn + 1.0, true, canopy * 0.95);
-            b.blob(up(0.6 * h) + side(2.4, 0.22 * h), Vec3::splat(0.19 * h), turn + 2.0, true, canopy * 1.05);
-        }
-        (Kind::Conifer, Detail::Full) => {
-            b.prism(up(-1.0), up(0.35 * h), r, r * 0.8, 6, turn, bark);
-            for (i, (y, height, radius)) in [(0.15, 0.42, 0.29), (0.38, 0.36, 0.23), (0.6, 0.4, 0.16)].into_iter().enumerate() {
-                b.cone(up(y * h), height * h, radius * h, 7, turn + i as f32, true, canopy * (0.92 + 0.06 * i as f32));
-            }
-        }
-        (Kind::Birch, Detail::Full) => {
-            b.prism(up(-1.0), up(0.75 * h), r, r * 0.6, 5, turn, bark);
-            b.blob(up(0.72 * h), Vec3::new(0.2, 0.3, 0.2) * h, turn, true, canopy);
-            b.blob(up(0.5 * h) + side(1.0, 0.13 * h), Vec3::new(0.15, 0.2, 0.15) * h, turn + 1.0, true, canopy * 0.95);
-        }
-        (Kind::Snag, Detail::Full) => {
-            b.prism(up(-1.0), up(h), r, r * 0.3, 5, turn, bark);
-            for (a, y) in [(0.0, 0.55), (2.5, 0.7)] {
-                let from = up(y * h);
-                b.prism(from, from + side(a, 0.25 * h) + Vec3::Y * 0.12 * h, r * 0.4, r * 0.15, 4, turn, bark);
-            }
-        }
-        (Kind::Bush, Detail::Full) => {
-            b.blob(root + Vec3::Y * 0.5 * h, Vec3::new(0.75, 0.55, 0.75) * h, turn, true, canopy);
-            b.blob(root + Vec3::Y * 0.35 * h + side(0.0, 0.5 * h), Vec3::splat(0.4 * h), turn + 1.0, true, canopy * 0.92);
-        }
-        (Kind::Cactus, Detail::Full | Detail::Mid) => {
-            // A column and two arms that bend up.
-            let sides = if detail == Detail::Full { 7 } else { 4 };
-            b.prism(up(-0.5), up(h), r, r * 0.85, sides, turn, canopy);
-            for (a, y, l) in [(0.0, 0.4, 0.55), (std::f32::consts::PI, 0.55, 0.4)] {
-                let elbow = up(y * h) + side(a, 0.32 * h * l);
-                b.prism(up(y * h), elbow, r * 0.6, r * 0.6, sides.min(5), turn, canopy);
-                b.prism(elbow - Vec3::Y * r * 0.5, elbow + Vec3::Y * 0.3 * h * l, r * 0.6, r * 0.5, sides.min(5), turn, canopy * 0.95);
-            }
-        }
-        (Kind::Cactus, Detail::Far) => b.prism(up(-0.5), up(h), r * wide, r * 0.85 * wide, 3, turn, canopy),
-        (Kind::Acacia, Detail::Full) => {
-            // A forked trunk, a wide flat crown on each fork.
-            b.prism(up(-1.0), up(0.45 * h), r, r * 0.8, 6, turn, bark);
-            for (a, d) in [(0.0, 0.18), (2.6, 0.16)] {
-                let fork = up(0.72 * h) + side(a, d * h);
-                b.prism(up(0.42 * h), fork, r * 0.6, r * 0.45, 5, turn, bark);
-                b.blob(fork + Vec3::Y * 0.08 * h, Vec3::new(0.34, 0.08, 0.34) * h, turn + a, true, canopy);
-            }
-            b.blob(up(0.86 * h), Vec3::new(0.42, 0.09, 0.42) * h, turn, true, canopy * 1.04);
-        }
-        (Kind::Acacia, Detail::Mid | Detail::Far) => {
-            b.prism(up(-1.0), up(0.8 * h), r, r * 0.6, 3, turn, bark);
-            b.blob(up(0.84 * h), Vec3::new(0.5, 0.1, 0.5) * h * Vec3::new(wide, 1.0, wide), turn, false, canopy);
-        }
-        (Kind::Conifer, Detail::Mid) => {
-            b.prism(up(-1.0), up(0.3 * h), r, r, 3, turn, bark);
-            b.cone(up(0.15 * h), 0.5 * h, 0.29 * h * wide, 5, turn, false, canopy);
-            b.cone(up(0.5 * h), 0.5 * h, 0.2 * h * wide, 5, turn + 1.0, false, canopy);
-        }
-        (Kind::Snag, Detail::Mid) => b.prism(up(-1.0), up(h), r, r * 0.3, 3, turn, bark),
-        (Kind::Bush, Detail::Mid) => b.blob(root + Vec3::Y * 0.5 * h, Vec3::new(0.8, 0.55, 0.8) * h * wide, turn, false, canopy),
-        (_, Detail::Mid) => {
-            let top = if tree.kind == Kind::Birch { 0.72 } else { 0.62 };
-            b.prism(up(-1.0), up(top * h), r, r, 3, turn, bark);
-            let rad = if tree.kind == Kind::Birch { Vec3::new(0.22, 0.3, 0.22) } else { Vec3::new(0.4, 0.3, 0.4) };
-            b.blob(up(top * h), rad * h * Vec3::new(wide, 1.0, wide), turn, false, canopy);
-        }
-        (Kind::Conifer, Detail::Far) => b.cone(up(0.0), h, 0.29 * h * wide, 4, turn, false, canopy),
-        (Kind::Snag, Detail::Far) => {}
-        (Kind::Bush, Detail::Far) => b.blob(root + Vec3::Y * 0.5 * h, Vec3::new(0.8, 0.55, 0.8) * h * wide, turn, false, canopy),
-        (_, Detail::Far) => {
-            let rad = if tree.kind == Kind::Birch { Vec3::new(0.22, 0.4, 0.22) } else { Vec3::new(0.4, 0.4, 0.4) };
-            b.blob(up(0.55 * h), rad * h * Vec3::new(wide, 1.0, wide), turn, false, canopy);
+        let (x, y, z, nx, ny, nz) = (first, first + 1, first + 2, first + 3, first + 4, first + 5);
+        for (a, b) in [(x, z), (z, nx), (nx, nz), (nz, x)] {
+            self.tri(a, y, b);
+            self.tri(b, ny, a);
         }
     }
 }
@@ -382,33 +183,21 @@ fn add_tuft(b: &mut Builder, tuft: &Tuft, origin: Vec3) {
     }
     if let Some(f) = tuft.flower {
         let first = b.positions.len();
-        b.blob(root + Vec3::Y * (h + 0.1), Vec3::new(0.12, 0.08, 0.12), tuft.yaw, false, srgb(FLOWERS[f as usize].x, FLOWERS[f as usize].y, FLOWERS[f as usize].z));
+        b.blob(root + Vec3::Y * (h + 0.1), Vec3::new(0.12, 0.08, 0.12), tuft.yaw, srgb(FLOWERS[f as usize].x, FLOWERS[f as usize].y, FLOWERS[f as usize].z));
         for v in first..b.positions.len() {
             b.sway(v as u32, 1.0, true);
         }
     }
 }
 
-/// Node `key`'s trees and grass as one mesh in its local units, its box,
-/// and its triangle count; `None` without either.
-pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mesh, Aabb, usize)> {
-    if trees.is_empty() && tufts.is_empty() {
+/// Node `key`'s grass and mushrooms as one mesh in its local units, its box,
+/// and its triangle count; `None` without any.
+pub fn foliage_mesh(key: NodeKey, tufts: &[Tuft]) -> Option<(Mesh, Aabb, usize)> {
+    if tufts.is_empty() {
         return None;
     }
-    let detail = detail(key.level);
-    let wide = widening(key.level);
     let origin = key.sample_origin().as_vec3();
     let mut b = Builder::default();
-    for tree in trees {
-        let first = b.positions.len();
-        add_tree(&mut b, tree, origin, detail, wide);
-        // Swaying more the higher up the tree.
-        let (root, h) = (tree.root.y - origin.y, tree.height());
-        for v in first..b.positions.len() {
-            let w = ((b.positions[v].y - root) / h).clamp(0.0, 1.0);
-            b.sway(v as u32, w * w, false);
-        }
-    }
     for tuft in tufts {
         add_tuft(&mut b, tuft, origin);
     }
@@ -427,8 +216,8 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     Some((mesh, Aabb::from_min_max(lo, hi), triangles))
 }
 
-/// The tree material: Bevy's PBR over the vertex colours, matte, with
-/// canopies dithered away right in front of the camera (`trees.wesl`).
+/// The grass material: Bevy's PBR over the vertex colours, matte, faded
+/// with distance (`trees.wesl`).
 pub type TreeMaterial = ExtendedMaterial<StandardMaterial, TreeExtension>;
 
 /// The extension half of [`TreeMaterial`].

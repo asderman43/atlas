@@ -14,8 +14,8 @@ use atlas_voxel::VoxelBuffer;
 
 /// The tallest kind at scale 1, and the farthest any reaches sideways from its root with its
 /// canopy as wide as it is near by.
-const TALL: f32 = 13.3;
-const WIDE: f32 = 5.0;
+const TALL: f32 = 13.6;
+const WIDE: f32 = 7.0;
 /// How far under its root any goes: a far bush, drawn wide.
 const DEEP: f32 = 3.6;
 

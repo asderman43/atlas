@@ -98,6 +98,7 @@ impl Plugin for AtlasPlugin {
             MaterialPlugin::<TerrainMaterial>::default(),
             MaterialPlugin::<TreeMaterial>::default(),
             MaterialPlugin::<CardMaterial>::default(),
+            crate::render::foliage::models::ModelsPlugin,
             TorchPlugin,
             crate::dev::console::ConsolePlugin,
             // A scripted view (ATLAS_VIEW) ignores input, so the shot

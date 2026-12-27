@@ -11,7 +11,7 @@ use atlas_mesh::{chunk, sky::Sky, transition::ALL_FACES, Masks};
 use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, make::faces_of, Built, Faces, Source};
-use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
+use crate::render::{foliage::{groups::{tree_groups, Drawn}, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
 
 /// The cards' extents, as if the atlas were baked.
 const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
@@ -64,7 +64,10 @@ pub fn digest(built: &Built) -> u64 {
     }
     for g in &built.groups {
         h.write(format!("trees {:?} {:?} {}", g.group, g.aabb, g.triangles).as_bytes());
-        mesh(&mut h, &g.mesh);
+        match &g.drawn {
+            Drawn::Cards(m) => mesh(&mut h, m),
+            Drawn::Models(trees) => h.write(format!("{trees:?}").as_bytes()),
+        }
     }
     h.write(format!("{:?} {} {:?}", built.bounds, built.buried, built.trees).as_bytes());
     match &built.faces {
@@ -115,7 +118,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
         tufts.extend(mushrooms(gen, key, &buffer));
     }
     lap(&mut start);
-    std::hint::black_box((foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, (key.level >= CARD_LEVEL).then_some(&EXTENTS))));
+    std::hint::black_box((foliage_mesh(key, &tufts), tree_groups(key, &trees, (key.level >= CARD_LEVEL).then_some(&EXTENTS))));
     lap(&mut start);
     std::hint::black_box(ground.map(terrain_mesh));
     lap(&mut start);

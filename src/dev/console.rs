@@ -22,7 +22,7 @@ use crate::{
     play::camera::NoclipCamera,
     render::{
         draw::DrawMode,
-        foliage::{impostors::CardMaterial, trees::TreeMaterial},
+        foliage::{impostors::CardMaterial, models::{ModelMaterial, TreeInstances}, trees::TreeMaterial},
         MainCamera,
     },
     terrain::stream::TerrainLod,
@@ -321,7 +321,7 @@ fn clear(world: &mut World, _: &[&str]) -> Result<String, String> {
 /// The foliage parts' `Visibility` is free: the culling moves only ground
 /// parts, and by their layer.
 #[allow(clippy::type_complexity)]
-fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod>>, mut foliage: Query<&mut Visibility, Or<(With<MeshMaterial3d<TreeMaterial>>, With<MeshMaterial3d<CardMaterial>>)>>) {
+fn apply_foliage(mut changed: ResMut<FoliageChanged>, lod: Option<Res<TerrainLod>>, mut foliage: Query<&mut Visibility, Or<(With<MeshMaterial3d<TreeMaterial>>, With<MeshMaterial3d<CardMaterial>>, With<MeshMaterial3d<ModelMaterial>>, With<TreeInstances>)>>) {
     let Some(lod) = lod.filter(|_| changed.0 > 0) else { return };
     changed.0 -= 1;
     let want = if lod.foliage { Visibility::Inherited } else { Visibility::Hidden };

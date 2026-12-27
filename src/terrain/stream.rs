@@ -35,9 +35,10 @@ use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
 use crate::render::{
         terrain::material::{terrain_mesh, TerrainMaterial},
-        foliage::groups::{tree_groups, TreeGroup},
+        foliage::groups::{tree_groups, Drawn, TreeGroup},
+        foliage::models::TreeInstances,
         foliage::trees::{foliage_mesh, tree_fade, TreeMaterial},
-        foliage::impostors::{CardMaterial, ATTRIBUTE_CARD, CARD_LEVEL, KINDS},
+        foliage::impostors::{CardMaterial, CARD_LEVEL, KINDS},
     };
 
 /// Nodes being built at once: few, so that what comes into sight doesn't wait behind what
@@ -50,10 +51,6 @@ const ALL_IN_FLIGHT: usize = 16;
 /// Nodes at this level and coarser cast no shadow: they're past the
 /// shadow cascades anyway.
 const SHADOW_LEVELS: u8 = 3;
-
-/// Trees at this level and coarser cast no shadow (many small shapes are
-/// what the cascades pay for).
-const TREE_SHADOW_LEVELS: u8 = 2;
 
 /// A tree mesh's `MeshTag` for a crossfade starting now: the start in ms of
 /// the shaders' (wrapped) time plus 1, bit 31 set when fading out.
@@ -633,22 +630,26 @@ impl TerrainLod {
     /// the node's entity, or on their own (the node isn't there).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_trees(&self, commands: &mut Commands, meshes: &mut Assets<Mesh>, culling: &mut Culling, key: NodeKey, groups: Vec<TreeGroup>, node: Option<Entity>, shown: bool) -> Vec<Part> {
-        let mut spawn = |TreeGroup { group, mesh, aabb, triangles }: TreeGroup| {
-            let bytes = bytes_of(&mesh);
-            let cards = mesh.attribute(ATTRIBUTE_CARD).is_some();
-            let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, self.foliage_visibility(shown)));
+        let mut spawn = |TreeGroup { group, drawn, aabb, triangles }: TreeGroup| {
+            let mut child = commands.spawn(self.foliage_visibility(shown));
             match node {
                 Some(e) => child.insert((Transform::IDENTITY, ChildOf(e))),
                 None => child.insert(node_transform(key)),
             };
-            if cards {
-                child.insert(MeshMaterial3d(self.card_material.clone()));
-            } else {
-                child.insert(MeshMaterial3d(self.tree_material.clone()));
-            }
-            if key.level >= TREE_SHADOW_LEVELS {
-                child.insert(NotShadowCaster);
-            }
+            child.insert((aabb, NoAutoAabb));
+            let bytes = match drawn {
+                Drawn::Cards(mesh) => {
+                    let bytes = bytes_of(&mesh);
+                    child.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(self.card_material.clone()), NotShadowCaster));
+                    bytes
+                }
+                // Its trees are its children, which `models::instances` gives it.
+                Drawn::Models(trees) => {
+                    let bytes = std::mem::size_of_val(&trees[..]);
+                    child.insert(TreeInstances(trees));
+                    bytes
+                }
+            };
             let entity = child.id();
             let object = Some(culling.objects.add(commands, group, entity));
             Part { entity, triangles, bytes, tree: true, grass: false, object, seam: None }
@@ -968,7 +969,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
     let cards = cards.filter(|_| key.level >= CARD_LEVEL);
     let (grass, groups) = {
         span!("node: foliage mesh");
-        (foliage_mesh(key, &[], &tufts), tree_groups(key, &trees, cards.as_ref()))
+        (foliage_mesh(key, &tufts), tree_groups(key, &trees, cards.as_ref()))
     };
     // Its box, the trees' too.
     let mut bounds = ground.as_ref().map(|g| (key.to_world(g.bounds.0), key.to_world(g.bounds.1)));

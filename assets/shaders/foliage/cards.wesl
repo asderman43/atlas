@@ -1,9 +1,9 @@
-// Far trees as cards (`render/impostors.rs`, `docs/design/far-trees.md`): each
-// card turns toward the camera about its upright axis, shows the two
+// Far trees as cards (`render/foliage/impostors.rs`, `docs/design/far-trees.md`):
+// each card turns toward the camera about its upright axis, shows the two
 // atlas views nearest the camera's azimuth round the tree, blended, and is
-// lit from the baked normals with Bevy's PBR, as the tree meshes are.
+// lit from the baked normals with Bevy's PBR, as the tree models are.
 //
-// The level-change crossfade is the trees' (`trees.wesl`): a node's
+// The level-change crossfade is the trees' (`models.wesl`): a node's
 // `MeshTag` says when it began, the two sides dither on complementary
 // patterns, in every pass.
 
@@ -48,8 +48,9 @@ enable primitive_index;
 // x: seconds a crossfade takes.
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> params: vec4<f32>;
 
-// `impostors.rs` `VIEWS`.
+// `bake.rs` `VIEWS`, and the habits a kind has (`library.rs` `HABITS`).
 const VIEWS: f32 = 8.0;
+const HABITS: u32 = 3u;
 const TAU: f32 = 6.2831853;
 // `globals.time` wraps after this many seconds.
 const TIME_WRAP: f32 = 3600.0;
@@ -60,7 +61,7 @@ struct CardVertex {
     @location(0) position: vec3<f32>,
     // Half width, height (world units), the tree's yaw, its tint.
     @location(1) card: vec4<f32>,
-    // Bits 0–1: the corner (x, y); from bit 2: the kind.
+    // Bits 0–1: the corner (x, y); from bit 2: kind × habit.
     @location(2) corner: u32,
 };
 
@@ -72,7 +73,7 @@ fn unit_lum(c: vec3<f32>) -> vec3<f32> {
     return c / dot(c, vec3(0.3, 0.59, 0.11));
 }
 
-// `trees.rs` `leaves`: tinted, dried toward straw, turned to autumn's
+// As `models.wesl` `leaves`: tinted, dried toward straw, turned to autumn's
 // orange, red or gold, keeping the brightness.
 fn leaves(c0: vec3<f32>, tint: f32, dry: f32, autumn: f32) -> vec3<f32> {
     var c = c0 * vec3(1.0 + 0.18 * tint, 1.0 + 0.06 * tint, 1.0 - 0.15 * tint);
@@ -142,7 +143,8 @@ fn vertex(v: CardVertex) -> VertexOutput {
     let f = fract(a / TAU) * VIEWS;
     let i0 = u32(floor(f)) % u32(VIEWS);
     let i1 = (i0 + 1u) % u32(VIEWS);
-    let kind = v.corner >> 2u;
+    let shape = v.corner >> 2u;
+    let kind = shape / HABITS;
     out.uv = vec2((cx + 1.0) * 0.5, 1.0 - cy);
     out.uv_b = vec2(fade(mesh_functions::get_tag(v.instance_index)), fract(f));
     // Leaves (`impostors.rs` `pack_leaves`): tint in z, dryness and autumn
@@ -153,7 +155,7 @@ fn vertex(v: CardVertex) -> VertexOutput {
     if (kind == 1u || kind == 3u || kind == 5u) {
         autumn = 0u;
     }
-    out.color = vec4(f32(kind * u32(VIEWS) + i0), f32(kind * u32(VIEWS) + i1), tint, f32((code / 101u) % 101u + 101u * autumn));
+    out.color = vec4(f32(shape * u32(VIEWS) + i0), f32(shape * u32(VIEWS) + i1), tint, f32((code / 101u) % 101u + 101u * autumn));
     @if(!PREPASS_PIPELINE)
     out.world_normal = t;
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
@@ -250,22 +252,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // The baked normal is in card space: right, up, toward the camera.
-    let n0 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.x + 0.5)).xyz;
-    let n1 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.y + 0.5)).xyz;
-    let nc = normalize(mix(n0, n1, in.uv_b.y) * 2.0 - 1.0);
+    // The baked normal is in card space: right, up, toward the camera. Its
+    // alpha: how much of the texel is leaf.
+    let n0 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.x + 0.5));
+    let n1 = textureSample(normal_atlas, normal_sampler, in.uv, i32(in.color.y + 0.5));
+    let baked = mix(n0, n1, in.uv_b.y);
+    let nc = normalize(baked.xyz * 2.0 - 1.0);
     let t = toward(in.world_position.xyz);
     let right = vec3(t.z, 0.0, -t.x);
     let n = normalize(right * nc.x + vec3(0.0, nc.y, 0.0) + t * nc.z);
     pbr_input.world_normal = n;
     pbr_input.N = n;
-    // The canopy (green texels; bark is brown or white) tinted, dried and
-    // turned as `trees.rs` `colours` does.
+    // The leaves tinted, dried and turned as the models' are.
     let code = u32(in.color.w + 0.5);
-    var colour = c.rgb;
-    if (c.g > c.r * 1.05 && c.g > c.b) {
-        colour = leaves(c.rgb, in.color.z, f32(code % 101u) / 100.0, f32(code / 101u) / 100.0);
-    }
+    let turned = leaves(c.rgb, in.color.z, f32(code % 101u) / 100.0, f32(code / 101u) / 100.0);
+    let colour = mix(c.rgb, turned, baked.a);
     pbr_input.material.base_color = vec4(colour, 1.0);
     var out: FragmentOutput;
     if ((pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {

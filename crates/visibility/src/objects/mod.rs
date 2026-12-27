@@ -46,7 +46,7 @@ impl Kind {
     pub fn reach(self) -> Reach {
         match self {
             // The widest canopies of the coarsest levels; bushes there, as meshes, go into the ground.
-            Kind::Tree => Reach { side: 22.0, up: 19.0, down: 4.0 },
+            Kind::Tree => Reach { side: 29.0, up: 19.0, down: 4.0 },
             Kind::Building => Reach { side: 260.0, up: 260.0, down: 10.0 },
             Kind::Hanging => Reach { side: 12.0, up: 2.0, down: 170.0 },
         }

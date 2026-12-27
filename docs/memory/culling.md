@@ -50,7 +50,7 @@ Trees now; buildings and hanging things fit the type, and have tests with made s
 - A chunk's objects that touch the same chunks are one group, one entity, shown if its highest is. Each object is in one group only. The lists don't change when a neighbour changes level.
 - A hidden group has a render layer of its own (`HIDDEN_LAYER`): the sun sees it.
 - **All known open air counts**, not only air a line reached: the fan notes no lines through air. In the prototype that drew 1 % more.
-- How a kind is drawn is its own choice (`src/render/foliage/groups.rs`: merged meshes, cards). Instances would replace only that.
+- How a kind is drawn is its own choice (`src/render/foliage/groups.rs`: an entity whose children are instances, or a merged mesh of cards). Bevy gives children no `RenderLayers`: `models/instances.rs` `pass_on` does.
 - **Trees of chunks that aren't there** (`src/terrain/standing.rs`): one that goes out of sight leaves its trees standing; one never built is asked for those that reach into a chunk that counts, by the few columns under them (`foliage/rim.rs`), in the background. What is out of sight for 3 s goes, and is found again when needed.
 - A tree larger than `Kind::Tree.reach()` would never be found: a test holds every kind to it.
 
