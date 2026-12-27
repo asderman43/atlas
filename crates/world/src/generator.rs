@@ -20,6 +20,7 @@
 mod caves;
 mod cones;
 mod fill;
+mod height;
 mod rows;
 mod shape;
 mod window;
@@ -283,6 +284,11 @@ impl Columns {
         Some(Columns { origin, n, columns, faces: None, ..*all })
     }
 
+    /// The height of column `(x, z)` of the block.
+    pub(crate) fn height(&self, x: usize, z: usize) -> f32 {
+        self.columns[x + self.n[0] * z].height
+    }
+
     pub fn bounds(&self) -> Bounds {
         Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine }
     }
@@ -309,6 +315,12 @@ struct ColumnMap {
 }
 
 impl ColumnCache {
+    /// [`ColumnCache::columns`] if they are there, without waiting for any.
+    pub(crate) fn known(&self, gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Option<Arc<Columns>> {
+        let key = (gen.seed, gen.window.to_array().map(f32::to_bits), origin, step, n);
+        self.0.lock().ok()?.blocks.get(&key)?.0.get().cloned()
+    }
+
     /// Columns kept: 256 blocks of 64², about 51 MB (`Column` is 40 bytes, and a node's faces
     /// have a quarter as many again).
     pub const LIMIT: usize = 256 * 64 * 64;

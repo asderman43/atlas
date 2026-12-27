@@ -92,7 +92,7 @@ fn land_of<'a>(key: NodeKey, gen: &'a WorldGen, cache: &'a BoundsCache, edits: O
         span!("node: land");
         let footprint = Footprint::node(key);
         match edits {
-            Some(edits) => Arc::new(LandShadow::new(gen, footprint, Some(&|column, height| edited::dug_top(edits, column, height)))),
+            Some(edits) => Arc::new(cache.land().dug(gen, footprint, edits)),
             None => cache.land().shadow(gen, footprint),
         }
     })

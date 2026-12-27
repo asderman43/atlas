@@ -5,10 +5,11 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use super::{Footprint, LandShadow};
-use crate::generator::WorldGen;
+use super::{edited::dug_top, known::{Heights, Known}, sweep, Footprint, KeptShadow, LandShadow};
+use crate::{edits::bits::EditBits, generator::{ColumnCache, WorldGen}};
 
 /// Seed, window (its bits: the shape depends on its centre) and footprint.
 type Key = (u32, [u32; 2], Footprint);
@@ -25,19 +26,42 @@ struct Map {
 
 /// Thread-safe; clones share the cache.
 #[derive(Clone, Default)]
-pub struct LandCache(Arc<Mutex<Map>>);
+pub struct LandCache {
+    map: Arc<Mutex<Map>>,
+    heights: Heights,
+}
 
 impl LandCache {
     /// Footprints kept, least recently asked going first: a node's is 15 KB (twice that from
     /// level 3), so about 8 MB.
     pub const LIMIT: usize = 512;
 
+    /// Takes what heights it can from `columns`.
+    pub fn new(columns: ColumnCache) -> Self {
+        LandCache { heights: Heights::new(columns), ..Default::default() }
+    }
+
+    fn shadow_of(&self, gen: &WorldGen, footprint: Footprint, edits: Option<&EditBits>) -> LandShadow {
+        let dug = |column: IVec2, height: f32| dug_top(edits.expect("asked only with edits"), column, height);
+        sweep::shadow(&|at, out| gen.heights_at(at, out), footprint, edits.map(|_| &dug as _), Some(&Known { heights: &self.heights, gen }))
+    }
+
+    /// The shadow with these edits' dug tops, worked out afresh but for the heights.
+    pub fn dug(&self, gen: &WorldGen, footprint: Footprint, edits: &EditBits) -> LandShadow {
+        self.shadow_of(gen, footprint, Some(edits))
+    }
+
+    /// As [`KeptShadow::new`].
+    pub fn kept(&self, gen: &WorldGen, footprint: Footprint, edits: &EditBits) -> KeptShadow {
+        KeptShadow::over(&|at, out| gen.heights_at(at, out), footprint, edits, Some(&Known { heights: &self.heights, gen }))
+    }
+
     /// `LandShadow::new(gen, footprint, None)`, from the cache if there.
     pub fn shadow(&self, gen: &WorldGen, footprint: Footprint) -> Arc<LandShadow> {
         let key = (gen.seed, gen.window.to_array().map(f32::to_bits), footprint);
         let slot = {
-            let Ok(mut map) = self.0.lock() else {
-                return Arc::new(LandShadow::new(gen, footprint, None));
+            let Ok(mut map) = self.map.lock() else {
+                return Arc::new(self.shadow_of(gen, footprint, None));
             };
             map.clock += 1;
             let clock = map.clock;
@@ -56,6 +80,6 @@ impl LandCache {
                 slot
             }
         };
-        slot.get_or_init(|| Arc::new(LandShadow::new(gen, footprint, None))).clone()
+        slot.get_or_init(|| Arc::new(self.shadow_of(gen, footprint, None))).clone()
     }
 }

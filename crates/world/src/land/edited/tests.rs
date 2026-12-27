@@ -35,7 +35,7 @@ fn behind_a_dug_ridge(k: i32) -> (f32, f32) {
     let at = f.world(c);
     let wall = at.x - k;
     let ground = move |p: Vec2| if p.x as i32 == wall { 200.0 } else { 0.0 };
-    let shadow = |dug: Option<&crate::land::DugTops>| sweep::shadow(&|at, out| out.extend(at.iter().map(|&p| ground(p))), f, dug);
+    let shadow = |dug: Option<&crate::land::DugTops>| sweep::shadow(&|at, out| out.extend(at.iter().map(|&p| ground(p))), f, dug, None);
     let mut store = EditStore::default();
     fill(&mut store, IVec3::new(wall, 40, at.y - 20), IVec3::new(wall + 1, 200, at.y + 200), Sample::AIR);
     let edits = bits(&store);

@@ -12,8 +12,10 @@ pub mod beyond;
 mod cache;
 pub mod edited;
 mod kept;
+mod known;
 pub mod relight;
 pub mod rim;
+mod rows;
 mod sweep;
 pub mod trees;
 #[cfg(test)]
@@ -109,7 +111,18 @@ impl LandShadow {
     /// [`EDIT_REACH`] sunward of a point cast from their new tops, where lower; the columns
     /// asked are the same.
     pub fn new(gen: &WorldGen, footprint: Footprint, dug: Option<&DugTops>) -> Self {
-        sweep::shadow(&|at, out| heights(gen, at, out), footprint, dug)
+        sweep::shadow(&|at, out| gen.heights_at(at, out), footprint, dug, None)
+    }
+
+    /// The world columns whose heights a shadow over `footprint` is worked out from. For timing them.
+    pub fn asks(footprint: Footprint) -> Vec<Vec2> {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let flat = |at: &[Vec2], out: &mut Vec<f32>| {
+            asked.borrow_mut().extend_from_slice(at);
+            out.resize(at.len(), 0.0);
+        };
+        sweep::shadow(&flat, footprint, None, None);
+        asked.into_inner()
     }
 
     pub fn footprint(&self) -> Footprint {
@@ -137,12 +150,4 @@ impl LandShadow {
 /// The soft edge: how lit a point at height `y` is under shadow line `caster`.
 pub fn lit(y: f32, caster: f32) -> f32 {
     ((y - caster) / SOFT + 1.0).clamp(0.0, 1.0)
-}
-
-/// The generator's heights at world `(x, z)`, eight at a time; in pieces, so the shapes stay
-/// in a small buffer.
-fn heights(gen: &WorldGen, at: &[Vec2], out: &mut Vec<f32>) {
-    for at in at.chunks(512) {
-        out.extend(gen.shapes_at(at).iter().map(|s| s.height));
-    }
 }

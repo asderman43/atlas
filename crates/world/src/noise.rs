@@ -286,6 +286,50 @@ pub(crate) fn fbm2_of<V: Lanes>(x: V, z: V, octaves: u32, seed: u32) -> V {
     sum / V::all(norm)
 }
 
+/// A noise value past every edge it is asked about.
+const PAST: f32 = 9.0;
+/// Room for the rounding of a sum of octaves.
+const ROUNDING: f32 = 1e-3;
+
+/// [`fbm2`] for a [`step`](crate::generator) between two `edges`: once every lane is sure to end
+/// under the first or over the last, the octaves left are not asked and it is far under or over them.
+/// Else it is `fbm2`'s, to the bit. (`perlin2` is never past 1: at a cell's middle, all four
+/// gradients toward it.)
+#[inline(always)]
+pub(crate) fn fbm2_past<V: Lanes>(x: V, z: V, octaves: u32, seed: u32, edges: [f32; 2]) -> V {
+    let whole = 2.0 - 0.5f32.powi(octaves as i32 - 1);
+    let (mut sum, mut amp, mut norm) = (V::all(0.0), 1.0, 0.0);
+    let (mut x, mut z) = (x, z);
+    for o in 0..octaves {
+        sum = sum + V::all(amp) * x.perlin2(z, seed.wrapping_add(o * 101));
+        norm += amp;
+        amp *= 0.5;
+        let left = whole - norm + ROUNDING;
+        if o + 1 < octaves {
+            let under = sum.lt(V::all(edges[0] * whole - left));
+            if V::bits(V::or(under, V::all(edges[1] * whole + left).lt(sum))) == (1u32 << V::N) - 1 {
+                return V::pick(under, V::all(-PAST), V::all(PAST));
+            }
+        }
+        (x, z) = rotate(x * V::all(2.03), z * V::all(2.03));
+    }
+    sum / V::all(norm)
+}
+
+/// [`ridged2`] for a step between two `edges`, as [`fbm2_past`]. Each octave adds between nothing
+/// and its amplitude.
+#[inline(always)]
+pub(crate) fn ridged2_past<V: Lanes>(x: V, z: V, octaves: u32, seed: u32, edges: [f32; 2]) -> V {
+    let whole = 2.0 - 0.5f32.powi(octaves as i32 - 1);
+    let first = V::all(1.0) - x.perlin2(z, seed).abs().min(V::all(1.0));
+    let first = first * first;
+    let under = first.lt(V::all(edges[0] * whole - (whole - 1.0) - ROUNDING));
+    if V::bits(V::or(under, V::all(edges[1] * whole + ROUNDING).lt(first))) == (1u32 << V::N) - 1 {
+        return V::pick(under, V::all(-PAST), V::all(PAST));
+    }
+    ridged2_of(x, z, octaves, seed)
+}
+
 /// Ridged multifractal in `[0, 1]`: sharp crests where the noise crosses
 /// zero. Each octave is weighted by the one before, so detail gathers on the
 /// crests and the valleys between them stay smooth.

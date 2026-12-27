@@ -15,7 +15,7 @@ fn generated(gen: &WorldGen) -> impl Fn(&[Vec2]) -> Vec<f32> + '_ {
 
 /// A shadow over made-up ground.
 fn over(ground: impl Fn(Vec2) -> f32, f: Footprint, dug: Option<&DugTops>) -> LandShadow {
-    sweep::shadow(&|at, out| out.extend(at.iter().map(|&p| ground(p))), f, dug)
+    sweep::shadow(&|at, out| out.extend(at.iter().map(|&p| ground(p))), f, dug, None)
 }
 
 fn columns(f: Footprint) -> impl Iterator<Item = IVec2> {
@@ -165,10 +165,11 @@ fn dug_tops_ask_for_the_same_columns() {
         sweep::shadow(
             &|at, out| {
                 places.borrow_mut().extend_from_slice(at);
-                heights(&gen, at, out);
+                gen.heights_at(at, out);
             },
             f,
             dug,
+            None,
         );
         places.into_inner()
     };

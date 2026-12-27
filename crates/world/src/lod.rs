@@ -374,12 +374,19 @@ pub fn below_ground(key: NodeKey) -> bool {
 /// Column bounds by footprint (level, x and z index): see [`Bounds`]; and
 /// the recent footprints' columns themselves, which the rest of a stack
 /// fills from ([`ColumnCache`]).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct BoundsCache {
     bounds: Arc<Mutex<HashMap<(u8, IVec2), Bounds>>>,
     columns: ColumnCache,
     land: LandCache,
     ground: Ground,
+}
+
+impl Default for BoundsCache {
+    fn default() -> Self {
+        let columns = ColumnCache::default();
+        BoundsCache { bounds: Default::default(), land: LandCache::new(columns.clone()), columns, ground: Ground::default() }
+    }
 }
 
 impl BoundsCache {

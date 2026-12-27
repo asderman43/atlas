@@ -10,10 +10,12 @@
 //!   across (same `w`).
 //!
 //! Both are fixed to the world, never to the footprint, so `C` is the same from any of them.
+//!
+//! How they are held against the columns they may shade: `rows.rs`.
 
 use bevy_math::prelude::*;
 
-use super::{DugTops, Footprint, LandShadow, EDIT_REACH, RAISED_FROM};
+use super::{known::Known, rows::{Rows, Tops}, DugTops, Footprint, LandShadow};
 use crate::lod::WORLD_TOP;
 
 /// Steps sunward in which every column is asked.
@@ -40,7 +42,7 @@ pub(super) struct Band {
 
 impl Band {
     /// Distances over `NEAR << b` up to twice that, out to `reach`.
-    pub(super) fn all(reach: i32) -> impl Iterator<Item = Band> {
+    pub(super) fn all(reach: i32) -> impl Iterator<Item = Band> + Clone {
         (0..).map(|b| NEAR << b).take_while(move |&from| from < reach).map(move |from| Band { from, to: (2 * from).min(reach), apart: from / FINE })
     }
 
@@ -52,33 +54,9 @@ impl Band {
     }
 }
 
-/// The far columns a place at `u = twice / 2` on a diagonal reads: their `u`, and how many
-/// steps sunward each is.
-fn far(twice: i32, reach: i32) -> impl Iterator<Item = (i32, f32)> {
-    Band::all(reach).flat_map(move |band| band.read_from(twice).map(move |m| (m * band.apart, (twice - 2 * m * band.apart) as f32 * 0.5)))
-}
-
-/// One diagonal's columns: heights from `u = first` on, NaN where not asked.
-#[derive(Clone)]
-struct Line {
-    first: i32,
-    height: Vec<f32>,
-}
-
-impl Line {
-    fn at(&self, u: i32) -> f32 {
-        let h = self.height[(u - self.first) as usize];
-        debug_assert!(!h.is_nan(), "column u = {u} was not asked for");
-        h
-    }
-
-    fn ask(&mut self, u: i32) {
-        self.height[(u - self.first) as usize] = 0.0;
-    }
-}
-
 /// The footprint's place among the diagonals.
 pub(super) struct Area {
+    pub(super) footprint: Footprint,
     pub(super) lo: IVec2,
     pub(super) hi: IVec2,
     /// The first line's diagonal (a multiple of `EVERY`) and the last's (another).
@@ -92,7 +70,7 @@ impl Area {
         let (lo, hi) = (f.min, f.min + f.n.as_ivec2() - 1);
         let d_first = (lo.x + lo.y).div_euclid(EVERY) * EVERY;
         let d_last = (hi.x + hi.y + EVERY - 1).div_euclid(EVERY) * EVERY;
-        Area { lo, hi, d_first, d_last, reach: reach(f.step()) }
+        Area { footprint: f, lo, hi, d_first, d_last, reach: reach(f.step()) }
     }
 
     /// The `u` of the footprint's columns on diagonal `d`, if any.
@@ -101,131 +79,73 @@ impl Area {
         (from <= to).then_some((from, to))
     }
 
-    /// The `w` of the columns that take from the far diagonal `d`: those less than `EVERY`
-    /// diagonals from it.
-    pub(super) fn across(&self, d: i32) -> impl Iterator<Item = i32> + '_ {
-        let (from, to) = (self.lo.x - self.hi.y, self.hi.x - self.lo.y);
-        (from..=to).filter(move |&w| {
-            (d - EVERY + 1..d + EVERY).any(|own| {
-                (own + w) % 2 == 0 && self.on(own).is_some_and(|(a, b)| (a..=b).contains(&((own + w) / 2)))
-            })
-        })
+    /// The first `w` of the footprint, and how many there are.
+    pub(super) fn w_first(&self) -> i32 {
+        self.lo.x - self.hi.y
     }
 
-    /// The lines, with every column to be asked for marked 0.
-    fn lines(&self) -> Vec<Line> {
-        let near = NEAR.min(self.reach);
-        (self.d_first..=self.d_last)
-            .map(|d| {
-                let far_one = d % EVERY == 0;
-                let back = if far_one { self.reach } else { near };
-                let first = self.lo.x.min(d - self.hi.y) - back - EVERY;
-                let last = self.hi.x.max(d - self.lo.y) + EVERY;
-                let mut line = Line { first, height: vec![f32::NAN; (last - first + 1) as usize] };
-                if let Some((from, to)) = self.on(d) {
-                    (from - near..to).for_each(|u| line.ask(u));
-                }
-                if far_one {
-                    for w in self.across(d) {
-                        far(d + w, self.reach).for_each(|(u, _)| line.ask(u));
-                    }
-                }
-                line
-            })
-            .collect()
+    pub(super) fn across(&self) -> usize {
+        (self.hi.x - self.lo.y - self.w_first() + 1) as usize
+    }
+
+    /// The first and last `w` of the columns that take from the far diagonal `d`: those less than
+    /// `EVERY` diagonals from it. (All between do.)
+    pub(super) fn taking(&self, d: i32) -> (i32, i32) {
+        let (near, past) = (d - EVERY + 1, d + EVERY - 1);
+        (self.w_first().max(2 * self.lo.x - past).max(near - 2 * self.hi.y), (self.hi.x - self.lo.y).min(2 * self.hi.x - near).min(past - 2 * self.lo.y))
+    }
+
+    /// Where column `c`, which is in the footprint, is in its lists; and column `i` of them.
+    pub(super) fn index(&self, c: IVec2) -> usize {
+        self.footprint.index(c - self.lo)
+    }
+
+    pub(super) fn column(&self, i: usize) -> IVec2 {
+        let n = self.footprint.n.x as usize;
+        self.lo + IVec2::new((i % n) as i32, (i / n) as i32)
+    }
+
+    /// The steps sunward in which every column is asked, at this level.
+    pub(super) fn near(&self) -> i32 {
+        NEAR.min(self.reach)
+    }
+
+    pub(super) fn line(&self, d: i32) -> usize {
+        (d - self.d_first) as usize
     }
 }
 
-/// Fills the marked columns with their heights, all in one call.
-fn fill(lines: &mut [Line], f: Footprint, d_first: i32, heights: &Heights, own: Option<&mut Vec<f32>>) {
-    let mut places = Vec::new();
-    for (d, line) in (d_first..).zip(lines.iter()) {
-        for (u, h) in (line.first..).zip(&line.height) {
-            if !h.is_nan() {
-                places.push(f.world(IVec2::new(u, d - u)).as_vec2());
-            }
-        }
-    }
-    let asked = places.len();
-    if own.is_some() {
-        let n = f.n.as_ivec2();
-        places.extend((0..n.y).flat_map(|z| (0..n.x).map(move |x| f.world(f.min + IVec2::new(x, z)).as_vec2())));
-    }
-    let mut found = Vec::with_capacity(places.len());
-    heights(&places, &mut found);
-    if let Some(own) = own {
-        own.extend_from_slice(&found[asked..]);
-    }
-    let mut found = found.into_iter();
-    for h in lines.iter_mut().flat_map(|line| &mut line.height).filter(|h| !h.is_nan()) {
-        *h = found.next().expect("a height for every place");
-    }
+/// What the far lines cast on column `c`: `at` a line, by `w` from the first. Straight across
+/// between the two lines beside it.
+pub(super) fn between_lines(area: &Area, far: &[f32], c: IVec2) -> f32 {
+    let (d, w) = (c.x + c.y, (c.x - c.y - area.w_first()) as usize);
+    let at = |d: i32| far[w + area.across() * ((d - area.d_first) / EVERY) as usize];
+    let (under, past) = (d.div_euclid(EVERY) * EVERY, d.rem_euclid(EVERY));
+    if past == 0 { at(under) } else { at(under).lerp(at(under + EVERY), past as f32 / EVERY as f32) }
 }
 
-/// [`LandShadow::new`] over any ground.
-pub(super) fn shadow(heights: &Heights, f: Footprint, dug: Option<&DugTops>) -> LandShadow {
+/// [`LandShadow::new`] over any ground, of which some may be `known`.
+pub(super) fn shadow(heights: &Heights, f: Footprint, dug: Option<&DugTops>, known: Option<&Known>) -> LandShadow {
     let area = Area::new(f);
-    let step = f.step();
-    let mut lines = area.lines();
-    let mut ground = Vec::new();
-    fill(&mut lines, f, area.d_first, heights, (f.level >= RAISED_FROM).then_some(&mut ground));
+    let rows = Rows::of(&area);
+    let (high, mut ground) = rows.heights(&area, heights, known);
 
     // The same columns with the dug ones at their new tops, for those within reach.
-    let lowered = dug.map(|dug| {
+    let low = dug.map(|dug| {
         let lower = |c: IVec2, h: f32| dug(f.world(c), h).map_or(h, |top| top.min(h));
-        let mut lowered = lines.clone();
-        for (d, line) in (area.d_first..).zip(&mut lowered) {
-            for (u, h) in (line.first..).zip(&mut line.height) {
-                if !h.is_nan() {
-                    *h = lower(IVec2::new(u, d - u), *h);
-                }
-            }
-        }
+        let low: Vec<f32> = rows.all().iter().flat_map(|r| r.columns()).zip(&high).map(|(c, h)| lower(c, *h)).collect();
         let n = f.n.x as usize;
         for (i, h) in ground.iter_mut().enumerate() {
             *h = lower(f.min + IVec2::new((i % n) as i32, (i / n) as i32), *h);
         }
-        lowered
+        low
     });
-    let edit_reach = EDIT_REACH / step as f32;
-    // What a column `k` steps sunward casts.
-    let cast = |line: usize, u: i32, k: f32| {
-        let from = match &lowered {
-            Some(lowered) if k <= edit_reach => &lowered[line],
-            _ => &lines[line],
-        };
-        from.at(u) - k * step as f32
-    };
-
-    // The far diagonals' values, each worked out once: by line and `w`.
-    let w_first = area.lo.x - area.hi.y;
-    let across = (area.hi.x - area.lo.y - w_first + 1) as usize;
-    let mut kept = vec![f32::NAN; lines.len() * across];
-    let mut far_at = |d: i32, w: i32| {
-        let line = (d - area.d_first) as usize;
-        let slot = &mut kept[line * across + (w - w_first) as usize];
-        if slot.is_nan() {
-            *slot = far(d + w, area.reach).fold(f32::MIN, |top, (u, k)| top.max(cast(line, u, k)));
-        }
-        *slot
-    };
-
-    let n = f.n.as_ivec2();
-    let mut caster = Vec::with_capacity((n.x * n.y) as usize);
-    for v in area.lo.y..=area.hi.y {
-        for u in area.lo.x..=area.hi.x {
-            let (d, w) = (u + v, u - v);
-            let line = (d - area.d_first) as usize;
-            let mut top = (1..=NEAR.min(area.reach)).fold(f32::MIN, |top, k| top.max(cast(line, u - k, k as f32)));
-            if area.reach > NEAR {
-                let (under, past) = (d.div_euclid(EVERY) * EVERY, d.rem_euclid(EVERY));
-                let mut away = far_at(under, w);
-                if past != 0 {
-                    away = away.lerp(far_at(under + EVERY, w), past as f32 / EVERY as f32);
-                }
-                top = top.max(away);
-            }
-            caster.push(top);
+    let tops = Tops { high: &high, low: low.as_deref() };
+    let (near, far) = rows.cast(&area, tops);
+    let mut caster = near;
+    if area.reach > NEAR {
+        for (i, top) in caster.iter_mut().enumerate() {
+            *top = top.max(between_lines(&area, &far, area.column(i)));
         }
     }
     LandShadow { footprint: f, caster, ground }

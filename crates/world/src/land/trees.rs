@@ -22,7 +22,7 @@ use bevy_platform::collections::HashMap;
 
 use atlas_mesh::{sky, sun::near, Masks};
 
-use super::{edited::{dug_top, highest_rock, light_box}, heights, Footprint, LandShadow, EDIT_REACH};
+use super::{edited::{dug_top, highest_rock, light_box}, Footprint, LandShadow, EDIT_REACH};
 use crate::{edits::{bits::EditBits, BRICK}, foliage::{Tree, TreeLight}, generator::WorldGen, lod::NodeKey};
 
 /// Trees from which on their node's whole footprint is quicker to ask (some 3 ms) than the four
@@ -136,7 +136,7 @@ impl<'a> Shade<'a> {
         let tile = known.entry(tile).or_insert_with(|| {
             let places: [Vec2; (TILE * TILE) as usize] = std::array::from_fn(|i| (tile * TILE + IVec2::new(i as i32 % TILE, i as i32 / TILE)).as_vec2());
             let mut found = Vec::with_capacity(places.len());
-            heights(self.gen, &places, &mut found);
+            self.gen.heights_at(&places, &mut found);
             found.try_into().expect("a height for every place")
         });
         tile[(l.x + TILE * l.y) as usize]
