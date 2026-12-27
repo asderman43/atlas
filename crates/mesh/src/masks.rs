@@ -48,6 +48,11 @@ impl Masks {
         Masks { n, rows, faceted, cells }
     }
 
+    /// Its solid samples alone: a row along x per `y + n z`.
+    pub fn into_rows(self) -> Box<[u64]> {
+        self.rows
+    }
+
     /// Samples a side.
     pub fn size(&self) -> usize {
         self.n

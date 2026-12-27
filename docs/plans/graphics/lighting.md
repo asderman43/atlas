@@ -23,11 +23,25 @@ branch: feature/vertex-lighting
   (*measured*, `chunk_speed`, against `71ee41e`): 3.3 ms added a chunk on average, 2.6 of it the land
   columns, which this run works out afresh for every chunk and the game once a footprint and level. The
   other 0.7: occlusion 0.6 to 0.9 ms at levels 0 and 1, sun and outlines about 0.5 at every level.
-- Task 5a done: chunks built after an edit have it in their light (`atlas-world/src/land/edited.rs`); nodes
-  that aren't rebuilt keep their old light until 5b. Unedited chunks build bit for bit as before, in the
+- Task 5a done: chunks built after an edit have it in their light (`atlas-world/src/land/edited.rs`). Unedited chunks build bit for bit as before, in the
   same time. With edits in reach a level-0 build works the land out afresh (3.3 ms, untouched 2.7) and,
   for rock outside it, sweeps the edits (0.7 ms) (*measured*, one core).
-- Next: task 5b. After the tasks: a second agent works on speed and memory.
+- Task 5b done: chunks an edit only shades are relit on the card, levels 0 and 1, caps too
+  ([rendering](../../memory/rendering.md), "Relight"). *Measured*, GTX 1060, i5-9400F, release:
+  - **Equal to a build:** read back after 123 edits in five rounds, no `s` more than 1 of 15 off, and
+    at most 84 of 487,000 vertices off at all; the same on Vulkan and DX12. Pictures after a build, a dig
+    and a load differ from a fresh start in the FPS counter only.
+  - **Trial 5:** shadow 57 long over two chunks. A plan is ready a frame after the edit (17 to 19 ms at 60
+    frames a second) and the card's pass is recorded in the next; the time to the screen itself, and late chunks
+    while digging on and on, were not measured.
+  - **Trial 7, met:** 0.39 ms of card time for 10,000 vertices (DX12 0.19); 2.3 us of CPU a mesh more on Vulkan;
+    a plan 20 to 60 us for some 13 footprints, off the frame; 7.5 KB a chunk, and 512 bytes a changed brick;
+    3 MB of video memory with every chunk built, 0.1 to 0.2 for edits; 1.7 MB of main memory; drawing no
+    slower (2.21 against 2.20 ms); only chunks with changed samples meshed.
+  - **Trial 7, not met:** a pass costs about 50 to 70 us of the render thread whatever is in it (DX12 110 to
+    170), so one relit chunk alone is far over 5 us; DX12 takes 9 to 12 us a mesh more. The first edit in a
+    place asks the generator for its footprints: 16 ms for 13, on the compute pool.
+- Next: task 5c. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -158,14 +172,14 @@ vertices of the chunk are done: picking ranges would cost more than it saves.
 | kept for it, levels 0 and 1 | where | size (*estimated*, 300 chunks) |
 |---|---|---|
 | solid bits, 32 KB a chunk | video | 10 MB |
-| `C`, one u16 a column, by diagonal: 8 KB a footprint | video | 1 MB |
-| heights toward the sun, 13 KB a footprint | main | 2 MB |
-| bits of edited bricks, found by a small hash | both | grows with edits, 512 bytes a brick |
+| `C`, one u16 a column: 7.5 KB a footprint, sent with each job and not kept | video | none |
+| heights toward the sun and `C`, 90 to 130 KB a footprint, of the last 20 edited round | main | at most 2.6 MB |
+| bits of edited bricks, found by a small hash | both | grows with edits: 512 bytes a brick with rock, twice that in main memory |
 
-**In Bevy 0.20.1** (read, *not tried*):
+**In Bevy 0.20.1** (read, and built so):
 
 - `MeshAllocatorSettings::extra_buffer_usages` adds `STORAGE` to every vertex and index slab. Set
-  it in our plugin's `build`: the allocator reads it once, in `finish`.
+  it in our plugin's `finish`, when the device is known: the allocator reads it once, in `RenderStartup`.
 - `MeshAllocator::mesh_vertex_slice(id)` gives the slab's buffer and a range **in vertices**. Stride
   24: position at byte 0, the byte with `s` at 23.
 - The pass runs after `allocate_and_free_meshes`, before the camera. It looks the slice up each
@@ -246,7 +260,7 @@ chunk against under 0.05 ms.
 | 3 ✓ | Terrain shader: `s`, `a`, two colours, then haze ([renderer](renderer.md), stage 4) | screenshots of 5 views; `--gpu-times` |
 | 4 ✓ | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a ✓ | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
-| 5b | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 2 of 255; trials 5 and 7 |
+| 5b ✓ | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 1 of 15; trials 5 and 7 |
 | 5c | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
 | 6 | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |

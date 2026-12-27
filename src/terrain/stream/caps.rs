@@ -116,6 +116,7 @@ impl TerrainLod {
             return;
         }
         self.caps.loading = true;
+        self.relight.begin_load();
         // Not those stale by now: they are of a world before, or didn't fit their neighbours either.
         self.caps.before_load = self.resident.keys().filter(|k| !self.stale.contains(*k)).copied().collect();
     }
@@ -227,7 +228,9 @@ impl TerrainLod {
                 let triangles = cap.triangle_count();
                 let (mesh, aabb) = as_mesh(cap);
                 let bytes = bytes_of(&mesh);
-                let mut child = commands.spawn((Name::new("Cap"), Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(chunk)));
+                let mesh = meshes.add(mesh);
+                self.relight.cap_made(key, face, mesh.id());
+                let mut child = commands.spawn((Name::new("Cap"), Mesh3d(mesh), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(chunk)));
                 if key.level >= SHADOW_LEVELS {
                     child.insert(NotShadowCaster);
                 }
@@ -239,6 +242,7 @@ impl TerrainLod {
             Some(i) if !need => {
                 let part = parts.remove(i);
                 self.doomed.push((part.entity, mesh_of(handles, part.entity), OVERLAP_FRAMES));
+                self.relight.cap_gone(key, face);
             }
             _ => {}
         }

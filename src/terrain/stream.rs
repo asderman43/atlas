@@ -7,6 +7,7 @@
 
 mod caps;
 pub(crate) mod far;
+pub(crate) mod relight;
 pub(crate) mod log;
 mod make;
 pub mod measure;
@@ -139,6 +140,8 @@ pub struct Built {
     faces: Faces,
     /// The trees themselves, kept for level 0 (felling).
     trees: Vec<Plant>,
+    /// What writing its light anew takes ([`relight`]), of the levels that get it.
+    relight: Option<relight::Kept>,
 }
 
 impl Built {
@@ -149,7 +152,7 @@ impl Built {
 
     /// Nothing built: out of sight.
     fn stand_in() -> Built {
-        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, grass: None, groups: Vec::new(), faces: Faces::Unknown, trees: Vec::new() }
+        Built { learned: None, parts: Vec::new(), bounds: None, buried: false, grass: None, groups: Vec::new(), faces: Faces::Unknown, trees: Vec::new(), relight: None }
     }
 }
 
@@ -222,6 +225,8 @@ pub struct TerrainLod {
     touched: HashMap<NodeKey, f32>,
     /// What closes chunks off where detail changes.
     caps: Caps,
+    /// Light written anew after an edit, in chunks that aren't built again.
+    pub(crate) relight: relight::Relight,
     /// Per node wanted in the place of an old one, whether it is under the ground.
     buried: HashMap<NodeKey, bool>,
     /// Tree meshes crossfading: until when (elapsed seconds), and whether
@@ -297,6 +302,7 @@ impl TerrainLod {
             standing: Standing::default(),
             touched: HashMap::default(),
             caps: Caps::default(),
+            relight: relight::Relight::default(),
             buried: HashMap::default(),
             fading: Vec::new(),
             foliage: true,
@@ -410,6 +416,7 @@ impl TerrainLod {
         self.outdated.extend(self.pending.keys().filter(reads).copied());
         self.unlearned.extend(self.beyond.iter().filter(reads).copied());
         self.standing.changed(|k| reads(&k));
+        self.relight.edited(min, max);
     }
 
     /// The samples of these nodes changed: to be rebuilt. Two of one level don't fit while only
@@ -426,6 +433,7 @@ impl TerrainLod {
     pub fn rebuild_all(&mut self) {
         self.pending.clear();
         self.remeshes.clear();
+        self.relight.load_over();
         let all: Vec<NodeKey> = self.resident.keys().copied().collect();
         self.load_over(all);
         self.unlearned.extend(self.beyond.iter().copied());
@@ -544,7 +552,8 @@ impl TerrainLod {
     /// shows it); a rebuilt one keeps its visibility.
     pub fn install(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, key: NodeKey, built: Built) {
         span!("install node");
-        let Built { parts, bounds, learned, buried, grass, groups, faces, trees } = built;
+        let Built { parts, bounds, learned, buried, grass, groups, faces, trees, relight } = built;
+        self.relight.gone(key);
         // A stand-in: the ground goes, the trees may stay.
         let leaves = learned.is_none();
         let was_built = self.resident.contains_key(&key) && !self.beyond.contains(&key);
@@ -603,16 +612,22 @@ impl TerrainLod {
                         .id()
                 });
                 let no_shadow = key.level >= SHADOW_LEVELS || buried;
+                let mut ground = None;
                 let mut parts: Vec<Part> = parts
                     .into_iter()
                     .map(|BuiltPart { mesh, aabb, triangles, bytes, .. }| {
-                        let mut child = commands.spawn((Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
+                        let mesh = meshes.add(mesh);
+                        ground = Some((mesh.id(), aabb));
+                        let mut child = commands.spawn((Mesh3d(mesh), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(e)));
                         if no_shadow {
                             child.insert(NotShadowCaster);
                         }
                         Part { entity: child.id(), triangles, bytes, tree: false, grass: false, object: None, seam: None }
                     })
                     .collect();
+                if let Some(((mesh, aabb), kept)) = ground.zip(relight) {
+                    self.relight.built(key, mesh, aabb, kept);
+                }
                 let foliage = !crate::dev::exp("notrees");
                 if let Some((mesh, aabb, triangles)) = grass.filter(|_| foliage) {
                     let bytes = bytes_of(&mesh);
@@ -759,6 +774,7 @@ impl TerrainLod {
     /// drawn only from the next. Its trees in sight fade out on their own.
     fn retire(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, handles: &Query<&Mesh3d>, culling: &mut Culling, time: &Time, key: NodeKey) {
         self.forget_faces(key);
+        self.relight.gone(key);
         let was_shown = self.is_shown(key);
         let mut doomed_meshes = Vec::new();
         let mut parts = self.parts.remove(&key).unwrap_or_default();
@@ -953,7 +969,8 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         // The fan never asks what a far chunk's surface is like.
         if is_far(key) && ground.is_some() { Learned::far_surface() } else { Learned::of(Ok(&masks)) }
     };
-    assemble(key, cache, cards, Contents { ground, trees, tufts, faces, learned })
+    let relight = relight::Kept::of(key, ground.as_ref(), masks, source.sunward.stamp());
+    Built { relight, ..assemble(key, cache, cards, Contents { ground, trees, tufts, faces, learned }) }
 }
 
 /// What a node with samples holds, however it was come by.
@@ -992,7 +1009,7 @@ fn assemble(key: NodeKey, cache: &BoundsCache, cards: Option<[Vec2; KINDS.len()]
         })
         .collect();
     let trees = if key.level == 0 { trees } else { Vec::new() };
-    Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees }
+    Built { parts, bounds, learned: Some(learned), buried, grass, groups, faces, trees, relight: None }
 }
 
 /// The samples of the node one level coarser across `face` on that face,

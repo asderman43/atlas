@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/world/src/terrain.rs, crates/world/src/edits.rs, src/terrain/window.rs, crates/world/src/lod.rs, src/play/tools.rs, src/play/cursor.rs]
 ---
 
@@ -39,14 +39,14 @@ The player's edit (`src/play/tools.rs` `edit`) does all of these. A new way of e
 1. `brush`, then `record`.
 2. Keep the far patch and the window in step (`copy_box`).
 3. Add `NodeKey::level_zero_reading(min, max)` to `DirtyChunks` (level 0 remesh).
-4. Call `TerrainLod::edited(min, max)` (coarse nodes).
+4. Call `TerrainLod::edited(min, max)` (coarse nodes, and the light down-sun). After `record`: the relight reads the store.
 5. If a window move is pending, push the box to `PendingMove::edited`.
 6. Do nothing while a load is pending (`PendingMove::load`).
 
 - **Beyond the window**, or where `brush_fits` fails at its edge, the edit goes to the far patch (`src/play/cursor.rs` `FarPatch`): a second small `Terrain`, built in the background, with the store applied when it lands. `brush` past a `Terrain`'s edge cuts the sphere off flat.
 - `remesh_dirty_chunks` starts a new batch only when none is in flight.
 - Felled trees and torches are not samples and are not in `EditStore`.
-- **Edits in the light** (`crates/world/src/land/edited.rs`): a build takes those within 120 toward the sun of its node (`light_box`, `Source::sunward`), as bits (`edits/bits.rs` `EditBits`: this session's over the saved chunks' marked samples). A column dug under the generator's ground casts from its new top (`dug_top`; untouched samples count as rock under the generator's height, a build raises none), and edited rock outside the node's buffer shades as its own does (`shaded`, for `Sun::shaded`), on the node's lattice, coarse levels too. With edits in reach the land's shadow is worked out afresh for every node, past the `LandCache`. **Only nodes built after the edit see it:** those down-sun whose samples didn't change keep their light until built again.
+- **Edits in the light** (`crates/world/src/land/edited.rs`): a build takes those within 120 toward the sun of its node (`light_box`, `Source::sunward`), as bits (`edits/bits.rs` `EditBits`: this session's over the saved chunks' marked samples). A column dug under the generator's ground casts from its new top (`dug_top`; untouched samples count as rock under the generator's height, a build raises none), and edited rock outside the node's buffer shades as its own does (`shaded`, for `Sun::shaded`), on the node's lattice, coarse levels too. With edits in reach the land's shadow is worked out afresh for every node, past the `LandCache`. Nodes built before the edit whose samples it didn't change are relit at levels 0 and 1 (`rendering.md`, "Relight"); coarser ones keep their light until built again.
 
 ## Moving
 

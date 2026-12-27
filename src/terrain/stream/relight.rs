@@ -1,0 +1,298 @@
+//! After a dig or build, new light for the chunks down-sun of it whose ground stays
+//! (`docs/plans/graphics/lighting.md`, "Relighting after an edit"): which ones, and in what order.
+//! What their light is, is worked out by [`Relighter`] on the compute pool; the graphics card
+//! writes it (`render/relight/`). Nothing is meshed.
+//!
+//! **Order.** One plan is under way at a time and takes every edit since the last, so plans go in
+//! the order of the edits, and each leaves a chunk's light as a build then would. A chunk that
+//! is built again drops what was planned for it. One whose build began before an edit it could
+//! see ([`EditStore::stamp`]) is relit once it is in place. A cap made for a chunk that was
+//! relit has the light of the chunk's build, and is relit alone.
+
+#[cfg(test)]
+mod afresh;
+
+use atlas_mesh::{Masks, Packed};
+use atlas_world::{edits::EditStore, land::{edited::light_box, relight::{Ask, Plan, Relighter, Work, LEVEL}}, lod::NodeKey, terrain::CHUNK};
+use bevy::{
+    camera::primitives::Aabb,
+    platform::collections::HashMap,
+    prelude::*,
+    tasks::{block_on, ComputeTaskPool, Task},
+};
+
+use super::TerrainLod;
+use crate::{dev::span, render::relight::{Change, Job, Support, ToCard}};
+
+/// What a build keeps for its light.
+pub(super) struct Kept {
+    /// Its solid samples: they stay on the card while the chunk is there.
+    solid: Box<[u64]>,
+    /// The edits its light saw: [`EditStore::stamp`].
+    stamp: u64,
+}
+
+impl Kept {
+    pub(super) fn of(key: NodeKey, ground: Option<&Packed>, masks: Masks, stamp: u64) -> Option<Kept> {
+        (key.level <= LEVEL && ground.is_some()).then(|| Kept { solid: masks.into_rows(), stamp })
+    }
+}
+
+/// A chunk that can be relit.
+struct Chunk {
+    /// Which of its builds this is.
+    build: u32,
+    bounds: (Vec3, Vec3),
+    ground: AssetId<Mesh>,
+    caps: [Option<AssetId<Mesh>>; 6],
+    /// Its vertices have other light than its build gave them.
+    relit: bool,
+}
+
+/// What of a chunk a plan is to relight.
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    All,
+    /// Caps, a bit a face.
+    Caps(u8),
+}
+
+/// The plan under way: for which build of each chunk, and what of it.
+struct UnderWay {
+    task: Task<(Box<Relighter>, Plan)>,
+    asked: HashMap<NodeKey, (u32, What)>,
+    /// When it started, and when the first of its edits was made.
+    since: std::time::Instant,
+    edited: Option<std::time::Instant>,
+}
+
+#[derive(Default)]
+pub(crate) struct Relight {
+    support: Support,
+    chunks: HashMap<NodeKey, Chunk>,
+    builds: u32,
+    /// Edits no plan has taken yet: world boxes `lo..=hi`.
+    edited: Vec<(IVec3, IVec3)>,
+    /// When the first of them was made.
+    edited_at: Option<std::time::Instant>,
+    /// Built since the last frame, and the edits each saw.
+    fresh: Vec<(NodeKey, u64)>,
+    /// To relight whatever the edits change.
+    again: HashMap<NodeKey, What>,
+    planner: Option<Box<Relighter>>,
+    under_way: Option<UnderWay>,
+    /// A loaded save's edits are in, and its window isn't.
+    loading: bool,
+    /// For the card, taken every frame.
+    pub(crate) out: ToCard,
+    /// Chunks relit, and those looked at that needn't be, ever.
+    pub(crate) relit: usize,
+    pub(crate) skipped: usize,
+}
+
+impl Relight {
+    pub(super) fn edited(&mut self, lo: IVec3, hi: IVec3) {
+        if self.support != Support::None {
+            self.edited.push((lo, hi));
+            self.edited_at.get_or_insert_with(std::time::Instant::now);
+        }
+    }
+
+    pub(super) fn built(&mut self, key: NodeKey, ground: AssetId<Mesh>, aabb: Aabb, kept: Kept) {
+        if self.support == Support::None {
+            return;
+        }
+        self.builds += 1;
+        let bounds = (key.to_world(aabb.min().into()), key.to_world(aabb.max().into()));
+        self.chunks.insert(key, Chunk { build: self.builds, bounds, ground, caps: [None; 6], relit: false });
+        self.fresh.push((key, kept.stamp));
+        if self.support == Support::Card {
+            self.out.changes.push(Change::Solid(key, kept.solid));
+        }
+    }
+
+    /// The chunk goes, or is built again.
+    pub(super) fn gone(&mut self, key: NodeKey) {
+        self.again.remove(&key);
+        if self.chunks.remove(&key).is_some() && self.support == Support::Card {
+            self.out.changes.push(Change::Gone(key));
+        }
+    }
+
+    pub(super) fn cap_made(&mut self, key: NodeKey, face: usize, mesh: AssetId<Mesh>) {
+        let Some(chunk) = self.chunks.get_mut(&key) else { return };
+        chunk.caps[face] = Some(mesh);
+        if chunk.relit {
+            let what = self.again.entry(key).or_insert(What::Caps(0));
+            if let What::Caps(faces) = what {
+                *faces |= 1 << face;
+            }
+        }
+    }
+
+    pub(super) fn cap_gone(&mut self, key: NodeKey, face: usize) {
+        if let Some(chunk) = self.chunks.get_mut(&key) {
+            chunk.caps[face] = None;
+        }
+    }
+
+    /// The edits are another world's from now on: nothing known of them holds.
+    pub(super) fn begin_load(&mut self) {
+        self.loading = true;
+        self.edited.clear();
+        self.edited_at = None;
+        self.again.clear();
+        self.fresh.clear();
+        self.planner = None;
+        self.under_way = None;
+        self.out.jobs.clear();
+        self.out.bricks.clear();
+        self.out.forget_edits = true;
+    }
+
+    /// Every chunk is built again, and seen then.
+    pub(super) fn load_over(&mut self) {
+        self.begin_load();
+        self.loading = false;
+    }
+
+    /// Whether nothing is planned or waits to be.
+    #[cfg(test)]
+    pub(crate) fn idle(&self) -> bool {
+        self.edited.is_empty() && self.fresh.is_empty() && self.again.is_empty() && self.under_way.is_none()
+    }
+
+    /// The meshes a chunk's light is in, and across which axis a cap lies.
+    fn meshes(chunk: &Chunk, what: What) -> impl Iterator<Item = (AssetId<Mesh>, Option<usize>)> + '_ {
+        let ground = (what == What::All).then_some((chunk.ground, None));
+        let caps = chunk.caps.iter().enumerate().filter(move |(face, _)| match what {
+            What::All => true,
+            What::Caps(faces) => faces >> face & 1 == 1,
+        });
+        ground.into_iter().chain(caps.filter_map(|(face, cap)| Some((((*cap)?), Some(face / 2)))))
+    }
+
+    /// Takes a finished plan: the chunks to be relit, by its word.
+    fn finish(&mut self) -> Vec<NodeKey> {
+        if self.under_way.as_ref().is_none_or(|w| !w.task.is_finished()) {
+            return Vec::new();
+        }
+        let UnderWay { task, asked, since, edited } = self.under_way.take().unwrap();
+        let (planner, plan) = block_on(task);
+        self.planner = Some(planner);
+        self.skipped += asked.len() - plan.relit.len();
+        let told = || {
+            let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+            let after = edited.map_or(String::new(), |t| format!(", {:.1} ms after the edit", ms(t)));
+            format!("{} of {} chunks, {} footprints made, {} renewed, {} bricks, planned in {:.2} ms{after}", plan.relit.len(), asked.len(), plan.made, plan.renewed, plan.bricks.len(), ms(since))
+        };
+        crate::dev::record::event("relight", told);
+        if crate::dev::exp("relightlog") {
+            let (land, bits) = self.planner.as_ref().map_or((0, 0), |p| p.bytes());
+            info!("relight: {}; {:.0} us of it work; {} KB of land and {} KB of edits kept", told(), plan.work_ms * 1000.0, land / 1024, bits / 1024);
+        }
+        self.out.bricks.extend(plan.bricks);
+        let mut relit = Vec::new();
+        for r in plan.relit {
+            let (build, what) = asked[&r.key];
+            // Built again meanwhile, or gone: a build sees to its own light.
+            let Some(chunk) = self.chunks.get_mut(&r.key).filter(|c| c.build == build) else { continue };
+            chunk.relit = true;
+            let jobs = Self::meshes(chunk, what).map(|(mesh, across)| Job { key: r.key, mesh, across, land: r.land.clone(), rock: r.rock });
+            self.out.jobs.extend(jobs);
+            relit.push(r.key);
+        }
+        self.relit += relit.len();
+        relit
+    }
+}
+
+impl TerrainLod {
+    /// Each frame, once the terrain is streamed: hands over what a plan found, and starts the
+    /// next.
+    fn relight_chunks(&mut self, edits: &EditStore, support: Support) {
+        if self.relight.support != support {
+            self.relight_by(support);
+        }
+        let relit = self.relight.finish();
+        if support == Support::Rebuild {
+            self.relight.out = ToCard::default();
+            self.make_stale(relit);
+        }
+        let started = std::time::Instant::now();
+        let relight = &mut self.relight;
+        if relight.loading {
+            return;
+        }
+        for (key, stamp) in std::mem::take(&mut relight.fresh) {
+            let (lo, hi) = light_box(key);
+            if relight.chunks.contains_key(&key) && edits.edited_in_since(lo, hi, stamp) {
+                relight.again.insert(key, What::All);
+            }
+        }
+        if relight.under_way.is_some() || relight.edited.is_empty() && relight.again.is_empty() {
+            return;
+        }
+        let changed = merged(std::mem::take(&mut relight.edited));
+        let again = std::mem::take(&mut relight.again);
+        let meets = |(lo, hi): (IVec3, IVec3)| changed.iter().any(|(a, b)| lo.cmple(*b).all() && hi.cmpgt(*a).all());
+        let mut asked = HashMap::default();
+        let mut asks = Vec::new();
+        for (&key, chunk) in &relight.chunks {
+            // Its samples changed: it is built again, from the edits of now or later.
+            let lo = key.sample_origin();
+            if self.stale.contains(&key) || meets((lo, lo + CHUNK as i32 * key.step())) {
+                continue;
+            }
+            let always = again.get(&key).copied();
+            let near = meets(light_box(key));
+            if always.is_some() || near {
+                asked.insert(key, (chunk.build, always.filter(|_| !near).unwrap_or(What::All)));
+                asks.push(Ask { key, bounds: chunk.bounds, always: always.is_some() });
+            }
+        }
+        let (lo, hi) = Work::reach(&changed, &asks);
+        let work = Work { edits: edits.overlay(lo, hi), changed, asks };
+        let mut planner = relight.planner.take().unwrap_or_else(|| Box::new(Relighter::new(self.gen.clone())));
+        let task = ComputeTaskPool::get().spawn(async move {
+            span!("relight plan");
+            let started = std::time::Instant::now();
+            let mut plan = planner.plan(work, |f, n| {
+                ComputeTaskPool::get().scope(|s| (0..n).for_each(|i| s.spawn(async move { f(i) })));
+            });
+            plan.work_ms = started.elapsed().as_secs_f64() * 1000.0;
+            (planner, plan)
+        });
+        if crate::dev::exp("relightlog") {
+            info!("relight: {:.0} us of the frame to start a plan", started.elapsed().as_secs_f64() * 1e6);
+        }
+        relight.under_way = Some(UnderWay { task, asked, since: std::time::Instant::now(), edited: relight.edited_at.take() });
+    }
+
+    /// Who relights from now on. If the card can't after all, what it was given is built again.
+    fn relight_by(&mut self, support: Support) {
+        let had = std::mem::replace(&mut self.relight.support, support);
+        if had == Support::Card && support == Support::Rebuild {
+            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).collect();
+            self.make_stale(relit);
+        }
+    }
+}
+
+/// The boxes a held tool makes, each over the last one's: one for all that meet.
+fn merged(boxes: Vec<(IVec3, IVec3)>) -> Vec<(IVec3, IVec3)> {
+    let mut out: Vec<(IVec3, IVec3)> = Vec::new();
+    for mut b in boxes {
+        while let Some(i) = out.iter().position(|o| o.0.cmple(b.1).all() && b.0.cmple(o.1).all()) {
+            let o = out.swap_remove(i);
+            b = (b.0.min(o.0), b.1.max(o.1));
+        }
+        out.push(b);
+    }
+    out
+}
+
+/// After [`super::stream_terrain`]. Without the plugin of `render/relight` nothing is relit.
+pub(crate) fn relight_terrain(mut lod: ResMut<TerrainLod>, edits: Res<EditStore>, support: Option<Res<Support>>) {
+    lod.relight_chunks(&edits, support.map_or(Support::None, |s| *s));
+}

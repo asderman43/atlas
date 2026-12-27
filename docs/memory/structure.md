@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 ---
 
@@ -35,7 +35,7 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
   - `terrain/` (`stream.rs`: LOD streaming; `standing.rs`: trees of chunks that aren't there; `window.rs`: the moving window and remeshing);
   - `visibility/` (`Culling`, a resource of its own: each node's cull data, the cull pass `cull_terrain`, the stand-ins seen into; the stream tells it when a node is built or gone and asks it which buried nodes to build; `objects.rs`: which groups of trees the camera sees; `world_tests.rs` and `world_tests/trees.rs` run streaming and culling headless on a world dug into and loaded over);
   - `play/` (`camera`, `cursor`, `tools`);
-  - `render/` (`terrain/`, `foliage/`, `light/`; `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
+  - `render/` (`terrain/`, `foliage/`, `light/`, `relight/` (light written anew on the card after an edit); `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
 
 ## Wiring and loading
 

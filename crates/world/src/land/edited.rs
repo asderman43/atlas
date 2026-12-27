@@ -30,12 +30,22 @@ pub fn light_box(key: NodeKey) -> (IVec3, IVec3) {
 /// The new top of the dug column at world `(x, z)`, whose ground the generator puts at
 /// `height`: `None` if the sample just under it is still rock.
 pub fn dug_top(edits: &EditBits, column: IVec2, height: f32) -> Option<f32> {
-    let highest = height.ceil() as i32 - 1;
-    let mut y = highest;
+    dug_top_from(edits, column, height, i32::MAX)
+}
+
+/// [`dug_top`] where all the column's samples over `from` are known to be open.
+pub(super) fn dug_top_from(edits: &EditBits, column: IVec2, height: f32, from: i32) -> Option<f32> {
+    let highest = highest_rock(height);
+    let mut y = highest.min(from);
     while edits.solid(IVec3::new(column.x, y, column.y)) == Some(false) {
         y -= 1;
     }
     (y < highest).then_some(y as f32 + 0.5)
+}
+
+/// The highest sample of an untouched column that counts as rock.
+pub(super) fn highest_rock(height: f32) -> i32 {
+    height.ceil() as i32 - 1
 }
 
 /// A row of the region toward the sun: up to 192 samples along x.

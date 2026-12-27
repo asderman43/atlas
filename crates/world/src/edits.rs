@@ -88,6 +88,13 @@ impl EditStore {
         self.last.get(&c).is_some_and(|&s| s > stamp)
     }
 
+    /// Whether an edit after [`Self::stamp`] was `stamp` is in a chunk meeting the world box
+    /// `lo..hi`.
+    pub fn edited_in_since(&self, lo: IVec3, hi: IVec3, stamp: u64) -> bool {
+        let (a, b) = (super::regions::chunk_of(lo), super::regions::chunk_of(hi - 1));
+        stamp < self.stamp && self.last.iter().any(|(c, &s)| s > stamp && c.cmpge(a).all() && c.cmple(b).all())
+    }
+
     /// The chunks edited since the last call.
     pub fn take_changed(&mut self) -> bevy_platform::collections::HashSet<IVec3> {
         std::mem::take(&mut self.changed)
@@ -170,6 +177,7 @@ impl EditStore {
             bricks: self.bricks_in(lo, hi).map(|(b, brick)| (b, brick.clone())).collect(),
             saved: (!chunks.is_empty()).then(|| self.saved.clone()),
             chunks,
+            stamp: self.stamp,
         }
     }
 
@@ -231,9 +239,20 @@ pub struct Overlay {
     /// The saved chunks meeting the block, and whether each holds edits.
     chunks: Vec<(IVec3, bool)>,
     saved: Option<Arc<ChunkStore>>,
+    stamp: u64,
 }
 
 impl Overlay {
+    /// [`EditStore::stamp`] when it was taken: no later edit is in it.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// The bricks this session edited.
+    pub(crate) fn session(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.bricks.iter().map(|b| b.0)
+    }
+
     /// No edits here: no bricks, no saved chunk holding edits (saved
     /// chunks without are the generator's, so a block's shortcuts for
     /// empty sky and solid rock still hold).

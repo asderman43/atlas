@@ -17,9 +17,9 @@ use super::{DugTops, Footprint, LandShadow, EDIT_REACH, RAISED_FROM};
 use crate::lod::WORLD_TOP;
 
 /// Steps sunward in which every column is asked.
-const NEAR: i32 = 32;
+pub(super) const NEAR: i32 = 32;
 /// Far columns are on every `EVERY`th diagonal.
-const EVERY: i32 = 4;
+pub(super) const EVERY: i32 = 4;
 /// Far columns are `distance / FINE` apart along a diagonal, rounded down to the band's.
 const FINE: i32 = 16;
 
@@ -31,17 +31,31 @@ fn reach(step: i32) -> i32 {
     WORLD_TOP / step
 }
 
+/// A stretch of far distances, over `from` steps to `to`, asked at multiples of `apart`.
+pub(super) struct Band {
+    pub(super) from: i32,
+    pub(super) to: i32,
+    pub(super) apart: i32,
+}
+
+impl Band {
+    /// Distances over `NEAR << b` up to twice that, out to `reach`.
+    pub(super) fn all(reach: i32) -> impl Iterator<Item = Band> {
+        (0..).map(|b| NEAR << b).take_while(move |&from| from < reach).map(move |from| Band { from, to: (2 * from).min(reach), apart: from / FINE })
+    }
+
+    /// The columns of it a place at `u = twice / 2` on a diagonal reads: `m`, for `u = m apart`
+    /// with `from < twice / 2 − u <= to`.
+    pub(super) fn read_from(&self, twice: i32) -> std::ops::Range<i32> {
+        let up_to = |distance: i32| (twice - 2 * distance + 2 * self.apart - 1).div_euclid(2 * self.apart);
+        up_to(self.to)..up_to(self.from)
+    }
+}
+
 /// The far columns a place at `u = twice / 2` on a diagonal reads: their `u`, and how many
 /// steps sunward each is.
 fn far(twice: i32, reach: i32) -> impl Iterator<Item = (i32, f32)> {
-    // Band `b`: distances over `NEAR << b` up to twice that.
-    (0..).map(|b| NEAR << b).take_while(move |&from| from < reach).flat_map(move |from| {
-        let apart = from / FINE;
-        let to = (2 * from).min(reach);
-        // `u` with `from < twice / 2 − u <= to`, in multiples of `apart`.
-        let up_to = |distance: i32| (twice - 2 * distance + 2 * apart - 1).div_euclid(2 * apart);
-        (up_to(to)..up_to(from)).map(move |m| (m * apart, (twice - 2 * m * apart) as f32 * 0.5))
-    })
+    Band::all(reach).flat_map(move |band| band.read_from(twice).map(move |m| (m * band.apart, (twice - 2 * m * band.apart) as f32 * 0.5)))
 }
 
 /// One diagonal's columns: heights from `u = first` on, NaN where not asked.
@@ -64,17 +78,17 @@ impl Line {
 }
 
 /// The footprint's place among the diagonals.
-struct Area {
-    lo: IVec2,
-    hi: IVec2,
+pub(super) struct Area {
+    pub(super) lo: IVec2,
+    pub(super) hi: IVec2,
     /// The first line's diagonal (a multiple of `EVERY`) and the last's (another).
-    d_first: i32,
-    d_last: i32,
-    reach: i32,
+    pub(super) d_first: i32,
+    pub(super) d_last: i32,
+    pub(super) reach: i32,
 }
 
 impl Area {
-    fn new(f: Footprint) -> Self {
+    pub(super) fn new(f: Footprint) -> Self {
         let (lo, hi) = (f.min, f.min + f.n.as_ivec2() - 1);
         let d_first = (lo.x + lo.y).div_euclid(EVERY) * EVERY;
         let d_last = (hi.x + hi.y + EVERY - 1).div_euclid(EVERY) * EVERY;
@@ -82,14 +96,14 @@ impl Area {
     }
 
     /// The `u` of the footprint's columns on diagonal `d`, if any.
-    fn on(&self, d: i32) -> Option<(i32, i32)> {
+    pub(super) fn on(&self, d: i32) -> Option<(i32, i32)> {
         let (from, to) = (self.lo.x.max(d - self.hi.y), self.hi.x.min(d - self.lo.y));
         (from <= to).then_some((from, to))
     }
 
     /// The `w` of the columns that take from the far diagonal `d`: those less than `EVERY`
     /// diagonals from it.
-    fn across(&self, d: i32) -> impl Iterator<Item = i32> + '_ {
+    pub(super) fn across(&self, d: i32) -> impl Iterator<Item = i32> + '_ {
         let (from, to) = (self.lo.x - self.hi.y, self.hi.x - self.lo.y);
         (from..=to).filter(move |&w| {
             (d - EVERY + 1..d + EVERY).any(|own| {

@@ -9,6 +9,8 @@
 
 mod cache;
 pub mod edited;
+mod kept;
+pub mod relight;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,7 @@ use crate::{generator::WorldGen, lod::NodeKey, terrain::STRIDE};
 use atlas_voxel::APRON;
 
 pub use cache::LandCache;
+pub use kept::KeptShadow;
 
 /// Dark this far under `C`, lit at `C`.
 pub const SOFT: f32 = 3.0;
