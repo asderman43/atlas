@@ -7,11 +7,13 @@
 //! cargo run --release --example chunk_speed -- time [level]  # ms a phase, by level, one thread
 //! cargo run --release --example chunk_speed -- flight dir/frames.csv [speed] [over ground]  # a flight for ATLAS_REPLAY=dir
 //! cargo run --release --example chunk_speed -- late log.txt [n]       # how late chunks came: a look every n frames of an ATLAS_CHUNK_LOG
+//! cargo run --release --example chunk_speed -- borders   # where chunks beside one another have other sun on their shared face
 //! ```
 //!
 //! The digest covers every level at places of each kind (the start, hills, mountains, biomes,
 //! caves, ravines), a row under and over the surface too, plain and with edits.
 
+mod borders;
 mod flight;
 mod late;
 mod places;
@@ -40,6 +42,9 @@ fn main() {
         _ => {}
     }
     let places = places::find(&gen);
+    if arg == "borders" {
+        return borders::report(&gen, &places);
+    }
     if arg != "time" {
         digests(&gen, &places);
     }

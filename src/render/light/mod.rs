@@ -1,5 +1,5 @@
-//! Lighting is off: what is drawn has its textures' own colours, until the game has a
-//! lighting model of its own. What was there (Bevy's sun, shadows and sky fill, the lantern
+//! Bevy's lighting is off: terrain, trees and cards have the light in their vertices
+//! (`assets/shaders/daylight.wesl`). What was there before (Bevy's sun, shadows and sky fill, the lantern
 //! and cave fog, torches' light) runs with `ATLAS_EXP=lit`.
 
 use bevy::{light::cluster::GlobalClusterSettings, prelude::ResMut};

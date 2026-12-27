@@ -11,7 +11,7 @@ use atlas_mesh::{chunk, sky::Sky, sun::Sun, transition::ALL_FACES, Masks};
 use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, land::{trees, Footprint}, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, make::{faces_of, occlusion_of}, Built, Faces, Source};
-use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
+use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::{terrain_mesh, ATTRIBUTE_TERRAIN_WEIGHTS2}};
 
 /// The cards' extents, as if the atlas were baked.
 const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
@@ -19,6 +19,18 @@ const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
 /// Builds a node as streaming does.
 pub fn build(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache) -> Built {
     build_mesh(key, gen, Source { window: None, edits: edits.clone(), sunward: edits.clone(), torches: Vec::new(), disk: None }, cache, ALL_FACES, &Felled::default(), Some(EXTENTS), 1)
+}
+
+/// Where each vertex of a build's ground is, in its buffer, and how much sun it has (of
+/// [`atlas_mesh::sun::FULL`]).
+pub fn suns(built: &Built) -> Vec<(Vec3, u8)> {
+    let ground = built.parts.iter().filter(|p| p.seam.is_none());
+    let of = |mesh: &Mesh| {
+        let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no positions") };
+        let Some(VertexAttributeValues::Unorm8x4(light)) = mesh.attribute(ATTRIBUTE_TERRAIN_WEIGHTS2) else { panic!("no light") };
+        at.iter().zip(light).map(|(p, l)| (Vec3::from(*p), l[3] & 15)).collect::<Vec<_>>()
+    };
+    ground.flat_map(|p| of(&p.mesh)).collect()
 }
 
 /// FNV-1a, 64 bits.

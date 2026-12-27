@@ -14,8 +14,7 @@ branch: feature/vertex-lighting
 - Task 1 done. **Trial 1 is only partly met** (*measured*): 2.3 to 3.6 ms a footprint, not 2; within 0.25 of the
   march 100 and 99 % at levels 0 and 1, 96 to 86 % at 2 to 6. For the speed pass: skip far samples that no
   summit under 720 could make count.
-- Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`, not drawn yet. Trial 3
-  (a border under an arch) is not run.
+- Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`. Trial 3: below, "Trials run last".
 - Task 3 done: the terrain draws the light, without tone mapping; GPU 0.06 ms more (*measured*, best of 3, a
   mountain view). Trees came with task 6.
 - Task 4 done: occlusion at levels 0 and, halved, 1 (`atlas-mesh/src/occlusion.rs`). **Trial 4 is not met**
@@ -31,8 +30,7 @@ branch: feature/vertex-lighting
     at most 84 of 487,000 vertices off at all; the same on Vulkan and DX12. Pictures after a build, a dig
     and a load differ from a fresh start in the FPS counter only.
   - **Trial 5:** shadow 57 long over two chunks. A plan is ready a frame after the edit (17 to 19 ms at 60
-    frames a second) and the card's pass is recorded in the next; the time to the screen itself, and late chunks
-    while digging on and on, were not measured.
+    frames a second) and the card's pass is recorded in the next. The rest of it: below.
   - **Trial 7, met:** 0.39 ms of card time for 10,000 vertices (DX12 0.19); 2.3 us of CPU a mesh more on Vulkan;
     a plan 20 to 60 us for some 13 footprints, off the frame; 7.5 KB a chunk, and 512 bytes a changed brick;
     3 MB of video memory with every chunk built, 0.1 to 0.2 for edits; 1.7 MB of main memory; drawing no
@@ -74,7 +72,35 @@ branch: feature/vertex-lighting
   - **Drawing** is 0.07 to 0.27 ms quicker (best of 3, three views), as trees do without tone mapping now.
   - **Not done:** torches don't light trees; natural rock in the chunk above a tree isn't seen; trees of level 2 and
     up wait for their next build after an edit, as their ground does.
-- Next: task 7. After the tasks: a second agent works on speed and memory.
+- **Trials run last** (*measured*, 2026-12-27, same machine, release, Vulkan):
+  - **Trial 3, not met: steps are seen.** `chunk_speed -- borders`, 14 places and four with arches or tunnels put
+    across borders. Off by over a quarter: level 0 0.13 % of 850,000 shared vertices, level 1 0.05 %. But most of those lie
+    in dark caves; of the ones with sun on either side it is **1.8 and 0.9 %**, up to 3.8 at the start. Arches and
+    tunnels add none at level 0, as edited rock is seen across borders. A straight edge of shade shows on grass
+    at `(486, 66, 542)`.
+    - **Cause:** in all 1,584 cases the chunk away from the sun is the brighter: a ray that leaves its buffer counts as
+      lit, and natural rock in the neighbour (an overhang the height field doesn't know) is missed. The rock is
+      near: at level 0 93 % of it within 16 samples, nearly all within 32.
+    - **Level 0 beside 1** (nearest vertex within a unit): 0 to 0.9 % where there are deep caves, 3.8 to 5.6 at the start; of the
+      sunny up to 16, on mountains. This has the two levels' different shapes in it too.
+    - **A fix, not built:** the fed-in dark bits. A build doesn't have its neighbours' samples, and making them costs
+      a good part of a build each. The card has them at levels 0 and 1 (`around`'s region, 16 samples each way), so the
+      pass for light over borders could march the sun through them; chunks would then need it for sun too.
+  - **Trial 5, met**, the time only by an estimate. A tower (leaning, its height not measured) with its shadow over a chunk border, saved and loaded: the picture
+    is the live one but for up to 4 of 255 in 0.3 % of it, the same with the tower dug away. Dug away, only the hole's rim
+    differs from untouched ground; loaded back (F9), at most 3 of 255 but for five pixels.
+    - **Edit to picture:** the last change is in the frame that starts 49 to 50 ms after the last edit (five runs). Drawing and
+      showing that frame is not in it: some 20 to 50 ms more (*estimated*), so 0.1 s has little room. A plan
+      takes 17.5 ms, 39 at most.
+    - **Late chunks** (`chunk_speed -- late`, 24 s of flight, digging all the time, three runs each): 3 of 66 late, 34 to 37 ms,
+      the same with `--experiment norelight`; digging far off, 26 to 27 of 184 against 26 to 28. A build from before the light
+      was not there to compare, and `norelight` has the light in its builds.
+  - **Trial 6, met:** two views into the shadow of a mountain behind the camera, some 400 chunks not in memory, against
+    `--all-chunks`: no pixel differs.
+  - **Trees going from mesh to card** were as few before trees had light (`cb1b688`), in the same places, and tasks 1
+    to 5 touched no file of the foliage: the thinning by level, not the light.
+- Task 7 done: the memory docs.
+- Next: task 5d, the fallback of trial 3. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -94,7 +120,7 @@ written as sRGB; the light's numbers are never applied to sRGB values.
 | term | is | stored in (the vertex stays 24 bytes) |
 |---|---|---|
 | `s` | how much sun reaches the vertex, 0 to 1 | half of `weights2.w` (moss, which the shader works out from the others); the other half is torch light |
-| `a` | sky light × ambient occlusion, with a floor | `normal.w`, where sky light is (its sign stays the flat flag) |
+| `a` | sky light × ambient occlusion, no floor | `normal.w`, where sky light is (its sign stays the flat flag) |
 
 Start with a warm sun `(1.15, 0.95, 0.55)` and a blue shade `(0.55, 0.62, 0.80)`: flat ground
 comes out about `(1.21, 1.17, 1.12)` times its texture, a slope facing the sun `(1.70, 1.57,
@@ -206,7 +232,7 @@ vertices of the chunk are done: picking ranges would cost more than it saves.
 |---|---|---|
 | solid bits, 32 KB a chunk | video | 10 MB |
 | `C`, one u16 a column: 7.5 KB a footprint, sent with each job and not kept | video | none |
-| heights toward the sun and `C`, 90 to 130 KB a footprint, of the last 20 edited round | main | at most 2.6 MB |
+| heights toward the sun and `C`, about 140 KB a footprint, of the last 20 edited round | main | at most 2.8 MB |
 | bits of edited bricks, found by a small hash | both | grows with edits: 512 bytes a brick with rock, twice that in main memory |
 
 **In Bevy 0.20.1** (read, and built so):
@@ -271,7 +297,7 @@ land test's columns about 1.5 once a footprint and level. A relit chunk is a few
 ([above](#against-a-cpu-copy-of-the-vertices-all-estimated-nothing-measured)). The GPU pays two more
 vertex outputs, about 0.2 ms a frame.
 
-**Alternative for test 2:** march each vertex to the sun, which stays at 38.6 degrees: 2 to 4 ms a
+**Alternative for test 2:** march each vertex to the sun, which stays at 35 degrees: 2 to 4 ms a
 chunk against under 0.05 ms.
 
 ## Shortcomings (open questions: [graphics plan](../graphics.md#questions-for-you))
@@ -295,8 +321,9 @@ chunk against under 0.05 ms.
 | 5a ✓ | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b ✓ | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 1 of 15; trials 5 and 7 |
 | 5c ✓ | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
+| 5d | The fallback of trial 3: dark bits over chunk borders, from natural rock in the neighbours | trial 3: under 1 % of the shared vertices with sun on either side differ in `s` by more than 0.25, no step seen |
 | 6 ✓ | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
-| 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
+| 7 ✓ | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 
 ## Trials (GTX 1060, 1080p, `experiment/...` branches, when coding starts)
 
