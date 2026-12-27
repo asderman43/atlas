@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isosurface_bench/culling]
 ---
 
@@ -48,7 +48,7 @@ Trees now; buildings and hanging things fit the type, and have tests with made s
 
 - One number a chunk: from what height on things there are in sight (`cull_terrain` makes them each frame, `Lists::see` takes them). No line is ever tested against an object.
 - A chunk's objects that touch the same chunks are one group, one entity, shown if its highest is. Each object is in one group only. The lists don't change when a neighbour changes level.
-- A hidden group has a render layer of its own (`HIDDEN_LAYER`): the sun sees it.
+- A hidden group has a render layer of its own (`HIDDEN_LAYER`): the old light's sun (`--experiment lit`) sees it. The vertex light has trees throw no shade.
 - **All known open air counts**, not only air a line reached: the fan notes no lines through air. In the prototype that drew 1 % more.
 - How a kind is drawn is its own choice (`src/render/foliage/groups.rs`: merged meshes, cards). Instances would replace only that.
 - **Trees of chunks that aren't there** (`src/terrain/standing.rs`): one that goes out of sight leaves its trees standing; one never built is asked for those that reach into a chunk that counts, by the few columns under them (`foliage/rim.rs`), in the background. What is out of sight for 3 s goes, and is found again when needed.

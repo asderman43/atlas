@@ -99,7 +99,7 @@ atlas --dig "160,21,145,6"                  # dig spheres (world coordinates, an
 atlas --fly 60,25[,vy]                      # camera and focus glide (units/s; vy climbs, to cross height bands) so the window follows; logs frames over 50 ms
 atlas --screenshot-frames 30 --screenshot-move 0.05,0,0,0,0,0 # with --screenshot and --view: 30 consecutive frames (x_000.png...), camera moving per frame: for flicker/stepping checks
 atlas --press "F6@2,F9@3,W@4-8"             # scripted key presses (F1 F3 F4 F5 F6 F7 F8 F9 C E R Q W A S D Space Shift 1-8) at those seconds; from-to holds; E/R/Q aim at the screen centre
-atlas --command "trees off;culling off"     # dev console commands (`dev/console.rs`: trees, culling, shadows, debug, draw, tp, speed, where, probe), run once the world is ready
+atlas --command "trees off;culling off"     # dev console commands (`dev/console.rs`: trees, culling, shadows (the old light only), debug, draw, tp, speed, where, probe), run once the world is ready
 atlas --command "freeze at x y z;freeze chunks;draw off" # the culling frozen at an eye (`src/visibility/probe.rs`, F4), its lines (chunks, sight, all, none), and no meshes
 atlas --draw faces|wire                     # start in a debug draw mode (F7 cycles normal → faces → wire): faces = every drawn triangle of terrain/trees/cards a flat colour hashed from its ID (primitive index + provoking vertex or node); wire = only the edges of drawn triangles, the faces not drawn (`render/draw.rs`)
 atlas --debug                               # start with the F1 debug page open (view to reproduce, frame and GPU pass times with --gpu-times); the user's screenshots carry it
@@ -125,7 +125,7 @@ atlas --experiment sightlog                 # log every pass of the culling's li
 atlas --experiment relightlog               # log what each edit relights, what light crosses borders for, and each pass of both on the graphics card: chunks, bytes, times (docs/memory/rendering.md)
 atlas --experiment norelight                # build the chunks an edit shades or a torch lights again instead of relighting them, as on a card that can't; light then stops at the borders of chunks
 atlas --experiment lit                      # the old lighting (it is off: docs/memory/rendering.md)
-atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog), bandterrain (red where a texture is blended from two sides); nobc (textures as on a graphics card without BC7); nofarcache (far chunks neither read from `data/cache/far` nor saved)
+atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) and noshadows (both only with `lit`) noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog), bandterrain (red where a texture is blended from two sides); nobc (textures as on a graphics card without BC7); nofarcache (far chunks neither read from `data/cache/far` nor saved)
 ```
 
 ## Measuring

@@ -50,7 +50,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [graphics/art-colour](plans/graphics/art-colour.md): colour, lightness and haze in detail (proposed)
 - [graphics/art-textures](plans/graphics/art-textures.md): a brief for every texture, sources and licences (proposed)
 - [graphics/art-plants](plans/graphics/art-plants.md): plant shapes, colours and the 12 variants (proposed)
-- [graphics/lighting](plans/graphics/lighting.md): vertex light and vertex shadows, ambient occlusion (proposed)
+- [graphics/lighting](plans/graphics/lighting.md): vertex light and vertex shadows, ambient occlusion (agreed)
 - [graphics/renderer](plans/graphics/renderer.md): the game's own pipelines on Bevy 0.20, sky, texture settings (proposed)
 - [graphics/vegetation](plans/graphics/vegetation.md): trees and bushes (proposed)
 - [graphics/look](plans/graphics/look.md): textures, colours, sky and haze (proposed)
