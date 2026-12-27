@@ -254,16 +254,10 @@ screenshots of the start match before and after.
     meadows lifted some ground away from the tunnels, and the old sample
     count was marginal.
 
-## Ores (as built)
+## Ores (removed)
 
-Shader only (`terrain.wesl`, after the badlands bands): rock (stone and deep
-stone shares over 0.1) is split into 2-unit cells hashed with `ihash`; a cell
-under a kind's share and depth is an ore cluster, drawn as specks on a
-0.33-unit lattice: coal (10% of cells, below y 160), iron (4%, below 60, rust),
-gold (1.2%, below 0), diamond (0.6%, below −50, cyan). Nothing is mined or
-counted: they are there to read rock faces and cave walls by, as in Minecraft.
-The samples carry no ore material, so digging shows the same pattern on the new
-face (it is a function of world position).
+They were specks drawn on rock by the terrain shader only, and were taken out:
+they read as round dots on the cliffs.
 
 ## Order and cost
 

@@ -175,7 +175,7 @@ fn grass(c: vec3<f32>, world: vec3<f32>, slow: vec4<f32>) -> vec3<f32> {
     return own * biome.a + dot(own, LUMINANCE) * TINT_MAX * biome.rgb;
 }
 
-// What rock has beside its texture: strata, badlands, frost high up, ores.
+// What rock has beside its texture: strata, badlands, frost high up.
 fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> vec3<f32> {
     var c = colour;
     // Strata: bands a little lighter or warmer by height, wavering.
@@ -198,39 +198,6 @@ fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> ve
         layer = select(layer, vec3(0.66, 0.34, 0.14), r > 0.86);
         let shade = clamp(dot(c, LUMINANCE) * 2.4, 0.55, 1.4);
         c = mix(c, layer * shade, bad * 0.9);
-    }
-    // Ores (`docs/design/caves-and-mountains.md`, shader only): specks clustered
-    // in 2-unit cells, each kind below its depth and rarer the richer: coal,
-    // iron, gold, diamond. Faded out far off, where a speck is under a pixel and
-    // the clusters read as dirt on the rock.
-    let offset = world - view.world_position;
-    let far2 = dot(offset, offset);
-    if (world.y < 160.0 && far2 < 110.0 * 110.0) {
-        let cell = vec3<i32>(floor(world / 2.0));
-        let h = f32(ihash((bitcast<u32>(cell.x) * 1597334673u) ^ (bitcast<u32>(cell.y) * 3812015801u) ^ (bitcast<u32>(cell.z) * 2798796415u)) & 0xffffu) / 65535.0;
-        if (h < 0.158) {
-            var ore = vec3(-1.0);
-            if (h < 0.1) {
-                ore = vec3(0.03, 0.03, 0.035);
-            } else if (h < 0.14 && world.y < 60.0) {
-                ore = vec3(0.72, 0.36, 0.16);
-            } else if (h >= 0.14 && h < 0.152 && world.y < 0.0) {
-                ore = vec3(0.95, 0.72, 0.12);
-            } else if (h >= 0.152 && world.y < -50.0) {
-                ore = vec3(0.3, 0.9, 0.85);
-            }
-            if (ore.x >= 0.0) {
-                // Nuggets on a finer lattice, smaller toward the cell's edge so a
-                // cluster reads as one; the rock's own light and dark on them.
-                let q = world / 0.4;
-                let fine = vec3<i32>(floor(q));
-                let s = f32(ihash((bitcast<u32>(fine.x) * 2246822519u) ^ (bitcast<u32>(fine.y) * 3266489917u) ^ (bitcast<u32>(fine.z) * 668265263u)) & 0xffffu) / 65535.0;
-                let inner = 1.0 - smoothstep(0.7, 1.4, length(fract(world / 2.0) - 0.5) * 2.0);
-                let size = (0.2 + 0.42 * s) * inner;
-                let nugget = 1.0 - smoothstep(size - 0.08, size, length(fract(q) - 0.5));
-                c = mix(c, ore * (0.6 + 2.0 * dot(c, LUMINANCE)), nugget * (1.0 - smoothstep(50.0, 110.0, sqrt(far2))));
-            }
-        }
     }
     return c;
 }
