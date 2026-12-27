@@ -32,11 +32,13 @@ that copies don't line up. Any texture that tiles will do.
 
 ## Where the pictures here are from
 
+- `*_painted`, what every material but `stone` uses now: drawn by the graphics work's own scripts
+  (`tools/art_textures` on `experiment/ps2-look`), at 32 units a copy.
 - `stone_photo`, what `stone` uses now: the colour of Poly Haven's "Rock Face 03"
   ([page](https://polyhaven.com/a/rock_face_03), CC0), only recoloured grey.
 - `marble`, `marble_deep`: changed copies of parts of "Marble Cliff 05" by Amal Kumar, from
   [Poly Haven](https://polyhaven.com/a/marble_cliff_05), [CC0](https://polyhaven.com/license), made with the
-  texture maker. `deep_stone` uses `marble_deep` now.
+  texture maker. `marble` and `marble_deep` are no longer in the list.
 - The others are drawn by the game's own code: `cargo run --release --example make_textures`
   **writes over them**, yours too, but not over a folder with a name of its own. `stone` and
   `deep_stone`, the cracked slabs, are still there: set `stone: stone, 32` in `materials.yaml` for them.
