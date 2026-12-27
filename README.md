@@ -425,7 +425,8 @@ saved even if the generator changes.
 
 The format (version 14; older versions are refused) is a small
 little-endian binary with a magic number.
-Loading refuses a save from another seed or window size, other versions,
+A world keeps the seed it was made with, whatever `assets/world/generation.yaml` says now.
+F9 refuses a save from another seed than the one being played; loading refuses another window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
 file renamed over the old one, region files too.
 
@@ -531,7 +532,7 @@ it).
 Files in `assets/textures/terrain/`, a folder a material (grass, dirt, sand,
 stone, deep stone, snow, gravel, moss): a colour, a height and, if wanted, a
 normal map, up to 1024×1024, 32 or 64 units a copy. **Put your own in as the README there
-says.** Stone is cut from a photo
+says.** `materials.yaml` gives each its texture, size, tint, brightness and more. Stone is cut from a photo
 with the texture maker (`uv run --project tools texture_maker`, `tools/README.md`);
 the others are drawn by `examples/make_textures`, in the palettes the game had when
 it drew them itself. A missing or broken file is a warning,

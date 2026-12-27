@@ -90,7 +90,8 @@ impl SaveSources<'_, '_> {
 
     /// Why `slot` must not be saved to: what is there would be lost.
     fn held(&self, slot: u8) -> Option<String> {
-        self.held.0[slot as usize - 1].clone().or_else(|| world_files(slot).known().err())
+        let files = world_files(slot);
+        self.held.0[slot as usize - 1].clone().or_else(|| files.known().err()).or_else(|| start::other_seed(&files, self.lod.gen.seed))
     }
 }
 
@@ -266,7 +267,11 @@ pub(crate) fn save_on_key(
     } else if keys.just_pressed(KeyCode::F6) {
         slot.0 = slot.0 % SLOTS + 1;
         let files = world_files(slot.0);
-        let state = if files.state().exists() { "F9 loads it" } else { "empty" };
+        let state = match start::other_seed(&files, sources.lod.gen.seed) {
+            Some(other) => other,
+            None if files.state().exists() => "F9 loads it".into(),
+            None => "empty".into(),
+        };
         status.message = format!("slot {}: {} ({state})", slot.0, files.path().display());
     } else {
         return;

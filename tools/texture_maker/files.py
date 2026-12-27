@@ -49,23 +49,27 @@ def with_material(listed, material, folder, units):
     short = f"{material}: {folder}, {units:g}"
     if not found:
         return listed + ("" if not listed or listed.endswith("\n") else "\n") + short + "\n"
-    if "{" in found["value"]:  # a table on its line
-        start, end = found.span("value")
-        return listed[:start] + in_table(found["value"], folder, units, "{", ", ") + listed[end:]
-    if not found["value"].strip():  # a table in the lines under it
-        body = re.compile(r"[^\n]*\n((?:[ \t]+[^\n]*(?:\n|$)|[ \t]*(?:#[^\n]*)?\r?\n)*)").match(listed, found.start())
-        if body and body[1].strip():
-            indent = re.search(r"^[ \t]+(?=[^\s#])", body[1], re.M)
-            if indent:
-                table = in_table(body[1], folder, units, "", "\r\n" if "\r\n" in body[0] else "\n", indent[0])
-                return listed[: body.start(1)] + table + listed[body.end(1) :]
+    if "{" in found["value"]:  # a table between braces
+        start = found.start("value")
+        end = listed.find("}", start) + 1
+        if not end:
+            raise Wrong(f"materials.yaml: the table of {material} has no end. Put this in it:  {short}")
+        return listed[:start] + in_table(listed[start:end], folder, units, "{", ", ") + listed[end:]
+    if not found["value"].strip():  # a table or a list in the lines under it
+        body = re.compile(r"[^\n]*\n((?:[ \t]+[^\n]*(?:\n|$)|-[ \t][^\n]*(?:\n|$)|[ \t]*(?:#[^\n]*)?\r?\n)*)").match(listed, found.start())
+        first = body and re.search(r"^([ \t]*)([^\s#])", body[1], re.M)
+        if first and first[2] == "-":
+            return listed[: found.start()] + short + "\n" + listed[body.end(1) :]
+        if first:
+            table = in_table(body[1], folder, units, "", "\r\n" if "\r\n" in body[0] else "\n", first[1])
+            return listed[: body.start(1)] + table + listed[body.end(1) :]
     return listed[: found.start()] + short + listed[found.end() :]
 
 
 def in_table(table, folder, units, opened, between, indent=" "):
     """A material's table with these two values, put at its start where it has none."""
     for name, value in (("units", f"{units:g}"), ("texture", folder)):
-        there = re.compile(rf"((?:^|[{{,])[ \t]*{name}[ \t]*:[ \t]*)[^,}}#\r\n]*?(?=[ \t]*(?:[,}}#\r\n]|$))", re.M)
+        there = re.compile(rf"""((?:^|[{{,])[ \t]*{name}[ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^,}}#\r\n]*?)(?=[ \t]*(?:[,}}#\r\n]|$))""", re.M)
         if there.search(table):
             table = there.sub(lambda m: m[1] + value, table, count=1)
         else:

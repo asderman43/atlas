@@ -14,8 +14,10 @@ the game, and they are used.
 - **Size:** square, best 1024×1024. Any other size is brought to that, so a larger one gains nothing
   and the graphics card's memory stays the same.
 - **Tiling:** the right edge must go on at the left, and the bottom at the top.
-- **How large it is in the world:** the number in `materials.yaml`, in units, for one copy. A photo of 2 m
+- **How large it is in the world:** `units` in `materials.yaml`, in units, for one copy. A photo of 2 m
   of ground looks right at about 4.
+- **Its look without a picture editor:** `tint`, `brightness`, `height` (which one covers the other where two meet) and
+  `patches` in `materials.yaml`, explained at its top.
 - **Roughness** files aren't read: the game has no light yet. Leave them here if you like.
 
 A file that is missing or can't be read is said in the log, and that material is drawn as the code makes it.
@@ -27,7 +29,7 @@ The texture maker makes these files from a picture of rock or ground, by questio
 result before it saves anything: `uv run --project tools texture_maker` (`tools/texture_maker/README.md`,
 with an example). It saves under a name of your own and can set `materials.yaml` for you.
 
-Rock (`stone`, `deep_stone`) is laid in the game as patches, each showing another part of the texture, so
+Rock (`stone`, `deep_stone`, and any with `patches: on`) is laid in the game as patches, each showing another part of the texture, so
 that copies don't line up. Any texture that tiles will do.
 
 ## Where the pictures here are from

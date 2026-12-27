@@ -186,6 +186,10 @@ class Files(unittest.TestCase):
             ("stone: { tint: [1, 1, 1] }\n", "stone: { texture: marble, units: 64, tint: [1, 1, 1] }\n"),
             ("deep_stone:\n  texture: old\nstone:\r\n  # mine\r\n  units: 32 # small\r\n  texture: old\r\nsnow:\r\n  units: 5\r\n", "deep_stone:\n  texture: old\nstone:\r\n  # mine\r\n  units: 64 # small\r\n  texture: marble\r\nsnow:\r\n  units: 5\r\n"),
             ("stone:\n  height: 0.2\nsnow: snow\n", "stone:\n  texture: marble\n  units: 64\n  height: 0.2\nsnow: snow\n"),
+            ("stone:\n  - old\n  - 32\nsnow: snow\n", "stone: marble, 64\nsnow: snow\n"),
+            ("stone:\n- old\n- 32\nsnow: snow\n", "stone: marble, 64\nsnow: snow\n"),
+            ('stone: { texture: "a,b", units: 3 }\n', "stone: { texture: marble, units: 64 }\n"),
+            ("stone: {\n  texture: old,\n  units: 3\n}\n", "stone: {\n  texture: marble,\n  units: 64\n}\n"),
             ("stone:\nsnow: snow\n", "stone: marble, 64\nsnow: snow\n"),
         ]:
             self.assertEqual(files.with_material(listed, "stone", "marble", 64), expected)

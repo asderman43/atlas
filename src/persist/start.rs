@@ -125,6 +125,13 @@ pub(crate) fn read(files: &WorldFiles, gen: &WorldGen) -> Result<(SaveGame, Load
     Ok((save, loaded))
 }
 
+/// What to tell of a world at `files` of another seed than `seed`: F9 can't load it, and a save
+/// would replace it.
+pub(crate) fn other_seed(files: &WorldFiles, seed: u32) -> Option<String> {
+    let theirs = SaveGame::read(&files.state()).ok()?.seed;
+    (theirs != seed).then(|| format!("a world of another seed, {theirs}, is there; start with --save {} to play it", files.path().display()))
+}
+
 /// The world at `files` by the seed it was made with, whichever `gen` gives new ones.
 fn read_whatever_seed(files: &WorldFiles, gen: &WorldGen) -> Result<(SaveGame, Loaded), String> {
     files.known()?;
@@ -190,6 +197,8 @@ mod tests {
         SaveGame::capture(&theirs, WORLD_CHUNKS, Default::default(), Default::default(), &Default::default(), &[], 0.0).write(&files.state()).unwrap();
         assert_eq!(read_whatever_seed(&files, &gen).unwrap().0.seed, theirs.seed);
         assert!(read(&files, &gen).is_err(), "F9 stays in the world being played");
+        assert!(other_seed(&files, gen.seed).unwrap().contains("--save"), "and F5 doesn't replace it");
+        assert_eq!(other_seed(&files, theirs.seed), None);
         std::fs::remove_dir_all(root).unwrap();
     }
 

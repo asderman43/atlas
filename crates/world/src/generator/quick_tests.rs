@@ -64,6 +64,28 @@ fn worlds_of_other_values_hold_too() {
     }
 }
 
+/// What a block's bounds call all rock or all air is, on steep cliffs as rough as they get.
+#[test]
+fn bounds_hold_on_the_roughest_cliffs() {
+    let mut params = Params::default();
+    params.ground.cliff_roughness = 8.0;
+    let gen = WorldGen::new(params);
+    let mut steep = 0;
+    // Footprints among the great mountains, and the few samples next to what is not known uniform.
+    for i in 0..2500 {
+        let origin = IVec2::new(-9000 + i % 50 * 364, -9000 + i / 50 * 364);
+        let columns = gen.columns(origin, 1, [32, 32]);
+        steep += columns.columns.iter().any(|c| c.scale < 0.5 && c.rock > 0.5) as usize;
+        let (over, under) = (columns.max.ceil() as i32, columns.min.floor() as i32);
+        let first = (over..over + 400).find(|y| WorldGen::uniform(&columns, *y, 8) == Some(false)).unwrap();
+        assert!(gen.fill(&columns, first, 8).iter().all(|s| !s.is_solid()), "rock over {first} at {origin}");
+        if let Some(last) = (0..400).map(|d| under - d).find(|y| WorldGen::uniform(&columns, *y - 7, 8) == Some(true)) {
+            assert!(gen.fill(&columns, last - 7, 8).iter().all(|s| s.is_solid()), "air under {last} at {origin}");
+        }
+    }
+    assert!(steep > 200, "{steep}");
+}
+
 /// Whether blocks are the same made quickly, plainly, and as on any processor.
 fn are_alike(gen: &WorldGen) {
     for (origin, step, n, y0, ny) in blocks() {

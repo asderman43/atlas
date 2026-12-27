@@ -5,7 +5,7 @@
 //! (`gen.params().caves.cavern_size`), its default and its line in the file. This crate doesn't
 //! read the file: the game does, and hands each value to [`Row::set`].
 //!
-//! **The ranges are what the rest holds for.** Heights stay under `lod::WORLD_TOP` by the
+//! **The ranges are what the rest holds for.** Seeds leave room for what each noise adds to them. Heights stay under `lod::WORLD_TOP` by the
 //! summits' easing whatever is set, and over [`LOWEST`](super::LOWEST). A default changed here
 //! moves the tests' world too; one changed in the file moves only the game's.
 
@@ -115,7 +115,7 @@ params! {
     /// The world as a whole.
     world: World {
         /// Which world. A world already saved keeps its own.
-        seed: u32 = 7, 0 to 4294967295;
+        seed: u32 = 7, 0 to 4000000000;
     }
     /// Lowlands and hills. Sizes are in units, one hill or bay to the next.
     land: Land {

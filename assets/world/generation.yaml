@@ -8,7 +8,7 @@
 
 # The world as a whole.
 world:
-  # Which world. A world already saved keeps its own. (0 to 4294967295)
+  # Which world. A world already saved keeps its own. (0 to 4000000000)
   seed: 7
 
 # Lowlands and hills. Sizes are in units, one hill or bay to the next.

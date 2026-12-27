@@ -217,7 +217,7 @@ pub struct Bounds {
     pub deep: bool,
     /// How far below the surface a ravine reaches.
     pub ravine: f32,
-    /// How far cliffs are off the surface.
+    /// How far rough cliffs reach over the highest surface, and under the lowest.
     pub rough: f32,
 }
 
@@ -399,7 +399,7 @@ impl WorldGen {
                 // Tundra: snow down to the lowlands; deserts and savanna none.
                 let b = shape.biome;
                 let snow_line = snow.snow_line + snow.snow_waver * shape.patch + snow.snow_sun * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
-                    - (snow.snow_line - base_level) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
+                    - (snow.snow_line - base_level).max(0.0) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
                     + 300.0 * (b.desert + b.savanna).min(1.0);
                 // High above the line snow lies on any ground: the shader
                 // bares steep faces by the mesh's own normal (smooth, unlike
@@ -426,6 +426,12 @@ impl WorldGen {
                 columns.push(Column::new(&shape, 1.0 / (1.0 + slope * slope).sqrt(), top));
             }
         }
+        // Roughness is of the distance to a slope, which is less than the height over it.
+        let most = snow.cliff_roughness;
+        let rough = columns.iter().fold(most, |rough, c| {
+            let by = most * c.rock / c.scale;
+            rough.max(c.height + by - max).max(min - c.height + by)
+        });
         Columns {
             origin,
             step,
@@ -436,7 +442,7 @@ impl WorldGen {
             any_caves,
             any_deep,
             ravine,
-            rough: self.params().ground.cliff_roughness,
+            rough,
             faces: None,
         }
     }
