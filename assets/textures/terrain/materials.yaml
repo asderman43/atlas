@@ -4,7 +4,7 @@
 grass: grass, 32
 dirt: dirt, 32
 sand: sand, 32
-stone: marble, 64
+stone: stone_photo, 16
 deep_stone: marble_deep, 64
 snow: snow, 32
 gravel: gravel, 32

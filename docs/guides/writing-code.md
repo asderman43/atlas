@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Writing code that agents get right
@@ -24,7 +24,7 @@ search returns all of them, and the extra ones fill the context.
 - An empty result early in a session can mean it is still indexing: a few minutes the first
   time. Try again, then use Grep.
 - Give it paths in the checkout you work in. For files of another worktree it finds nothing.
-- Grep is for what rust-analyzer can't see: WGSL, docs, comments, option names, and code
+- Grep is for what rust-analyzer can't see: shaders (WESL), docs, comments, option names, and code
   behind a feature that is off.
 
 ## Reading a file

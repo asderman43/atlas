@@ -67,8 +67,8 @@ impl ChunkStore {
             return Vec::new();
         }
         let (a, b) = (chunk_of(lo), chunk_of(hi - 1));
-        let span = (b - a + 1).as_i64vec3();
-        if span.x * span.y * span.z <= self.chunks.len() as i64 {
+        let span = (b - a + 1).to_array().map(i64::from);
+        if span.iter().product::<i64>() <= self.chunks.len() as i64 {
             let mut out = Vec::new();
             for z in a.z..=b.z {
                 for y in a.y..=b.y {

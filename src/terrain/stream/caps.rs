@@ -19,10 +19,10 @@
 //! end on what lies before it and don't ask for it.
 
 use bevy::{
-    pbr::NotShadowCaster,
+    camera::{primitives::Aabb, visibility::{NoAutoAabb, RenderLayers}},
+    light::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{primitives::Aabb, view::RenderLayers},
 };
 
 use atlas_mesh::{caps::{wall, Outline}, Packed};
@@ -227,7 +227,7 @@ impl TerrainLod {
                 let triangles = cap.triangle_count();
                 let (mesh, aabb) = as_mesh(cap);
                 let bytes = bytes_of(&mesh);
-                let mut child = commands.spawn((Name::new("Cap"), Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(chunk)));
+                let mut child = commands.spawn((Name::new("Cap"), Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), Transform::IDENTITY, Visibility::Inherited, ChildOf(chunk)));
                 if key.level >= SHADOW_LEVELS {
                     child.insert(NotShadowCaster);
                 }
@@ -256,7 +256,7 @@ impl TerrainLod {
                 // It may be rock by an edit alone.
                 let material = if sample.is_solid() { sample.material() } else { Material::Stone };
                 let (mesh, aabb) = as_mesh(wall(CHUNK, face, material));
-                let wall = commands.spawn((Name::new("Wall"), Mesh3d(meshes.add(mesh)), aabb, MeshMaterial3d(self.material.clone()), node_transform(key), NotShadowCaster));
+                let wall = commands.spawn((Name::new("Wall"), Mesh3d(meshes.add(mesh)), aabb, NoAutoAabb, MeshMaterial3d(self.material.clone()), node_transform(key), NotShadowCaster));
                 self.caps.walls.insert((key, face), wall.id());
             }
             Some(&wall) if !need => {

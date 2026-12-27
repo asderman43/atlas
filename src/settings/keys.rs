@@ -142,9 +142,9 @@ impl Bindings {
     }
 }
 
-/// Changes the key events that came in, before Bevy counts them (`InputSystem`). Not while the
+/// Changes the key events that came in, before Bevy counts them (`InputSystems`). Not while the
 /// console is open: it is typed into with the keys as they are.
-pub(crate) fn translate(mut events: EventMutator<KeyboardInput>, console: Res<Console>) {
+pub(crate) fn translate(mut events: MessageMutator<KeyboardInput>, console: Res<Console>) {
     for event in events.read() {
         if !console.is_open() {
             event.key_code = config().bindings.pressed_as(event.key_code);

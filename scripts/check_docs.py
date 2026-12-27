@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STATUSES = {"current", "in rework", "proposed", "agreed", "open", "built", "done", "superseded"}
-TEXT = {".rs", ".wgsl", ".py", ".sh", ".toml", ".md", ".yml", ".json"}
+TEXT = {".rs", ".wesl", ".py", ".sh", ".toml", ".md", ".yml", ".json"}
 
 # Left as they are until the culling rewrite lands (docs/README.md): no front
 # matter asked of them. Take this out when they are sorted.

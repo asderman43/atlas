@@ -19,14 +19,16 @@ use crate::ui::MenuPanel;
 use std::sync::Arc;
 
 use bevy::{
+    camera::visibility::RenderLayers,
     core_pipeline::prepass::DepthPrepass,
-    pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff},
+    light::CascadeShadowConfigBuilder,
+    pbr::{DistanceFog, FogFalloff},
     prelude::*,
     render::{
-        experimental::occlusion_culling::OcclusionCulling,
+        occlusion_culling::OcclusionCulling,
         render_resource::WgpuFeatures,
         renderer::RenderDevice,
-        view::{Msaa, RenderLayers},
+        view::Msaa,
     },
 };
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
@@ -105,7 +107,7 @@ pub(crate) fn setup(mut commands: Commands, device: Res<RenderDevice>) {
     commands.spawn((
         LoadingScreen,
         Text::new("Generating the world"),
-        TextFont { font_size: 22.0, ..default() },
+        TextFont { font_size: FontSize::Px(22.0), ..default() },
         Node { position_type: PositionType::Absolute, bottom: Val::Px(40.0), left: Val::Px(40.0), ..default() },
     ));
 }
@@ -251,10 +253,10 @@ pub(crate) fn finish_loading(
     let full_shadows = crate::dev::exp("fullshadows");
     if crate::render::light::lit() {
         if !full_shadows {
-            commands.insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 });
+            commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 1024 });
         }
         commands.spawn((
-            DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadows_enabled: !crate::dev::exp("noshadows"), ..default() },
+            DirectionalLight { illuminance: 10_000.0, color: Color::srgb(1.0, 0.96, 0.88), shadow_maps_enabled: !crate::dev::exp("noshadows"), ..default() },
             // Culled terrain and trees still cast shadows: the sun sees their layers.
             RenderLayers::from_layers(&[0, CULLED_LAYER, HIDDEN_LAYER]),
             // Sharp near the camera, out to a few hundred units; farther terrain
@@ -266,10 +268,10 @@ pub(crate) fn finish_loading(
             CascadeShadowConfigBuilder { num_cascades: if full_shadows { 3 } else { 2 }, first_cascade_far_bound: 30.0, maximum_distance: 450.0, ..default() }.build(),
             Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
         ));
-        // Sky-tinted fill; terrain.wgsl adds the hemisphere's ground bounce.
-        commands.insert_resource(AmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
+        // Sky-tinted fill; terrain.wesl adds the hemisphere's ground bounce.
+        commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.75, 0.85, 1.0), brightness: 900.0, ..default() });
     } else {
-        commands.insert_resource(AmbientLight { brightness: 0.0, ..default() });
+        commands.insert_resource(GlobalAmbientLight { brightness: 0.0, ..default() });
     }
 
     let climate = crate::render::terrain::climate::neutral_images().map(|image| images.add(image));
@@ -305,7 +307,7 @@ pub(crate) fn finish_loading(
             ..default()
         },
     ));
-    // Bevy's own GPU occlusion culling (experimental), to compare against
+    // Bevy's own GPU occlusion culling, to compare against
     // ours: `docs/culling.md` option A.
     if crate::dev::config::config().gpu_cull {
         camera.insert(OcclusionCulling);
@@ -313,7 +315,7 @@ pub(crate) fn finish_loading(
     // Cheap shadows (`docs/research/frame-pacing.md`): the 2×2 hardware filter and
     // 1024² maps, ~1.3 ms less GPU a frame than Gaussian on 2048².
     if !full_shadows {
-        camera.insert(bevy::pbr::ShadowFilteringMethod::Hardware2x2);
+        camera.insert(bevy::light::ShadowFilteringMethod::Hardware2x2);
     }
     if crate::dev::exp("noprepass") {
         camera.remove::<DepthPrepass>();
@@ -321,7 +323,7 @@ pub(crate) fn finish_loading(
     commands.spawn((
         MenuPanel,
         Text::new(""),
-        TextFont { font_size: 15.0, ..default() },
+        TextFont { font_size: FontSize::Px(15.0), ..default() },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
         Node { position_type: PositionType::Absolute, top: Val::Px(30.0), left: Val::Px(6.0), padding: UiRect::all(Val::Px(6.0)), ..default() },
         Visibility::Hidden,
@@ -329,7 +331,7 @@ pub(crate) fn finish_loading(
     commands.spawn((
         Hud,
         Text::new(""),
-        TextFont { font_size: 15.0, ..default() },
+        TextFont { font_size: FontSize::Px(15.0), ..default() },
         Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), left: Val::Px(10.0), ..default() },
     ));
 

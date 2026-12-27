@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use bevy::{prelude::*, render::view::RenderLayers};
+use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use atlas_world::lod::NodeKey;
 

@@ -54,11 +54,11 @@ pub(crate) fn screenshot_and_exit(
     time: Res<Time>,
     ready: Res<WorldReady>,
     mut camera: Query<&mut Transform, MainCamera>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     lod: Res<TerrainLod>,
     culling: Res<crate::visibility::Culling>,
-    seen: Query<&bevy::render::view::VisibleEntities, MainCamera>,
+    seen: Query<&bevy::camera::visibility::VisibleEntities, MainCamera>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let count = config().frames;
@@ -124,7 +124,7 @@ pub(crate) fn screenshot_and_exit(
         };
         let saved = shot.saved.clone();
         let mut save = save_to_disk(path);
-        commands.spawn(Screenshot::primary_window()).observe(move |captured: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>| {
+        commands.spawn(Screenshot::primary_window()).observe(move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
             save(captured);
             saved.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });

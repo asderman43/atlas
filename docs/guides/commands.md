@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-26
 code: [src/settings, src/dev/config.rs, scripts, examples]
 ---
 
@@ -116,7 +116,7 @@ scripts/reset_world.sh [--all]               # delete the saved world (slot 1, o
 ## Comparing features on and off
 
 ```bash
-atlas --gpu-culling                         # Bevy's experimental GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
+atlas --gpu-culling                         # Bevy's GPU occlusion culling on the camera (slower here; for comparison); screenshot runs log the frame time
 atlas --all-chunks                          # build and keep every chunk, in sight or not, to compare (with --command "culling off" to draw them all)
 atlas --tree-cards off                      # far trees as meshes, not impostor cards (docs/design/far-trees.md)
 atlas --tree-fade 20                        # tree crossfade seconds (default 0.4): long, to see the dither
@@ -128,7 +128,7 @@ atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows 
 ## Measuring
 
 ```bash
-scripts/setup_tracy.sh                           # once: the official Tracy 0.14.0 Linux release into tools/bin (must match Bevy 0.16's tracy-client); then tools/bin/tracy-capture -o x.tracy -f -s 30 & (before the game), tools/bin/tracy-csvexport x.tracy (-u zones, -m messages, -p plots, -g GPU), tools/bin/tracy x.tracy (GUI)
+scripts/setup_tracy.sh                           # once: the official Tracy 0.15.0 Linux release into tools/bin (must match Bevy 0.20's tracy-client); then tools/bin/tracy-capture -o x.tracy -f -s 30 & (before the game), tools/bin/tracy-csvexport x.tracy (-u zones, -m messages, -p plots, -g GPU), tools/bin/tracy x.tracy (GUI)
 atlas --vsync off                           # present without vsync: real frame cost even when the screen is blanked (also 1 fps otherwise)
 atlas --gpu-times                           # GPU time per render pass, logged at a screenshot run's shot (vary ±30% run to run on this laptop GPU: compare the best of 3)
 atlas --frame-log /tmp/f.csv                # every frame to a CSV: frame, t_s, frame_ms (real, uncapped), building (node builds in flight), playing
@@ -136,7 +136,7 @@ atlas --chunk-log /tmp/c.txt                # what happens to every chunk, and w
 atlas --record dir                          # record the whole run (F8 records in any run, to recordings/<UTC date-time>/): frames.csv (the frame log's columns + memory, camera, counts, work in flight, keys), events.csv (window moves, saves/loads, remesh batches, keys, camera jumps), hitches.txt, meta.txt, threads.csv (run and runqueue wait per thread, 250 ms); frames also carry getrusage CPU/switches/faults (os_ms is the main thread's interval: frame_ms is the render thread's) and an nvidia-smi sidecar's GPU use, clocks, temperature, throttle reasons; `dev/record.rs`, `dev::record::event` adds an event; with --features profile the slowest systems too; --hitch-ms (33) sets what a hitch is
 atlas --replay dir                          # play a recording back (`dev/replay.rs`): its camera path, E/R holds and action keys, on a fresh world, window built where it starts; exits at its end; with --record the replay is recorded too (F8 recordings miss what came before them)
 scripts/record_report.py dir                # a recording's report: percentiles, bursts, memory trend, what hitch frames share (lift), systems in them, CPU, GPU and thread-pool sections, worst frames with events; writes dir/report.txt and an HTML chart page (dir/report.html)
-atlas --default-pools                       # Bevy's default thread pools (async compute at most 4) instead of main.rs's (async 60%, IO 2, compute the rest), to compare
+atlas --default-pools                       # Bevy's own threading instead of main.rs's, to compare: its pools (async compute at most 4; ours async 60%, IO 2, compute the rest), and each schedule's systems spread over threads (ours one thread a schedule: a third faster)
 atlas --fps-cap 0                           # frame-rate cap (sleep at frame end; default 80, `dev::config::FPS_CAP`, the user's choice): with GPU headroom the hitch bursts stop (docs/research/frame-pacing.md); 0 runs flat out
 atlas --build-threads 8                     # async compute pool size (default 60% of threads; IO 2, compute the rest)
 atlas --frame-latency 1                     # frames the GPU may queue (wgpu desired_maximum_frame_latency, 1-3; Bevy's default 2)

@@ -38,7 +38,7 @@ mixed forest.
 - **Foliage** (`foliage/`): density and kinds by biome (`Kind::Cactus`,
   `Kind::Acacia`). `Tree.dry` and `Tuft.dry` fade canopies and tufts toward
   straw in `trees.rs`. Impostor atlases bake every kind (7).
-- **Grass colour** (`render/terrain/climate.rs`, `terrain.wgsl`): the terrain shader
+- **Grass colour** (`render/terrain/climate.rs`, `terrain.wesl`): the terrain shader
   can't call the generator, so a 512² RGBA8 climate map at 16 units a texel
   (8 km) is baked on the async pool around the camera, and baked again
   once the camera is 1500 from its centre. `TerrainExtension::climate`
@@ -51,7 +51,7 @@ mixed forest.
 ## Badlands
 
 Hot, dry rock (`desert + ½ savanna`, times the stone share of the blend) is
-drawn in terracotta bands by height in `terrain.wgsl`: 2.7 units each,
+drawn in terracotta bands by height in `terrain.wesl`: 2.7 units each,
 waving with two noises across the land. Each band's colour (five
 terracottas) is a hash of its index, with the stone's own brightness kept
 as shading. It is only a shader effect: the samples are still stone.
@@ -65,10 +65,10 @@ carry it (`Tree::autumn`); broadleaf, birch, bush and acacia canopies turn
 orange, red or gold (picked by the tree's tint) through `trees.rs` `leaves`,
 which keeps each colour's luminance so faces stay shaded; conifers, snags
 and cacti stay as they are. The far impostor cards do the same in
-`cards.wgsl` `leaves` on their green texels, from the tint, dryness and
+`cards.wesl` `leaves` on their green texels, from the tint, dryness and
 autumn packed into the card attribute's fourth float (`pack_leaves`, a
 hundredth apart). Before this the cards ignored `dry` (far savanna trees
 were green, near ones straw); they carry it now. The grass under autumn
-woods goes olive (`terrain.wgsl`, same formula from the climate map).
+woods goes olive (`terrain.wesl`, same formula from the climate map).
 The start keeps its neutral climate, so no autumn there; the nearest is at
 about (1114, 674) (`world_map` prints it).

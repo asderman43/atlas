@@ -1,0 +1,2 @@
+colour.png: Poly Haven "rock_face_03" (https://polyhaven.com/a/rock_face_03), CC0.
+Only its colour was changed, to the game's stone grey.
