@@ -112,7 +112,7 @@ fn caps_and_walls_are_there_where_needed_and_go() {
     world.init_resource::<Time>();
     world.insert_resource(lod());
     let gen = WorldGen::default();
-    let build = |key: NodeKey| build_mesh(key, &gen, Source { window: None, edits: Overlay::default() }, &BoundsCache::default(), ALL_FACES, &Felled::default(), None, 1);
+    let build = |key: NodeKey| build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), disk: None }, &BoundsCache::default(), ALL_FACES, &Felled::default(), None, 1);
     // What a frame's streaming does, with `change` for its middle.
     let step = |world: &mut World, what: &str, change: &mut dyn FnMut(&mut TerrainLod, &mut Commands, &mut Assets<Mesh>, &Query<&Mesh3d>, &mut Culling, &Time)| {
         let mut state: Streaming = SystemState::new(world);

@@ -69,7 +69,7 @@ The variables still work, for scripts and for builds from before the options (`s
 | `--default-pools` | `ATLAS_DEFAULT_POOLS=1` |
 | `--experiment NAME,...` | `ATLAS_EXP` |
 
-New, without a variable: `--texture-quality high|low` (11 MB or 3 of video memory), `--window WxH`
+New, without a variable: `--view-distance KM` (2 to 12, 8 by default; `view_distance` in `data/config/graphics.yaml`), `--texture-quality high|low` (11 MB or 3 of video memory), `--window WxH`
 (a frameless window of so many pixels, for pictures and timings that compare), `--data DIR` (where saves and config are, default `data`), `--fov`,
 `--mouse-sensitivity`, `--fly-speed`, `--fast-factor`, and a key for each action (`--key-dig F`).
 Scripted keys and recordings go by the default keys, whatever is bound.
@@ -122,7 +122,7 @@ atlas --tree-cards off                      # far trees as meshes, not impostor 
 atlas --tree-fade 20                        # tree crossfade seconds (default 0.4): long, to see the dither
 atlas --experiment sightlog                 # log every pass of the culling's lines, and what is wanted and not built yet (docs/memory/culling.md)
 atlas --experiment lit                      # the old lighting (it is off: docs/memory/rendering.md)
-atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog), bandterrain (red where a texture is blended from two sides); nobc (textures as on a graphics card without BC7)
+atlas --experiment noshadows,notrees        # GPU cost experiments: fullshadows (3 cascades, 2048 map) noshadows noprepass notrees nopatches (open seams), terrain shader (what is left without: `docs/research/terrain-texturing.md`) flatterrain (no texturing) leastterrain (one sample of the triangle's material) oneterrain (one sample) bareterrain (one colour, no fog), bandterrain (red where a texture is blended from two sides); nobc (textures as on a graphics card without BC7); nofarcache (far chunks neither read from `data/cache/far` nor saved)
 ```
 
 ## Measuring

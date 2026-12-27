@@ -6,6 +6,7 @@
 //! frame never waits for it.
 //!
 //! What no line meets isn't there: the stream keeps a stand-in for it ([`Sight::wants`]).
+//! Far chunks are left to another rule (`far`): the fan takes them for open air.
 //! `ATLAS_EXP=sightlog` logs each pass, and what is wanted and not built yet.
 
 use bevy::{
@@ -18,22 +19,29 @@ use atlas_mesh::Masks;
 use atlas_visibility::{fan::{Eyes, Fan, Known, HOLD}};
 use atlas_world::lod::{ancestor, NodeKey};
 
+use super::far::is_far;
 use crate::dev::{exp, span};
 
 /// What a build found out about its chunk, for the fan.
 pub(crate) struct Learned {
-    known: Known,
+    /// `None`: a far chunk's surface, which nobody asks about.
+    known: Option<Known>,
 }
 
 impl Learned {
     /// (In the build's task.)
     pub(crate) fn of(masks: Result<&Masks, bool>) -> Learned {
-        Learned { known: Known::of(masks) }
+        Learned { known: Some(Known::of(masks)) }
+    }
+
+    /// Of a far chunk with a surface: neither air nor rock, and nothing is made of its samples.
+    pub(crate) fn far_surface() -> Learned {
+        Learned { known: None }
     }
 }
 
 enum Event {
-    Learned(NodeKey, Box<Learned>),
+    Learned(NodeKey, Box<Known>),
     Forget(NodeKey),
     Chunks(Vec<NodeKey>),
 }
@@ -91,11 +99,14 @@ impl Sight {
         self.air.remove(&key);
         self.rock.remove(&key);
         match learned.known {
-            Known::Air => self.air.insert(key),
-            Known::Rock => self.rock.insert(key),
-            Known::Surface(..) => false,
+            Some(Known::Air) => self.air.insert(key),
+            Some(Known::Rock) => self.rock.insert(key),
+            Some(Known::Surface(..)) | None => false,
         };
-        self.events.push(Event::Learned(key, Box::new(learned)));
+        // A far one is open air to the fan, whatever it is (`far`).
+        if let Some(known) = learned.known.filter(|_| !is_far(key)) {
+            self.events.push(Event::Learned(key, Box::new(known)));
+        }
     }
 
     /// A chunk is gone, or its samples changed while nothing was built of it.
@@ -103,7 +114,9 @@ impl Sight {
         if self.known.remove(&key) {
             self.air.remove(&key);
             self.rock.remove(&key);
-            self.events.push(Event::Forget(key));
+            if !is_far(key) {
+                self.events.push(Event::Forget(key));
+            }
         }
     }
 
@@ -143,8 +156,12 @@ impl Sight {
     /// Which to build first, by what is lacking on the screen. `instead`: another level of it
     /// is drawn until it is there. First what lines before the camera get to and nothing is
     /// there; then what is there but coarser or finer than it should be; then the same out of
-    /// view, and last what may be in sight soon.
+    /// view, and last what may be in sight soon. No line says anything of a far one (`far`): in
+    /// view it comes after the first of these, drawn or not.
     pub(crate) fn rank(&self, key: NodeKey, instead: bool) -> u8 {
+        if is_far(key) && self.in_view(key) {
+            return 1;
+        }
         let met = self.answer.draws.contains(&key) || self.answer.asked.contains(&key);
         match (self.in_view(key), met && !instead, instead) {
             (true, true, _) => 0,
@@ -194,10 +211,15 @@ impl Sight {
         }
         let Some(mut fan) = self.fan.take() else { return came };
         let mut chunks = chunks(self);
-        chunks.sort_unstable_by_key(|k| (k.level, k.index.to_array()));
+        chunks.sort_unstable_by_key(order);
         if chunks != self.chunks {
-            self.chunks = chunks.clone();
-            self.events.push(Event::Chunks(chunks));
+            // Far ones are open air to the fan for as long as they are in its list: before it
+            // has them, so that no line finds one unknown.
+            let air = |key| Event::Learned(key, Box::new(Known::Air));
+            self.events.extend(far_only_in(&chunks, &self.chunks).map(air));
+            self.events.extend(far_only_in(&self.chunks, &chunks).map(Event::Forget));
+            self.events.push(Event::Chunks(chunks.clone()));
+            self.chunks = chunks;
         }
         let events = std::mem::take(&mut self.events);
         // Not on the async pool: there it waits behind every build under way, and what it
@@ -210,11 +232,11 @@ impl Sight {
                     Event::Learned(key, learned) => {
                         // Built again as it was: nothing is new but its samples.
                         let known = fan.known.get(&key);
-                        if known != Some(&learned.known) {
+                        if known != Some(&*learned) {
                             if known.is_some() {
                                 fan.changed(now);
                             }
-                            fan.learned(key, learned.known);
+                            fan.learned(key, *learned);
                         }
                         fan.asked.remove(&key);
                     }
@@ -239,6 +261,16 @@ impl Sight {
     }
 }
 
+/// The order [`Sight`] keeps its chunks in.
+fn order(k: &NodeKey) -> (u8, [i32; 3]) {
+    (k.level, k.index.to_array())
+}
+
+/// The far chunks of `of` that aren't in `without` (in [`order`]).
+fn far_only_in<'a>(of: &'a [NodeKey], without: &'a [NodeKey]) -> impl Iterator<Item = NodeKey> + 'a {
+    of.iter().copied().filter(|k| is_far(*k) && without.binary_search_by_key(&order(k), order).is_err())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +292,51 @@ mod tests {
         // Looking nowhere in particular, all is in view.
         sight.view.1 = None;
         assert_eq!(sight.rank(behind, true), 1);
+    }
+
+    #[test]
+    fn a_far_chunk_in_view_is_built_after_the_near_ones_in_sight() {
+        let (ahead, behind) = (NodeKey { level: 4, index: IVec3::new(0, 0, 2) }, NodeKey { level: 4, index: IVec3::new(0, 0, -2) });
+        let sight = Sight { view: (Vec3::ZERO, Some(Vec3::Z)), ..default() };
+        assert_eq!([sight.rank(ahead, false), sight.rank(ahead, true), sight.rank(behind, false), sight.rank(behind, true)], [1, 1, 4, 3]);
+    }
+
+    /// Sends passes over `chunks`, and waits for the last to come back.
+    fn passes(sight: &mut Sight, chunks: &[NodeKey], now: &mut f32) {
+        ComputeTaskPool::get_or_init(Default::default);
+        for _ in 0..20 {
+            *now += 0.02;
+            sight.turn(Vec3::new(482.0, 242.0, 100.0), Vec3::ZERO, Some(Vec3::Z), *now, |_| chunks.to_vec());
+            while !sight.task.as_ref().unwrap().is_finished() {
+                std::thread::yield_now();
+            }
+        }
+        let (fan, answer) = block_on(sight.task.take().unwrap());
+        (sight.fan, sight.answer) = (Some(fan), answer);
+    }
+
+    /// Lines go through far chunks, built or not, to what is behind them.
+    #[test]
+    fn no_line_meets_or_asks_for_a_far_chunk() {
+        let far = [0, 1].map(|z| NodeKey { level: 4, index: IVec3::new(0, 0, z) });
+        let behind: Vec<NodeKey> = (0..4).map(|i| NodeKey { level: 3, index: IVec3::new(i % 2, i / 2, 4) }).collect();
+        let chunks: Vec<NodeKey> = far.iter().chain(&behind).copied().collect();
+        let (mut sight, mut now) = (Sight::default(), 0.0);
+        // One built already, all rock; the other not yet.
+        sight.learned(far[0], Learned::of(Err(true)));
+        passes(&mut sight, &chunks, &mut now);
+        let answer = &sight.answer;
+        let said: Vec<&NodeKey> = answer.asked.iter().chain(&answer.draws).chain(&answer.keeps).chain(answer.parts.keys()).filter(|k| is_far(**k)).collect();
+        assert!(said.is_empty(), "the fan said something of far chunks: {said:?}");
+        assert!(behind.iter().any(|k| answer.asked.contains(k)), "no line got through: asked {:?}", answer.asked);
+        assert!(sight.knows(far[0]) && sight.is_bare(far[0]) && !sight.is_air(far[0]) && !sight.knows(far[1]));
+        let known = |sight: &Sight| far.map(|k| sight.fan.as_ref().unwrap().known.get(&k) == Some(&Known::Air));
+        assert_eq!(known(&sight), [true, true]);
+        sight.forget(far[0]);
+        passes(&mut sight, &chunks, &mut now);
+        assert_eq!(known(&sight), [true, true], "still in the list: still open air");
+        passes(&mut sight, &behind, &mut now);
+        assert_eq!(known(&sight), [false, false]);
     }
 
     #[test]

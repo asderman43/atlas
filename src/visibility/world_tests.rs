@@ -2,6 +2,7 @@
 //! world is built round an eye, changed, and must come to rest with all that is in sight
 //! drawn, and most of the rest not there.
 
+mod far;
 mod trees;
 
 use super::*;

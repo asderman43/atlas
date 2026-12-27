@@ -317,7 +317,7 @@ window is filled by the same function, and
   - The mesh is built in node cells and placed with a translation and a
     scale of `2^L`.
 - **Selection** (`select`):
-  - 3840-unit roots cover a 3400-unit view radius, in two rows: y index 0
+  - 3840-unit roots cover the view distance (`--view-distance`, 8000 units), in two rows: y index 0
     (y 2 up) and −1 (below y 2, where dug pits, caves and the lowlands
     reach; a node owning nothing above `GROUND_FLOOR` = −124, the bottom of
     the world, is skipped unbuilt).
@@ -574,8 +574,8 @@ about 0.9 to 1.3 ms where the triplanar blend before it took 5 to 16, in single 
 
 ### Sky
 
-There is no sky dome: the clear colour is the fog's (`app.rs` `FOG`), so far
-terrain fades into it without a seam. The sun is fixed (mid-morning,
+There is no sky dome: the clear colour is the fog's (`app.rs` `SKY`), so far
+terrain nearly fades into it (tone mapping darkens the land a little). The sun is fixed (mid-morning,
 `app.rs` `SUN`). The dome, the day-night cycle, weather, fireflies and
 animals were removed on 2026-12-12 at the user's request; the last version
 is at tag `before-sky-weather-removal`.
