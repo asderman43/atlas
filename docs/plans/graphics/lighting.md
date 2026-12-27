@@ -1,14 +1,14 @@
 ---
 status: agreed
 updated: 2026-12-27
-branch: docs/graphics-plan
+branch: feature/vertex-lighting
 ---
 
 # Graphics: vertex light and shadows
 
 ## Now
 
-- **Agreed 2026-12-27** ("implement the lighting.md", no questions). Built on the plan's own branch, with
+- **Agreed 2026-12-27** ("implement the lighting.md", no questions). Built on `feature/vertex-lighting`, with
   `feature/far-chunks` merged in: the plan needs Bevy 0.20 and the far chunks on disk.
 - Task 5c is added: the design had cross-border light and torches, but no task built them.
 - Next: task 1. After the tasks: a second agent works on speed and memory.
