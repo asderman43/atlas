@@ -1,7 +1,7 @@
 //! What the graphics card keeps to relight chunks, and the pass that does.
 //!
 //! - **Always, for the chunks there of levels 0 and 1:** their solid bits, 32 KB each, in one
-//!   buffer. Any job may so read any chunk's (light that crosses borders will).
+//!   buffer. Any job may so read any chunk's: light that crosses borders does ([`super::spread`]).
 //! - **From the first edit on:** the solid bits of edited bricks with rock, 512 bytes each, and
 //!   the table to find them by. For a frame's jobs, `C` of their footprints and 64 bytes each.
 //!
@@ -34,7 +34,7 @@ const SOLID: u64 = (CHUNK * CHUNK * 8) as u64;
 /// A brick's.
 const BRICK: u64 = 2 * ROWS as u64;
 /// Bytes and words of a vertex.
-const VERTEX: u64 = 24;
+pub(super) const VERTEX: u64 = 24;
 /// The shader's `Job`, in words; each at a multiple of what a uniform's place must be of.
 const JOB: usize = 16;
 const JOB_APART: usize = 256;
@@ -48,8 +48,8 @@ const PATIENCE: u32 = 30;
 
 #[derive(Resource, Default)]
 pub(super) struct Card {
-    slots: Slots,
-    solid: Room,
+    pub(super) slots: Slots,
+    pub(super) solid: Room,
     table: Table,
     bricks: Room,
     places: Room,
@@ -97,17 +97,14 @@ impl Card {
     fn read_news(&mut self, device: &RenderDevice, queue: &RenderQueue) -> usize {
         let mut sent = 0;
         let mut solid: HashMap<u32, Box<[u64]>> = HashMap::default();
-        for ToCard { changes, forget_edits, bricks, jobs } in std::mem::take(&mut self.news) {
+        for ToCard { changes, forget_edits, bricks, jobs, .. } in std::mem::take(&mut self.news) {
             for change in changes {
                 let (Change::Solid(key, _) | Change::Gone(key)) = change;
                 // They were for another mesh of it.
                 self.jobs.retain(|j| j.0.key != key);
                 match change {
                     Change::Solid(key, rows) => _ = solid.insert(self.slots.take(key), rows),
-                    Change::Gone(key) => {
-                        self.slots.get(key).map(|slot| solid.remove(&slot));
-                        self.slots.give_back(key);
-                    }
+                    Change::Gone(key) => self.slots.give_back(key),
                 }
             }
             if forget_edits {
@@ -122,6 +119,8 @@ impl Card {
             }
             self.jobs.extend(jobs.into_iter().map(|j| (j, 0)));
         }
+        // (One may have come and gone.)
+        solid.retain(|slot, _| self.slots.is_taken(*slot));
         let have = (self.solid.size / SOLID) as u32;
         self.solid.resize(self.slots.room(have) as u64 * SOLID, true, "chunks' solid bits", BufferUsages::STORAGE, device, queue);
         for (slot, rows) in solid {

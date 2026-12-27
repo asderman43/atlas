@@ -2,7 +2,8 @@
 //! 64 samples at a time, from the chunk's [`Masks`].
 //!
 //! Open samples under open sky have [`FULL`] light; it spreads through open samples, a level
-//! less for each. Most chunks need none of that: all open samples lie under the sky, or none.
+//! less for each (or two, where samples lie two units apart: [`Sky::losing`]). Most chunks need
+//! none of that: all open samples lie under the sky, or none.
 
 use bevy_math::Vec3;
 
@@ -14,6 +15,8 @@ pub const FULL: u8 = 15;
 /// The light in each open sample of a chunk.
 pub struct Sky {
     kind: Kind,
+    /// Levels lost a sample.
+    loss: u8,
     /// How strongly rock next to a vertex takes its light ([`Sky::occluding`]).
     occlusion: f32,
 }
@@ -33,8 +36,13 @@ struct Levels {
 impl Sky {
     /// `open_top`: whether an open sample on the chunk's top face has sky above it.
     pub fn of(masks: &Masks, open_top: bool) -> Sky {
+        Sky::losing(masks, open_top, 1)
+    }
+
+    /// [`Sky::of`], the light losing `loss` levels a sample.
+    pub fn losing(masks: &Masks, open_top: bool, loss: u8) -> Sky {
         let n = masks.size();
-        let of = |kind| Sky { kind, occlusion: 0.0 };
+        let of = |kind| Sky { kind, loss, occlusion: 0.0 };
         if !open_top {
             return of(Kind::Even(0));
         }
@@ -53,7 +61,7 @@ impl Sky {
         if shade == 0 {
             return of(Kind::Even(FULL));
         }
-        of(Kind::Uneven(Box::new(spread(masks, lit, all))))
+        of(Kind::Uneven(Box::new(spread(masks, lit, all, loss))))
     }
 
     /// The same light with ambient occlusion of this strength: the share of rock next to a vertex,
@@ -72,6 +80,43 @@ impl Sky {
             Kind::Even(l) => Some(l),
             Kind::Uneven(_) => None,
         }
+    }
+
+    /// Whether there is no light at all.
+    pub fn is_none(&self) -> bool {
+        self.even() == Some(0)
+    }
+
+    /// The open samples of row `i` (`y + n z`, as in [`Masks`]) with full light, or what is next to
+    /// it, a bit each.
+    pub fn bright(&self, masks: &Masks, i: usize) -> u64 {
+        let open = !masks.rows()[i] & u64::MAX >> (64 - masks.size());
+        match &self.kind {
+            Kind::Even(level) => if *level == FULL { open } else { 0 },
+            // Levels go down from 15 by `loss`, so the first two are told by three bits.
+            Kind::Uneven(l) => open & l.bits[if self.loss == 1 { 1 } else { 0 }][i] & l.bits[2][i] & l.bits[3][i],
+        }
+    }
+
+    /// The open samples with less light than what is next to full light, on the planes across each
+    /// axis at the samples `at`: their numbers in the buffer, and their light.
+    pub fn dim_on(&self, masks: &Masks, at: &[usize]) -> Vec<(usize, u8)> {
+        let n = masks.size();
+        if self.even() == Some(FULL) {
+            return Vec::new();
+        }
+        let (some, all) = (at.iter().fold(0, |b, x| b | 1u64 << x), u64::MAX >> (64 - n));
+        let mut out = Vec::new();
+        for i in 0..n * n {
+            let on = if at.contains(&(i % n)) || at.contains(&(i / n)) { all } else { some };
+            let mut dim = !masks.rows()[i] & !self.bright(masks, i) & on;
+            while dim != 0 {
+                let at = dim.trailing_zeros() as usize + n * i;
+                out.push((at, self.level(at)));
+                dim &= dim - 1;
+            }
+        }
+        out
     }
 
     /// The light in sample `i` of the buffer: none in a solid one, where the light is uneven.
@@ -144,24 +189,24 @@ impl Levels {
 }
 
 /// Light spread from the samples under the sky (`lit`, a row per `y + n z`).
-fn spread(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
+fn spread(masks: &Masks, lit: Vec<u64>, all: u64, loss: u8) -> Levels {
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("avx2") {
         // SAFETY: the processor has it.
-        return unsafe { spread_avx2(masks, lit, all) };
+        return unsafe { spread_avx2(masks, lit, all, loss) };
     }
-    spread_plain(masks, lit, all)
+    spread_plain(masks, lit, all, loss)
 }
 
 /// The same code, four rows at once.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn spread_avx2(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
-    spread_plain(masks, lit, all)
+fn spread_avx2(masks: &Masks, lit: Vec<u64>, all: u64, loss: u8) -> Levels {
+    spread_plain(masks, lit, all, loss)
 }
 
 #[inline(always)]
-fn spread_plain(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
+fn spread_plain(masks: &Masks, lit: Vec<u64>, all: u64, loss: u8) -> Levels {
     let n = masks.size();
     let mut dark: Vec<u64> = masks.rows().iter().zip(&lit).map(|(r, l)| !r & all & !l).collect();
     let mut bits = [lit.clone(), lit.clone(), lit.clone(), lit.clone()];
@@ -173,7 +218,7 @@ fn spread_plain(masks: &Masks, lit: Vec<u64>, all: u64) -> Levels {
     let mut first = true;
     // The planes of `last` with anything in them.
     let mut held = vec![true; n];
-    for level in (1..FULL).rev() {
+    for level in (1..=FULL - loss).rev().step_by(loss as usize) {
         let near: Vec<bool> = (0..n).map(|z| planes[z] || !first && (z > 0 && planes[z - 1] || z + 1 < n && planes[z + 1])).collect();
         let mut any = false;
         for z in 0..n {

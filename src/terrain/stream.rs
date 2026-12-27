@@ -30,7 +30,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, land::edited, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{around::loss, generator::WorldGen, light::{light_at, torch_light}, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, land::edited, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -165,6 +165,9 @@ struct Source {
     edits: Overlay,
     /// The edits its light can see, from toward the sun too (`land::edited`).
     sunward: Overlay,
+    /// The cells of its buffer that torches' flames are in, if the build is to give their light: on
+    /// a graphics card that can't.
+    torches: Vec<IVec3>,
     /// Where it is read from and saved to: of a far node with no edits in reach.
     disk: Option<Arc<FarCache>>,
 }
@@ -390,7 +393,7 @@ impl TerrainLod {
         let sunward = edits.overlay(lo, hi);
         // Edits toward the sun change its light: it is then neither read nor saved.
         let disk = self.far_cache.clone().filter(|_| is_far(key) && sunward.is_empty());
-        Source { window, edits: edits_for(key, edits), sunward, disk }
+        Source { window, edits: edits_for(key, edits), sunward, torches: self.relight.torches_to_build(key), disk }
     }
 
     /// Moves the window. The chunks it owned and now owns have the same
@@ -554,6 +557,9 @@ impl TerrainLod {
         span!("install node");
         let Built { parts, bounds, learned, buried, grass, groups, faces, trees, relight } = built;
         self.relight.gone(key);
+        if let Some(relight::Kept::Plain { solid, news }) = relight {
+            self.relight.plain(key, solid, news);
+        }
         // A stand-in: the ground goes, the trees may stay.
         let leaves = learned.is_none();
         let was_built = self.resident.contains_key(&key) && !self.beyond.contains(&key);
@@ -951,7 +957,11 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
     }) else {
         return Built::uniform(cache.known_uniform(key).unwrap_or(false));
     };
-    let make::Made { masks, ground, trees, faces } = make::make(key, gen, &buffer, &source.sunward, cache, felled);
+    let make::Made { masks, sky, mut ground, trees, faces } = make::make(key, gen, &buffer, &source.sunward, cache, felled);
+    if let Some(ground) = ground.as_mut().filter(|_| !source.torches.is_empty()) {
+        let light = torch_light(&buffer, &source.torches, loss(key.level));
+        ground.torch_by(|p| light_at(&light, &buffer, p));
+    }
     // Grass and cave mushrooms at level 0 only; the shader fades them out
     // well before it ends.
     let tufts = {
@@ -969,7 +979,7 @@ fn build_mesh(key: NodeKey, gen: &WorldGen, mut source: Source, cache: &BoundsCa
         // The fan never asks what a far chunk's surface is like.
         if is_far(key) && ground.is_some() { Learned::far_surface() } else { Learned::of(Ok(&masks)) }
     };
-    let relight = relight::Kept::of(key, ground.as_ref(), masks, source.sunward.stamp());
+    let relight = relight::Kept::of(key, gen, cache, ground.as_ref(), masks, &sky, source.sunward.stamp());
     Built { relight, ..assemble(key, cache, cards, Contents { ground, trees, tufts, faces, learned }) }
 }
 
@@ -1279,7 +1289,7 @@ mod tests {
         let key = NodeKey { level: 0, index: IVec3::new(-13, 0, -4) };
         let cache = BoundsCache::default();
         let buffer = node_buffer(key, &gen, &Overlay::default(), &cache).expect("a node with a surface");
-        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), sunward: Overlay::default(), disk: None }, &cache, ALL_FACES, &Felled::default(), None, 1);
+        let built = build_mesh(key, &gen, Source { window: None, edits: Overlay::default(), sunward: Overlay::default(), torches: Vec::new(), disk: None }, &cache, ALL_FACES, &Felled::default(), None, 1);
         let ground: Vec<&BuiltPart> = built.parts.iter().filter(|p| p.seam.is_none()).collect();
         assert_eq!(ground.len(), 1);
         assert_eq!(ground[0].triangles, flying_edges::mesh_chunk(&buffer).triangle_count());

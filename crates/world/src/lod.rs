@@ -12,6 +12,7 @@ use bevy_platform::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::{
+    around::Ground,
     edits::Overlay,
     generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
     land::LandCache,
@@ -378,6 +379,7 @@ pub struct BoundsCache {
     bounds: Arc<Mutex<HashMap<(u8, IVec2), Bounds>>>,
     columns: ColumnCache,
     land: LandCache,
+    ground: Ground,
 }
 
 impl BoundsCache {
@@ -387,6 +389,11 @@ impl BoundsCache {
     /// The land's shadow of recent footprints, shared like the columns.
     pub fn land(&self) -> &LandCache {
         &self.land
+    }
+
+    /// The ground where no chunk is known, for light that crosses borders; shared too.
+    pub fn ground(&self) -> &Ground {
+        &self.ground
     }
 
     fn get(&self, key: NodeKey) -> Option<Bounds> {

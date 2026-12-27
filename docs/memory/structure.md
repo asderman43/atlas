@@ -16,7 +16,7 @@ A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 
 - `crates/voxel` (`atlas-voxel`): `Sample`, `VoxelBuffer`, `Material`, `ISO`/`S_MAX`/`CROSSING`/`RAMP`, `density_from_distance`, `APRON`, `chunk_stride`, and `crossing_t` / `sample_gradient`. These are the rules for where the ground lies between samples: anything that must meet the drawn terrain exactly uses them.
 - `crates/mesh` (`atlas-mesh`): flying edges, `Masks`, tables, caps (seams), transition patches (out of use), `Surface`, test maps.
-- `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, the sun's direction and the land's shadow, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
+- `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, what lies round a chunk for light that crosses borders (`around`), the sun's direction and the land's shadow, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 - `crates/visibility` (`atlas-visibility`, over world): what can be seen. `fan/` (lines from the eye), `words.rs` (what each chunk keeps of its samples for them), `grid.rs`, `crests.rs`, `objects/` (trees and what else stands or hangs: which chunks it touches, and which of it is drawn). The game side is `src/visibility/` (`docs/memory/culling.md`).
 - `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), the replay format (`replay`: a recording's frames.csv as a camera path and keys) (`docs/guides/perf-tooling.md`).
 
@@ -35,7 +35,7 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
   - `terrain/` (`stream.rs`: LOD streaming; `standing.rs`: trees of chunks that aren't there; `window.rs`: the moving window and remeshing);
   - `visibility/` (`Culling`, a resource of its own: each node's cull data, the cull pass `cull_terrain`, the stand-ins seen into; the stream tells it when a node is built or gone and asks it which buried nodes to build; `objects.rs`: which groups of trees the camera sees; `world_tests.rs` and `world_tests/trees.rs` run streaming and culling headless on a world dug into and loaded over);
   - `play/` (`camera`, `cursor`, `tools`);
-  - `render/` (`terrain/`, `foliage/`, `light/`, `relight/` (light written anew on the card after an edit); `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
+  - `render/` (`terrain/`, `foliage/`, `light/`, `relight/` (light written on the card: after an edit, over the borders of chunks, torches'); `draw.rs`: the F7 debug draw modes, the terrain/tree/card materials' pipeline key: faces and wire are shader defs and `PolygonMode::Line` in their own pipelines, normal mode leaves the pipelines untouched).
 
 ## Wiring and loading
 

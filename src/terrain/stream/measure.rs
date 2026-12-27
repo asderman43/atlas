@@ -18,7 +18,7 @@ const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
 
 /// Builds a node as streaming does.
 pub fn build(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache) -> Built {
-    build_mesh(key, gen, Source { window: None, edits: edits.clone(), sunward: edits.clone(), disk: None }, cache, ALL_FACES, &Felled::default(), Some(EXTENTS), 1)
+    build_mesh(key, gen, Source { window: None, edits: edits.clone(), sunward: edits.clone(), torches: Vec::new(), disk: None }, cache, ALL_FACES, &Felled::default(), Some(EXTENTS), 1)
 }
 
 /// FNV-1a, 64 bits.

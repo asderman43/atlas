@@ -96,16 +96,19 @@ fn light_is_spread_as_the_world_does() {
     });
     check("cave", &cave);
     let masks = Masks::of_buffer(&cave);
-    for open_top in [false, true] {
-        let (sky, light) = (Sky::of(&masks, open_top), atlas_world::light::sky_light(&cave, open_top));
+    for (open_top, loss) in [(false, 1), (true, 1), (true, 2)] {
+        let (sky, light) = (Sky::losing(&masks, open_top, loss), atlas_world::light::sky_light(&cave, open_top, loss));
+        let on = |i: usize| [i % 64, i / 64 % 64, i / 4096].iter().any(|v| [0, 3, 63].contains(v));
+        let dim: Vec<(usize, u8)> = (0..64 * 64 * 64).filter(|&i| on(i) && !cave.samples()[i].is_solid() && light[i] < 15 - loss).map(|i| (i, light[i])).collect();
+        assert_eq!(sky.dim_on(&masks, &[0, 3, 63]), dim, "open top {open_top}, {loss} levels a sample");
         let mut seen = std::collections::HashSet::new();
         for i in 0..40_000u32 {
             // All over the chunk, on samples and between them.
             let p = Vec3::new((i * 37 % 641) as f32, (i * 91 % 643) as f32, (i * 53 % 647) as f32) * 0.1;
             let (got, want) = (sky.at(&masks, p), atlas_world::light::light_at(&light, &cave, p));
-            assert_eq!(got, want, "at {p}, open top {open_top}");
+            assert_eq!(got, want, "at {p}, open top {open_top}, {loss} levels a sample");
             seen.insert((want * 15.0).round() as u32);
         }
-        assert!(!open_top || seen.len() == 16, "light of {} levels only", seen.len());
+        assert!(!open_top || seen.len() * loss as usize >= 16, "light of {} levels only", seen.len());
     }
 }

@@ -19,8 +19,9 @@ use bevy::{
     winit::WinitPlugin,
 };
 
-use super::super::{card::Card, RelightPlugin, Support};
+use super::super::{card::Card, spread::Lights, RelightPlugin, Support};
 use crate::{
+    render::light::torches::Torches,
     terrain::{stream::{stream_terrain, TerrainLod}, window::{build_window, remesh_dirty_chunks, DirtyChunks, WORLD_CHUNKS}},
     visibility::{cull_terrain, Culling},
 };
@@ -50,6 +51,7 @@ pub(super) fn app() -> Option<App> {
     app.add_plugins((RenderDiagnosticsPlugin, RelightPlugin))
         .init_resource::<DirtyChunks>()
         .init_resource::<Culling>()
+        .init_resource::<Torches>()
         .add_systems(Update, (remesh_dirty_chunks, stream_terrain, cull_terrain).chain());
     while app.plugins_state() == PluginsState::Adding {
         std::thread::sleep(Duration::from_millis(1));
@@ -78,7 +80,7 @@ pub(super) fn rest(app: &mut App, what: &str) {
     let mut still = 0;
     while still < 60 {
         app.update();
-        let waiting = app.sub_app(RenderApp).world().resource::<Card>().waiting();
+        let waiting = app.sub_app(RenderApp).world().resource::<Card>().waiting() + app.sub_app(RenderApp).world().resource::<Lights>().waiting();
         let w = app.world();
         let lod = w.resource::<TerrainLod>();
         let (built, wanted) = lod.start_progress();

@@ -6,7 +6,7 @@ use std::{cell::LazyCell, sync::Arc};
 
 use atlas_mesh::{caps::Outline, chunk, sky::Sky, sun::Sun, Masks, Packed};
 use atlas_voxel::VoxelBuffer;
-use atlas_world::{edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{around::loss, edits::{bits::EditBits, Overlay}, foliage::{place, Felled, Tree as Plant}, generator::WorldGen, land::{edited, Footprint, LandShadow}, lod::{BoundsCache, NodeKey}, terrain::CHUNK};
 use bevy::math::Vec3;
 
 use super::caps::Faces;
@@ -14,6 +14,8 @@ use crate::dev::span;
 
 pub(super) struct Made {
     pub(super) masks: Masks,
+    /// The sky light its vertices have.
+    pub(super) sky: Sky,
     pub(super) ground: Option<Packed>,
     pub(super) trees: Vec<Plant>,
     pub(super) faces: Faces,
@@ -33,7 +35,7 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
     let open_top = cache.lowest_ground(key).is_none_or(|ground| top > ground - 2.0);
     let light = {
         span!("node: sky light");
-        Sky::of(&masks, open_top).occluding(occlusion_of(key.level))
+        Sky::losing(&masks, open_top, loss(key.level)).occluding(occlusion_of(key.level))
     };
     let edits = (!sunward.is_empty()).then(|| {
         span!("node: edit bits");
@@ -61,7 +63,7 @@ pub(super) fn make(key: NodeKey, gen: &WorldGen, buffer: &VoxelBuffer, sunward: 
         span!("node: outlines");
         if crate::dev::exp("nopatches") { Faces::Open } else { faces_of(buffer, &masks, &light, &sun, ground.is_none()) }
     };
-    Made { masks, ground, trees, faces }
+    Made { masks, sky: light, ground, trees, faces }
 }
 
 /// How strongly ambient occlusion takes the sky light of a node of this level

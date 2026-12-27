@@ -2,6 +2,7 @@
 //! LOD selection, sky light, the land's shadow, foliage placement and saves. Pure: the game
 //! wraps it in systems. (What can be seen is `atlas-visibility`.)
 
+pub mod around;
 pub mod edits;
 pub mod far;
 pub mod foliage;

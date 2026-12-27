@@ -1,9 +1,9 @@
 //! What the test on a graphics card (`render/relight/tests.rs`) asks of the terrain: the chunks
 //! that can be relit, and what a build of one gives now.
 
-use atlas_mesh::Packed;
+use atlas_mesh::{Masks, Packed};
 use atlas_world::{edits::EditStore, foliage::Felled, land::edited::light_box, lod::{node_buffer, BoundsCache, NodeKey}};
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{super::{caps::Faces, edits_for, make::make}, Chunk, TerrainLod};
 
@@ -19,6 +19,23 @@ impl TerrainLod {
             [(None, c.ground)].into_iter().chain(caps).collect()
         };
         self.relight.chunks.iter().map(|(k, c)| (*k, c.build, of(c))).collect()
+    }
+
+    /// Every chunk whose samples light may be worked out from, or was for one that is there: what
+    /// they are now.
+    pub(crate) fn light_sources(&self, edits: &EditStore) -> HashMap<NodeKey, Result<Masks, bool>> {
+        let cache = BoundsCache::default();
+        let known = self.relight.borders.sources();
+        let of = |key: NodeKey| match node_buffer(key, &self.gen, &edits_for(key, edits), &cache) {
+            Some(buffer) => Ok(Masks::of_buffer(&buffer)),
+            None => Err(cache.known_uniform(key).unwrap()),
+        };
+        known.into_iter().map(|key| (key, of(key))).collect()
+    }
+
+    /// Those one chunk's light is to be worked out from.
+    pub(crate) fn light_sources_of(&self, key: NodeKey) -> Vec<NodeKey> {
+        self.relight.borders.sources_of(key)
     }
 
     /// The same meshes of a chunk built now, from nothing but the edits.

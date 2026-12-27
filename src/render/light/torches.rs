@@ -1,9 +1,11 @@
 //! Torches you place (`docs/design/caves-and-mountains.md` §3): Q at the cursor
 //! leaves one, or takes back the one there. Each is a stick with a glowing
-//! flame and the lantern's warm light, left behind. They are saved with the
+//! flame, left behind. The terrain has their light in its vertices
+//! (`render/relight/spread.rs`), any number of them. They are saved with the
 //! world (save version 12) and go with the ground dug from under them.
 //!
-//! Lights are capped: only the [`LIT`] torches nearest the camera, within
+//! In the old lighting (`--experiment lit`) each is a point light, and those
+//! are capped: only the [`LIT`] torches nearest the camera, within
 //! [`LIT_REACH`], shine; the rest show their flame alone. Clustered forward
 //! lighting copes with a few dozen point lights, not with hundreds.
 
@@ -29,6 +31,13 @@ impl Torches {
         self.0.len() != n
     }
 }
+
+/// Where the flame of a torch with its foot at `foot` is.
+pub(crate) fn flame(foot: Vec3) -> Vec3 {
+    foot + Vec3::Y * FLAME
+}
+
+const FLAME: f32 = 0.92;
 
 /// How close to a torch Q must point to take it back.
 pub const TAKE_REACH: f32 = 1.5;
@@ -94,7 +103,7 @@ fn spawn_torches(mut commands: Commands, torches: Res<Torches>, assets: Option<R
                 t.spawn((Mesh3d(assets.stick.clone()), MeshMaterial3d(assets.wood.clone()), Transform::from_xyz(0.0, 0.4, 0.0), NotShadowCaster));
                 // A diamond: the cube on its corner.
                 let tilt = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4) * Quat::from_rotation_x(0.6155);
-                t.spawn((Mesh3d(assets.flame.clone()), MeshMaterial3d(assets.fire.clone()), Transform::from_xyz(0.0, 0.92, 0.0).with_rotation(tilt), NotShadowCaster));
+                t.spawn((Mesh3d(assets.flame.clone()), MeshMaterial3d(assets.fire.clone()), Transform::from_xyz(0.0, FLAME, 0.0).with_rotation(tilt), NotShadowCaster));
                 t.spawn((
                     TorchLight,
                     PointLight { intensity: LIGHT.0, range: LIGHT.1, color: LIGHT.2, shadow_maps_enabled: false, ..default() },

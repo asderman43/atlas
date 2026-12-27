@@ -5,9 +5,10 @@
 //! `cargo test --release -p atlas --lib relit -- --nocapture` prints what it costs too
 //! (`WGPU_BACKEND=dx12` for DirectX).
 
+mod borders;
+mod plain;
 mod world;
 
-use atlas_mesh::Packed;
 use atlas_world::{edits::EditStore, terrain::CHUNK};
 use bevy::{
     diagnostic::{DiagnosticPath, DiagnosticsStore},
@@ -16,9 +17,14 @@ use bevy::{
 };
 
 use super::*;
+use crate::render::light::torches::Torches;
+use plain::Lighting;
 use world::{app, edit, read_back, rest, start};
 
 /// What a comparison found: vertices, and those whose `s` is a step or more from a build's.
+/// Then their sky light (of 126 steps) and torch light (of 15) against the plain way
+/// ([`plain`]): how many are off, and by how much at most; caps' sky light apart, whose occlusion
+/// is only nearly the ground's.
 #[derive(Clone, Copy, Debug, Default)]
 struct Found {
     meshes: usize,
@@ -27,28 +33,64 @@ struct Found {
     more_off: usize,
     /// Vertices whose `s` is another than when last compared, in chunks not built since.
     rewritten: usize,
+    sky_off: (usize, u8),
+    cap_sky_off: (usize, u8),
+    torch_off: (usize, u8),
+    /// Vertices torches light, and those with other sky light than their chunk alone gives them.
+    torch_lit: usize,
+    over_borders: usize,
 }
+
+impl Found {
+    /// Panics if any light is off by more than rounding.
+    fn check(&self, what: &str) {
+        assert!(self.more_off == 0 && self.one_off * 1000 < self.vertices, "{what}, the sun: {self:?}");
+        assert!(self.sky_off.1 <= 1 && self.sky_off.0 * 1000 < self.vertices, "{what}, the sky: {self:?}");
+        assert!(self.torch_off.1 <= 1 && self.torch_off.0 * 1000 < self.vertices, "{what}, torches: {self:?}");
+        assert!(self.cap_sky_off.1 <= 40, "{what}, caps: {self:?}");
+    }
+}
+
+fn note(off: &mut (usize, u8), by: u8) {
+    *off = (off.0 + (by > 0) as usize, off.1.max(by));
+}
+
+/// One world on the card at a time: they take a GB each.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Per chunk its build, and every `s` of its ground.
 type Suns = HashMap<NodeKey, (u32, Vec<u8>)>;
 
-/// Every chunk that can be relit and its caps, held to a build from the same edits. All but
-/// `s` is to be the same to the bit.
+/// Every chunk that can be relit and its caps, held to a build from the same edits, and their sky
+/// and torch light to the plain way. All else is to be the same to the bit.
 fn compare(app: &App, what: &str, last: &mut Suns) -> Found {
     let lod = app.world().resource::<TerrainLod>();
     let edits = app.world().resource::<EditStore>();
     let chunks = lod.relightable();
     let ids: Vec<AssetId<Mesh>> = chunks.iter().flat_map(|c| c.2.iter().map(|m| m.1)).collect();
     let mut on_card = read_back(app, &ids).into_iter();
+    let samples = lod.light_sources(edits);
+    let torches = app.world().get_resource::<Torches>().map_or(&[][..], |t| &t.0);
+    let lighting = Lighting { gen: &lod.gen, world: &samples, torches };
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let fresh: HashMap<NodeKey, (Packed, [Option<Packed>; 6])> = std::thread::scope(|s| {
-        let work = || std::iter::from_fn(|| chunks.get(next.fetch_add(1, Ordering::Relaxed))).map(|c| (c.0, lod.built_afresh(c.0, edits))).collect::<Vec<_>>();
+    let one = |key: NodeKey| {
+        let (mut ground, caps) = lod.built_afresh(key, edits);
+        let alone: Vec<i8> = ground.normals.iter().map(|n| n[3]).collect();
+        let levels = lighting.levels(key, &lod.light_sources_of(key));
+        ground.light_by(samples[&key].as_ref().unwrap(), [1.5, 0.75][key.level as usize], |p| levels.at(&levels.sky, p) / 15.0);
+        let over = ground.normals.iter().zip(alone).filter(|(n, a)| n[3].abs_diff(*a) > 1).count();
+        (ground, caps, levels, over)
+    };
+    let fresh: HashMap<NodeKey, _> = std::thread::scope(|s| {
+        let work = || std::iter::from_fn(|| chunks.get(next.fetch_add(1, Ordering::Relaxed))).map(|c| (c.0, one(c.0))).collect::<Vec<_>>();
         let threads: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
         threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     let mut found = Found::default();
+    let mut told = 0;
     for (key, build, meshes) in &chunks {
-        let (ground, caps) = &fresh[key];
+        let (ground, caps, levels, over) = &fresh[key];
+        found.over_borders += over;
         for (face, _) in meshes {
             let got = on_card.next().unwrap();
             let want = face.map_or(ground, |f| caps[f].as_ref().expect("a cap where there is one"));
@@ -59,16 +101,28 @@ fn compare(app: &App, what: &str, last: &mut Suns) -> Found {
                 let had = last.insert(*key, (*build, suns.clone())).filter(|h| h.0 == *build);
                 found.rewritten += had.map_or(0, |h| h.1.iter().zip(&suns).filter(|(a, b)| a != b).count());
             }
+            let lights = match face {
+                Some(face) => levels.cap(want, face / 2, ground),
+                None => ground.positions.iter().zip(&ground.normals).map(|(p, n)| Some((n[3].unsigned_abs(), levels.at(&levels.torch, Vec3::from(*p)).round() as u8))).collect(),
+            };
             for (v, got) in got.iter().enumerate() {
                 let want = want.vertex(v);
-                assert_eq!((&got[..5], got[5] & 0xf0ff_ffff), (&want[..5], want[5] & 0xf0ff_ffff), "{what}: {key:?}, cap {face:?}, vertex {v}: more than its sun is another");
-                let off = (got[5] >> 24 & 15).abs_diff(want[5] >> 24 & 15);
+                let sign = |n: u32| (n as i32) < 0;
+                assert_eq!((&got[..3], got[3] & 0xff_ffff, sign(got[3]), got[4], got[5] & 0xff_ffff), (&want[..3], want[3] & 0xff_ffff, sign(want[3]), want[4], want[5] & 0xff_ffff), "{what}: {key:?}, cap {face:?}, vertex {v}: more than its light is another");
+                let (sun, torch) = ((got[5] >> 24 & 15) as u8, (got[5] >> 28) as u8);
+                let sky = ((got[3] >> 24) as u8 as i8).unsigned_abs();
+                let (sky_want, torch_want) = lights[v].unwrap_or((sky, torch));
+                let off = (sun.abs_diff((want[5] >> 24 & 15) as u8), sky.abs_diff(sky_want), torch.abs_diff(torch_want));
                 found.vertices += 1;
-                found.one_off += (off == 1) as usize;
-                found.more_off += (off > 1) as usize;
-                if off > 1 && found.more_off <= 5 {
+                found.one_off += (off.0 == 1) as usize;
+                found.more_off += (off.0 > 1) as usize;
+                note(if face.is_some() { &mut found.cap_sky_off } else { &mut found.sky_off }, off.1);
+                note(&mut found.torch_off, off.2);
+                found.torch_lit += (torch > 0) as usize;
+                if (off.0 > 1 || off.1 > 1 && face.is_none() || off.2 > 1) && told < 8 {
+                    told += 1;
                     let at = key.to_world(Vec3::from_array([0, 1, 2].map(|i| f32::from_bits(got[i]))));
-                    eprintln!("{what}: {key:?}, cap {face:?}, at {at}: s {} on the card, {} built", got[5] >> 24 & 15, want[5] >> 24 & 15);
+                    eprintln!("{what}: {key:?}, cap {face:?}, at {at}: on the card s {sun}, sky {sky}, torch {torch}; s {} built, sky {sky_want} and torch {torch_want} the plain way", want[5] >> 24 & 15);
                 }
             }
         }
@@ -104,6 +158,7 @@ fn shadow(app: &App, foot: Vec3) -> (f32, usize) {
 
 #[test]
 fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut app) = app() else { return };
     let card = app.world().resource::<RenderAdapterInfo>();
     eprintln!("on {} by {:?}", card.name, card.backend);
@@ -115,7 +170,7 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
     let [solid, edits] = video(&app);
     assert!(solid > 0 && edits == 0, "before any edit: {solid} bytes of chunks, {edits} of edits");
     let mut suns = Suns::default();
-    assert!(compare(&app, "built", &mut suns).more_off == 0);
+    compare(&app, "built", &mut suns).check("built");
 
     let builds = |app: &App| app.world().resource::<TerrainLod>().relightable().into_iter().map(|c| (c.0, c.1)).collect::<HashMap<_, _>>();
     let ground = |x: f32, z: f32| gen.shape(x, z).height;
@@ -156,7 +211,7 @@ fn a_relit_chunk_is_as_a_build_after_the_same_edits() {
         tool(&mut app);
         rest(&mut app, what);
         let found = compare(&app, what, &mut suns);
-        assert!(found.more_off == 0 && found.one_off * 1000 < found.vertices, "{what}: {found:?}");
+        found.check(what);
         let relit = app.world().resource::<TerrainLod>().relight.relit - before;
         let now = builds(&app);
         let rebuilt: Vec<NodeKey> = now.iter().filter(|(k, b)| had.get(*k).is_some_and(|h| h != *b)).map(|(k, _)| *k).collect();

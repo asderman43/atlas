@@ -17,8 +17,7 @@ branch: feature/vertex-lighting
 - Task 2 done: the near sweep (`atlas-mesh/src/sun.rs`); chunks and caps carry `s`, not drawn yet. Trial 3
   (a border under an arch) is not run.
 - Task 3 done: the terrain draws the light, without tone mapping; GPU 0.06 ms more (*measured*, best of 3, a
-  mountain view). Trees and grass wait for task 6. Sky light stops at chunk borders until 5c: a dug pit is
-  black below the border.
+  mountain view). Trees and grass wait for task 6.
 - Task 4 done: occlusion at levels 0 and, halved, 1 (`atlas-mesh/src/occlusion.rs`). **Trial 4 is not met**
   (*measured*, `chunk_speed`, against `71ee41e`): 3.3 ms added a chunk on average, 2.6 of it the land
   columns, which this run works out afresh for every chunk and the game once a footprint and level. The
@@ -41,7 +40,24 @@ branch: feature/vertex-lighting
   - **Trial 7, not met:** a pass costs about 50 to 70 us of the render thread whatever is in it (DX12 110 to
     170), so one relit chunk alone is far over 5 us; DX12 takes 9 to 12 us a mesh more. The first edit in a
     place asks the generator for its footprints: 16 ms for 13, on the compute pool.
-- Next: task 5c. After the tasks: a second agent works on speed and memory.
+- Task 5c done: sky light crosses chunk borders and torches shine, levels 0 and 1, caps too
+  ([rendering](../../memory/rendering.md), "Light over the borders"). *Measured*, same machine, release:
+  - **Equal to a plain spread** through the joined world, read back after digs, builds, 40 torches put and taken
+    and flights to three places, on Vulkan and DX12: no vertex of the ground off, of up to 1.8 million, in sky or
+    torch light. **Caps are only near:** at most 1,830 of their vertices off, by up to 38 of 126, as their
+    occlusion needs a normal they don't have.
+  - **Flying** at 43 units a second (Vulkan): 330 of 815 new chunks needed the card, and 895 jobs were for
+    chunks asked again. None was drawn before it was lit. 0.42 ms of card time a pass, about 0.19 a job; in the
+    test above 0.87 to 0.98 (DX12) and 1.37 to 1.47 (Vulkan, **over the 1 ms**; perhaps a low clock, not looked into).
+  - **The frame's thread:** 0.36 ms in the middle, 2.2 at 99 %, 2.7 at most. For the speed pass.
+  - **Video memory 1.9 MB, not 100 KB:** the bits of one region alone are 110 KB, and four jobs run side by side.
+  - **Not free over all open land:** a chunk is skipped only where nothing dark lies at its border, and caves
+    do nearly everywhere: 40 % of new chunks went to the card on that flight. Over lower land it was 52 and 61 %
+    before the last cut in which chunks are asked for; not flown again since.
+  - **Seen, not solved:** where light runs out, some hard edges stand on a smooth cave wall. They follow very thin
+    triangles beside a solid sample: their corners are nearly in one place, but each takes the light of its own open
+    samples (`open_mean`), a level or two apart. Not at chunk borders. Changing it changes the mesher's rule too.
+- Next: task 6. After the tasks: a second agent works on speed and memory.
 
 Part of the [graphics plan](../graphics.md); other ways in [vertex-lighting](../../research/vertex-lighting.md).
 
@@ -83,7 +99,7 @@ add light there.** The torches the game already has (Q) are such sources.
   sample through open air, 15 in all, which `sky.rs` already does inside a chunk. So only the
   chunks next to one can light it.
 
-### Light across chunk borders, and torches (proposed, not tried)
+### Light across chunk borders, and torches
 
 One compute pass on the card does both, the same one that [relights after an edit](#relighting-after-an-edit-on-the-graphics-card).
 **No mesh is rebuilt for light**; only light bytes are written.
@@ -92,16 +108,16 @@ One compute pass on the card does both, the same one that [relights after an edi
   kept on the card, and the torches in reach. A chunk not loaded counts by the generator's height:
   open above the ground, solid below.
 - **Spread:** 15 steps over rows of bits, as `sky.rs` does, once for sky and once for torches. A
-  level is lost a sample, and rock stops it, so torch light goes round corners and not through walls.
+  level is lost a unit (two a sample at level 1), and rock stops it, so torch light goes round corners
+  and not through walls.
 - **Out, per vertex:** the sky level into `normal.w` (with occlusion; the sign stays the flat
   flag), and `weights2.w` split into 4 bits of sun `s` and 4 of torch `t`, unpacked in the vertex
   shader before blending. The vertex stays 24 bytes.
 - **When:** for a new chunk before its first frame, and for the chunks within 15 samples of a dig,
-  build or torch. Chunks in open daylight with no torch near are skipped.
+  build or torch. Chunks with nothing dark at a border and no torch near are skipped.
 - **Changes:** a torch reaches 15 units, not the 22 of today's point light, and the cap of 24 lit
   torches goes. Levels 2 and up keep their in-chunk light, so a far cave mouth may look boxy.
-- **Cost** (*estimated*): under 1 ms of card time a chunk, about 100 KB of scratch video memory.
-  Measure it in phase 0 with the relight.
+- **Cost:** see "Now", task 5c.
 
 ## Two tests a vertex: `s` is the product
 
@@ -261,7 +277,7 @@ chunk against under 0.05 ms.
 | 4 ✓ | Ambient occlusion | trial 4; equal bytes on shared faces at one level |
 | 5a ✓ | Edits: dug tops, edit bits, far cache rule | a hole dug 119 steps sunward changes a point's shade, at 121 not |
 | 5b ✓ | Relight: `STORAGE` on the slabs, jobs, solid bits and `C` on the card, the compute shader | a relit chunk read back equals a fresh build after the same edits, in any order, within 1 of 15; trials 5 and 7 |
-| 5c | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
+| 5c ✓ | Sky light across chunk borders, and torches, in the pass of 5b; `s` and torch light four bits each | a cave through a chunk border is lit the same on both sides; a torch lights round a corner, not through a wall; no light source and no sky: black |
 | 6 | Tree light, standing trees and cards | a forest behind a mountain is dark at every distance |
 | 7 | `docs/memory/{rendering,mesher,lod-streaming,saves,foliage}.md` | `python scripts/check_docs.py` |
 

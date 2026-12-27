@@ -44,7 +44,7 @@ pub struct Packed {
     /// How much of each material, channels 0 to 3 and 4 to 6. The last byte of the second is no
     /// weight: moss, channel 7, is what the others leave of 1. It holds two lights of four bits
     /// each, 0 to 15 ([`sun_torch`]): low, `s`, how much of the sun reaches the vertex
-    /// ([`crate::sun`]); high, `t`, torch light (0 for now).
+    /// ([`crate::sun`]); high, `t`, torch light (0 but by [`Packed::torch_by`]: the graphics card writes it).
     pub weights: [Vec<[u8; 4]>; 2],
     pub indexes: Indexes,
     /// The box round the positions.
@@ -86,10 +86,23 @@ impl Packed {
 
     /// Lights every vertex by the sky light of its node, occluded as `sky` says.
     pub fn light(&mut self, masks: &Masks, sky: &Sky) {
+        self.light_by(masks, sky.occlusion(), |p| sky.at(masks, p));
+    }
+
+    /// Lights every vertex by the light (0 to 1) `at` gives at its place, occluded with this
+    /// strength ([`Sky::occluding`]).
+    pub fn light_by(&mut self, masks: &Masks, occlusion: f32, at: impl Fn(Vec3) -> f32) {
         for (n, p) in self.normals.iter_mut().zip(&self.positions) {
-            let l = light(sky.at(masks, Vec3::from(*p)));
+            let l = light(at(Vec3::from(*p)));
             n[3] = if n[3] < 0 { -l } else { l };
-            occlude(masks, sky.occlusion(), Vec3::from(*p), n);
+            occlude(masks, occlusion, Vec3::from(*p), n);
+        }
+    }
+
+    /// Gives every vertex the torch light (0 to 1) `at` gives at its place.
+    pub fn torch_by(&mut self, at: impl Fn(Vec3) -> f32) {
+        for (w, p) in self.weights[1].iter_mut().zip(&self.positions) {
+            w[3] = sun_torch(w[3] & 15, (at(Vec3::from(*p)) * 15.0).round() as u8);
         }
     }
 

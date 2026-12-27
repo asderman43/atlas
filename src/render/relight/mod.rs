@@ -3,23 +3,28 @@
 //! (`docs/plans/graphics/lighting.md`, "Relighting after an edit"). No vertex is kept in RAM, and
 //! nothing is meshed.
 //!
+//! Sky light over the borders of chunks, and torch light, are spread and written by a pass of their
+//! own ([`spread`]), for new chunks before they are drawn too.
+//!
 //! The game says what to do ([`ToCard`], from `terrain/stream/relight.rs`); [`card`] keeps the
 //! chunks' solid bits and the edited rock on the card and runs the shader
 //! (`assets/shaders/terrain/relight.wesl`). It gives what a build gives, within a step of 15
 //! (`tests.rs`, on a real card).
 //!
 //! A card or shader that can't: [`Support::Rebuild`], and those chunks are built again instead.
+//! Light then stops at the borders of chunks, torches' too.
 
 mod card;
 mod room;
 mod slots;
+mod spread;
 mod table;
 #[cfg(test)]
 mod tests;
 
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
-use atlas_world::{edits::bits::ROWS, lod::NodeKey};
+use atlas_world::{around::Around, edits::bits::ROWS, lod::NodeKey};
 use bevy::{
     prelude::*,
     render::{
@@ -53,6 +58,7 @@ pub(crate) struct ToCard {
     /// Edited bricks' solid bits.
     pub(crate) bricks: Vec<(IVec3, Box<[u32; ROWS / 2]>)>,
     pub(crate) jobs: Vec<Job>,
+    pub(crate) lights: Vec<LightJob>,
 }
 
 pub(crate) enum Change {
@@ -72,6 +78,28 @@ pub(crate) struct Job {
     pub(crate) land: Arc<[u32]>,
     /// The world box of the edited rock that may shade it.
     pub(crate) rock: Option<(IVec3, IVec3)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Light {
+    Sky,
+    Torch,
+}
+
+/// A chunk whose sky or torch light is to be spread and written anew, in all its meshes.
+#[derive(Clone)]
+pub(crate) struct LightJob {
+    pub(crate) key: NodeKey,
+    pub(crate) kind: Light,
+    /// Each with the axis across a cap's face.
+    pub(crate) meshes: Arc<[(AssetId<Mesh>, Option<usize>)]>,
+    pub(crate) around: Arc<Around>,
+    /// The sample cells of the chunk's buffer that flames are in.
+    pub(crate) torches: Vec<IVec3>,
+    /// How strongly ambient occlusion takes its sky light.
+    pub(crate) occlusion: f32,
+    /// It was never drawn yet.
+    pub(crate) first: bool,
 }
 
 /// Set by the render world when the shader won't do.
@@ -94,7 +122,7 @@ impl Plugin for RelightPlugin {
             _ => Some("a graphics device"),
         };
         if let Some(what) = lacks.or(crate::dev::exp("norelight").then_some("permission (--experiment norelight)")) {
-            warn!("light after an edit: the graphics card lacks {what}; the chunks in its shade are built again instead");
+            warn!("light after an edit and over the borders of chunks: the graphics card lacks {what}; {INSTEAD}");
             app.insert_resource(Support::Rebuild);
             return;
         }
@@ -105,12 +133,15 @@ impl Plugin for RelightPlugin {
         render
             .insert_resource(failed)
             .init_resource::<card::Card>()
-            .add_systems(RenderStartup, card::make_pipeline)
+            .init_resource::<spread::Lights>()
+            .add_systems(RenderStartup, (card::make_pipeline, spread::make_pipelines))
             .add_systems(ExtractSchedule, take)
             // Meshes are in their buffers by now, and no camera has drawn.
-            .add_systems(RenderGraph, card::relight.in_set(RenderGraphSystems::Begin));
+            .add_systems(RenderGraph, (card::relight, spread::light).chain().in_set(RenderGraphSystems::Begin));
     }
 }
+
+const INSTEAD: &str = "the chunks it changes are built again instead, each lit by itself alone";
 
 /// What a device lacks to relight, if anything.
 fn lacks(device: &RenderDevice, adapter: &RenderAdapter) -> Option<&'static str> {
@@ -127,13 +158,17 @@ fn lacks(device: &RenderDevice, adapter: &RenderAdapter) -> Option<&'static str>
 
 fn heed_failure(failed: Res<Failed>, mut support: ResMut<Support>) {
     if *support == Support::Card && failed.0.load(Ordering::Relaxed) {
-        warn!("light after an edit: its shader failed; the chunks in its shade are built again instead");
+        warn!("light after an edit and over the borders of chunks: its shader failed; {INSTEAD}");
         *support = Support::Rebuild;
     }
 }
 
-fn take(mut main: ResMut<MainWorld>, mut card: ResMut<card::Card>) {
+fn take(mut main: ResMut<MainWorld>, mut card: ResMut<card::Card>, mut lights: ResMut<spread::Lights>) {
     if let Some(mut lod) = main.get_resource_mut::<TerrainLod>() {
-        card.take(std::mem::take(&mut lod.bypass_change_detection().relight.out));
+        let mut out = std::mem::take(&mut lod.bypass_change_detection().relight.out);
+        // Those that wait may read chunks that go now.
+        card.slots.hold(lights.waiting() > 0);
+        lights.take(std::mem::take(&mut out.lights));
+        card.take(out);
     }
 }

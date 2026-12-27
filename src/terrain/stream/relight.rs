@@ -11,9 +11,11 @@
 
 #[cfg(test)]
 mod afresh;
+mod borders;
+mod kept;
+mod merged;
 
-use atlas_mesh::{Masks, Packed};
-use atlas_world::{edits::EditStore, land::{edited::light_box, relight::{Ask, Plan, Relighter, Work, LEVEL}}, lod::NodeKey, terrain::CHUNK};
+use atlas_world::{edits::EditStore, land::{edited::light_box, relight::{Ask, Plan, Relighter, Work}}, lod::NodeKey, terrain::CHUNK};
 use bevy::{
     camera::primitives::Aabb,
     platform::collections::HashMap,
@@ -21,22 +23,11 @@ use bevy::{
     tasks::{block_on, ComputeTaskPool, Task},
 };
 
+pub(super) use kept::Kept;
+use merged::merged;
+
 use super::TerrainLod;
-use crate::{dev::span, render::relight::{Change, Job, Support, ToCard}};
-
-/// What a build keeps for its light.
-pub(super) struct Kept {
-    /// Its solid samples: they stay on the card while the chunk is there.
-    solid: Box<[u64]>,
-    /// The edits its light saw: [`EditStore::stamp`].
-    stamp: u64,
-}
-
-impl Kept {
-    pub(super) fn of(key: NodeKey, ground: Option<&Packed>, masks: Masks, stamp: u64) -> Option<Kept> {
-        (key.level <= LEVEL && ground.is_some()).then(|| Kept { solid: masks.into_rows(), stamp })
-    }
-}
+use crate::{dev::span, render::{light::torches::Torches, relight::{Change, Job, Support, ToCard}}};
 
 /// A chunk that can be relit.
 struct Chunk {
@@ -83,6 +74,8 @@ pub(crate) struct Relight {
     under_way: Option<UnderWay>,
     /// A loaded save's edits are in, and its window isn't.
     loading: bool,
+    /// Light from other chunks, and torches'.
+    pub(crate) borders: borders::Borders,
     /// For the card, taken every frame.
     pub(crate) out: ToCard,
     /// Chunks relit, and those looked at that needn't be, ever.
@@ -92,6 +85,9 @@ pub(crate) struct Relight {
 
 impl Relight {
     pub(super) fn edited(&mut self, lo: IVec3, hi: IVec3) {
+        if self.support == Support::Card {
+            self.borders.edited(lo, hi, &mut self.out.changes);
+        }
         if self.support != Support::None {
             self.edited.push((lo, hi));
             self.edited_at.get_or_insert_with(std::time::Instant::now);
@@ -99,29 +95,32 @@ impl Relight {
     }
 
     pub(super) fn built(&mut self, key: NodeKey, ground: AssetId<Mesh>, aabb: Aabb, kept: Kept) {
+        let Kept::Ground { solid, shape, stamp } = kept else { return };
         if self.support == Support::None {
             return;
         }
         self.builds += 1;
         let bounds = (key.to_world(aabb.min().into()), key.to_world(aabb.max().into()));
         self.chunks.insert(key, Chunk { build: self.builds, bounds, ground, caps: [None; 6], relit: false });
-        self.fresh.push((key, kept.stamp));
+        self.fresh.push((key, stamp));
         if self.support == Support::Card {
-            self.out.changes.push(Change::Solid(key, kept.solid));
+            self.borders.built(key, shape, solid, &mut self.out.changes);
         }
     }
 
     /// The chunk goes, or is built again.
     pub(super) fn gone(&mut self, key: NodeKey) {
         self.again.remove(&key);
-        if self.chunks.remove(&key).is_some() && self.support == Support::Card {
-            self.out.changes.push(Change::Gone(key));
+        self.chunks.remove(&key);
+        if self.support == Support::Card {
+            self.borders.gone(key, &mut self.out.changes);
         }
     }
 
     pub(super) fn cap_made(&mut self, key: NodeKey, face: usize, mesh: AssetId<Mesh>) {
         let Some(chunk) = self.chunks.get_mut(&key) else { return };
         chunk.caps[face] = Some(mesh);
+        self.borders.cap_made(key, face);
         if chunk.relit {
             let what = self.again.entry(key).or_insert(What::Caps(0));
             if let What::Caps(faces) = what {
@@ -154,12 +153,13 @@ impl Relight {
     pub(super) fn load_over(&mut self) {
         self.begin_load();
         self.loading = false;
+        self.borders.load_over(&mut self.out.changes);
     }
 
     /// Whether nothing is planned or waits to be.
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
-        self.edited.is_empty() && self.fresh.is_empty() && self.again.is_empty() && self.under_way.is_none()
+        self.edited.is_empty() && self.fresh.is_empty() && self.again.is_empty() && self.under_way.is_none() && self.borders.idle()
     }
 
     /// The meshes a chunk's light is in, and across which axis a cap lies.
@@ -273,26 +273,24 @@ impl TerrainLod {
     fn relight_by(&mut self, support: Support) {
         let had = std::mem::replace(&mut self.relight.support, support);
         if had == Support::Card && support == Support::Rebuild {
-            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).collect();
+            let relit = self.relight.chunks.iter().filter(|c| c.1.relit).map(|c| *c.0).chain(self.relight.borders.written()).collect();
+            // Every torch is news to the builds.
+            self.relight.torches_changed(&[]);
             self.make_stale(relit);
         }
     }
 }
 
-/// The boxes a held tool makes, each over the last one's: one for all that meet.
-fn merged(boxes: Vec<(IVec3, IVec3)>) -> Vec<(IVec3, IVec3)> {
-    let mut out: Vec<(IVec3, IVec3)> = Vec::new();
-    for mut b in boxes {
-        while let Some(i) = out.iter().position(|o| o.0.cmple(b.1).all() && b.0.cmple(o.1).all()) {
-            let o = out.swap_remove(i);
-            b = (b.0.min(o.0), b.1.max(o.1));
-        }
-        out.push(b);
-    }
-    out
-}
-
 /// After [`super::stream_terrain`]. Without the plugin of `render/relight` nothing is relit.
-pub(crate) fn relight_terrain(mut lod: ResMut<TerrainLod>, edits: Res<EditStore>, support: Option<Res<Support>>) {
-    lod.relight_chunks(&edits, support.map_or(Support::None, |s| *s));
+pub(crate) fn relight_terrain(mut lod: ResMut<TerrainLod>, edits: Res<EditStore>, support: Option<Res<Support>>, torches: Option<Res<Torches>>) {
+    let support = support.map_or(Support::None, |s| *s);
+    lod.relight_chunks(&edits, support);
+    let near = lod.relight.torches_changed(torches.as_ref().map_or(&[], |t| &t.0));
+    let lod = &mut *lod;
+    match support {
+        Support::Card => lod.relight.light_borders(lod.bounds.ground(), near),
+        // The builds give the light, as far as their own samples go.
+        Support::Rebuild => lod.make_stale(near),
+        Support::None => {}
+    }
 }

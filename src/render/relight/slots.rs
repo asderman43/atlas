@@ -14,11 +14,15 @@ pub(super) struct Slots {
     of: HashMap<NodeKey, u32>,
     taken: BTreeSet<u32>,
     free: BTreeSet<u32>,
+    /// Chunks gone while jobs wait that may read them, `held`: they keep their places till then.
+    leaving: Vec<NodeKey>,
+    held: bool,
 }
 
 impl Slots {
     /// The chunk's place, a new one if it has none.
     pub(super) fn take(&mut self, key: NodeKey) -> u32 {
+        self.leaving.retain(|k| *k != key);
         if let Some(&slot) = self.of.get(&key) {
             return slot;
         }
@@ -29,6 +33,10 @@ impl Slots {
     }
 
     pub(super) fn give_back(&mut self, key: NodeKey) {
+        if self.held {
+            self.leaving.push(key);
+            return;
+        }
         if let Some(slot) = self.of.remove(&key) {
             self.taken.remove(&slot);
             self.free.insert(slot);
@@ -37,8 +45,20 @@ impl Slots {
         }
     }
 
+    /// Whether jobs wait that may read any chunk there is now.
+    pub(super) fn hold(&mut self, held: bool) {
+        self.held = held;
+        if !held {
+            std::mem::take(&mut self.leaving).into_iter().for_each(|k| self.give_back(k));
+        }
+    }
+
     pub(super) fn get(&self, key: NodeKey) -> Option<u32> {
         self.of.get(&key).copied()
+    }
+
+    pub(super) fn is_taken(&self, slot: u32) -> bool {
+        self.taken.contains(&slot)
     }
 
     /// How many slots the buffer should have, of `now`: room for all; less only once two steps
@@ -68,6 +88,13 @@ mod tests {
         assert_eq!((slots.get(key(3)), slots.room(128)), (None, 32));
         assert_eq!([slots.take(key(200)), slots.take(key(201)), slots.take(key(202))], [3, 5, 10]);
         assert_eq!((slots.room(64), slots.room(32)), (64, 32));
+        slots.hold(true);
+        slots.give_back(key(200));
+        slots.give_back(key(201));
+        assert_eq!((slots.get(key(200)), slots.take(key(201)), slots.take(key(300))), (Some(3), 5, 11), "kept while held");
+        slots.hold(false);
+        assert_eq!((slots.get(key(200)), slots.get(key(201))), (None, Some(5)), "one came back");
+        slots.give_back(key(300));
         (0..=202).for_each(|x| slots.give_back(key(x)));
         assert_eq!((slots.room(32), slots.room(64)), (32, 0));
     }
