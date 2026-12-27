@@ -66,6 +66,14 @@ columns, so both take layers in without a change of their own.
 
 ## Checks
 
-- `chunk_speed -- digest` as before with the default values; `-- time` before and after.
-- Fast and plain filling give the same samples with layers, and bounds hold.
-- A picture of each view.
+What they gave, 2026-12-27:
+
+- `cargo test --workspace`: 282 passed, none failed, 6 ignored. Among them: fast and plain filling give the same samples
+  with layers, bounds hold with steep ones, and no pair of biomes meets in the world that the rules say can't.
+- `chunk_speed -- digest`: `fd4b66c0e31be682`, as before.
+- `chunk_speed -- time`, three runs each in turn: a chunk's columns take about 0.5% longer (level 0: 0.637 to 0.641 ms),
+  the whole chunk the same within the runs' spread (3.92 and 3.90 ms).
+- `cargo clippy --workspace --all-targets`: none from `crates/lab` or `crates/files`. It fails on four comparisons with
+  `NEAR` in `src/terrain`, which were there before this branch.
+- Each page and map was looked at in a picture. The game, given a file with three layers and a term off, showed the
+  layers' crags where the lab has them.
