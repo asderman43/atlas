@@ -103,6 +103,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
 - [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
 - [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
+- [terrain-authoring-minecraft](research/terrain-authoring-minecraft.md): land and biomes as data in Minecraft; what is hard to change there
+- [terrain-authoring-engines](research/terrain-authoring-engines.md): biomes and landforms in Luanti, Vintage Story, Terra, Veloren; the rule for overlaps and gaps
+- [terrain-authoring-tools](research/terrain-authoring-tools.md): curve editors and previews for trying a cliff or hill; what the lab lacks, in order
 - [terrain-texturing](research/terrain-texturing.md): what the terrain's texturing costs, measured, and the least it can
 - [texture-repetition](research/texture-repetition.md): hiding that a texture repeats, at about one sample a pixel
 - [texture-projection-edges](research/texture-projection-edges.md): the edges where two sides' textures meet
