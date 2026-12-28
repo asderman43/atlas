@@ -225,7 +225,7 @@ pub(super) struct Wanted {
 
 impl Wanted {
     fn block(y: f32) -> usize {
-        ((y.min(crate::lod::WORLD_TOP) - DEEP_FLOOR.ceil()) / 8.0).max(0.0) as usize
+        ((y.min(crate::lod::WORLD_TOP as f32) - DEEP_FLOOR.ceil()) / 8.0).max(0.0) as usize
     }
 
     /// Anywhere under `limit`.

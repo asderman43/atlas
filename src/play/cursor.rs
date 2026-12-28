@@ -6,8 +6,7 @@ use crate::render::MainCamera;
 use bevy::{prelude::*, window::CursorOptions};
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
 
-use atlas_voxel::size::PER_UNIT;
-use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, CHUNK, STRIDE}};
+use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, STRIDE}};
 
 /// The cursor's ray, in world space: origin and direction.
 pub(crate) fn cursor_ray(windows: &Query<(&Window, &CursorOptions)>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
@@ -88,12 +87,6 @@ pub(crate) fn copy_box(from: &Terrain, to: &mut Terrain, min: IVec3, max: IVec3)
 /// Chunks per side of a [`FarPatch`].
 pub(crate) const PATCH_CHUNKS: u32 = 2;
 
-/// The first chunk of the patch round a hit at `p`: half a chunk of samples at least lies between
-/// the hit and its sides.
-fn patch_at(p: Vec3) -> IVec3 {
-    ((p * PER_UNIT - (CHUNK / 2) as f32) / STRIDE as f32).floor().as_ivec3()
-}
-
 /// What the cursor points at, if anything: the window's terrain, or the
 /// far patch (built or kept around the hit), with the hit in that
 /// terrain's local samples.
@@ -106,13 +99,13 @@ impl CursorHit {
     /// Where it is in the world.
     pub(crate) fn world(&self, terrain: &Terrain, patch: &FarPatch) -> Vec3 {
         match self {
-            CursorHit::Window(h) => terrain.place(*h),
-            CursorHit::Far(h) => patch.0.as_ref().expect("a far hit has its patch").place(*h),
+            CursorHit::Window(h) => *h + terrain.origin().as_vec3(),
+            CursorHit::Far(h) => *h + patch.0.as_ref().expect("a far hit has its patch").origin().as_vec3(),
         }
     }
 }
 
-/// The largest brush (the dig's), in world units: a hit nearer the window's edge than it
+/// The largest brush (the dig's): a hit nearer the window's edge than it
 /// reaches gets a patch round it too, or the window's edge would cut it off.
 pub(crate) const LARGEST_BRUSH: f32 = 3.0;
 
@@ -126,17 +119,20 @@ pub(crate) fn cursor_hit(
     patch: &mut FarPatch,
 ) -> Option<(CursorHit, Vec3)> {
     let (origin, dir) = cursor_ray(windows, cameras)?;
-    let near = terrain.hit(origin, dir, CURSOR_REACH);
-    let near_t = near.map_or(CURSOR_REACH, |h| (terrain.place(h) - origin).length());
+    // The terrain works in window-local samples.
+    let o = terrain.origin().as_vec3();
+    let near = terrain.raycast(origin - o, dir, CURSOR_REACH);
+    let near_t = near.map_or(CURSOR_REACH, |h| (h + o - origin).length());
     let dims = Vec3::from_array(terrain.dims().map(|d| d as f32));
-    let window = (terrain.place(Vec3::ZERO), terrain.place(dims));
-    let t = match (ground_hit(gen, origin, dir, near_t, window), near) {
+    let t = match (ground_hit(gen, origin, dir, near_t, (o, o + dims)), near) {
         (Some(t), _) => t,
-        (None, Some(h)) if !brush_fits(terrain, h, LARGEST_BRUSH * PER_UNIT) => near_t,
+        (None, Some(h)) if !brush_fits(terrain, h, LARGEST_BRUSH) => near_t,
         (None, near) => return near.map(|h| (CursorHit::Window(h), dir)),
     };
-    // Beyond the window or at its edge: a patch around the hit.
-    let chunk = patch_at(origin + dir * t);
+    // Beyond the window or at its edge: a patch around the hit, the hit at least 32
+    // samples in from its sides.
+    let p = origin + dir * t;
+    let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
     if patch.0.as_ref().map(|t| t.origin_chunk()) != Some(chunk) {
         // Landed: the edits laid over it here, so those made meanwhile count.
         if let Some((_, task)) = patch.1.as_mut().filter(|(c, _)| *c == chunk) {
@@ -159,8 +155,9 @@ pub(crate) fn cursor_hit(
     let Some(patch) = patch else {
         return near.map(|h| (CursorHit::Window(h), dir));
     };
+    let po = patch.origin().as_vec3();
     let start = origin + dir * (t - 25.0).max(0.0);
-    match patch.hit(start, dir, 60.0) {
+    match patch.raycast(start - po, dir, 60.0) {
         Some(h) => Some((CursorHit::Far(h), dir)),
         None => near.map(|h| (CursorHit::Window(h), dir)),
     }
@@ -169,7 +166,6 @@ pub(crate) fn cursor_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::size::AS_EVER;
 
     /// The cursor reaches past the window: the height-field march finds the
     /// ground far away, skipping the window's box, and the patch built
@@ -186,11 +182,12 @@ mod tests {
             let p = eye + dir * t;
             assert!((p.y - gen.shape(p.x, p.z).height).abs() < 0.5, "{p} is off the ground");
             assert!(t <= (ground - eye).length() + 0.5, "{p} is past the ground aimed at");
-            let mut patch = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), patch_at(p));
+            let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
+            let mut patch = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), chunk);
             gen.generate(&mut patch);
-            let hit = patch.place(patch.hit(eye + dir * (t - 25.0), dir, 60.0).expect("the patch misses"));
-            // (Along a slope, smaller voxels show a bump that the coarse march goes past.)
-            assert!(hit.distance(p) < if AS_EVER { 3.0 } else { 9.0 }, "patch hit {hit}, height field {p}");
+            let po = patch.origin().as_vec3();
+            let hit = patch.raycast(eye + dir * (t - 25.0) - po, dir, 60.0).expect("the patch misses") + po;
+            assert!(hit.distance(p) < 3.0, "patch hit {hit}, height field {p}");
         }
         // Nothing but the window's box in reach: no far hit.
         let down = Vec3::new(0.0, -1.0, 0.0);

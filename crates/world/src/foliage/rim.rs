@@ -28,10 +28,10 @@ pub fn reaching(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32,
         return Vec::new();
     }
     let mut buffer = VoxelBuffer::new(CHUNK);
-    let step = key.step();
+    let (origin, step) = (key.sample_origin(), key.step());
     for p in at {
-        let l = ((p - key.place().xz()) / key.spacing()).floor().as_ivec2();
-        let from = key.sample_origin() + IVec3::new(l.x, 0, l.y) * step;
+        let l = ((p - origin.xz().as_vec2()) / step as f32).floor().as_ivec2();
+        let from = origin + IVec3::new(l.x, 0, l.y) * step;
         let mut block = gen.fill(&gen.columns(from.xz(), step, [2, 2]), from.y, CHUNK);
         if edits.lays(step) {
             edits.lay_over_block(&mut block, from, [2, CHUNK, 2], step);
@@ -47,9 +47,9 @@ pub fn reaching(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32,
 /// `place` would keep on level ground (a slope only thins them).
 fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, margin: f32, felled: &Felled) -> Vec<Vec2> {
     let plants = &gen.params().plants;
-    let (min, max) = (key.low(), key.high());
+    let (min, max) = (key.min().as_vec3(), key.max().as_vec3());
     // `place` keeps no tree whose ground is further from the generator's.
-    let off = 1.5 + key.spacing();
+    let off = 1.5 + key.step() as f32;
     let thin = thinning(key.level);
     let lattice = (CELL * thin) as f32;
     let (c0, c1) = ((min.xz() / lattice).floor().as_ivec2() - 1, (max.xz() / lattice).floor().as_ivec2() + 1);
@@ -93,7 +93,7 @@ fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, m
 mod tests {
     use super::*;
     use crate::{edits::EditStore, lod::{node_buffer, BoundsCache}};
-    use atlas_voxel::{size::{level_as_wide, units, PER_UNIT}, Sample};
+    use atlas_voxel::Sample;
 
     /// What a node's few columns say is what the whole node says, dug ground too: every tree
     /// found is one of its own, and each that stands near a side is found.
@@ -102,23 +102,22 @@ mod tests {
         let gen = WorldGen::default();
         let mut edits = EditStore::default();
         // A trench through the woods, a unit or two under the grass.
-        let samples = |v: i32| (v as f32 * PER_UNIT) as i32;
-        for x in samples(-1000)..samples(-600) {
-            for z in samples(-200)..samples(-190) {
-                let y = samples(gen.shape(units(x), units(z)).height as i32);
-                (y - samples(1)..y + samples(3)).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
+        for x in -1000..-600 {
+            for z in -200..-190 {
+                let y = gen.shape(x as f32, z as f32).height as i32;
+                (y - 1..y + 3).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
             }
         }
         let (mut near, mut all) = (0, 0);
-        for level in 0..=level_as_wide(2) {
-            let at = NodeKey::at(Vec3::new(-795.0, gen.shape(-795.0, -194.0).height, -194.0), level);
+        for level in 0..3u8 {
+            let at = NodeKey::holding(IVec3::new(-795, gen.shape(-795.0, -194.0).height as i32, -194), level);
             for i in 0..27 {
                 let key = NodeKey { level, index: at.index + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1 };
                 let lo = key.sample_origin();
                 let over = edits.overlay(lo, lo + CHUNK as i32 * key.step());
                 let Some(buffer) = node_buffer(key, &gen, &over, &BoundsCache::default()) else { continue };
                 let whole = place(&gen, key, &buffer, &Felled::default());
-                let (min, max) = (key.low(), key.high());
+                let (min, max) = (key.min().as_vec3(), key.max().as_vec3());
                 let beside = [(max.with_y(min.y).with_z(min.z), max + 60.0)];
                 let got = reaching(&gen, key, &beside, 1.0, 0.0, &over, &Felled::default());
                 assert!(got.iter().all(|t| whole.contains(t)), "{key:?} has no such tree");

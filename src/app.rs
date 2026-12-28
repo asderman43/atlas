@@ -15,8 +15,7 @@
 
 use bevy::{pbr::MaterialPlugin, prelude::*};
 
-use atlas_voxel::size::VOXEL;
-use atlas_world::{edits::EditStore, lod::LEVELS, terrain::STRIDE};
+use atlas_world::edits::EditStore;
 
 use crate::{
     dev::{
@@ -59,12 +58,7 @@ pub(crate) fn fog(view: f32) -> (Color, f32, f32) {
 
 /// The camera's far plane: past the farthest corner of any chunk in view, at the longest
 /// view distance.
-pub(crate) const FAR: f32 = {
-    let widest = STRIDE as f32 * VOXEL * (1 << (LEVELS - 1)) as f32;
-    // √3: the diagonal.
-    let past = 12_100.0 + 1.7321 * widest;
-    if past > 20_000.0 { past } else { 20_000.0 }
-};
+pub(crate) const FAR: f32 = 20_000.0;
 
 /// Where the game is: building the world, or in it.
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -204,13 +198,13 @@ impl Plugin for AtlasPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_world::lod::NodeKey;
+    use atlas_world::lod::{NodeKey, LEVELS};
     use crate::settings::options::VIEW_KM;
 
     #[test]
     fn the_fog_ends_inside_the_view_and_the_far_plane_takes_in_all_of_it() {
         let top = NodeKey { level: LEVELS - 1, index: IVec3::ZERO };
-        let diagonal = top.width() * 3f32.sqrt();
+        let diagonal = top.size() as f32 * 3f32.sqrt();
         for tenth in (VIEW_KM.0 * 10.0) as u32..=(VIEW_KM.1 * 10.0) as u32 {
             let view = tenth as f32 * 100.0;
             let (_, start, end) = fog(view);

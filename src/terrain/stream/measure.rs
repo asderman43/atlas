@@ -8,7 +8,7 @@ use std::{hash::Hasher, time::Instant};
 use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 
 use atlas_mesh::{chunk, sky::Sky, transition::ALL_FACES, Masks};
-use atlas_world::{edits::Overlay, foliage::{grass, is_near, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
+use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
 use super::{build_mesh, make::faces_of, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
@@ -110,7 +110,7 @@ pub fn phases(key: NodeKey, gen: &WorldGen) -> Option<([f64; PHASES.len()], f64)
     std::hint::black_box(faces_of(&buffer, &masks, &light, ground.is_none()));
     lap(&mut start);
     let mut tufts = Vec::new();
-    if is_near(key.level) && ground.is_some() {
+    if key.level == 0 && ground.is_some() {
         tufts = grass(gen, key, &buffer);
         tufts.extend(mushrooms(gen, key, &buffer));
     }

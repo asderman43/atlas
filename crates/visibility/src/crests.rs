@@ -47,14 +47,10 @@ impl Crests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::{size::CHUNK, Material, Sample, VoxelBuffer};
+    use atlas_voxel::{Material, Sample, VoxelBuffer};
 
     #[test]
     fn a_peak_is_its_columns_crest() {
-        // (The peak stands where one does in chunks of 64.)
-        if CHUNK != 64 {
-            return;
-        }
         let solid = |x: usize, y: usize, z: usize| y < 20 || (x == 40 && z == 9 && y < 50);
         let masks = Masks::of_buffer(&VoxelBuffer::from_fn(64, |x, y, z| if solid(x, y, z) { Sample::new(255, Material::Stone) } else { Sample::AIR }));
         let c = Crests::of(&masks);

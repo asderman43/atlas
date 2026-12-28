@@ -15,7 +15,7 @@ use super::{
     *,
 };
 use crate::lanes::{on_lanes, Eight, Lanes, Whole};
-use atlas_voxel::{size::PER_UNIT, CROSSING, RAMP};
+use atlas_voxel::{CROSSING, RAMP};
 
 /// How far a density's sum may round off, where no quickly read noise went into it.
 const ROUNDING: f32 = 3e-5;
@@ -66,9 +66,9 @@ struct Forms {
 
 impl Forms {
     fn of_block(columns: &Columns, limit: f32) -> Forms {
-        let from = cell_of(columns.origin.as_vec2() * VOXEL);
-        let size = cell_of((columns.origin + IVec2::new(columns.n[0] as i32 - 1, columns.n[1] as i32 - 1) * columns.step).as_vec2() * VOXEL) - from + 1;
-        let kept = units(columns.step) * 2.0 <= FORM_CELL;
+        let from = cell_of(columns.origin.as_vec2());
+        let size = cell_of((columns.origin + IVec2::new(columns.n[0] as i32 - 1, columns.n[1] as i32 - 1) * columns.step).as_vec2()) - from + 1;
+        let kept = columns.step as f32 * 2.0 <= FORM_CELL;
         let cells = if kept { vec![None; (size.x * size.y) as usize] } else { Vec::new() };
         Forms { from, wide: size.x as usize, cells, limit }
     }
@@ -125,11 +125,6 @@ fn layers(ground: &params::Ground, top: Material) -> (f32, f32) {
     }
 }
 
-/// How much further apart samples `step` apart are than a unit.
-fn coarser_by(step: i32) -> f32 {
-    (units(step) - 1.0).max(0.0)
-}
-
 on_lanes! {
     /// The samples over `columns`, `ny` of them up from `y0` at the
     /// columns' step, X-major (`x + nx · (y + ny · z)`).
@@ -146,15 +141,15 @@ pub(super) fn fill_on<V: Lanes>(gen: &WorldGen, columns: &Columns, y0: i32, ny: 
     }
     // Rock is rough, and mouths open, to this far over the ground and under it.
     let least = columns.columns.iter().fold(1.0f32, |s, c| s.min(c.scale));
-    let band = (gen.params().ground.cliff_roughness + 2.0 * units(step)) / least * 1.001 + 1.0;
+    let band = (gen.params().ground.cliff_roughness + 2.0 * step as f32) / least * 1.001 + 1.0;
     let mut forms = Forms::of_block(columns, columns.max + band);
     let mut room = Room::<V>::default();
-    let x = |i: usize| units(columns.origin.x + i as i32 * step);
-    let z = |k: usize| units(columns.origin.y + k as i32 * step);
+    let x = |i: usize| (columns.origin.x + i as i32 * step) as f32;
+    let z = |k: usize| (columns.origin.y + k as i32 * step) as f32;
     if nx >= 8 {
         let xs: Vec<f32> = (0..nx).map(x).collect();
         // A height under the block and one over it: what is beside a cave's wall there.
-        let ys: Vec<f32> = (-1..=ny as i32).map(|j| units(y0 + j * step)).collect();
+        let ys: Vec<f32> = (-1..=ny as i32).map(|j| (y0 + j * step) as f32).collect();
         // Nothing asks for a noise higher, or below the deep caves.
         let asked = ys.partition_point(|y| *y < DEEP_FLOOR.min(columns.min - band)).min(ys.len() - 1)..ys.partition_point(|y| *y <= columns.max + band).max(1);
         let mut rows = Block::new(gen, step, columns.origin.x, columns.origin.y, nx, nz, ys, asked);
@@ -227,7 +222,7 @@ impl<V: Lanes> Default for Room<V> {
 fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step: i32, noise: &mut N, forms: &mut Forms, room: &mut Room<V>, out: &mut [Sample]) {
     let all = V::all;
     let (ground, moss_from) = (&gen.params().ground, gen.params().caves.moss_rarity);
-    let (zero, s) = (all(0.0), units(step));
+    let (zero, s) = (all(0.0), step as f32);
     let margin = 2.0 * s;
     let columns = &line.columns[start..start + V::N];
     let below = Below::<V>::of(columns);
@@ -236,7 +231,7 @@ fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step:
     let dirt = V::from_fn(|i| layers(ground, columns[i].top).0);
     let stone = V::from_fn(|i| layers(ground, columns[i].top).1);
     let together = V::N == 8 && line.first[start + 7] == line.first[start] + 7;
-    let height = |j: usize| units(line.y0 + (j as i32 - 1) * step);
+    let height = |j: usize| (line.y0 + (j as i32 - 1) * step) as f32;
     let Room { rows, lists, distances, walls, lanes, were, moss, doubted, doubts } = room;
     walls.clear();
     lanes.clear();
@@ -321,14 +316,14 @@ fn group<V: Lanes, N: Noise<V>>(gen: &WorldGen, line: &Line, start: usize, step:
         let density = whole.max(zero).min(all(255.0));
 
         // Material: layers by depth, deep stone low down.
-        let layer = depth - all(coarser_by(step));
+        let layer = depth - all((step - 1) as f32);
         let mut material = V::pick(layer.gt(stone), all(STONE), V::pick(layer.gt(dirt), all(DIRT), tops));
         if y < ground.deep_stone + ground.deep_stone_blend {
             let t = smooth(ground.deep_stone + ground.deep_stone_blend, ground.deep_stone - ground.deep_stone_blend, y);
             let is_deep = if t >= 1.0 {
                 zero.le(zero)
             } else {
-                let h = (x * all(PER_UNIT)).whole().xor(V::Whole::all(((y * PER_UNIT) as i32 as u32).wrapping_mul(0x9e37_79b9) ^ gen.seed)).xor((z * all(PER_UNIT)).whole().times(V::Whole::all(0x85eb_ca6b)));
+                let h = x.whole().xor(V::Whole::all((y as i32 as u32).wrapping_mul(0x9e37_79b9) ^ gen.seed)).xor(z.whole().times(V::Whole::all(0x85eb_ca6b)));
                 (V::of(crate::noise::hash_of(h).shr::<8>()) / all((1u32 << 24) as f32)).lt(all(t))
             };
             // (Not in the air over the ground: the samples left out up there have the top's material.)
@@ -400,7 +395,7 @@ fn settle(gen: &WorldGen, step: i32, doubts: &[Doubt], forms: &mut Forms, out: &
         // (The last eight filled up with one of them.)
         let of = |i: usize| some.get(i).unwrap_or(&some[0]);
         let columns: [Column; 8] = std::array::from_fn(|i| of(i).column);
-        let at = |dy: i32| std::array::from_fn(|i| of(i).at + Vec3::Y * units(dy * step));
+        let at = |dy: i32| std::array::from_fn(|i| of(i).at + Vec3::Y * (dy * step) as f32);
         let here = distances(gen, &columns, &at(0), step, forms);
         let walls = (0..8).any(|i| is_wall(&columns[i], of(i).at, step, here[i]));
         let beside = if walls { [1, -1].map(|dy| distances(gen, &columns, &at(dy), step, forms).map(|d| d.0)) } else { [[0.0; 8]; 2] };
@@ -443,7 +438,7 @@ fn carved_on<V: Lanes>(gen: &WorldGen, columns: &[Column; 8], at: &[Vec3; 8], st
     let (x, y, z) = (V::from_fn(|i| at[i].x), V::from_fn(|i| at[i].y), V::from_fn(|i| at[i].z));
     let depth = below.height - y;
     let mut rows = [Row::new(y, depth, depth * below.scale)];
-    carve(gen.params(), &below, &mut Rows { x, z, margin: 2.0 * units(step), first: 0, rows: &mut rows, room: &mut Lists::default() }, &mut Exact::of(gen));
+    carve(gen.params(), &below, &mut Rows { x, z, margin: 2.0 * step as f32, first: 0, rows: &mut rows, room: &mut Lists::default() }, &mut Exact::of(gen));
     let mut out = [[0.0; 8]; 2];
     rows[0].distance.store(&mut out[0]);
     rows[0].base.store(&mut out[1]);
@@ -463,7 +458,7 @@ fn stand(carved: f32, base: f32, at: Vec3, forms: &Formations) -> Distance {
 
 /// Whether a sample is a solid one by a cave, well under the surface layers.
 fn is_wall(column: &Column, at: Vec3, step: i32, (distance, base, formed): Distance) -> bool {
-    !formed && distance < base - 1e-3 && distance > 0.0 && distance <= 2.0 * units(step) && column.height - at.y >= 4.0 + units(step)
+    !formed && distance < base - 1e-3 && distance > 0.0 && distance <= 2.0 * step as f32 && column.height - at.y >= 4.0 + step as f32
 }
 
 impl WorldGen {
@@ -486,7 +481,7 @@ impl WorldGen {
             for i in 0..nx {
                 let column = &columns.columns[i + nx * k];
                 let at = columns.origin + IVec2::new(i as i32, k as i32) * step;
-                let forms = if column.deep > 0.0 { self.formations(cell_of(at.as_vec2() * VOXEL)) } else { Formations::default() };
+                let forms = if column.deep > 0.0 { self.formations(cell_of(at.as_vec2())) } else { Formations::default() };
                 for j in 0..ny {
                     out[i + nx * (j + ny * k)] = self.sample_alone(column, IVec3::new(at.x, y0 + j as i32 * step, at.y), step, &forms);
                 }
@@ -495,15 +490,15 @@ impl WorldGen {
         out
     }
 
-    /// Sample `p` of a column, exactly and by itself: what every other way must
+    /// The sample at world `p` of a column, exactly and by itself: what every other way must
     /// give. `forms`: the formations of the column's cell.
     fn sample_alone(&self, column: &Column, p: IVec3, step: i32, forms: &Formations) -> Sample {
         let distance = |dy: i32| {
-            let at = (p + IVec3::Y * dy * step).as_vec3() * VOXEL;
+            let at = (p + IVec3::Y * dy * step).as_vec3();
             let [carved, base] = carved_on::<f32>(self, &[*column; 8], &[at; 8], step);
             stand(carved[0], base[0], at, forms)
         };
-        self.finish(column, p.as_vec3() * VOXEL, step, distance(0), || (distance(1).0, distance(-1).0))
+        self.finish(column, p.as_vec3(), step, distance(0), || (distance(1).0, distance(-1).0))
     }
 
     /// A sample from its distance, exactly; `beside`: those a step over and under it, asked
@@ -513,7 +508,7 @@ impl WorldGen {
         // Layers by depth below the surface, less the step: a coarse chunk's
         // solid sample next to the surface can be a whole step down, and must
         // still show the top layer, or the layers band along the contours.
-        let layer = column.height - at.y - coarser_by(step);
+        let layer = column.height - at.y - (step - 1) as f32;
         let ground = &self.params().ground;
         let (dirt, stone) = layers(ground, column.top);
         let mut material = if layer > stone {
@@ -526,7 +521,7 @@ impl WorldGen {
         // Deep stone low down, dithered per sample: the vertex weights blend the band.
         if !formed && material == Material::Stone && column.height > at.y && at.y < ground.deep_stone + ground.deep_stone_blend {
             let t: f32 = smooth(ground.deep_stone + ground.deep_stone_blend, ground.deep_stone - ground.deep_stone_blend, at.y);
-            let p = (at * PER_UNIT).as_ivec3();
+            let p = at.as_ivec3();
             let h = (hash(p.x as u32 ^ (p.y as u32).wrapping_mul(0x9e37_79b9) ^ (p.z as u32).wrapping_mul(0x85eb_ca6b) ^ self.seed) >> 8) as f32 / (1u32 << 24) as f32;
             if h < t {
                 material = Material::DeepStone;
@@ -537,6 +532,6 @@ impl WorldGen {
             let (above, under) = beside();
             material = wall_material(above, under, mossy).unwrap_or(material);
         }
-        Sample::new(density_from_distance(distance / units(step)), material)
+        Sample::new(density_from_distance(distance / step as f32), material)
     }
 }

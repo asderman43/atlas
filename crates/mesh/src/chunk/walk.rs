@@ -33,7 +33,7 @@ const fn place(axis: usize, x: usize, y: usize) -> usize {
     if axis == 0 { y + N * x } else { x + N * y }
 }
 
-/// In the list of a layer's cells, `x + N y`, the bits from here on are its case.
+/// In the list of a layer's cells, `x + 64 y`, the bits from here on are its case.
 const CASE: u32 = 12;
 
 /// Per case, how many indexes its triangles have.
@@ -265,11 +265,10 @@ impl<I: Index> Walk<'_, I> {
                 let (edges, uses): (&mut [u32; 8], &mut [u8; 8]) = ((&mut self.edges[v..v + 8]).try_into().unwrap(), (&mut self.uses[v..v + 8]).try_into().unwrap());
                 *uses = kinds.eight::<EIGHT>();
                 for (k, edge) in edges.iter_mut().enumerate() {
-                    // (No bit left: x is N, a place no edge has.)
                     let x = bits.trailing_zeros() as usize;
-                    let x = if N < 64 { x.min(N) } else { x };
                     bits &= bits.wrapping_sub(1);
                     *edge = (N * i + x) as u32;
+                    // (No bit left: x is 64, a place no edge has.)
                     ids[place(AXIS, x, y)] = (v + k) as u16;
                 }
                 at += 8;

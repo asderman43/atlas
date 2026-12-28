@@ -74,9 +74,6 @@ New, without a variable: `--view-distance KM` (2 to 12, 8 by default; `view_dist
 `--mouse-sensitivity`, `--fly-speed`, `--fast-factor`, and a key for each action (`--key-dig F`).
 Scripted keys and recordings go by the default keys, whatever is bound.
 
-**Chunk size, voxel size and levels** are no launch options: they are built in, from `assets/world/chunks.yaml`. After an edit `cargo run` builds the
-game again by itself. `ATLAS_CHUNKS=/full/path/other.yaml cargo run` (or `cargo test`) builds with another file. A saved world opens only with its own sizes; try others with `--fresh`.
-
 ## Benches and picture checks
 
 ```bash

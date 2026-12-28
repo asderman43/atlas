@@ -33,8 +33,8 @@ use bevy::{
 };
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
-use atlas_voxel::{size::PER_UNIT, Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::{WorldGen, START}, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
+use atlas_voxel::{Material, S_MAX};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::array::{self, Layers, Shape},
@@ -120,15 +120,6 @@ fn load_textures(shape: Shape) -> Layers {
     layers
 }
 
-/// Says so if the game's `chunks.yaml` was changed since it was built (`atlas_voxel::size`).
-fn check_sizes() {
-    let path = crate::asset_dir().join("world/chunks.yaml");
-    let changed = atlas_voxel::size::not_built_in(&std::fs::read_to_string(&path).unwrap_or_default());
-    if !changed.is_empty() {
-        warn!("{}: {} not as the game was built, which goes on as it was: `cargo run` builds it again", path.display(), changed.join(", "));
-    }
-}
-
 /// How the world is made: the game's file, or the one of `--generation`.
 fn generation() -> atlas_world::generator::Params {
     let path = config().generation.clone().unwrap_or_else(|| crate::asset_dir().join("world/generation.yaml"));
@@ -141,7 +132,6 @@ fn generation() -> atlas_world::generator::Params {
 /// terrain node around the camera.
 pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
-    check_sizes();
     let mut generator = WorldGen::new(generation());
     // The last save, if there is one to load.
     let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
@@ -159,12 +149,6 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
         None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
     };
-    // Without a save, camera and window start at the middle of the start's land.
-    let centre = Vec3::new(START.x / 2.0, 20.0, START.y / 2.0);
-    if camera.is_none() {
-        let around = LodWindow { chunks: WORLD_CHUNKS, origin };
-        origin = around.follow(centre, Some(generator.shape(centre.x, centre.z).height)).unwrap_or(around).origin;
-    }
     // A replay starts with the window where its path starts, as
     // `follow_camera_with_window` would put it.
     let replay = crate::dev::replay::start_view();
@@ -190,12 +174,14 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         let mut terrain = Terrain::new_at(WORLD_CHUNKS, at);
         generator.generate(&mut terrain);
         edits.apply(&mut terrain);
-        let local = terrain.local(centre);
-        let (lo, hi) = brush(&mut terrain, local, radius * PER_UNIT, true, Material::Stone, S_MAX as f32);
+        let local = centre - terrain.origin().as_vec3();
+        let (lo, hi) = brush(&mut terrain, local, radius, true, Material::Stone, S_MAX as f32);
         edits.record(&terrain, lo, hi);
     }
     let terrain = build_window(&generator, &edits, origin, None);
 
+    let [nx, _, nz] = terrain.dims();
+    let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
     let (eye, focus) = view_override().or(replay).or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
 
     // Terrain: built round the camera once this is in place. The material

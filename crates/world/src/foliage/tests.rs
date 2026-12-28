@@ -1,39 +1,37 @@
 use super::*;
 use crate::{edits::EditStore, lod::node_buffer, lod::BoundsCache};
 use bevy_platform::collections::HashSet;
-use crate::{generator::WorldGen, lod::NodeKey, terrain::CHUNK};
-use atlas_voxel::size::{level_as_wide, VOXEL};
+use crate::{generator::WorldGen, lod::NodeKey};
 
 fn trees_of(gen: &WorldGen, key: NodeKey, felled: &Felled) -> Vec<Tree> {
     let edits = EditStore::default();
     let lo = key.sample_origin();
-    let overlay = edits.overlay(lo, lo + CHUNK as i32 * key.step());
+    let overlay = edits.overlay(lo, lo + 64 * key.step());
     match node_buffer(key, gen, &overlay, &BoundsCache::default()) {
         Some(b) => place(gen, key, &b, felled),
         None => Vec::new(),
     }
 }
 
-/// Nodes of level 0 round the start with its ground in them, as far as `r` by default.
-fn surface_nodes(r: i32) -> Vec<NodeKey> {
-    round(r, 0.0, 59.0)
-}
-
-/// Level 0 round the start, so many chunks of 60 units each way, from one height to another.
-fn round(r: i32, low: f32, high: f32) -> Vec<NodeKey> {
-    let [from, to] = [(-r, low), (r, high)].map(|(i, y)| NodeKey::at(Vec3::new(i as f32 * 60.0 + 30.0, y + 2.5, i as f32 * 60.0 + 30.0), 0).index);
-    let at = |i: usize| from[i]..=to[i];
-    at(2).flat_map(|z| at(1).flat_map(move |y| at(0).map(move |x| NodeKey { level: 0, index: IVec3::new(x, y, z) }))).collect()
+/// Nodes round the start, level 0, on the surface row.
+fn surface_nodes(level: u8, r: i32) -> Vec<NodeKey> {
+    let mut keys = Vec::new();
+    for z in -r..=r {
+        for x in -r..=r {
+            keys.push(NodeKey { level, index: IVec3::new(x, 0, z) });
+        }
+    }
+    keys
 }
 
 #[test]
 fn trees_stand_on_grass_and_in_their_node() {
     let gen = WorldGen::default();
     let mut total = 0;
-    for key in surface_nodes(3) {
+    for key in surface_nodes(0, 3) {
         for t in trees_of(&gen, key, &Felled::default()) {
             total += 1;
-            let (lo, hi) = (key.low(), key.high());
+            let (lo, hi) = (key.min().as_vec3(), key.max().as_vec3());
             assert!(t.root.cmpge(lo).all() && t.root.cmplt(hi).all(), "{t:?} outside {key:?}");
             let shape = gen.shape(t.root.x, t.root.z);
             assert!((t.root.y - shape.height).abs() < 2.5, "{t:?} not on the generator's ground ({})", shape.height);
@@ -45,14 +43,14 @@ fn trees_stand_on_grass_and_in_their_node() {
 #[test]
 fn placement_is_the_same_every_time_and_coarse_nodes_keep_a_subset() {
     let gen = WorldGen::default();
-    let fine: Vec<Tree> = surface_nodes(3).into_iter().flat_map(|k| trees_of(&gen, k, &Felled::default())).collect();
-    let again: Vec<Tree> = surface_nodes(3).into_iter().flat_map(|k| trees_of(&gen, k, &Felled::default())).collect();
+    let fine: Vec<Tree> = surface_nodes(0, 3).into_iter().flat_map(|k| trees_of(&gen, k, &Felled::default())).collect();
+    let again: Vec<Tree> = surface_nodes(0, 3).into_iter().flat_map(|k| trees_of(&gen, k, &Felled::default())).collect();
     assert_eq!(fine, again);
     // Level 3 keeps every second cell each way: those of the fine trees
     // on that lattice it also places, at about the same spot.
     let coarse: Vec<Tree> = [IVec3::new(0, 0, 0), IVec3::new(-1, 0, 0), IVec3::new(0, 0, -1), IVec3::new(-1, 0, -1)]
         .into_iter()
-        .flat_map(|index| trees_of(&gen, NodeKey { level: level_as_wide(3), index }, &Felled::default()))
+        .flat_map(|index| trees_of(&gen, NodeKey { level: 3, index }, &Felled::default()))
         .collect();
     let cells: HashSet<IVec2> = coarse.iter().map(|t| t.cell).collect();
     let lattice: Vec<&Tree> = fine.iter().filter(|t| t.cell.x.rem_euclid(2) == 0 && t.cell.y.rem_euclid(2) == 0).collect();
@@ -64,7 +62,7 @@ fn placement_is_the_same_every_time_and_coarse_nodes_keep_a_subset() {
 #[test]
 fn felled_trees_stay_gone() {
     let gen = WorldGen::default();
-    let key = surface_nodes(3).into_iter().max_by_key(|&k| trees_of(&gen, k, &Felled::default()).len()).unwrap();
+    let key = surface_nodes(0, 3).into_iter().max_by_key(|&k| trees_of(&gen, k, &Felled::default()).len()).unwrap();
     let trees = trees_of(&gen, key, &Felled::default());
     let mut felled = Felled::default();
     felled.insert(trees[0].cell);
@@ -89,12 +87,12 @@ fn grass_grows_in_its_node() {
     let gen = WorldGen::default();
     let edits = EditStore::default();
     let mut total = 0;
-    for key in surface_nodes(2) {
+    for key in surface_nodes(0, 2) {
         let lo = key.sample_origin();
-        let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32), &BoundsCache::default()) else { continue };
+        let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + 64), &BoundsCache::default()) else { continue };
         for t in grass(&gen, key, &b) {
             total += 1;
-            assert!(t.root.cmpge(key.low()).all() && t.root.cmplt(key.high()).all());
+            assert!(t.root.cmpge(key.min().as_vec3()).all() && t.root.cmplt(key.max().as_vec3()).all());
         }
     }
     assert!(total > 10_000, "{total} tufts round the start");
@@ -105,19 +103,20 @@ fn mushrooms_glow_on_cave_floors_under_rock() {
     let gen = WorldGen::default();
     let edits = EditStore::default();
     let mut total = 0;
-    for key in round(4, -60.0, 59.0) {
-        let lo = key.sample_origin();
-        let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32), &BoundsCache::default()) else { continue };
-        for t in mushrooms(&gen, key, &b) {
-            total += 1;
-            assert!(t.glow.is_some() && t.flower.is_none());
-            assert!(t.root.cmpge(key.low()).all() && t.root.cmplt(key.high()).all());
-            // Under the generated surface: rock over it. Under a ledge thinner
-            // than a unit, which only fine voxels have, the samples over it tell.
-            let under = t.root.y < gen.shape(t.root.x, t.root.z).height - VOXEL.min(1.0);
-            let at = ((t.root - key.place()) / key.spacing()).floor().as_uvec3();
-            let ledge = || (at.y as usize + 2..b.size()).any(|y| b.get(at.x as usize, y, at.z as usize).is_solid());
-            assert!(under || (VOXEL < 1.0 && ledge()), "{t:?} under the sky");
+    for y in [-1, 0] {
+        for z in -4..=4 {
+            for x in -4..=4 {
+                let key = NodeKey { level: 0, index: IVec3::new(x, y, z) };
+                let lo = key.sample_origin();
+                let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + 64), &BoundsCache::default()) else { continue };
+                for t in mushrooms(&gen, key, &b) {
+                    total += 1;
+                    assert!(t.glow.is_some() && t.flower.is_none());
+                    assert!(t.root.cmpge(key.min().as_vec3()).all() && t.root.cmplt(key.max().as_vec3()).all());
+                    // Under the generated surface: rock over it.
+                    assert!(t.root.y < gen.shape(t.root.x, t.root.z).height - 1.0, "{t:?} under the sky");
+                }
+            }
         }
     }
     assert!(total > 50, "{total} mushroom clusters round the start");

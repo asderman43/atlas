@@ -10,9 +10,6 @@ use super::{super::{Vertices, FACE, FIRST, LAST, N, OWN}, Out};
 
 const ROW: i32 = N as i32;
 const PLANE: i32 = (N * N) as i32;
-/// Of a place in the buffer, the bits that are x; as many are y.
-const BITS: i32 = N.trailing_zeros() as i32;
-const BITS_2: i32 = 2 * BITS;
 
 /// `super::plain`.
 ///
@@ -21,7 +18,7 @@ const BITS_2: i32 = 2 * BITS;
 #[target_feature(enable = "avx2")]
 pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out: &mut Out) {
     let (total, room) = (v.total, v.total + 8);
-    debug_assert!(v.edges[..total].iter().all(|&e| [e % N as u32, e / N as u32 % N as u32, e / (N * N) as u32].iter().all(|c| (FIRST as u32..=LAST as u32).contains(c))));
+    debug_assert!(v.edges[..total].iter().all(|&e| [e % 64, e / 64 % 64, e / 4096].iter().all(|c| (2..=62).contains(c))));
     assert!(v.edges.len() >= room && v.uses.len() >= room);
     assert!(buffer.samples().len() == N * N * N && v.normals.len() >= room);
     assert!(out.positions.capacity() >= room && out.normals.capacity() >= room && out.weights.iter().all(|w| w.capacity() >= room));
@@ -38,7 +35,7 @@ pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out
         hi: [_mm256_set1_ps(f32::NEG_INFINITY); 3],
     };
     // SAFETY: there is room for eight more than all, and every sample read is in the buffer: an
-    // edge's ends are FIRST to LAST along each axis. What the last eight of a run make too many of is
+    // edge's ends are 2 to 62 along each axis. What the last eight of a run make too many of is
     // written over by the next.
     unsafe {
         for z in FIRST..=LAST {
@@ -165,8 +162,8 @@ impl To {
             let (a, b) = (density(first), density(second));
             let t = _mm256_div_ps(_mm256_sub_ps(_mm256_set1_ps(CROSSING), a), _mm256_sub_ps(b, a));
 
-            let low = _mm256_set1_epi32(N as i32 - 1);
-            let mut p = [_mm256_cvtepi32_ps(_mm256_and_si256(edge, low)), _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<BITS>(edge), low)), _mm256_cvtepi32_ps(_mm256_srli_epi32::<BITS_2>(edge))];
+            let low = _mm256_set1_epi32(63);
+            let mut p = [_mm256_cvtepi32_ps(_mm256_and_si256(edge, low)), _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<6>(edge), low)), _mm256_cvtepi32_ps(_mm256_srli_epi32::<12>(edge))];
             p[AXIS] = _mm256_add_ps(p[AXIS], t);
             for (k, p) in p.iter().enumerate() {
                 self.lo[k] = _mm256_min_ps(self.lo[k], _mm256_blendv_ps(self.lo[k], *p, real));

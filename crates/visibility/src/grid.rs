@@ -3,14 +3,12 @@
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use atlas_voxel::{size::VOXEL, APRON};
-use atlas_world::{generator::WINDOW_CHUNKS, lod::{NodeKey, LEVELS}, terrain::STRIDE};
+use atlas_voxel::APRON;
+use atlas_world::{lod::{NodeKey, LEVELS}, terrain::STRIDE};
 
 /// Chunks a side, of each level, round the eye. A chunk is drawn at a level only
-/// within about four of its sizes, so this holds them all with room to move; the coarsest, as
-/// far as the view goes (12 km); and the edit window, whose middle the eye may leave by 3/8 of it.
-pub(crate) const SIDE: i32 = if (STRIDE << (LEVELS - 1)) as f32 * VOXEL * 7.0 >= 12_000.0 && WINDOW_CHUNKS.x <= 8 { 16 } else { 32 };
-pub(crate) const SIDE_BITS: i32 = SIDE.trailing_zeros() as i32;
+/// within about four of its sizes, so this holds them all with room to move.
+pub(crate) const SIDE: i32 = 16;
 pub(crate) const NONE: u16 = u16::MAX;
 
 /// A chunk found: its place in the list the grid was made from.
@@ -110,8 +108,7 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::size::PER_UNIT;
-    use atlas_world::{lod::{select, Window}};
+    use atlas_world::lod::{select, Window};
     use bevy_platform::collections::HashSet;
 
     /// At the longest view distance the game takes (12 km) every chunk selected round an eye
@@ -119,10 +116,10 @@ mod tests {
     #[test]
     fn the_grid_holds_the_longest_view() {
         for eye in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-3839.0, 700.0, 3839.0), Vec3::new(20_000.0, 80.0, -1.0)] {
-            let window = Window::at_origin(WINDOW_CHUNKS);
+            let window = Window::at_origin(UVec3::new(4, 2, 4));
             let start = window.follow(eye, None).unwrap_or(window);
             let keys = select(eye, start, 12_000.0, &HashSet::default()).leaves;
-            let grid = Grid::new(&keys, eye * PER_UNIT);
+            let grid = Grid::new(&keys, eye);
             assert!(grid.away.is_empty() && keys.len() < NONE as usize, "from {eye}: {} of {} past the grid", grid.away.len(), keys.len());
         }
     }
@@ -132,7 +129,7 @@ mod tests {
     #[test]
     fn chunks_are_found_by_place() {
         let key = |level, x, y, z| NodeKey { level, index: IVec3::new(x, y, z) };
-        let keys = [key(0, 1, 2, 3), key(0, -30, 0, 4), key(2, -2, 0, 1), key(LEVELS - 2, 2, -1, 0)];
+        let keys = [key(0, 1, 2, 3), key(0, -30, 0, 4), key(2, -2, 0, 1), key(5, 2, -1, 0)];
         let eye = Vec3::new(70.0, 1500.0, -20.0);
         let grid = Grid::new(&keys, eye);
         for (i, k) in keys.iter().enumerate() {

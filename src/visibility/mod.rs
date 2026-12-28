@@ -200,7 +200,7 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
 
     let (meta, lines, pass) = culling.sight.stats();
     let mut stats = CullStats { lines, meta, pass, ..default() };
-    let home = NodeKey::at(eye, 0);
+    let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
     for (key, parts) in lod.shown_parts() {
         let triangles: usize = parts.iter().filter(|p| !p.tree).map(|p| p.triangles).sum();
         stats.triangles += triangles;

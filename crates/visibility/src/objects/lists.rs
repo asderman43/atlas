@@ -5,7 +5,6 @@
 
 use bevy_platform::collections::HashMap;
 
-use atlas_voxel::size::VOXEL;
 use atlas_world::lod::NodeKey;
 
 /// The height of a chunk that is shown: whatever touches it is drawn.
@@ -15,10 +14,10 @@ pub const EVERYTHING: f32 = f32::NEG_INFINITY;
 /// Without it objects appear late on the move.
 const ROOM: f32 = 1.0 / 15.0;
 
-/// From what height on things in a chunk are in sight, in world units, the lowest line through it
-/// `low` samples over its lower side ([`Fan::seen_through`](crate::fan::Fan::seen_through)).
+/// From what height on things in a chunk are in sight, the lowest line through it `low` over its
+/// lower side.
 pub fn over_line(key: NodeKey, low: f32) -> f32 {
-    key.low().y + low * VOXEL - key.width() * ROOM
+    key.min().y as f32 + low - key.size() as f32 * ROOM
 }
 
 /// Objects drawn as one: they touch the same chunks.

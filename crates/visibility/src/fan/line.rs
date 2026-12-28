@@ -9,7 +9,7 @@ use atlas_world::lod::NodeKey;
 
 use crate::{grid::Found, Pass, CELLS};
 
-use super::{Fan, For, Here, Met, HAIR, HOLD, LEADS};
+use super::{Fan, For, Here, Met, HOLD, LEADS};
 
 /// A line to follow.
 #[derive(Clone, Copy)]
@@ -173,7 +173,7 @@ impl Fan {
                 Here::Rock => {
                     // Straight to the other side.
                     let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
-                    t = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) / d).min_element().max(t) + 10.0 * HAIR;
+                    t = Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) / d).min_element().max(t) + 1e-2;
                 }
                 Here::Surface(m, _) => {
                     if !m.solid_by((p - c.lo) * scale) {
@@ -230,7 +230,7 @@ impl Fan {
     /// A line leaves the chunk it is in at `out`.
     pub(super) fn leaves(c: &Found, o: Vec3, d: Vec3, inverse: Vec3, t: f32, limit: f32) -> f32 {
         let far = Vec3::select(d.cmpgt(Vec3::ZERO), c.lo + c.size, c.lo);
-        Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) * inverse).min_element().max(t + HAIR).min(limit)
+        Vec3::select(d.cmpeq(Vec3::ZERO), Vec3::INFINITY, (far - o) * inverse).min_element().max(t + 1e-3).min(limit)
     }
 
     /// Follows a line to where it ends.
@@ -244,7 +244,7 @@ impl Fan {
         let o = r.from - self.grid.origin.as_vec3();
         let mut w = Walk::default();
         for _ in 0..256 {
-            let Some(c) = self.grid.find(o + d * (w.t + 2.0 * HAIR), w.level) else {
+            let Some(c) = self.grid.find(o + d * (w.t + 2e-3), w.level) else {
                 // Out of the world; or, from over it, not in it yet.
                 if w.entered || d.y >= 0.0 || w.t >= r.limit {
                     events.push(Event { ray, id: 0, what: What::Free });

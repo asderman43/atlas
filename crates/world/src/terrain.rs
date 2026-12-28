@@ -2,11 +2,10 @@
 
 use bevy_math::prelude::*;
 
-use atlas_voxel::size::{PER_UNIT, VOXEL};
 use atlas_voxel::{chunk_stride, density_from_distance, Material, Sample, VoxelBuffer, APRON, CROSSING, ISO};
 
 /// Samples per axis of a chunk buffer, apron included.
-pub use atlas_voxel::size::CHUNK;
+pub const CHUNK: usize = 64;
 
 /// Sample stride between chunk buffers: each chunk owns this many cells per
 /// axis.
@@ -17,7 +16,7 @@ pub const STRIDE: usize = chunk_stride(CHUNK);
 /// The window spans `chunks * STRIDE + 2 * APRON` samples per axis, from
 /// world sample [`origin`](Self::origin) (a whole number of chunks). Its
 /// methods take window-local coordinates: local chunk `c` meshes the buffer
-/// starting at local sample `c * STRIDE`. [`local`](Self::local) and [`place`](Self::place) go from world units and back.
+/// starting at local sample `c * STRIDE`. One world unit per sample.
 #[cfg_attr(feature = "ecs", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug)]
 pub struct Terrain {
@@ -145,22 +144,6 @@ impl Terrain {
         sum
     }
 
-    /// A place in the world (world units) in this terrain's local samples.
-    pub fn local(&self, place: Vec3) -> Vec3 {
-        place * PER_UNIT - self.origin().as_vec3()
-    }
-
-    /// A place in local samples in the world, in world units.
-    pub fn place(&self, local: Vec3) -> Vec3 {
-        (local + self.origin().as_vec3()) * VOXEL
-    }
-
-    /// [`Terrain::raycast`] for a ray in world units, up to `max` of them along it: the hit is in
-    /// local samples.
-    pub fn hit(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Vec3> {
-        self.raycast(self.local(origin), dir, max * PER_UNIT)
-    }
-
     /// The first point along a ray where the field turns solid, refined to
     /// the crossing. Steps a quarter sample at a time.
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Vec3> {
@@ -277,11 +260,10 @@ mod tests {
     #[test]
     fn a_brush_over_the_edge_does_not_fit() {
         let terrain = Terrain::new(UVec3::new(1, 1, 1));
-        let last = (CHUNK - 1) as f32;
-        assert!(brush_fits(&terrain, Vec3::splat(5.0), 3.0) && brush_fits(&terrain, Vec3::splat(last - 5.0), 3.0));
+        assert!(brush_fits(&terrain, Vec3::splat(5.0), 3.0) && brush_fits(&terrain, Vec3::splat(58.0), 3.0));
         for axis in 0..3 {
-            for at in [4.5, last - 4.5] {
-                let mut c = Vec3::splat(last / 2.0);
+            for at in [4.5, 58.5] {
+                let mut c = Vec3::splat(30.0);
                 c[axis] = at;
                 assert!(!brush_fits(&terrain, c, 3.0), "{c}");
             }
@@ -303,12 +285,12 @@ mod tests {
             }
         }
         // A pit across the seam between chunks.
-        let (min, max) = brush(&mut terrain, Vec3::new(STRIDE as f32, 8.0, 15.0), 3.0, true, Material::Stone, S_MAX as f32);
+        let (min, max) = brush(&mut terrain, Vec3::new(60.0, 8.0, 30.0), 3.0, true, Material::Stone, S_MAX as f32);
         let chunks = terrain.chunks_containing(min, max);
         assert!(chunks.len() >= 2, "{chunks:?}");
         for c in &chunks {
             assert!(!atlas_mesh::flying_edges::mesh_chunk(&terrain.chunk_buffer(*c)).is_empty());
         }
-        assert!(!terrain.get(STRIDE, 8, 15).is_solid(), "the pit wasn't dug");
+        assert!(!terrain.get(60, 8, 30).is_solid(), "the pit wasn't dug");
     }
 }

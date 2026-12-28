@@ -2,39 +2,39 @@
 
 use bevy_math::prelude::*;
 
-use super::{cell_hash, smoothstep, unit, Tuft, CELL, NEAR};
+use super::{cell_hash, smoothstep, unit, Tuft, CELL};
 use crate::{
     generator::WorldGen,
     lod::NodeKey,
     noise::{hash, perlin2},
 };
-use atlas_voxel::{crossing_t, size::VOXEL, Material, VoxelBuffer};
+use atlas_voxel::{crossing_t, Material, VoxelBuffer};
 
 /// Glowing mushroom spacing, in world units.
 pub const SHROOM: f32 = 2.5;
 
-/// The glowing mushroom clusters of near node `key` (up to level [`NEAR`]) (buffer `buffer`):
+/// The glowing mushroom clusters of level-0 node `key` (buffer `buffer`):
 /// in patches on cave floors, that is ground with rock over it (in the
 /// buffer's column, or the generated surface well above a node whose top
 /// a cave crosses). Near the camera only, like the grass.
 pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
-    if key.level > NEAR {
+    if key.level != 0 {
         return Vec::new();
     }
-    let (min, max) = (key.low(), key.high());
-    let (origin, step) = (key.place(), key.spacing());
+    let (min, max) = (key.min(), key.max());
+    let origin = key.sample_origin();
     let n = buffer.size();
     let seed = gen.seed;
     // The generated surface per 6-unit block.
     let mut ground: bevy_platform::collections::HashMap<IVec2, f32> = Default::default();
     let mut found = Vec::new();
-    let (c0, c1) = ((min.xz() / SHROOM).floor().as_ivec2(), (max.xz() / SHROOM).ceil().as_ivec2());
+    let (c0, c1) = ((min.xz().as_vec2() / SHROOM).floor().as_ivec2(), (max.xz().as_vec2() / SHROOM).ceil().as_ivec2());
     for cz in c0.y..c1.y {
         for cx in c0.x..c1.x {
             let cell = IVec2::new(cx, cz);
             let h = cell_hash(cell, seed, 0x5a7e);
             let p = (cell.as_vec2() + Vec2::new(unit(h), unit(hash(h ^ 0x77))) * 0.9 + 0.05) * SHROOM;
-            if p.x < min.x || p.x >= max.x || p.y < min.z || p.y >= max.z {
+            if p.x < min.x as f32 || p.x >= max.x as f32 || p.y < min.z as f32 || p.y >= max.z as f32 {
                 continue;
             }
             // In patches: most of a cave has none.
@@ -42,7 +42,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             if unit(hash(h ^ 0x3131)) > gen.params().plants.mushrooms * patch {
                 continue;
             }
-            let l = (p - origin.xz()) / step;
+            let l = p - origin.xz().as_vec2();
             let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
             if i + 1 >= n || k + 1 >= n {
                 continue;
@@ -52,7 +52,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
                 let c = (block.as_vec2() + 0.5) * CELL as f32;
                 gen.shape(c.x, c.y).height
             });
-            let buried = origin.y + (n - 1) as f32 * step < surface - 6.0;
+            let buried = ((origin.y + n as i32 - 1) as f32) < surface - 6.0;
             // Floors down the column: solid under empty, at the cell and
             // its +x and +z neighbours alike (flat enough to stand on).
             let floor = |x: usize, y: usize, z: usize| buffer.get(x, y, z).is_solid() && !buffer.get(x, y + 1, z).is_solid();
@@ -76,13 +76,13 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
                 continue;
             }
             let t = crossing_t(s.density(), buffer.get(i, y + 1, k).density());
-            let root = Vec3::new(p.x, origin.y + y as f32 * step + t * step, p.y);
+            let root = Vec3::new(p.x, origin.y as f32 + y as f32 + t, p.y);
             // The block's middle can lie well over a chunk that is in the open here, on a cliff.
             let roofed = (y + 2..n).any(|y| buffer.get(i, y, k).is_solid());
-            if !roofed && root.y >= gen.shape(p.x, p.y).height - VOXEL.min(1.0) {
+            if !roofed && root.y >= gen.shape(p.x, p.y).height - 1.0 {
                 continue;
             }
-            if root.y < min.y || root.y >= max.y {
+            if root.y < min.y as f32 || root.y >= max.y as f32 {
                 continue;
             }
             found.push(Tuft {

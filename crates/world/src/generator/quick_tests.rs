@@ -2,7 +2,6 @@
 //! time are as near as `fill` takes them to be.
 
 use super::{fill::fill_on, rows::{Block, NEAR}, *};
-use atlas_voxel::size::{units, PER_UNIT, VOXEL};
 use crate::{lanes::Eight, noise::perlin3};
 
 /// Blocks at the start (shallow tunnels), over deep caves, ravines and mountains, at every step.
@@ -65,7 +64,7 @@ fn worlds_of_other_values_hold_too() {
         for i in 0..4000 {
             let p = Vec2::new((i * 7919 % 40_009) as f32 - 20_000.0, (i * 104_729 % 40_013) as f32 - 20_000.0);
             let h = gen.shape(p.x, p.y).height;
-            assert!((LOWEST..crate::lod::WORLD_TOP - 20.0).contains(&h), "world {world}: ground at {h}, {p}: {params:?}");
+            assert!((LOWEST..crate::lod::WORLD_TOP as f32 - 20.0).contains(&h), "world {world}: ground at {h}, {p}: {params:?}");
         }
         are_alike(&gen);
         for i in 0..400 {
@@ -101,15 +100,14 @@ fn bounds_hold(params: Params) {
         let origin = IVec2::new(-9000 + i % 50 * 364, -9000 + i / 50 * 364);
         let columns = gen.columns(origin, 1, [32, 32]);
         steep += columns.columns.iter().any(|c| c.scale < 0.5 && c.rock > 0.5) as usize;
-        let (over, under) = ((columns.max * PER_UNIT).ceil() as i32, (columns.min * PER_UNIT).floor() as i32);
-        let first = (over..over + (400.0 * PER_UNIT) as i32).find(|y| WorldGen::uniform(&columns, *y, 8) == Some(false)).unwrap();
+        let (over, under) = (columns.max.ceil() as i32, columns.min.floor() as i32);
+        let first = (over..over + 400).find(|y| WorldGen::uniform(&columns, *y, 8) == Some(false)).unwrap();
         assert!(gen.fill(&columns, first, 8).iter().all(|s| !s.is_solid()), "rock over {first} at {origin}");
-        if let Some(last) = (0..(400.0 * PER_UNIT) as i32).map(|d| under - d).find(|y| WorldGen::uniform(&columns, *y - 7, 8) == Some(true)) {
+        if let Some(last) = (0..400).map(|d| under - d).find(|y| WorldGen::uniform(&columns, *y - 7, 8) == Some(true)) {
             assert!(gen.fill(&columns, last - 7, 8).iter().all(|s| s.is_solid()), "air under {last} at {origin}");
         }
     }
-    // (Small voxels make small footprints, and fewer of them steep.)
-    assert!(steep > if VOXEL < 1.0 { 100 } else { 200 }, "{steep}");
+    assert!(steep > 200, "{steep}");
 }
 
 /// Whether blocks are the same made quickly, plainly, and as on any processor.
@@ -168,7 +166,7 @@ fn eight_are_one_after_another(gen: &WorldGen) {
         shapes(gen, origin, step, n, &mut quick);
         shapes_on::<Eight>(gen, origin, step, n, &mut portable);
         for (i, s) in quick.iter().enumerate().take(n[0] * n[1]) {
-            let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2() * VOXEL;
+            let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2();
             let one = gen.shape(p.x, p.y);
             assert_eq!(format!("{one:?}"), format!("{s:?}"), "at {p}");
             assert_eq!(format!("{one:?}"), format!("{:?}", portable[i]), "at {p}");
@@ -196,7 +194,7 @@ fn rows_are_near_the_noise() {
     let gen = WorldGen::default();
     let (mut worst, mut n) = (0.0f32, 0);
     for (origin, step) in [(IVec3::new(1437, -117, 1203), 1), (IVec3::new(-2611, -60, 395), 2), (IVec3::new(9000, -124, -30_000), 4), (IVec3::new(700, -124, 900), 16)] {
-        let ys: Vec<f32> = (0..40).map(|j| units(origin.y + j * step)).collect();
+        let ys: Vec<f32> = (0..40).map(|j| (origin.y + j * step) as f32).collect();
         let list: Vec<u32> = (0..40).collect();
         let mut block = Block::new(&gen, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
         let mut to = [Eight([0.0; 8]); 40];
@@ -209,7 +207,7 @@ fn rows_are_near_the_noise() {
                     }
                     for (y, v) in ys.iter().zip(&to) {
                         for (lane, v) in v.0.iter().enumerate() {
-                            let p = [units(origin.x + (8 * g + lane) as i32 * step), *y, units(origin.z + k as i32 * step)];
+                            let p = [(origin.x + (8 * g + lane) as i32 * step) as f32, *y, (origin.z + k as i32 * step) as f32];
                             let exact = perlin3(f.along(0, p[0]), f.along(1, p[1]), f.along(2, p[2]), 7 + f.salt);
                             worst = worst.max((exact - v).abs());
                             n += 1;

@@ -27,12 +27,11 @@ use bevy::{
 };
 
 use crate::render::{draw::DrawMode, foliage::trees::{add_tree, Builder, Detail}};
-use atlas_voxel::size::level_as_wide;
 use atlas_world::foliage::{Kind, Tree};
 
 /// Nodes at this level and coarser draw their trees as cards (where
 /// `trees.rs` drew one shape per tree).
-pub const CARD_LEVEL: u8 = level_as_wide(4);
+pub const CARD_LEVEL: u8 = 4;
 
 /// Directions each kind is baked from, evenly round it.
 pub const VIEWS: usize = 8;
@@ -307,11 +306,11 @@ pub fn pack_leaves(tint: f32, dry: f32, autumn: f32) -> f32 {
 /// The cards for a node's trees, in its local units (positions are the
 /// roots: `cards.wesl` spreads the corners), its box, and its triangle
 /// count. `wide` widens canopies as `foliage_mesh` does for thinned nodes.
-pub fn cards_mesh(trees: &[Tree], origin: Vec3, step: f32, wide: f32, extents: &[Vec2; KINDS.len()]) -> Option<(Mesh, Aabb, usize)> {
+pub fn cards_mesh(trees: &[Tree], origin: Vec3, step: i32, wide: f32, extents: &[Vec2; KINDS.len()]) -> Option<(Mesh, Aabb, usize)> {
     if trees.is_empty() {
         return None;
     }
-    let scale = 1.0 / step;
+    let scale = 1.0 / step as f32;
     let (mut positions, mut cards, mut corners, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
     for tree in trees {
@@ -467,7 +466,7 @@ mod tests {
         let trees: Vec<Tree> = (0..3)
             .map(|i| Tree { cell: IVec2::ZERO, root: Vec3::new(100.0 + 7.0 * i as f32, 20.0, 50.0), kind: KINDS[i], scale: 1.0 + 0.1 * i as f32, yaw: i as f32, lean: Vec2::ZERO, tint: 0.0, dry: 0.0, autumn: 0.0 })
             .collect();
-        let (mesh, aabb, triangles) = cards_mesh(&trees, Vec3::new(64.0, 0.0, 0.0), 16.0, 2.0, &atlas_ext).unwrap();
+        let (mesh, aabb, triangles) = cards_mesh(&trees, Vec3::new(64.0, 0.0, 0.0), 16, 2.0, &atlas_ext).unwrap();
         assert_eq!(triangles, 6);
         assert_eq!(mesh.count_vertices(), 12);
         // Every corner, turned any way, lies in the box (local units).

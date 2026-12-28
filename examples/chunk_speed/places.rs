@@ -44,5 +44,5 @@ pub fn find(gen: &WorldGen) -> Vec<Place> {
 /// The node of `level` that holds a place's ground.
 pub fn over(gen: &WorldGen, place: &Place, level: u8) -> NodeKey {
     let y = gen.shape(place.at.x as f32, place.at.y as f32).height as i32;
-    NodeKey::at(IVec3::new(place.at.x, y, place.at.y).as_vec3(), level)
+    NodeKey::holding(IVec3::new(place.at.x, y, place.at.y), level)
 }

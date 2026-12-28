@@ -1,6 +1,6 @@
 //! The cut's data: a vertical section of the world along a line, made of the game's own columns.
 
-use atlas_voxel::{size::VOXEL, Material};
+use atlas_voxel::Material;
 use atlas_world::generator::{WorldGen, DEEP_FLOOR};
 use bevy_math::{IVec2, Vec2};
 
@@ -76,8 +76,8 @@ pub fn make(ask: &CutAsk, turn: &Turn<Cut>) {
 
 /// What the game has at `down` heights, from `high` to `low`, over the sample nearest to `at`.
 fn column(gen: &WorldGen, at: Vec2, low: f32, high: f32, down: usize) -> Vec<Material> {
-    let sample = (at / VOXEL).round().as_ivec2();
-    let level = |row: usize| (height(low, high, down, row) / VOXEL).round() as i32;
+    let sample = at.round().as_ivec2();
+    let level = |row: usize| height(low, high, down, row).round() as i32;
     let (bottom, top) = (level(down - 1), level(0));
     // Eight columns take the quick way, which one by itself doesn't (`fill.rs`).
     let columns = gen.columns(sample - IVec2::Y * 4, 1, [1, 8]);

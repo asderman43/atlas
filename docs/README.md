@@ -49,7 +49,6 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
 - [far-chunks](plans/far-chunks.md): far chunks to 5 km, drawn without the culling (agreed)
 - [yaml-world](plans/yaml-world.md): generation, textures and materials from YAML files (agreed)
-- [yaml-chunks](plans/yaml-chunks.md): chunk size, voxel size and LOD levels from a YAML file, built in (agreed)
 - [world-lab](plans/world-lab.md): a window for making and checking worlds and biomes, and noise layers in the YAML (agreed)
 - [ideas](plans/ideas.md): blending textures by a mask (proposed); far chunks on disk (built)
 - [water](plans/water.md): water again, a new way (proposed)
@@ -69,6 +68,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 - [2026-12-26 Bevy 0.20](decisions/2026-12-26-bevy-0-20.md): what acts differently, before and after, why the slowest frames are slower
 - [2026-12-26 far chunks](decisions/2026-12-26-far-chunks.md): to 5 km without the culling; what was tried and dropped
+- [2026-12-28 chunk sizes stay constants](decisions/2026-12-28-chunk-sizes-stay-constants.md): not in YAML; what other sizes gave
 
 ## Design
 

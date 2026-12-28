@@ -6,12 +6,12 @@ updated: 2026-12-27
 # Plan: generation, textures and materials from YAML
 
 The user, 2026-12-27: textures, materials and "most importantly" generation configurable with YAML files, "without human
-input": the choices below are ours. Chunk size and LOD are a plan of their own, [yaml-chunks](yaml-chunks.md).
+input": the choices below are ours.
 
 ## Now
 
 - Built on `feature/yaml-world`, reviewed by an agent, its findings fixed. Not pushed, no PR yet.
-- [yaml-chunks](yaml-chunks.md) is built on the same branch.
+- Chunk size, voxel size and levels are not in YAML: [why](../decisions/2026-12-28-chunk-sizes-stay-constants.md).
 - [world-lab](world-lab.md) is merged in: the tool that shows a change of these files at once, and noise layers.
 - Next: the PR into `dev` (`finish-feature`).
 

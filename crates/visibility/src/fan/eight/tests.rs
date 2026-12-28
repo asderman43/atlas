@@ -2,7 +2,7 @@ use super::{super::{line::What, For}, *};
 use crate::fan::{Eyes, Known};
 use atlas_mesh::Masks;
 use atlas_voxel::{Material, Sample, VoxelBuffer};
-use atlas_world::{lod::NodeKey, terrain::CHUNK};
+use atlas_world::lod::NodeKey;
 use bevy_math::prelude::*;
 
 /// Hills with caves under them, coarser further off; some chunks not known.
@@ -18,9 +18,9 @@ fn fan(seed: f32) -> Fan {
     let mut fan = Fan::default();
     fan.set_chunks(keys.iter().copied(), Vec3::ZERO);
     for (_, k) in keys.iter().enumerate().filter(|k| k.0 % 11 != 7) {
-        let b = VoxelBuffer::from_fn(CHUNK, |x, y, z| if solid(k.sample_origin().as_vec3() + Vec3::new(x as f32, y as f32, z as f32) * k.step() as f32) { Sample::new(255, Material::Stone) } else { Sample::AIR });
+        let b = VoxelBuffer::from_fn(64, |x, y, z| if solid(k.to_world(Vec3::new(x as f32, y as f32, z as f32))) { Sample::new(255, Material::Stone) } else { Sample::AIR });
         let m = Masks::of_buffer(&b);
-        let mixed = (0..CHUNK - 1).any(|z| (0..CHUNK - 1).any(|y| m.cut(y, z) != 0));
+        let mixed = (0..63).any(|z| (0..63).any(|y| m.cut(y, z) != 0));
         fan.learned(*k, Known::of(if mixed { Ok(&m) } else { Err(m.row(5, 5) != 0) }));
     }
     fan.look(Eyes { now: Vec3::new(3.0, 95.0, 5.0), velocity: Vec3::ZERO, facing: None }, 0.0, 0);
@@ -59,7 +59,7 @@ fn eight_lines_find_what_each_finds_alone() {
             free += alone.iter().filter(|e| e.what == What::Free).count();
         }
     }
-    assert!(met > 5000 && unknown > 500 && free > 300, "too little to tell: {met} met, {unknown} not known, {free} free");
+    assert!(met > 5000 && unknown > 500 && free > 1000, "too little to tell: {met} met, {unknown} not known, {free} free");
 }
 
 /// The chunks gone through are the same ones too, for lines from the eye and for no others.

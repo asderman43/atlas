@@ -18,7 +18,6 @@ use bevy::{
     shader::{ShaderDefVal, ShaderRef},
 };
 
-use atlas_voxel::size::level_as_wide;
 use atlas_world::{
     foliage::{thinning, Kind, Tree, Tuft},
     lod::NodeKey,
@@ -35,12 +34,10 @@ pub(super) enum Detail {
 }
 
 pub(super) fn detail(level: u8) -> Detail {
-    if level < level_as_wide(2) {
-        Detail::Full
-    } else if level < level_as_wide(4) {
-        Detail::Mid
-    } else {
-        Detail::Far
+    match level {
+        0 | 1 => Detail::Full,
+        2 | 3 => Detail::Mid,
+        _ => Detail::Far,
     }
 }
 
@@ -400,7 +397,7 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     }
     let detail = detail(key.level);
     let wide = widening(key.level);
-    let origin = key.place();
+    let origin = key.sample_origin().as_vec3();
     let mut b = Builder::default();
     for tree in trees {
         let first = b.positions.len();
@@ -418,7 +415,7 @@ pub fn foliage_mesh(key: NodeKey, trees: &[Tree], tufts: &[Tuft]) -> Option<(Mes
     if b.indices.is_empty() {
         return None;
     }
-    let scale = 1.0 / key.spacing();
+    let scale = 1.0 / key.step() as f32;
     let positions: Vec<[f32; 3]> = b.positions.iter().map(|p| (*p * scale).to_array()).collect();
     let (lo, hi) = b.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p * scale), hi.max(*p * scale)));
     let triangles = b.indices.len() / 3;

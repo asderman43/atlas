@@ -17,7 +17,7 @@ use bevy::{
 use std::{collections::VecDeque, time::Instant};
 
 use atlas_visibility::objects::{lists::EVERYTHING, reach::reaching_into, Group, Kind};
-use atlas_world::{edits::EditStore, foliage::{reaching, is_near, Tree as Plant}, lod::NodeKey};
+use atlas_world::{edits::EditStore, foliage::{reaching, Tree as Plant}, lod::NodeKey};
 
 use super::stream::{despawn, edits_for, node_transform, Part, TerrainLod};
 use crate::{
@@ -125,7 +125,7 @@ impl Standing {
 /// What a chunk is asked for: from a little lower than now, or it would be asked again each time a
 /// line goes a little lower.
 fn a_little_lower(key: NodeKey, from: f32) -> f32 {
-    let (low, band) = (key.low().y, key.width() * 0.25);
+    let (low, band) = (key.min().y as f32, key.size() as f32 * 0.25);
     if from == EVERYTHING { from } else { low + ((from - low) / band).floor() * band }
 }
 
@@ -187,7 +187,7 @@ impl TerrainLod {
             self.standing.tasks.push((batch.iter().map(|b| b.0).collect(), AsyncComputeTaskPool::get().spawn(async move {
                 span!("find standing trees");
                 let one = |(key, asked, edits): (NodeKey, Asked, _)| {
-                    let boxes: Vec<(Vec3, Vec3)> = asked.iter().map(|(k, from)| (k.low().with_y(from.max(k.low().y)), k.high())).collect();
+                    let boxes: Vec<(Vec3, Vec3)> = asked.iter().map(|(k, from)| (k.min().as_vec3().with_y(from.max(k.min().y as f32)), k.max().as_vec3())).collect();
                     let trees = reaching(&gen, key, &boxes, widening(key.level), MARGIN, &edits, &felled);
                     let mut groups = tree_groups(key, &trees, cards.as_ref().filter(|_| key.level >= CARD_LEVEL));
                     // Some it finds reach into none of them.
@@ -247,7 +247,7 @@ impl TerrainLod {
             self.replace_trees(handles, culling, old);
             let shown = self.is_shown(key);
             let parts = self.spawn_trees(commands, meshes, culling, key, groups, None, shown);
-            if is_near(key.level) {
+            if key.level == 0 {
                 self.trees.insert(key, trees);
             }
             self.standing.groves.insert(key, Grove { parts, asked: Some(asked), without: Vec::new(), thinned: now, stale, near: now });

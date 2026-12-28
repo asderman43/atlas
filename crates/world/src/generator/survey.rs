@@ -19,10 +19,10 @@ impl WorldGen {
     /// sample's.
     pub fn surfaces_at(&self, at: &[Vec2]) -> Vec<Surface> {
         const BESIDE: [Vec2; 5] = [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y];
-        let places: Vec<Vec2> = at.iter().flat_map(|p| BESIDE.map(|d| *p + d * VOXEL)).collect();
+        let places: Vec<Vec2> = at.iter().flat_map(|p| BESIDE.map(|d| *p + d)).collect();
         let shapes = self.shapes_at(&places);
         let surface = |s: &[Shape; 5]| {
-            let rise = Vec2::new(s[1].height - s[2].height, s[3].height - s[4].height) / units(2);
+            let rise = Vec2::new(s[1].height - s[2].height, s[3].height - s[4].height) / 2.0;
             Surface { shape: s[0], rise, top: self.top(&s[0], rise.x, rise.y).1 }
         };
         shapes.as_chunks().0.iter().map(surface).collect()
@@ -41,7 +41,7 @@ mod tests {
         for i in 0..400 {
             let origin = IVec2::new(i % 20 * 977 - 9000, i / 20 * 1013 - 9000);
             let columns = gen.columns(origin, 1, [4, 4]);
-            let at: Vec<Vec2> = (0..16).map(|c| (origin + IVec2::new(c % 4, c / 4)).as_vec2() * VOXEL).collect();
+            let at: Vec<Vec2> = (0..16).map(|c| (origin + IVec2::new(c % 4, c / 4)).as_vec2()).collect();
             for (column, s) in columns.columns.iter().zip(gen.surfaces_at(&at)) {
                 assert_eq!((column.height, column.top, column.scale), (s.shape.height, s.top, 1.0 / (1.0 + s.rise.length().powi(2)).sqrt()), "near {origin}");
                 seen.insert(s.top);

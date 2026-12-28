@@ -17,7 +17,6 @@ use bevy::{
 
 use atlas_mesh::Masks;
 use atlas_visibility::{fan::{Eyes, Fan, Known, HOLD}};
-use atlas_voxel::size::PER_UNIT;
 use atlas_world::lod::{ancestor, NodeKey};
 
 use super::far::is_far;
@@ -148,8 +147,8 @@ impl Sight {
     /// Whether some of a chunk's box may be where the camera looks (a wide cone).
     pub(crate) fn in_view(&self, key: NodeKey) -> bool {
         let (eye, Some(ahead)) = self.view else { return true };
-        let half = key.width() * 0.5;
-        let to = key.low() + half - eye;
+        let half = key.size() as f32 * 0.5;
+        let to = key.min().as_vec3() + half - eye;
         // Its ball against a cone of 50 degrees to each side.
         to.dot(ahead) > to.length() * 0.64 - half * 1.74
     }
@@ -223,8 +222,6 @@ impl Sight {
             self.chunks = chunks;
         }
         let events = std::mem::take(&mut self.events);
-        // The fan counts in samples.
-        let (eye, velocity) = (eye * PER_UNIT, velocity * PER_UNIT);
         // Not on the async pool: there it waits behind every build under way, and what it
         // says is a quarter of a second old.
         self.task = Some(ComputeTaskPool::get().spawn(async move {
@@ -276,7 +273,7 @@ fn far_only_in<'a>(of: &'a [NodeKey], without: &'a [NodeKey]) -> impl Iterator<I
 
 #[cfg(test)]
 mod tests {
-    use super::{super::far::FROM_LEVEL, *};
+    use super::*;
 
     const OLD: NodeKey = NodeKey { level: 2, index: IVec3::new(-3, 0, 4) };
 
@@ -299,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_far_chunk_in_view_is_built_after_the_near_ones_in_sight() {
-        let (ahead, behind) = (NodeKey { level: FROM_LEVEL, index: IVec3::new(0, 0, 2) }, NodeKey { level: FROM_LEVEL, index: IVec3::new(0, 0, -2) });
+        let (ahead, behind) = (NodeKey { level: 4, index: IVec3::new(0, 0, 2) }, NodeKey { level: 4, index: IVec3::new(0, 0, -2) });
         let sight = Sight { view: (Vec3::ZERO, Some(Vec3::Z)), ..default() };
         assert_eq!([sight.rank(ahead, false), sight.rank(ahead, true), sight.rank(behind, false), sight.rank(behind, true)], [1, 1, 4, 3]);
     }
@@ -309,7 +306,7 @@ mod tests {
         ComputeTaskPool::get_or_init(Default::default);
         for _ in 0..20 {
             *now += 0.02;
-            sight.turn(NodeKey { level: FROM_LEVEL, index: IVec3::ZERO }.width() * Vec3::new(0.5, 0.25, 0.1), Vec3::ZERO, Some(Vec3::Z), *now, |_| chunks.to_vec());
+            sight.turn(Vec3::new(482.0, 242.0, 100.0), Vec3::ZERO, Some(Vec3::Z), *now, |_| chunks.to_vec());
             while !sight.task.as_ref().unwrap().is_finished() {
                 std::thread::yield_now();
             }
@@ -321,8 +318,8 @@ mod tests {
     /// Lines go through far chunks, built or not, to what is behind them.
     #[test]
     fn no_line_meets_or_asks_for_a_far_chunk() {
-        let far = [0, 1].map(|z| NodeKey { level: FROM_LEVEL, index: IVec3::new(0, 0, z) });
-        let behind: Vec<NodeKey> = (0..4).map(|i| NodeKey { level: FROM_LEVEL - 1, index: IVec3::new(i % 2, i / 2, 4) }).collect();
+        let far = [0, 1].map(|z| NodeKey { level: 4, index: IVec3::new(0, 0, z) });
+        let behind: Vec<NodeKey> = (0..4).map(|i| NodeKey { level: 3, index: IVec3::new(i % 2, i / 2, 4) }).collect();
         let chunks: Vec<NodeKey> = far.iter().chain(&behind).copied().collect();
         let (mut sight, mut now) = (Sight::default(), 0.0);
         // One built already, all rock; the other not yet.

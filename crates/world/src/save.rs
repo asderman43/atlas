@@ -7,15 +7,11 @@
 //! binary:
 //!
 //! ```text
-//! "BVSV" version:u32 [chunk:u32 voxel:f32] seed:u32 chunks:3×u32 origin:3×i32 camera:6×f32
+//! "BVSV" version:u32 seed:u32 chunks:3×u32 origin:3×i32 camera:6×f32
 //! felled:u32   (x:i32 z:i32)*      felled trees' cells
 //! torches:u32  (x:f32 y:f32 z:f32)*  torches' feet
 //! time:f32     the time of day, 0..1 (unused: the day cycle was removed)
 //! ```
-//!
-//! `chunk` and `voxel`, the sizes in `assets/world/chunks.yaml`, are there in version 15 only: that is
-//! written where they aren't 64 and 1. Samples of other sizes can't be laid in this world
-//! ([`other_sizes`]).
 //!
 //! Writes go to a temporary file renamed over the old one, so a crash mid
 //! save never leaves a broken file.
@@ -24,8 +20,6 @@ use std::path::Path;
 
 use bevy_math::{IVec2, IVec3, UVec3, Vec3};
 use bevy_platform::collections::HashSet;
-
-use atlas_voxel::size::{AS_EVER, CHUNK, VOXEL};
 
 use super::{
     edits::EditStore,
@@ -76,23 +70,6 @@ const MAGIC: &[u8; 4] = b"BVSV";
 /// Bump when the format or the generator changes: a save is laid over the
 /// generator's world, so a new generator would put old edits in new hills.
 const VERSION: u32 = 14;
-/// The same, with the chunk and voxel size.
-const VERSION_SIZED: u32 = 15;
-
-/// Of the bytes of a save, why its samples can't be in this world: it was made with another chunk
-/// or voxel size than the game is built with.
-pub fn other_sizes(bytes: &[u8]) -> Option<String> {
-    let mut r = Reader { bytes, at: 0 };
-    if r.take(4).ok()? != MAGIC {
-        return None;
-    }
-    let (chunk, voxel) = match r.u32().ok()? {
-        VERSION => (64, 1.0),
-        VERSION_SIZED => (r.u32().ok()?, r.f32().ok()?),
-        _ => return None,
-    };
-    ((chunk, voxel) != (CHUNK as u32, VOXEL)).then(|| format!("made with chunk_size {chunk} and voxel_size {voxel}, and this game is built with {CHUNK} and {VOXEL} (assets/world/chunks.yaml)"))
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
@@ -154,12 +131,7 @@ impl SaveGame {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64 + self.felled.len() * 8 + self.torches.len() * 12);
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&if AS_EVER { VERSION } else { VERSION_SIZED }.to_le_bytes());
-        if !AS_EVER {
-            out.extend_from_slice(&(CHUNK as u32).to_le_bytes());
-            out.extend_from_slice(&VOXEL.to_le_bytes());
-        }
-        for v in [self.seed, self.chunks.x, self.chunks.y, self.chunks.z] {
+        for v in [VERSION, self.seed, self.chunks.x, self.chunks.y, self.chunks.z] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         for v in self.origin.to_array() {
@@ -190,14 +162,8 @@ impl SaveGame {
             return Err("not a atlas save".into());
         }
         let version = r.u32()?;
-        if ![VERSION, VERSION_SIZED].contains(&version) {
-            return Err(format!("save version {version}, expected {VERSION} or {VERSION_SIZED}"));
-        }
-        if let Some(why) = other_sizes(bytes) {
-            return Err(why);
-        }
-        if version == VERSION_SIZED {
-            r.take(8)?;
+        if version != VERSION {
+            return Err(format!("save version {version}, expected {VERSION}"));
         }
         let seed = r.u32()?;
         let chunks = UVec3::new(r.u32()?, r.u32()?, r.u32()?);
@@ -338,9 +304,9 @@ mod tests {
         assert_eq!(torches, vec![Vec3::new(1.5, 20.0, -3.0)], "torches come back");
         assert_eq!(felled, w.felled, "felled trees stay felled");
         std::fs::remove_dir_all(&regions.dir).unwrap();
-        assert_eq!(chunks.len(), WINDOW_CHUNKS.element_product() as usize);
+        assert_eq!(chunks.len(), 32);
         // Kept whole, marked by whether they hold edits; nothing compared.
-        assert_eq!(edits.saved().len(), chunks.len());
+        assert_eq!(edits.saved().len(), 32);
         assert_eq!(edits.samples().count(), 0);
         let marked: HashSet<IVec3> = edits.saved().keys().filter(|c| edits.saved().edited(*c)).collect();
         assert_eq!(marked, w.edits.chunks().into_iter().collect());
@@ -380,9 +346,8 @@ mod tests {
         assert!(SaveGame::from_bytes(&bytes[..bytes.len() - 3]).is_err());
         assert!(SaveGame::from_bytes(b"nope").is_err());
         let mut huge = bytes.clone();
-        // A felled count far beyond the file: after the header, which is longer when it says the sizes.
-        let at = if AS_EVER { 60 } else { 68 };
-        huge[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        // A felled count far beyond the file: after the 60-byte header.
+        huge[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(SaveGame::from_bytes(&huge).is_err());
         let other = WorldGen { seed: 8, ..WorldGen::default() };
         let none = Regions { dir: std::env::temp_dir().join("atlas-no-regions") };

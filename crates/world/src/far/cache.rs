@@ -13,7 +13,6 @@ use std::{
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 
 use super::{codec, FarChunk};
-use atlas_voxel::size::{CHUNK, VOXEL};
 use crate::lod::NodeKey;
 
 /// Raised when the files are laid out or read another way.
@@ -40,7 +39,7 @@ impl FarCache {
     /// In folder `far`, of the chunks of `seed` as the sources of hash `sources` make them from the
     /// values of `fingerprint` (`WorldGen::fingerprint`).
     pub fn new(far: PathBuf, seed: u32, sources: &str, fingerprint: u64) -> FarCache {
-        let made_by = u64::from_le_bytes(checksum(format!("{sources} {fingerprint} {CHUNK} {VOXEL}").as_bytes()));
+        let made_by = u64::from_le_bytes(checksum(format!("{sources} {fingerprint}").as_bytes()));
         let own = far.join(format!("{seed}-{VERSION}-{made_by:016x}"));
         FarCache { far, own, held: AtomicU64::new(0), limit: LIMIT, full: AtomicBool::new(false), failed: AtomicBool::new(false) }
     }

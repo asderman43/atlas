@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-27
+updated: 2026-12-26
 code: [crates/world/src/terrain.rs, crates/world/src/edits.rs, src/terrain/window.rs, crates/world/src/lod.rs, src/play/tools.rs, src/play/cursor.rs]
 ---
 
@@ -13,7 +13,7 @@ Saving: `saves.md`. Coordinate and sample conventions: `voxel.md`.
 ## The window
 
 - `Terrain` (`crates/world/src/terrain.rs`) is one dense grid of `WINDOW_CHUNKS` = 4×2×4 chunks (`crates/world/src/generator.rs`) at a world chunk origin (`Terrain::new_at`).
-- Chunk buffers are `CHUNK = 64` samples a side (`assets/world/chunks.yaml`; [voxel.md](voxel.md)), laid out at a stride of `STRIDE = 60`, and own the cells based at `APRON..size-APRON`, with `APRON = 2`. So world chunk `c` owns samples from `c * 60 + 2`, not from `c * 60`.
+- Chunk buffers are `CHUNK = 64` samples a side, laid out at a stride of `STRIDE = 60`, and own the cells based at `APRON..size-APRON`, with `APRON = 2`. So world chunk `c` owns samples from `c * 60 + 2`, not from `c * 60`.
 - `lod::Window` (`crates/world/src/lod.rs`) says where the window is. `TerrainLod::window` and the `Terrain` resource are swapped together and must agree.
 - The samples are shared copy-on-write (`Arc`): a clone is free until one copy is written.
 - A move copies what the old window held, edits and all, and makes only the rest (`WorldGen::generate_moved`). The old one is shared with the task meanwhile, so the first edit during a move copies it (14 MB, 2.7 ms on the main thread, once a move: `the_first_edit_of_a_move_timed`).
@@ -51,7 +51,7 @@ The player's edit (`src/play/tools.rs` `edit`) does all of these. A new way of e
 
 - `follow_camera_with_window` (`src/terrain/window.rs`) picks a focus: the culling's eye (`Culling::eye_for`), with its height capped at 8 above the generated surface.
 - `Window::follow` moves by whole chunks:
-  - Sideways, when the focus is more than three eighths of its width (`Window::leash`, 90 units) from the centre on x or z.
+  - Sideways, when the focus is more than 90 units (`FOLLOW`) from the centre on x or z.
   - Up or down, between non-overlapping height bands (origin y a multiple of 2 chunks), when the focus is more than 16 (`BAND_MARGIN`) past its band. It never goes below band −1, which holds `DEEP_FLOOR`.
   - At once, without the margin, into the band that holds both the focus and the generated surface over it. This brings the ground back into the window when climbing out of a hole dug just under a band floor.
 - One move at a time. `build_window` (generator, then a copy of the store) runs on the async pool. The old window keeps taking edits.
