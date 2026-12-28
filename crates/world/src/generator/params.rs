@@ -5,6 +5,9 @@
 //! (`gen.params().caves.cavern_size`), its default and its line in the file. This crate doesn't
 //! read the file: the game does, and hands each value to [`Row::set`].
 //!
+//! Beside the table there is one list, [`Params::layers`]: noises added to the land (`layers.rs`),
+//! as many as the file has, each with the values of [`Layer::VALUES`].
+//!
 //! **The ranges are what the rest holds for.** Seeds leave room for what each noise adds to them. Heights stay under `lod::WORLD_TOP` by the
 //! summits' easing whatever is set, and over [`LOWEST`](super::LOWEST). A default changed here
 //! moves the tests' world too; one changed in the file moves only the game's.
@@ -19,7 +22,7 @@ pub struct Row {
     pub section: &'static str,
     pub name: &'static str,
     pub help: &'static str,
-    /// What it takes: `0.0 to 40.0`.
+    /// What it takes: `0.0 to 40.0`; `false to true` for on and off.
     pub range: &'static str,
     /// The value in `Params`, as the file has it.
     pub get: fn(&Params) -> String,
@@ -58,6 +61,22 @@ impl Value for u32 {
     }
 }
 
+impl Value for bool {
+    type Limit = bool;
+
+    fn read(text: &str, _: bool, _: bool, _: bool) -> Result<bool, String> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "yes" => Ok(true),
+            "off" | "false" | "no" => Ok(false),
+            _ => Err("expected on or off".into()),
+        }
+    }
+
+    fn write(self) -> String {
+        if self { "on" } else { "off" }.into()
+    }
+}
+
 impl Value for Pair {
     type Limit = f32;
 
@@ -76,6 +95,130 @@ impl Value for Pair {
     }
 }
 
+/// Names in the file for the values of an enum, and what each means.
+macro_rules! named {
+    ($(#[doc = $about:literal])* $Name:ident { $(#[doc = $help:literal] $Case:ident = $name:literal,)* }) => {
+        $(#[doc = $about])* #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $Name { $(#[doc = $help] $Case,)* }
+
+        impl $Name {
+            /// Each with its name and what it means.
+            pub const ALL: &[($Name, &str, &str)] = &[$(($Name::$Case, $name, $help),)*];
+
+            pub fn name(self) -> &'static str {
+                Self::ALL.iter().find(|(v, ..)| *v == self).map_or("", |(_, name, _)| name)
+            }
+
+            fn named(text: &str) -> Result<$Name, String> {
+                let found = Self::ALL.iter().find(|(_, name, _)| *name == text.trim());
+                found.map(|(v, ..)| *v).ok_or_else(|| format!("expected one of {}", [$($name),*].join(", ")))
+            }
+        }
+    };
+}
+
+named! {
+    /// A layer's kind of noise.
+    Noise {
+        /// Rolling, up and down
+        Hills = "hills",
+        /// Sharp crests, only up
+        Ridges = "ridges",
+        /// Flat tops with banks round them, only up
+        Plateaus = "plateaus",
+        /// Long crests side by side, as dunes, only up
+        Waves = "waves",
+    }
+}
+
+named! {
+    /// Where a layer applies: the more a place is of it, the more there is of the layer.
+    Where {
+        /// Everywhere, the start too
+        Everywhere = "everywhere",
+        /// The lowlands
+        Lowland = "lowland",
+        /// The land inland
+        Inland = "inland",
+        /// On mountains
+        Mountains = "mountains",
+        /// Meadows and mixed woods: what no biome has
+        Meadows = "meadows",
+        /// Autumn woods
+        Autumn = "autumn",
+        /// Wet, closed forest
+        Lush = "lush",
+        /// Open plains
+        Plains = "plains",
+        /// The savanna
+        Savanna = "savanna",
+        /// Deserts
+        Desert = "desert",
+        /// The tundra
+        Tundra = "tundra",
+    }
+}
+
+/// A noise added to the land's height (`layers.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    /// What the file calls it.
+    pub name: String,
+    pub kind: Noise,
+    /// From one hill or crest to the next, in units.
+    pub size: f32,
+    /// How much it adds at the most; under 0 it digs.
+    pub height: f32,
+    pub place: Where,
+    /// Another number, another pattern of the same kind.
+    pub pattern: u32,
+    pub active: bool,
+}
+
+/// No file has more layers: each costs time at every column.
+pub const MOST_LAYERS: usize = 16;
+
+impl Layer {
+    /// What a layer's table says, in its order, with help and what each takes.
+    pub const VALUES: [(&'static str, &'static str, &'static str); 6] = [
+        ("kind", "The noise", "hills, ridges, plateaus or waves"),
+        ("size", "From one hill or crest to the next", "12 to 20000"),
+        ("height", "How much it adds at the most; under 0 it digs", "-200 to 200"),
+        ("where", "Where it applies", "everywhere, lowland, inland, mountains, meadows, autumn, lush, plains, savanna, desert or tundra"),
+        ("pattern", "Another number, another pattern", "0 to 1000"),
+        ("active", "Whether it is there", "on or off"),
+    ];
+
+    /// The one a table with nothing in it is.
+    pub fn new(name: &str) -> Layer {
+        Layer { name: name.into(), kind: Noise::Hills, size: 200.0, height: 10.0, place: Where::Everywhere, pattern: 0, active: true }
+    }
+
+    pub fn get(&self, value: &str) -> String {
+        match value {
+            "kind" => self.kind.name().into(),
+            "size" => self.size.write(),
+            "height" => self.height.write(),
+            "where" => self.place.name().into(),
+            "pattern" => self.pattern.write(),
+            _ => self.active.write(),
+        }
+    }
+
+    /// Sets one of [`Self::VALUES`]; else what was expected, and nothing is changed.
+    pub fn set(&mut self, value: &str, text: &str) -> Result<(), String> {
+        match value {
+            "kind" => self.kind = Noise::named(text)?,
+            "size" => self.size = f32::read(text, 0.0, 12.0, 20_000.0)?,
+            "height" => self.height = f32::read(text, 0.0, -200.0, 200.0)?,
+            "where" => self.place = Where::named(text)?,
+            "pattern" => self.pattern = u32::read(text, 0, 0, 1000)?,
+            _ => self.active = bool::read(text, true, false, true)?,
+        }
+        Ok(())
+    }
+}
+
 macro_rules! params {
     ($($(#[doc = $about:literal])* $section:ident: $Section:ident {
         $(#[doc = $help:literal] $name:ident: $kind:ty = $default:expr, $lo:literal to $hi:literal;)*
@@ -90,8 +233,12 @@ macro_rules! params {
         })*
 
         /// Every value; [`Default`] is the world as it is without a file.
-        #[derive(Clone, Copy, Debug, Default, PartialEq)]
-        pub struct Params { $(pub $section: $Section,)* }
+        #[derive(Clone, Debug, Default, PartialEq)]
+        pub struct Params {
+            $(pub $section: $Section,)*
+            /// Added to the land's height, one on another ([`Layer`]).
+            pub layers: Vec<Layer>,
+        }
 
         /// The sections, and what each is about.
         pub const SECTIONS: &[(&str, &str)] = &[$((stringify!($section), concat!($($about, "\n"),*)),)*];
@@ -164,6 +311,19 @@ params! {
         meadow: Pair = (150.0, 250.0), 20.0 to 500.0;
         /// Size of the regions with meadows.
         meadow_size: f32 = 3500.0, 300.0 to 50000.0;
+    }
+    /// Parts of the land that can be left out: on, or off for a world without.
+    terms: Terms {
+        /// Massifs, the bodies of the mountains.
+        massifs: bool = true, false to true;
+        /// Their terraces: off for smooth ones.
+        terraces: bool = true, false to true;
+        /// The great peaks on the chains.
+        peaks: bool = true, false to true;
+        /// The high meadows between the chains.
+        meadows: bool = true, false to true;
+        /// The deserts' dunes.
+        dunes: bool = true, false to true;
     }
     /// Climate. Heat and moisture run from 0 to 1. A pair is where a biome begins and where it
     /// is whole. The start is 0.5 and 0.5, whatever is set.

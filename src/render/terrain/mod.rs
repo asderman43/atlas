@@ -6,7 +6,6 @@ mod bc7;
 pub mod broad;
 pub mod climate;
 pub mod material;
-pub mod materials;
 pub mod sources;
 pub mod textures;
 

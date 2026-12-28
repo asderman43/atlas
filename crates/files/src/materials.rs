@@ -7,7 +7,7 @@ use std::path::Path;
 
 use atlas_voxel::CHANNELS;
 
-use crate::settings::{files::Line, launch::nearest, nested, options::on_off};
+use super::{nearest, nested, on_off, word, Line};
 
 /// The materials' names, by channel.
 pub const NAMES: [&str; CHANNELS] = ["grass", "dirt", "sand", "stone", "deep_stone", "snow", "gravel", "moss"];
@@ -36,7 +36,7 @@ pub struct Look {
 
 impl Look {
     /// The one a material has that the list leaves out.
-    fn of(name: &str) -> Look {
+    pub fn of(name: &str) -> Look {
         Look { texture: name.into(), units: UNITS, tint: [1.0; 3], brightness: 1.0, height: 0.0, patches: matches!(name, "stone" | "deep_stone") }
     }
 
@@ -68,6 +68,11 @@ pub fn read(list: &Path) -> ([Look; CHANNELS], Vec<String>) {
         }
         Err(e) => (NAMES.map(Look::of), vec![format!("{}: {e}. Each material is looked for in the folder of its name", list.display())]),
     }
+}
+
+/// The looks a list's text says, and what to warn of; `Err` if it isn't YAML of this kind.
+pub fn parse(text: &str) -> Result<([Look; CHANNELS], Vec<String>), String> {
+    nested::lines(text).map(looks)
 }
 
 fn looks(lines: Vec<Line>) -> ([Look; CHANNELS], Vec<String>) {
@@ -107,6 +112,36 @@ fn looks(lines: Vec<Line>) -> ([Look; CHANNELS], Vec<String>) {
     (looks, warnings)
 }
 
+/// What the file starts with.
+const ABOUT: &str = concat!(
+    "# The terrain's materials. Read when atlas starts; what won't do is said in the log.\n",
+    "# A value left out takes the one in brackets.\n",
+    "#\n",
+    "# texture     The folder here with its files (the material's name). README.md says which files.\n",
+    "# units       How many units of the world one copy covers, 0.5 to 1024 (32). A tree is about 8 tall.\n",
+    "# tint        What its red, green and blue are multiplied by, 0 to 4 each ([1, 1, 1]).\n",
+    "# brightness  The same for all three (1).\n",
+    "# height      Raises it, or sinks it, where it meets another: the higher one covers the other.\n",
+    "#             -1 to 1 (0).\n",
+    "# patches     on: laid in patches that each show another part of the texture, so that copies\n",
+    "#             don't line up. For rock and the like: grain with a direction shows the edges.\n",
+    "#             (on for stone and deep_stone, else off)\n",
+    "#\n",
+    "# In short, for a folder and its units alone:  stone: marble, 64\n",
+);
+
+/// The list that says `looks`: every value of every material.
+pub fn text(looks: &[Look; CHANNELS]) -> String {
+    let mut out = String::from(ABOUT);
+    for (name, look) in NAMES.iter().zip(looks) {
+        let Look { texture, units, tint: [r, g, b], brightness, height, patches } = look;
+        let patches = if *patches { "on" } else { "off" };
+        let (name, texture) = (format!("{name}:"), format!("{},", word(texture)));
+        out += &format!("{name:<11} {{ texture: {texture:<12} units: {units}, tint: [{r}, {g}, {b}], brightness: {brightness}, height: {height}, patches: {patches} }}\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,10 +179,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_is_written_is_read_back() {
+        let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/textures/terrain/materials.yaml");
+        let shipped = std::fs::read_to_string(list).unwrap().replace('\r', "");
+        assert_eq!(text(&of(&shipped).0), shipped);
+        let mut looks = NAMES.map(Look::of);
+        looks[1] = Look { texture: "my \\ \"mud\": 2".into(), units: 0.7, tint: [0.1, 1.0, 3.9], brightness: 1.25, height: -0.3, patches: true };
+        assert_eq!(of(&text(&looks)), (looks, vec![]));
+    }
+
     /// The game's own list has every value of every material, and no mistake.
     #[test]
     fn the_games_list_is_whole() {
-        let list = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/textures/terrain/materials.yaml"));
+        let list = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/textures/terrain/materials.yaml"));
         let (_, warnings) = read(list);
         assert!(warnings.is_empty(), "{warnings:?}");
         let mut there: Vec<String> = nested::read(list).unwrap().into_iter().map(|l| l.name).collect();

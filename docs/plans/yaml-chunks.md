@@ -10,7 +10,7 @@ would these in anyway affect performance if constant or yaml file".
 
 ## Now
 
-- Built on `feature/yaml-world`: `assets/world/chunks.yaml`. Not pushed, no PR yet.
+- Built on `feature/yaml-world`: `assets/world/chunks.yaml`. Not pushed, no PR yet; not measured: speed at each size.
 
 ## The answer
 

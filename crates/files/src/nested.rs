@@ -1,11 +1,15 @@
 //! Reads the YAML files that have a table in each line, such as `assets/world/generation.yaml`:
-//! one level deeper than the config files (`files.rs`), and with lists.
+//! deeper than the config files (`src/settings/files.rs`), and with lists.
 
 use saphyr_parser::{Event, Parser};
 
-use super::files::Line;
+use super::Line;
 
-/// The values of a YAML text by `table.name`, or by `name` where there is no table. A list is
+/// How deep tables go, the file itself the first.
+const DEEPEST: usize = 3;
+
+/// The values of a YAML text by `table.name`, or by `name` where there is no table; a table in a
+/// table goes before that, `layers.crags.size`. A list is
 /// its values with `, ` between. A table with nothing in it is left out. `Err` with the line
 /// where it breaks.
 pub fn lines(text: &str) -> Result<Vec<Line>, String> {
@@ -27,7 +31,7 @@ pub fn lines(text: &str) -> Result<Vec<Line>, String> {
             // An empty file is a lone empty scalar, or nothing.
             Event::Scalar(v, ..) if v.is_empty() => {}
             Event::MappingStart(..) if tables.is_empty() => tables.push(String::new()),
-            Event::MappingStart(..) if tables.len() == 1 && list.is_none() && name.is_some() => tables.extend(name.take().map(|(_, n)| n + ".")),
+            Event::MappingStart(..) if (1..DEEPEST).contains(&tables.len()) && list.is_none() && name.is_some() => tables.extend(name.take().map(|(_, n)| n + ".")),
             Event::MappingEnd => _ = tables.pop(),
             Event::SequenceStart(..) if name.is_some() && list.is_none() => list = Some(Vec::new()),
             Event::SequenceEnd => {
@@ -62,12 +66,13 @@ mod tests {
         let said = |v: &[(usize, &str, &str)]| v.iter().map(|(at, n, v)| (*at, n.to_string(), v.to_string())).collect::<Vec<_>>();
         assert_eq!(read("\u{feff}a: 1 # one\nland:\n  hill: 8\n  rough: [0.4, 1.7]\n\nb: x, 2\n"), said(&[(1, "a", "1"), (3, "land.hill", "8"), (4, "land.rough", "0.4, 1.7"), (6, "b", "x, 2")]));
         assert_eq!(read("s: { t: m, tint: [1, 1, 1] }\nl:\n  - 1\n  - 2\n"), said(&[(1, "s.t", "m"), (1, "s.tint", "1, 1, 1"), (2, "l", "1, 2")]));
+        assert_eq!(read("l:\n  a: { b: 1, c: [2, 3] }\n  d: 4\n"), said(&[(2, "l.a.b", "1"), (2, "l.a.c", "2, 3"), (3, "l.d", "4")]));
         assert!(read("").is_empty() && read("# nothing\n").is_empty() && read("{}").is_empty());
     }
 
     #[test]
     fn what_goes_deeper_or_breaks_is_an_error_with_its_line() {
-        for (text, line) in [("- 1\n", "line 1"), ("a:\n  b:\n    c: 1\n", "line 3"), ("a: [1, [2]]\n", "line 1"), ("a:\n  - b: 1\n", "line 2"), ("words\n", "line 1"), ("a: 1\nb: [1,\n", "line"), ("? [a]\n: 1\n", "line 1")] {
+        for (text, line) in [("- 1\n", "line 1"), ("a:\n  b:\n    c:\n      d: 1\n", "line 4"), ("a: [1, [2]]\n", "line 1"), ("a:\n  - b: 1\n", "line 2"), ("words\n", "line 1"), ("a: 1\nb: [1,\n", "line"), ("? [a]\n: 1\n", "line 1")] {
             let error = lines(text).unwrap_err();
             assert!(error.contains(line), "{text:?} gave {error}");
         }

@@ -50,6 +50,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [far-chunks](plans/far-chunks.md): far chunks to 5 km, drawn without the culling (agreed)
 - [yaml-world](plans/yaml-world.md): generation, textures and materials from YAML files (agreed)
 - [yaml-chunks](plans/yaml-chunks.md): chunk size, voxel size and LOD levels from a YAML file, built in (agreed)
+- [world-lab](plans/world-lab.md): a window for making and checking worlds and biomes, and noise layers in the YAML (agreed)
 - [ideas](plans/ideas.md): blending textures by a mask (proposed); far chunks on disk (built)
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)

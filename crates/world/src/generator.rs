@@ -20,9 +20,11 @@
 mod caves;
 mod cones;
 mod fill;
+mod layers;
 pub mod params;
 mod rows;
 mod shape;
+mod survey;
 mod window;
 #[cfg(test)]
 mod quick_tests;
@@ -39,6 +41,7 @@ use super::{
 };
 pub use cones::{Formation, Formations};
 pub use params::Params;
+pub use survey::Surface;
 use shape::step as smoothstep_between;
 use atlas_voxel::{density_from_distance, size::{units, VOXEL}, APRON, Material, Sample};
 
@@ -103,13 +106,13 @@ impl WorldGen {
     pub fn new(params: Params) -> Self {
         // (The text has every value: another value, another text.)
         let fingerprint = format!("{params:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-        let rules = Rules { params, fields: caves::fields(&params), fingerprint };
-        WorldGen { seed: params.world.seed, window: START, rules: Arc::new(rules) }
+        let (seed, fields) = (params.world.seed, caves::fields(&params));
+        WorldGen { seed, window: START, rules: Arc::new(Rules { params, fields, fingerprint }) }
     }
 
     /// The same with another seed: a saved world keeps its own.
     pub fn with_seed(&self, seed: u32) -> Self {
-        let mut params = *self.params();
+        let mut params = self.params().clone();
         params.world.seed = seed;
         WorldGen { window: self.window, ..WorldGen::new(params) }
     }
@@ -387,10 +390,42 @@ impl WorldGen {
         })
     }
 
+    /// The ground of a column whose height rises by `gx` and `gz` a unit: its slope and what lies
+    /// on top.
+    #[inline(always)]
+    fn top(&self, shape: &Shape, gx: f32, gz: f32) -> (f32, Material) {
+        let (snow, base_level) = (&self.params().ground, self.params().land.base_level);
+        let slope = (gx * gx + gz * gz).sqrt();
+        // Facing the sun: the downhill direction is −∇h.
+        let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
+        // Tundra: snow down to the lowlands; deserts and savanna none.
+        let b = shape.biome;
+        let snow_line = snow.snow_line + snow.snow_waver * shape.patch + snow.snow_sun * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
+            - (snow.snow_line - base_level).max(0.0) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
+            + 300.0 * (b.desert + b.savanna).min(1.0);
+        // High above the line snow lies on any ground: the shader
+        // bares steep faces by the mesh's own normal (smooth, unlike
+        // this per-sample slope, which speckles rugged peaks).
+        let holds = snow.snow_slope + 0.45 * shape.frozen + 4.0 * smoothstep_between(snow_line, snow_line + 120.0, shape.height);
+        let top = if shape.height > snow_line && slope < holds {
+            Material::Snow
+        } else if shape.rock > 0.5 || slope > 1.25 {
+            Material::Stone
+        } else if b.desert + 0.2 * shape.patch > 0.5 {
+            // The desert: sand, on slopes too.
+            Material::Sand
+        } else if slope > 0.95 + 0.25 * shape.patch {
+            // Steep banks show earth.
+            Material::Dirt
+        } else {
+            Material::Grass
+        };
+        (slope, top)
+    }
+
     /// Columns from the shapes of a grid `wide` across: their neighbours' too, every `every`th
     /// place, from `(first, first)` on.
     fn columns_of(&self, shapes: &[Shape], wide: usize, first: usize, every: usize, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
-        let (snow, base_level) = (&self.params().ground, self.params().land.base_level);
         let at = |i: usize, k: usize| first + every * i + wide * (first + every * k);
         let h = |i: usize, k: usize| shapes[at(i, k)].height;
         let (mut min, mut max, mut any_caves, mut any_deep, mut ravine) = (f32::MAX, f32::MIN, false, false, 0.0f32);
@@ -400,31 +435,7 @@ impl WorldGen {
                 let shape = shapes[at(i, k)];
                 let gx = (h(i + 1, k) - h(i - 1, k)) / units(2 * step);
                 let gz = (h(i, k + 1) - h(i, k - 1)) / units(2 * step);
-                let slope = (gx * gx + gz * gz).sqrt();
-                // Facing the sun: the downhill direction is −∇h.
-                let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
-                // Tundra: snow down to the lowlands; deserts and savanna none.
-                let b = shape.biome;
-                let snow_line = snow.snow_line + snow.snow_waver * shape.patch + snow.snow_sun * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
-                    - (snow.snow_line - base_level).max(0.0) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
-                    + 300.0 * (b.desert + b.savanna).min(1.0);
-                // High above the line snow lies on any ground: the shader
-                // bares steep faces by the mesh's own normal (smooth, unlike
-                // this per-sample slope, which speckles rugged peaks).
-                let holds = snow.snow_slope + 0.45 * shape.frozen + 4.0 * smoothstep_between(snow_line, snow_line + 120.0, shape.height);
-                let top = if shape.height > snow_line && slope < holds {
-                    Material::Snow
-                } else if shape.rock > 0.5 || slope > 1.25 {
-                    Material::Stone
-                } else if b.desert + 0.2 * shape.patch > 0.5 {
-                    // The desert: sand, on slopes too.
-                    Material::Sand
-                } else if slope > 0.95 + 0.25 * shape.patch {
-                    // Steep banks show earth.
-                    Material::Dirt
-                } else {
-                    Material::Grass
-                };
+                let (slope, top) = self.top(&shape, gx, gz);
                 min = min.min(shape.height);
                 max = max.max(shape.height);
                 any_caves |= shape.cave > 0.0;
@@ -434,7 +445,7 @@ impl WorldGen {
             }
         }
         // Roughness is of the distance to a slope, which is less than the height over it.
-        let most = snow.cliff_roughness;
+        let most = self.params().ground.cliff_roughness;
         let rough = columns.iter().fold(most, |rough, c| {
             let by = most * c.rock / c.scale;
             rough.max(c.height + by - max).max(min - c.height + by)

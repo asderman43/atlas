@@ -59,6 +59,19 @@ mountains:
   # Size of the regions with meadows. (300 to 50000)
   meadow_size: 3500
 
+# Parts of the land that can be left out: on, or off for a world without.
+terms:
+  # Massifs, the bodies of the mountains. (on or off)
+  massifs: on
+  # Their terraces: off for smooth ones. (on or off)
+  terraces: on
+  # The great peaks on the chains. (on or off)
+  peaks: on
+  # The high meadows between the chains. (on or off)
+  meadows: on
+  # The deserts' dunes. (on or off)
+  dunes: on
+
 # Climate. Heat and moisture run from 0 to 1. A pair is where a biome begins and where it
 # is whole. The start is 0.5 and 0.5, whatever is set.
 biomes:
@@ -189,3 +202,13 @@ plants:
   plains_flowers: 0.14
   # Share of places in a patch on a cave's floor that have mushrooms. (0 to 1)
   mushrooms: 0.55
+
+# Noises of your own, added to the land's height one on another: a name for each, and
+#   crags: { kind: ridges, size: 300, height: 40, where: mountains, pattern: 1, active: on }
+# kind: The noise. (hills, ridges, plateaus or waves)
+# size: From one hill or crest to the next. (12 to 20000)
+# height: How much it adds at the most; under 0 it digs. (-200 to 200)
+# where: Where it applies. (everywhere, lowland, inland, mountains, meadows, autumn, lush, plains, savanna, desert or tundra)
+# pattern: Another number, another pattern. (0 to 1000)
+# active: Whether it is there. (on or off)
+layers: {}

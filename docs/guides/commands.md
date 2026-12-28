@@ -86,12 +86,27 @@ cargo run --release -p atlas-mesh --example seams   # ways to close the seams be
 cargo run --release --example pops -- dir/f 150 60-1300   # one-frame pops in a --screenshot-frames run (chunks blinking out): worst frames by share of pixels changed and changed back
 cargo run --release --example chunk_speed        # a chunk's build: digest of samples, trees and meshes, then ms by phase and level; `-- flight`, `-- late` (of a `--chunk-log`): how late chunks come in a flight
 cargo run --release --example image_diff -- a.png b.png 8 50-1280 [158,196,240]   # (with the sky's colour: holes too) pixels differing by > 8, rows 50..1280 only (leaves out the HUD): culling must change nothing
+cargo run --release -p atlas-lab                # the world lab: a window for seeds, settings, layers, biomes and materials (below)
 cargo run --release --example world_map -- map.ppm 1000 8   # top-down map of the generator, window outlined in red
 cargo run --release --example texture_sheet -- sheet.ppm  # the fallback textures made in code, each layer tiled 3×3
 cargo run --release --example make_textures -- assets/textures/terrain [grass]   # draws the terrain's own textures again, over the files there (all, or those named)
 uv run --project tools texture_maker [picture]   # a terrain texture from a photo, by questions, shown before it is saved (tools/texture_maker/README.md); in tools/: uv run texture_maker
 uv run --project tools python -m unittest discover -s tools   # the Python tools' tests
 ```
+
+## The world lab
+
+`cargo run --release -p atlas-lab [-- FILE]` opens `assets/world/generation.yaml`, or another file, in a window that runs the
+game's generator (`crates/lab`). Nothing is written until you press Save; a file changed on disk is read again by itself,
+unless you have changes of your own. The game then takes it with `--generation FILE`.
+
+- **Left:** every value of the file, and the noise layers. A name in yellow differs from the file; ⟲ is the default.
+- **Middle:** the map. Drag to move, wheel to zoom, drag with the right button for the line of the cut under it.
+- **Right:** which biomes can meet and which do (click a pair to go to such a place), the square of heat and moisture
+  (click to go to such a climate), and the materials, saved to `materials.yaml` by a button of their own.
+
+For a picture without a hand: `-- --shot x.png --pair savanna,desert`, with `--page`, `--show`, `--at X,Z`, `--scale`,
+`--seed`, `--size WxH` (`-- --help` lists them).
 
 ## Scripted runs
 

@@ -1,5 +1,5 @@
 //! The terrain's texture files, `assets/textures/terrain/`: which there are
-//! (`materials.yaml`, read by `materials.rs`), and one material's files read into texels.
+//! (`materials.yaml`, read by `atlas_files::materials`), and one material's files read into texels.
 //!
 //! The README there is for whoever puts files in. What can't be read is said
 //! once in the log, and the material drawn as the code makes it
@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use atlas_voxel::CHANNELS;
 
-use super::{materials::{self, Look, NAMES, UNITS}, textures};
+use atlas_files::materials::{self, Look, NAMES, UNITS};
+
+use super::textures;
 
 /// What a material's texture is made of.
 #[derive(Clone, Debug, PartialEq)]

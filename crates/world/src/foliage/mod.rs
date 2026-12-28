@@ -21,7 +21,7 @@ mod grass;
 mod mushrooms;
 mod rim;
 mod tree;
-pub use forest::{forest, place, thinning};
+pub use forest::{forest, place, stand, thinning, Stand};
 pub use grass::{grass, Tuft, TUFT};
 pub use mushrooms::{mushrooms, SHROOM};
 pub use rim::reaching;

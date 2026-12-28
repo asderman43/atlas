@@ -8,7 +8,7 @@ import shutil
 
 from .picture import Wrong
 
-# As src/render/terrain/materials.rs has them.
+# As crates/files/src/materials.rs has them.
 MATERIALS = ["grass", "dirt", "sand", "stone", "deep_stone", "snow", "gravel", "moss"]
 # Windows keeps these for itself.
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.I)
