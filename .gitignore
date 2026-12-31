@@ -1,4 +1,5 @@
 /target
+/.cargo/tree.toml
 /data
 /saves
 /bench

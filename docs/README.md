@@ -35,6 +35,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [commands](guides/commands.md): every command, launch option and script
 - [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
 - [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
+- [shared-build](guides/shared-build.md): worktrees build in one folder, Bevy compiled once
 - [perf-tooling](guides/perf-tooling.md): recording, replay, Tracy, benchmarks
 - `tools/README.md`: the Python tools (a uv project); the texture maker
 
