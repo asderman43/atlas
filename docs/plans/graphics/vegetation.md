@@ -114,8 +114,8 @@ The card bake grows to about a second: run it on a worker and cache it in `data/
   Giant mushrooms fell the same way; bushes are walked through.
 - **Saves:** apart from felled bushes (above), no new data; variant and kind come from position. A new
   kind may change what grows in a cell; a felled cell stays empty. Giant mushrooms take a cell from a tree.
-- **Wind:** sway and flutter in the vertex stage of every pass, none on cards, zero in screenshot
-  runs. Keep the near-camera canopy dither.
+- **Wind:** none. Trees and bushes are not animated (the user's choice). Keep the near-camera canopy
+  dither.
 
 ## Left out
 
@@ -147,7 +147,7 @@ Needs from other parts: the tree light value (light task 6, done in phase 2) and
 | 4 | Load and repack the models; bounds tests against `TALL`, `WIDE`, `reach` | `cargo test --workspace` |
 | 5 | Trees and bushes as entities with groups, culling, felling (renderer stage 6) | `cargo test -p atlas`; `image_diff` against culling off; fell and reload |
 | 5b | Bush lattice, its culling and felling | `cargo test -p atlas-world`: pure, the same from any node; forest-edge `--view` |
-| 6 | The leaf look: cut-out, light, wind, level dither, in every pass | E5 views; a still picture repeats bit for bit |
+| 6 | The leaf look: cut-out, light, level dither, in every pass | E5 views; a still picture repeats bit for bit |
 | 7 | Cards from the new models, cached; switch at the E4 distance | flight pictures; `fps_bench.py` |
 | 8 | Jungle tree and giant mushrooms in `forest.rs` | `cargo test -p atlas-world`; lush `--view` |
 | 9 | Acacia, snag, cactus moved over; old shapes removed | no old mesh code left; tests pass |

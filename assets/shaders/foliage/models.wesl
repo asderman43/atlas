@@ -2,8 +2,7 @@
 // its leaves and bark from one texture array, cut out at half alpha, with the model's baked
 // occlusion.
 //
-// The vertex stage and the dithers are the grass's (`trees.wesl`): wind in every pass alike,
-// canopies dithered away right in front of the camera, and level changes crossfaded from the
+// They stand still: no wind. The dithers are the grass's (`trees.wesl`): canopies dithered away right in front of the camera, and level changes crossfaded from the
 // instance's tag. The full and middle shapes of a near tree are swapped by Bevy's visibility
 // ranges.
 
@@ -45,7 +44,7 @@ enable primitive_index;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var pictures: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var pictures_sampler: sampler;
-// x: the wind's strength; y: seconds a crossfade takes.
+// y: seconds a crossfade takes; xzw unused.
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> params: vec4<f32>;
 
 // `globals.time` wraps after this many seconds.
@@ -57,19 +56,9 @@ struct ModelVertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec4<f32>,
     @location(2) uv: vec2<f32>,
-    // Layer, sway, occlusion, flags; each in 1/255.
+    // Layer, sway (unused: trees stand still), occlusion, flags; each in 1/255.
     @location(3) data: vec4<f32>,
 };
-
-// The wind's push at world `p` for a vertex swaying `w` (0 to 1): as the trees of
-// `trees.wesl` sway.
-fn sway(p: vec3<f32>, w: f32) -> vec3<f32> {
-    let t = globals.time;
-    let phase = dot(p.xz, vec2(0.071, 0.053));
-    let gust = 0.6 + 0.4 * sin(t * 0.35 + dot(p.xz, vec2(0.011, 0.007)));
-    let s = 0.65 * sin(t * 1.6 + phase) + 0.35 * sin(t * 2.7 + phase * 1.7);
-    return vec3(0.8, 0.0, 0.6) * s * 0.35 * gust * w * params.x;
-}
 
 // The crossfade from an instance's tag (`instances.rs` `tag`): 2 for none, `f` in 0..1 fading
 // in, `-1 - f` fading out (f: how far along).
@@ -91,7 +80,6 @@ fn vertex(v: ModelVertex) -> VertexOutput {
     var out: VertexOutput;
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0));
-    world = vec4(world.xyz + sway(world.xyz, v.data.y), 1.0);
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {

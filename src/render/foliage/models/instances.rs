@@ -26,7 +26,7 @@ use crate::render::foliage::impostors::kind_index;
 /// the camera from their root, both dithered. Level 1 and on have the middle one only.
 const NEAR: (f32, f32) = (57.0, 63.0);
 
-/// How far the wind and a lean take a tree past its model, in its own units.
+/// How far a lean takes a tree past its model, in its own units.
 const SLACK: f32 = 0.5;
 
 /// One tree, in its node's local units.

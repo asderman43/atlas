@@ -31,7 +31,7 @@ pub struct ModelExtension {
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
     pub textures: Handle<Image>,
-    /// x: the wind's strength (0 in scripted runs); y: seconds a crossfade takes; zw unused.
+    /// y: seconds a crossfade takes; xzw unused.
     #[uniform(102)]
     pub params: Vec4,
     /// The debug draw mode (`render/draw.rs`): the pipeline key.
@@ -121,7 +121,7 @@ fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: Re
         },
         extension: ModelExtension {
             textures: images.add(textures::array(library)),
-            params: Vec4::new(if crate::dev::config::config().scripted() { 0.0 } else { 1.0 }, tree_fade(), 0.0, 0.0),
+            params: Vec4::new(0.0, tree_fade(), 0.0, 0.0),
             draw: DrawMode::Normal,
         },
     });
