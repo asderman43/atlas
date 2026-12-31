@@ -184,7 +184,7 @@ fn quality(v: &str) -> Result<(), String> {
 }
 
 /// The least and most `--view-distance` takes, in kilometres.
-pub const VIEW_KM: (f32, f32) = (2.0, 12.0);
+pub const VIEW_KM: (f32, f32) = (2.0, 24.0);
 
 fn anything(_: &str) -> Result<(), String> {
     Ok(())
@@ -203,7 +203,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "fov", old: Old::None, group: Group::Graphics, takes: "DEGREES", check: |v| within(v, 30.0, 75.0), default: "45", help: "How wide the view is from bottom to top, 30 to 75 degrees." },
     Opt { name: "tree-fade", old: Old::Is("ATLAS_TREE_FADE"), group: Group::Graphics, takes: "SECONDS", check: |v| within(v, 0.0, 600.0), default: "0.4", help: "Seconds a tree takes to fade from one level of detail to the next." },
     Opt { name: "texture-quality", old: Old::None, group: Group::Graphics, takes: "high|low", check: quality, default: "high", help: "The terrain's textures: high takes 11 MB of the graphics card's memory, low a quarter of that." },
-    Opt { name: "view-distance", old: Old::None, group: Group::Graphics, takes: "KM", check: |v| within(v, VIEW_KM.0, VIEW_KM.1), default: "8", help: "How far the land is drawn, 2 to 12 kilometres; nothing farther is, and the fog ends just before. Takes effect at the next start." },
+    Opt { name: "view-distance", old: Old::None, group: Group::Graphics, takes: "KM", check: |v| within(v, VIEW_KM.0, VIEW_KM.1), default: "8", help: "How far the land is drawn, 2 to 24 kilometres; nothing farther is, and the fog ends just before. Takes effect at the next start." },
     // Controls.
     Opt { name: "mouse-sensitivity", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 0.01, 100.0), default: "1", help: "How far the view turns with the mouse; 2 is twice as far." },
     Opt { name: "fly-speed", old: Old::None, group: Group::Controls, takes: "N", check: |v| within(v, 2.0, 400.0), default: "20", help: "Flying speed at the start, 2 to 400 units a second; the mouse wheel changes it." },

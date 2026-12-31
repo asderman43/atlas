@@ -24,8 +24,8 @@ use atlas_mesh::{
 };
 use atlas_voxel::{VoxelBuffer, APRON};
 
-/// Levels `0..LEVELS`; the top level's nodes are 3840 samples across.
-pub const LEVELS: u8 = 7;
+/// Levels `0..LEVELS`; the top level's nodes are 7680 samples across.
+pub const LEVELS: u8 = 8;
 
 /// A node splits when the camera is within `SPLIT` times its size of it:
 /// about 18–27 px per triangle at 1280–1920 px across. 1.5 drew 9 M
@@ -274,7 +274,7 @@ pub fn select(camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKe
             }
         }
     }
-    // Two rows of roots: y index 0 owns samples from 2 up, -1 the 3840
+    // Two rows of roots: y index 0 owns samples from 2 up, -1 the 7680
     // below. With row 0 alone nothing under y = 2 was ever drawn beyond the
     // window (the seabed, anything dug or carved deeper). Solid rock below
     // the surface costs nothing: the bounds cache knows it is uniform.
@@ -692,7 +692,7 @@ mod tests {
         for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
             let near = select(camera, WINDOW, NEAR, &HashSet::default());
             let near_set: HashSet<NodeKey> = near.leaves.iter().copied().collect();
-            for view in [2000.0, NEAR, VIEW, 12_000.0] {
+            for view in [2000.0, NEAR, VIEW, 12_000.0, 24_000.0] {
                 let s = select(camera, WINDOW, view, &HashSet::default());
                 for k in &s.leaves {
                     assert!(WINDOW.touches(*k) || (k.distance(camera) <= view && k.min().y < WORLD_TOP), "view {view}: {k:?} at {} from {camera}", k.distance(camera));
@@ -715,6 +715,18 @@ mod tests {
                 let want: HashSet<NodeKey> = near_set.iter().copied().filter(both).collect();
                 assert_eq!(within, want, "view {view} from {camera}");
             }
+        }
+    }
+
+    /// The coarsest level is only for what is farther than its own size, and there it is used.
+    #[test]
+    fn the_top_level_starts_past_its_own_size() {
+        for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
+            let s = select(camera, WINDOW, 24_000.0, &HashSet::default());
+            check(&s, camera);
+            assert_balanced(&s, &format!("from {camera}"));
+            let top = s.leaves.iter().filter(|k| k.level == LEVELS - 1).count();
+            assert!(top > 8, "{top} chunks of the top level from {camera}");
         }
     }
 

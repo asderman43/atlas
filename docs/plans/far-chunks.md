@@ -1,6 +1,6 @@
 ---
 status: agreed
-updated: 2026-12-26
+updated: 2026-12-31
 ---
 
 # Far chunks: no culling from 1 to 5 km
@@ -15,6 +15,7 @@ precomputed instead of the culling; no seams between chunks of one level; a chea
 - **All five tasks done.** The disk copy came last (the user, 2026-12-26: "generated once then its saved").
   It doesn't make a start sooner: near chunks take the time.
 - Since then the view distance is a setting, 8 km by default ([decision](../decisions/2026-12-26-far-chunks.md)).
+- 2026-12-31: a level more (7, from 7.7 km) and a view to 24 km, the default still 8. Not flown fast at 16 km or more.
 - The edge at the horizon stays ([rendering](../memory/rendering.md)): asked, the user didn't mind.
 
 ## Tasks

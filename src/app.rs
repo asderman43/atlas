@@ -58,7 +58,7 @@ pub(crate) fn fog(view: f32) -> (Color, f32, f32) {
 
 /// The camera's far plane: past the farthest corner of any chunk in view, at the longest
 /// view distance.
-pub(crate) const FAR: f32 = 20_000.0;
+pub(crate) const FAR: f32 = 40_000.0;
 
 /// Where the game is: building the world, or in it.
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

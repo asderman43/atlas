@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-31
 code: [src/visibility/far.rs, crates/world/src/lod.rs, crates/world/src/far, src/terrain/stream/far.rs]
 now: ../memory/culling.md
 ---
@@ -69,6 +69,24 @@ default. The fog, the climate map and the far plane follow. How levels are picke
 | the same, peak | 2.47, 1.82 | 2.06, 2.10 | 1.96, 2.16 |
 
 The card's times differ by no more than they do from run to run. At 8 km the plain's picture is the same as with everything built.
+
+## One level more, and a view to 24 km
+
+The user, 2026-12-31: one coarser level past the highest, saved to disk like the others. `LEVELS` 7 to 8: level 7 is a sample
+every 128 units, chunks 7680 across, from about 7.7 km. Nearer than that the levels are picked as before. At 8 km it only covers
+the rim, so `--view-distance` goes to 24 km (`FAR` 20 000 to 40 000 with it); the default stays 8 (the user: a longer one is easily set). Release, 1920x1080, from the peak:
+
+| | 8 km | 16 km | 24 km |
+|---|---|---|---|
+| ground meshes at start, MB: plain / peak | 149 / 283 | 161 / 296 | 167 / 303 |
+| level 7 chunks drawn, plain / peak | 0 / 0 | 29 / 28 | 69 / 72 |
+| card, prepass and opaque pass, the least of three runs by turns, ms | 1.88 | 1.98 | 2.02 |
+| frame, ms, at the game's cap of 80 a second | 12.5 | 12.5 | 12.5 |
+| frame, ms, `--fps-cap 0`, two runs | 2.6, 2.6 | 3.0, 2.7 | 2.7, 3.0 |
+
+- The six runs saved 420 far files, 78 MB; starting again rewrote none.
+- From the peak 16 km shows a range that 8 km doesn't; 24 km adds a few peaks behind it.
+- `Grid::firsts` (`crates/visibility/src/grid.rs`) holds eight levels at most: a ninth needs another lookup in `fan/eight/cross.rs`.
 
 ## Measured: the disk copy
 
