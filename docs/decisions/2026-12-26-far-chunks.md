@@ -74,7 +74,7 @@ The card's times differ by no more than they do from run to run. At 8 km the pla
 
 The user, 2026-12-31: one coarser level past the highest, saved to disk like the others. `LEVELS` 7 to 8: level 7 is a sample
 every 128 units, chunks 7680 across, from about 7.7 km. Nearer than that the levels are picked as before. At 8 km it only covers
-the rim, so `--view-distance` goes to 24 km (`FAR` 20 000 to 40 000 with it); the default stays 8. Release, 1920x1080, from the peak:
+the rim, so `--view-distance` goes to 24 km (`FAR` 20 000 to 40 000 with it); the default stays 8 (the user: a longer one is easily set). Release, 1920x1080, from the peak:
 
 | | 8 km | 16 km | 24 km |
 |---|---|---|---|
