@@ -179,8 +179,10 @@ fn grass(c: vec3<f32>, world: vec3<f32>, slow: vec4<f32>) -> vec3<f32> {
 fn rock(colour: vec3<f32>, world: vec3<f32>, slow: vec4<f32>, plain: bool) -> vec3<f32> {
     var c = colour;
     // Strata: bands a little lighter or warmer by height, wavering.
+    // Far off they are even rows: there they give way to their mean.
     let band = fract(world.y * 0.23 + 0.6 * slow.y);
-    c *= vec3(0.92, 0.9, 0.88) + vec3(0.18, 0.15, 0.09) * clamp(2.5 - 10.0 * abs(band - 0.6), 0.0, 1.0);
+    let near = 1.0 - smoothstep(60.0, 200.0, distance(world, view.world_position));
+    c *= vec3(0.92, 0.9, 0.88) + vec3(0.18, 0.15, 0.09) * mix(0.3, clamp(2.5 - 10.0 * abs(band - 0.6), 0.0, 1.0), near);
     // Bare rock high up turns cold and pale, with frost in its hollows.
     if (world.y > 340.0) {
         c = mix(c, c * vec3(0.92, 1.0, 1.12) + vec3(0.06, 0.07, 0.09), 0.8 * smoothstep(340.0, 600.0, world.y));
@@ -265,10 +267,35 @@ fn sample_side(p: Place, channel: u32, side: u32, moved: vec2<f32>) -> vec4<f32>
     return textureSampleGrad(textures, textures_sampler, seen(p.world, side) * size + moved, channel, seen(p.dx, side) * size, seen(p.dy, side) * size);
 }
 
-// A material's texel. One sample, or two where `blend` and another side or another
+// Rock seen far off is its texture laid much larger: at its own size a mountain side
+// is one copy beside the next, in rows. `FAR_SIZE`: how much larger; the larger one
+// comes in over `FAR_FROM`..`FAR_TO` units from the camera and takes `FAR_SHARE`.
+const FAR_SIZE: f32 = 7.3;
+const FAR_FROM: f32 = 30.0;
+const FAR_TO: f32 = 220.0;
+const FAR_SHARE: f32 = 0.8;
+
+fn sample_far(p: Place, channel: u32, side: u32) -> vec3<f32> {
+    let size = repeats[channel >> 2u][channel & 3u] / FAR_SIZE;
+    return textureSampleGrad(textures, textures_sampler, seen(p.world, side) * size + vec2(0.37, 0.61), channel, seen(p.dx, side) * size, seen(p.dy, side) * size).rgb;
+}
+
+// A material's texel: rock's far off as above.
+fn sample_at(p: Place, channel: u32, blend: bool) -> vec4<f32> {
+    let texel = sample_patch(p, channel, blend);
+    if (channel != STONE && channel != DEEP_STONE) { return texel; }
+    let share = FAR_SHARE * smoothstep(FAR_FROM, FAR_TO, distance(p.world, view.world_position));
+    if (share <= 0.0) { return texel; }
+    var far = sample_far(p, channel, p.sides.first);
+    // `share` of the sides is a half where they change places.
+    if (p.sides.share > 0.0) { far = mix(far, sample_far(p, channel, p.sides.second), p.sides.share); }
+    return vec4(mix(texel.rgb, far, share), texel.a);
+}
+
+// A material's texel at its own size. One sample, or two where `blend` and another side or another
 // patch comes in: of the two the one with the larger share, less the other's, so that it
 // is at nothing where they change places. The taller texel wins.
-fn sample_at(p: Place, channel: u32, blend: bool) -> vec4<f32> {
+fn sample_patch(p: Place, channel: u32, blend: bool) -> vec4<f32> {
     let rock = channel == STONE || channel == DEEP_STONE;
     let band = floor(p.patches);
     let over = p.patches - band;
