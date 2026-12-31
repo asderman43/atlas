@@ -1,0 +1,15 @@
+[package]
+name = "atlas-mesh"
+version = "0.1.0"
+edition = "2021"
+description = "Flying-edges marching cubes and LOD transition patches over atlas-voxel buffers"
+
+[dependencies]
+atlas-voxel = { workspace = true }
+bevy_math = { workspace = true }
+bevy_platform = { workspace = true }
+
+# For `examples/mesh_speed`: real chunks, and the app's allocator.
+[dev-dependencies]
+atlas-world = { workspace = true }
+mimalloc = "0.1.52"

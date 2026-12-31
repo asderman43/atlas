@@ -1,0 +1,8 @@
+[package]
+name = "atlas-voxel"
+version = "0.1.0"
+edition = "2021"
+description = "Voxel samples, buffers, materials and the rules for where the surface lies between samples"
+
+[dependencies]
+bevy_math = { workspace = true }
