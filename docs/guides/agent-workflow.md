@@ -76,9 +76,16 @@ Skip all this for small things: just ask.
 
 | Branch | Holds | Changes by |
 |---|---|---|
-| `master` | works, playable, tagged | PR from `dev` |
+| `master` | the release: works, playable, tagged; only what the game needs | PR from `release/<commit>`, made by `scripts/release.py` |
 | `dev` | integration, tests green | PR from a feature branch, squashed |
 | `feature/`, `fix/`, `docs/<slug>` | one plan or fix | commits |
+
+**Releasing.** `python scripts/release.py --check` takes `dev`'s files, leaves out docs, tools,
+scripts, examples, CI and everything for Claude, checks that what is left builds, and
+puts it on a branch `release/<commit>` on top of the last release. It prints the commands that push
+it and open the PR. What ships is the list in `ships` in that script: a new top-level folder the
+game needs must be named there. Never merge `dev` into `master`, which brings the rest along, nor
+`master` into another branch, which deletes the rest there.
 
 **What checks what.** The same for you and for agents, on Linux and Windows:
 
@@ -86,7 +93,7 @@ Skip all this for small things: just ask.
 |---|---|
 | each commit (`.githooks/commit-msg`) | `scripts/check_changed.py`: tests of the changed crates and those over them, a check of the game, the docs. A message starting with `wip:` skips it |
 | each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
-| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates, and into `master` only from `dev` |
+| each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates. Not PRs into `master` |
 
 The first commit in a new clone or worktree builds everything and is slow. `git commit
 --no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't

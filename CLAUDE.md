@@ -71,7 +71,9 @@ cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then 
 - **Design first.** Agree a design with the user before a new feature or
   iteration. Plans go in `docs/plans/`.
 - **Branches.** Work on `feature/<slug>`, `fix/<slug>` or `docs/<slug>`, cut from
-  `dev`. PRs go into `dev`; `master` takes only `dev`. Never push to either.
+  `dev`. PRs go into `dev`. Never push to `dev` or `master`.
+  `master` is the release: only what the game needs, no docs, tools, scripts or Claude files. It takes
+  only what `python scripts/release.py` makes; never merge `dev` into it, or it into anything.
   `experiment/<slug>` is for trying things and is never merged.
 - **Always use rust-analyzer for Rust symbols**: the `LSP` tool, for definitions, references,
   callers and implementations. Listed but not loaded? `ToolSearch` `select:LSP` first.
