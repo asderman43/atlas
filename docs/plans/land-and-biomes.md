@@ -22,7 +22,7 @@ Research: [Minecraft](../research/terrain-authoring-minecraft.md), [other engine
 ## Now
 
 - Agreed by the user, 2026-12-31 ("start with step 1"). The branch stands on `feature/yaml-world`, which is not in `dev` yet.
-- Step 1 is built ("Tasks", at the end). Open: the whole test run after `dev` is merged in, and the user trying it. The other steps have no tasks yet.
+- Step 1 is built and tested ("Tasks", at the end), `dev` of 2026-12-31 merged in. Open: the user trying it. Step 2, the 3D patch, is next and has no tasks yet.
 - A layer with curve, wobble and rock makes a level-0 chunk 8 % slower to build, coarse ones 9 to 15 %; a plain one 1 %. Measured 2026-12-31.
 
 ## What there is
