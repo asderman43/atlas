@@ -317,7 +317,7 @@ window is filled by the same function, and
   - The mesh is built in node cells and placed with a translation and a
     scale of `2^L`.
 - **Selection** (`select`):
-  - 3840-unit roots cover the view distance (`--view-distance`, 8000 units), in two rows: y index 0
+  - 7680-unit roots cover the view distance (`--view-distance`, 8000 units), in two rows: y index 0
     (y 2 up) and −1 (below y 2, where dug pits, caves and the lowlands
     reach; a node owning nothing above `GROUND_FLOOR` = −124, the bottom of
     the world, is skipped unbuilt).

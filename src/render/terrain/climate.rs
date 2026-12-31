@@ -204,7 +204,7 @@ mod tests {
             assert!(SIZE as f32 * t * 0.5 - REBAKE > view, "{view}: texels of {t} are too small");
             assert!(t >= FINEST && t % TEXEL_STEP == 0.0, "{view}: {t}");
         }
-        assert_eq!((texel(2000.0), texel(5000.0), texel(8000.0), texel(12000.0)), (32.0, 32.0, 40.0, 56.0));
+        assert_eq!((texel(2000.0), texel(5000.0), texel(8000.0), texel(12000.0), texel(24000.0)), (32.0, 32.0, 40.0, 56.0, 104.0));
     }
 
     /// The map reads what the generator says, texel by texel, and the
