@@ -10,7 +10,8 @@ testing of new shapes. Wanted: huge mountains that are fun to climb (BOTW), huge
 where mainland meets sea, swamps, huge grass fields with mountains behind, hills, cliffs with a valley inside, beaches with
 coconut palms, deadly areas with special features, huge underground biomes such as a mushroom cave (Terraria).
 
-**Volcanic land is a hot, dry, very uncommon region, as in BOTW** (the user, 2026-12-31): no lava, no eruptions.
+**Volcanic land is a hot, dry, very uncommon region, as in BOTW** (the user, 2026-12-31). Smoke and lava are
+not built, only planned for ("Smoke and lava, later").
 
 **Water is not planned here**, at the user's word: keep it in mind only ("Room for water", below).
 
@@ -57,9 +58,7 @@ landforms:
 **4. Underground biomes.** A list of their own: ranges on depth and on a slow field for underground, so they lie under any
 land. An entry sets the size of caverns within the proofs' limits, floor and wall materials, plants and glow.
 
-**Volcanic land** needs no system of its own: a landform and a biome on the same narrow ranges, such as `heat: [0.8, 1]`,
-`moisture: [0, 0.25]`, `rugged: [0.5, 1]`. If the fields don't follow each other that is about 2.5 % of the world; the lab shows the
-true share, and the ranges are narrowed until it is rare enough. Bare, dark, rough rock, steep slopes, dead trees, no grass.
+**Volcanic land** needs no system of its own: a landform and a biome on the same narrow ranges, in "The biomes" below. Bare, dark, rough rock, steep slopes, dead trees, no grass.
 It stands before the desert in the list, or the desert takes its place.
 
 ## The wishes
@@ -72,9 +71,65 @@ It stands before the desert in the list, or the desert takes its place.
 | hills | `rugged` in the middle |
 | valley inside cliffs | a curve that drops at once, on a winding ridge noise |
 | deadly areas | `strange` high: own landforms, ground, plants. What harms is for a game with a player |
-| volcanic land | `heat` high, `moisture` low, `rugged` high: rare because all three must meet |
+| volcanic land | `heat` high, `moisture` low, `rugged` high: rare because all three must meet; smoke and lava later |
 | mushroom caves | underground biomes |
 | islands, beaches, swamps | the land only, until there is water |
+
+## The biomes
+
+In the list's order; the first that fits takes the place. No range: any. Shares and distances are from a simulation, not from our
+generator: eight worlds 300 km wide, four noises that don't follow each other, 10 to 16 km in size (today's are 4 to 9 km; "huge"
+needs larger ones). "Away" is the median way from any place to the nearest one.
+
+| | Biome | `rugged` | `heat` | `moisture` | Share | Away | Looks |
+|---|---|---|---|---|---|---|---|
+| 1 | deadly land | | | | 2 % | 6.5 km | `strange` 0.98 to 1. Dead trees, spikes of rock, wrong colours |
+| 2 | volcanic land | 0.6–1 | 0.85–1 | 0–0.2 | 1 % | 9.6 km | dark bare rock, dead trees |
+| 3 | snowy mountains | 0.6–1 | 0–0.35 | | 14 % | 3.9 km | snow, wide valleys, conifers low down |
+| 4 | high mountains | 0.72–1 | | | 17 % | 3.6 km | ledges to climb, grass on them, snow on top |
+| 5 | cliff valleys | 0.55–0.72 | | 0–0.45 | 5 % | 3.3 km | steep walls, green or dry floor |
+| 6 | snow plains | | 0–0.15 | | 9 % | 5.0 km | today's tundra |
+| 7 | desert | | 0.75–1 | 0–0.35 | 5 % | 5.7 km | dunes, cacti |
+| 8 | savanna | | 0.72–1 | 0–0.65 | 6 % | 4.0 km | dry grass, acacias |
+| 9 | deep forest | | | 0.75–1 | 14 % | 3.6 km | closed, dark, moss |
+| 10 | hills | 0.45–0.72 | | | 7 % | 2.8 km | grass, groves |
+| 11 | grass fields | | | | 20 % | 2.7 km | the default: takes the rest |
+
+Autumn is a tint on 9 to 11, no biome. Beaches, islands and swamps wait for water, and take their share from the lowest `inland`.
+
+**How they meet.** A field runs on without jumps, so two biomes far apart on one field can't touch: what lies between must come first.
+
+- grass fields → hills → cliff valleys or high mountains: mountains always have foothills, and stand behind the fields.
+- grass fields → savanna → desert: 70 % of the desert's border is savanna.
+- high mountains → snowy mountains as it gets colder. Snow never touches desert, savanna or volcanic land.
+- volcanic land lies inside hot mountains: 55 % of its border is high mountains, 41 % dry cliff valleys, never fields or forest.
+- deadly land follows only `strange`, so it can lie beside anything. On purpose: it is a surprise.
+
+**Underground**, by depth and the underground's own field; the shares are of the caves, a proposal and not simulated:
+
+| Biome | Where | Share | Looks |
+|---|---|---|---|
+| bare caves | the rest | 60 % | as today |
+| moss caves | shallow | 20 % | moss, plants near the mouths |
+| mushroom caves | deep, wide caverns | 12 % | giant mushrooms that glow |
+| crystal caves | deep | 5 % | crystals for stalactites |
+| ember caves | deep, under volcanic land only | 3 % of those deep | dark rock, warm glow; lava later |
+
+## Smoke and lava, later
+
+Not in the steps. The generator would do almost nothing for them: it says **where**, the renderer makes them move.
+
+- **Vents.** The world is cut in cells of about 4 km; a hash of the cell gives one place in it, kept if that place is volcanic land.
+  `vents_near(place, radius)` is then a function of the seed alone, as stalactites are (`generator/cones.rs`): it needs no chunk
+  loaded and saves nothing. The land asks it too, and raises a cone with a crater there, the same seen from any chunk.
+- **Smoke** is only drawn, never generated: a column of some tens of soft cards per vent, rising by the clock. As the vents are known
+  without chunks, it shows from 10 km off, before the mountain is in detail, and leads the player there. Its cost is pixels, which is what
+  the GPU is short of: few cards, fewer far away, none thick close by. To be measured.
+- **Still lava**, in craters and pools: a flat, glowing mesh at a height the vent gives, its texture moving in the shader. No
+  material slot, no voxels, no simulation. Digging beside it does not make it run out.
+- **Lava streams:** strips laid from the crater downhill, worked out once a vent, their texture scrolling. They can't follow later digging.
+- **Lava that flows** and fills holes is the same problem as water, and would be solved with it, once ([water](water.md)).
+- Ready for it now: volcanic land is an entry, and landforms may later read a place's vent. Nothing else is needed in steps 1 to 5.
 
 ## Room for water
 
@@ -122,4 +177,5 @@ Each ends with something to use, and is checked before the next.
 
 ## Open
 
+- The shares and the order of "The biomes": the user's to change.
 - Is it fine that today's land goes in step 3? Recommended: yes; the old one stays in git.
