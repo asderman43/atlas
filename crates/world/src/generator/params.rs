@@ -14,6 +14,8 @@
 
 use std::fmt::Debug;
 
+use super::curve::Curve;
+
 /// From one value to another, such as where a biome begins and where it is whole.
 pub type Pair = (f32, f32);
 
@@ -172,6 +174,12 @@ pub struct Layer {
     pub place: Where,
     /// Another number, another pattern of the same kind.
     pub pattern: u32,
+    /// From the noise to a share of the height; none, the noise as it is.
+    pub curve: Curve,
+    /// How much a finer noise pushes the curve's input about, 0 to 1.
+    pub wobble: f32,
+    /// Where it applies, how much steep ground is rock, whatever made it steep; 0 to 1.
+    pub rock: f32,
     pub active: bool,
 }
 
@@ -180,18 +188,21 @@ pub const MOST_LAYERS: usize = 16;
 
 impl Layer {
     /// What a layer's table says, in its order, with help and what each takes.
-    pub const VALUES: [(&'static str, &'static str, &'static str); 6] = [
+    pub const VALUES: [(&'static str, &'static str, &'static str); 9] = [
         ("kind", "The noise", "hills, ridges, plateaus or waves"),
         ("size", "From one hill or crest to the next", "12 to 20000"),
         ("height", "How much it adds at the most; under 0 it digs", "-200 to 200"),
         ("where", "Where it applies", "everywhere, lowland, inland, mountains, meadows, autumn, lush, plains, savanna, desert or tundra"),
         ("pattern", "Another number, another pattern", "0 to 1000"),
         ("active", "Whether it is there", "on or off"),
+        ("curve", "From the noise to a share of the height; [] for the noise as it is", Curve::TAKES),
+        ("wobble", "How much a finer noise pushes the curve's input about, so that its cliffs aren't contour rings", "0 to 1"),
+        ("rock", "Where the layer applies, how much steep ground is rock, whatever made it steep", "0 to 1"),
     ];
 
     /// The one a table with nothing in it is.
     pub fn new(name: &str) -> Layer {
-        Layer { name: name.into(), kind: Noise::Hills, size: 200.0, height: 10.0, place: Where::Everywhere, pattern: 0, active: true }
+        Layer { name: name.into(), kind: Noise::Hills, size: 200.0, height: 10.0, place: Where::Everywhere, pattern: 0, active: true, curve: Curve::default(), wobble: 0.0, rock: 0.0 }
     }
 
     pub fn get(&self, value: &str) -> String {
@@ -201,6 +212,9 @@ impl Layer {
             "height" => self.height.write(),
             "where" => self.place.name().into(),
             "pattern" => self.pattern.write(),
+            "curve" => self.curve.write(),
+            "wobble" => self.wobble.write(),
+            "rock" => self.rock.write(),
             _ => self.active.write(),
         }
     }
@@ -213,6 +227,9 @@ impl Layer {
             "height" => self.height = f32::read(text, 0.0, -200.0, 200.0)?,
             "where" => self.place = Where::named(text)?,
             "pattern" => self.pattern = u32::read(text, 0, 0, 1000)?,
+            "curve" => self.curve = Curve::read(text)?,
+            "wobble" => self.wobble = f32::read(text, 0.0, 0.0, 1.0)?,
+            "rock" => self.rock = f32::read(text, 0.0, 0.0, 1.0)?,
             _ => self.active = bool::read(text, true, false, true)?,
         }
         Ok(())

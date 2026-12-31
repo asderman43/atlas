@@ -19,6 +19,7 @@
 
 mod caves;
 mod cones;
+mod curve;
 mod fill;
 mod layers;
 pub mod params;
@@ -40,6 +41,8 @@ use super::{
     terrain::{Terrain, CHUNK, STRIDE},
 };
 pub use cones::{Formation, Formations};
+pub use curve::Curve;
+pub use layers::LayerPlace;
 pub use params::Params;
 pub use survey::Surface;
 use shape::step as smoothstep_between;
@@ -84,6 +87,8 @@ pub struct WorldGen {
 pub(crate) struct Rules {
     params: Params,
     fields: caves::Fields,
+    /// Those of [`Params::layers`], in their order.
+    curves: Vec<Option<curve::Cubic>>,
     fingerprint: u64,
 }
 
@@ -100,7 +105,8 @@ impl WorldGen {
         // (The text has every value: another value, another text.)
         let fingerprint = format!("{params:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let (seed, fields) = (params.world.seed, caves::fields(&params));
-        WorldGen { seed, window: Vec2::new(w.x, w.z), rules: Arc::new(Rules { params, fields, fingerprint }) }
+        let curves = params.layers.iter().map(|l| l.curve.cubic()).collect();
+        WorldGen { seed, window: Vec2::new(w.x, w.z), rules: Arc::new(Rules { params, fields, curves, fingerprint }) }
     }
 
     /// The same with another seed: a saved world keeps its own.
@@ -127,8 +133,11 @@ impl WorldGen {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shape {
     pub height: f32,
-    /// 0 for soil, 1 for bare rock.
+    /// 0 for soil, 1 for bare rock: the land's own. A column's, and a [`Surface`]'s, has its
+    /// layers' crags too ([`WorldGen::rock_at`]).
     pub rock: f32,
+    /// How much layers with `rock` apply here: so much is rock of what is steep. 0 without.
+    pub crag: f32,
     /// Cave tunnel radius, in noise units: 0 where there are no caves.
     pub cave: f32,
     /// Noise for patches of dirt, in [-1, 1].
@@ -383,12 +392,13 @@ impl WorldGen {
         })
     }
 
-    /// The ground of a column whose height rises by `gx` and `gz` a unit: its slope and what lies
-    /// on top.
+    /// The ground of a column whose height rises by `gx` and `gz` a unit: its slope, how much of
+    /// it is rock and what lies on top.
     #[inline(always)]
-    fn top(&self, shape: &Shape, gx: f32, gz: f32) -> (f32, Material) {
+    fn top(&self, shape: &Shape, gx: f32, gz: f32) -> (f32, f32, Material) {
         let (snow, base_level) = (&self.params().ground, self.params().land.base_level);
         let slope = (gx * gx + gz * gz).sqrt();
+        let rock = self.rock_at(shape, slope);
         // Facing the sun: the downhill direction is −∇h.
         let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
         // Tundra: snow down to the lowlands; deserts and savanna none.
@@ -402,7 +412,7 @@ impl WorldGen {
         let holds = snow.snow_slope + 0.45 * shape.frozen + 4.0 * smoothstep_between(snow_line, snow_line + 120.0, shape.height);
         let top = if shape.height > snow_line && slope < holds {
             Material::Snow
-        } else if shape.rock > 0.5 || slope > 1.25 {
+        } else if rock > 0.5 || slope > 1.25 {
             Material::Stone
         } else if b.desert + 0.2 * shape.patch > 0.5 {
             // The desert: sand, on slopes too.
@@ -413,7 +423,7 @@ impl WorldGen {
         } else {
             Material::Grass
         };
-        (slope, top)
+        (slope, rock, top)
     }
 
     /// Columns from the shapes of a grid `wide` across: their neighbours' too, every `every`th
@@ -428,13 +438,13 @@ impl WorldGen {
                 let shape = shapes[at(i, k)];
                 let gx = (h(i + 1, k) - h(i - 1, k)) / (2 * step) as f32;
                 let gz = (h(i, k + 1) - h(i, k - 1)) / (2 * step) as f32;
-                let (slope, top) = self.top(&shape, gx, gz);
+                let (slope, rock, top) = self.top(&shape, gx, gz);
                 min = min.min(shape.height);
                 max = max.max(shape.height);
                 any_caves |= shape.cave > 0.0;
                 any_deep |= shape.deep > 0.0;
                 ravine = ravine.max(if shape.ravine.y > 0.0 { shape.ravine.z } else { 0.0 });
-                columns.push(Column::new(&shape, 1.0 / (1.0 + slope * slope).sqrt(), top));
+                columns.push(Column::new(&Shape { rock, ..shape }, 1.0 / (1.0 + slope * slope).sqrt(), top));
             }
         }
         // Roughness is of the distance to a slope, which is less than the height over it.

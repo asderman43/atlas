@@ -77,7 +77,17 @@ fn layer(layers: &mut Vec<Layer>, of: &str, text: &str) -> Result<(), String> {
     if i == layers.len() {
         layers.push(Layer::new(name));
     }
-    layers[i].set(value, text).map_err(|expected| format!("\"{text}\" won't do: {expected}. Using {}", layers[i].get(value)))
+    layers[i].set(value, text).map_err(|expected| format!("\"{text}\" won't do: {expected}. Using {}", written(&layers[i], value)))
+}
+
+/// A layer's value as the file has it: a curve as its list of points.
+fn written(layer: &Layer, value: &str) -> String {
+    let text = layer.get(value);
+    if value != "curve" {
+        return text;
+    }
+    let points: Vec<String> = text.split("; ").filter(|p| !p.is_empty()).map(|p| format!("[{p}]")).collect();
+    format!("[{}]", points.join(", "))
 }
 
 /// The end of the file: the layers, and how one is written.
@@ -94,7 +104,7 @@ fn layers_text(layers: &[Layer]) -> String {
     }
     out += "layers:\n";
     for layer in layers {
-        let values: Vec<String> = Layer::VALUES.iter().map(|(v, ..)| format!("{v}: {}", layer.get(v))).collect();
+        let values: Vec<String> = Layer::VALUES.iter().map(|(v, ..)| format!("{v}: {}", written(layer, v))).collect();
         out += &format!("  {}: {{ {} }}\n", word(&layer.name), values.join(", "));
     }
     out
@@ -127,7 +137,7 @@ pub fn text(params: &Params) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_world::generator::params::{Noise, Where};
+    use atlas_world::generator::{params::{Noise, Where}, Curve};
 
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/world/generation.yaml");
 
@@ -191,6 +201,20 @@ mod tests {
         assert_eq!((params.layers.as_slice(), params.terms.peaks, params.terms.dunes), (&[Layer::new("a")][..], false, true));
         assert_eq!(warnings.len(), 4, "{warnings:#?}");
         assert!(warnings[0].contains("ridges") && warnings[1].contains("did you mean height?") && warnings[2].contains("12 to 20000"), "{warnings:#?}");
+    }
+
+    #[test]
+    fn a_layers_curve_is_read_and_written_and_a_bad_one_refused() {
+        let (params, warnings) = of("layers:\n  cliffs: { curve: [[-1, 0], [0.2, 0.1], [0.25, 1]], wobble: 0.4, rock: 1 }\n  flat: { curve: [] }\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let curve = Curve::new(&[[-1.0, 0.0], [0.2, 0.1], [0.25, 1.0]].map(Into::into)).unwrap();
+        assert_eq!(params.layers, [Layer { curve, wobble: 0.4, rock: 1.0, ..Layer::new("cliffs") }, Layer::new("flat")]);
+        assert!(text(&params).contains("curve: [[-1, 0], [0.2, 0.1], [0.25, 1]], wobble: 0.4, rock: 1") && text(&params).contains("curve: []"), "{}", text(&params));
+        assert_eq!(of(&text(&params)), (params, vec![]));
+        let (params, warnings) = of("layers: { a: { curve: [[0, 0]], wobble: 2, rock: -1 }, b: { curve: [[0, 0], [0, 1]] } }\n");
+        assert_eq!(params.layers, [Layer::new("a"), Layer::new("b")]);
+        assert_eq!(warnings.len(), 4, "{warnings:#?}");
+        assert!(warnings[0].contains("2 to 9 points") && warnings[0].ends_with("Using []") && warnings[1].contains("0 to 1"), "{warnings:#?}");
     }
 
     #[test]

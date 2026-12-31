@@ -211,4 +211,7 @@ plants:
 # where: Where it applies. (everywhere, lowland, inland, mountains, meadows, autumn, lush, plains, savanna, desert or tundra)
 # pattern: Another number, another pattern. (0 to 1000)
 # active: Whether it is there. (on or off)
+# curve: From the noise to a share of the height; [] for the noise as it is. ([] or 2 to 9 points [noise, share], both -1 to 1, the noise rising by 0.01 at least)
+# wobble: How much a finer noise pushes the curve's input about, so that its cliffs aren't contour rings. (0 to 1)
+# rock: Where the layer applies, how much steep ground is rock, whatever made it steep. (0 to 1)
 layers: {}

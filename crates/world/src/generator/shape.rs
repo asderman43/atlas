@@ -12,6 +12,7 @@ use crate::{lanes::Lanes, noise::{fbm2_of as fbm2, ridged2_of as ridged2}};
 pub(super) struct Shapes<V> {
     pub height: V,
     pub rock: V,
+    pub crag: V,
     pub cave: V,
     pub patch: V,
     pub deep: V,
@@ -40,9 +41,9 @@ impl<V: Lanes> Shapes<V> {
         let b = &self.biome;
         let all = [
             self.height, self.rock, self.cave, self.patch, self.deep, self.entrance, self.ravine[0], self.ravine[1], self.ravine[2], self.frozen, self.stony,
-            b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn,
+            b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn, self.crag,
         ];
-        let mut v = [[0.0f32; 8]; 17];
+        let mut v = [[0.0f32; 8]; 18];
         for (v, x) in v.iter_mut().zip(all) {
             x.store(v);
         }
@@ -51,6 +52,7 @@ impl<V: Lanes> Shapes<V> {
             *to = Shape {
                 height: f(0),
                 rock: f(1),
+                crag: f(17),
                 cave: f(2),
                 patch: f(3),
                 deep: f(4),
@@ -208,7 +210,12 @@ impl WorldGen {
         };
 
         let raised = base + mountain;
-        let raised = if self.params().layers.is_empty() { raised } else { raised + self.layered(qx, qz, Land { inland: land, mountain, biome: &biome }) };
+        let (raised, crag) = if self.params().layers.is_empty() {
+            (raised, zero)
+        } else {
+            let (added, crag) = self.layered(qx, qz, Land { inland: land, mountain, biome: &biome });
+            (raised + added, crag)
+        };
         // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let on = raised.gt(c(600.0));
         let height = if V::any(on) { V::pick(on, c(600.0) + c(90.0) * ((raised - c(600.0)) / c(90.0)).each(f32::tanh), raised) } else { raised };
@@ -245,12 +252,12 @@ impl WorldGen {
             [zero; 3]
         };
 
-        Shapes { height, rock, cave, patch: q.slow(25.0, 2, 67), deep, entrance, ravine, frozen, stony, biome }
+        Shapes { height, rock, crag, cave, patch: q.slow(25.0, 2, 67), deep, entrance, ravine, frozen, stony, biome }
     }
 
     /// `(x, z)` pushed about by a slow noise: what most noises are asked at.
     #[inline(always)]
-    fn warped<V: Lanes>(&self, x: V, z: V) -> (V, V) {
+    pub(super) fn warped<V: Lanes>(&self, x: V, z: V) -> (V, V) {
         let (s, c, l) = (self.seed, V::all, &self.params().land);
         let (px, pz) = (x / c(l.warp_size), z / c(l.warp_size));
         (x + fbm2(px, pz, 3, s + 1) * c(l.warp), z + fbm2(px + c(5.2), pz + c(1.3), 3, s + 2) * c(l.warp))

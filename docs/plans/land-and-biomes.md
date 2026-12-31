@@ -22,7 +22,8 @@ Research: [Minecraft](../research/terrain-authoring-minecraft.md), [other engine
 ## Now
 
 - Agreed by the user, 2026-12-31 ("start with step 1"). The branch stands on `feature/yaml-world`, which is not in `dev` yet.
-- Step 1 is being built: "Tasks", at the end. The other steps have no tasks yet.
+- Step 1 is being built ("Tasks", at the end): 1 is done, 2 and 3 (the lab) are open. The other steps have no tasks yet.
+- A layer with curve, wobble and rock makes a level-0 chunk 8 % slower to build, coarse ones 9 to 15 %; a plain one 1 %. Measured 2026-12-31.
 
 ## What there is
 
@@ -187,7 +188,7 @@ Each ends with something to use, and is checked before the next.
 Step 1 only; one after another, as each needs the one before. For all: `docs/guides/writing-code.md`; files under 300 lines; no digest
 change (`cargo run --release --example chunk_speed -- digest` gives `fd4b66c0e31be682`).
 
-### [ ] 1. `curve`, `wobble` and `rock` on a layer (`implementer`)
+### [x] 1. `curve`, `wobble` and `rock` on a layer (`implementer`)
 
 In `crates/world/src/generator/{params,layers,shape}.rs` and `crates/files/src/{nested,generation}.rs`.
 
@@ -199,9 +200,10 @@ In `crates/world/src/generator/{params,layers,shape}.rs` and `crates/files/src/{
   products and sums, not `near_mul_add`: one column and eight must give the same bits.
 - **`Layer.wobble`**, 0 to 1: with a curve, a finer noise added to its input (as `terrace` does with its jitter), so that cliffs aren't contour
   rings. 0 asks no noise.
-- **`Layer.rock`**, 0 to 1: how much steep parts are rock. By the slope the layer itself has at the place (its height a unit on along x and z,
-  asked only where `rock` and the weight are over 0): `rock * step(0.9, 1.5, slope)`, the most of all layers, into `Shape.rock` by `max`.
-  Gentle ground stays grass. The roughness, stone and thinner trees follow from `Shape.rock` by themselves.
+- **`Layer.rock`**, 0 to 1: where the layer applies, steep ground is rock: `rock * weight * step(0.9, 1.5, slope)`, the most of all layers, into the column's
+  rock by `max`. It is worked out where a column's slope is known (`columns_of`, `surfaces_at`), so it costs no noise. Gentle ground stays grass.
+- In a world with layers a column's rock is limited by its slope, so that roughness reaches only some units straight up: without that, tall walls
+  had loose rock up to 118 units over the ground (measured). Without layers nothing is limited, and the world stays as it is.
 - A layer without the three gives the bits it gives now.
 - **File:** `curve: [[-1, 0], [0.2, 1]]`; `[]` or left out for none. `nested.rs` learns a list of lists (`-1, 0; 0.2, 1`); a list mixed of both stays
   an error. `Layer::VALUES` has the three, so messages and the file's comments follow; write the file anew (`writes_the_generation_file`).
