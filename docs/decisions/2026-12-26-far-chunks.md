@@ -81,7 +81,8 @@ the rim, so `--view-distance` goes to 24 km (`FAR` 20 000 to 40 000 with it); th
 | ground meshes at start, MB: plain / peak | 149 / 283 | 161 / 296 | 167 / 303 |
 | level 7 chunks drawn, plain / peak | 0 / 0 | 29 / 28 | 69 / 72 |
 | card, prepass and opaque pass, the least of three runs by turns, ms | 1.88 | 1.98 | 2.02 |
-| frame, ms (held at 80 a second by the display) | 12.5 | 12.5 | 12.5 |
+| frame, ms, at the game's cap of 80 a second | 12.5 | 12.5 | 12.5 |
+| frame, ms, `--fps-cap 0`, two runs | 2.6, 2.6 | 3.0, 2.7 | 2.7, 3.0 |
 
 - The six runs saved 420 far files, 78 MB; starting again rewrote none.
 - From the peak 16 km shows a range that 8 km doesn't; 24 km adds a few peaks behind it.
