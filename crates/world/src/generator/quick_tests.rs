@@ -1,0 +1,158 @@
+//! The quick ways give what the plain ones give, bit for bit; and the noises read a row at a
+//! time are as near as `fill` takes them to be.
+
+use super::{caves::FIELDS, fill::fill_on, rows::{Block, NEAR}, *};
+use crate::{lanes::Eight, noise::perlin3};
+
+/// Blocks at the start (shallow tunnels), over deep caves, ravines and mountains, at every step.
+fn blocks() -> Vec<(IVec2, i32, [usize; 2], i32, usize)> {
+    vec![
+        (IVec2::new(40, 60), 1, [24, 24], -10, 70),
+        (IVec2::new(1437, 1203), 1, [31, 9], -117, 140),
+        (IVec2::new(302, 1563), 2, [16, 16], -120, 100),
+        (IVec2::new(-2611, 395), 4, [17, 12], -124, 70),
+        (IVec2::new(1078, 1951), 8, [16, 16], -140, 60),
+        (IVec2::new(3891, 2824), 16, [16, 16], -140, 50),
+        (IVec2::new(-9000, 4100), 64, [16, 16], -200, 20),
+        // Thin ones: the faces a transition patch meets.
+        (IVec2::new(1437, 1203), 2, [1, 31], -116, 31),
+        (IVec2::new(1437, 1203), 2, [31, 31], 12, 1),
+    ]
+}
+
+#[test]
+fn quick_blocks_are_the_plain_ones() {
+    let gen = WorldGen::default();
+    for (origin, step, n, y0, ny) in blocks() {
+        let columns = gen.columns(origin, step, n);
+        let plain = gen.fill_proving(&columns, y0, ny, false);
+        let quick = gen.fill(&columns, y0, ny);
+        // What a processor without AVX2 does.
+        let portable = fill_on::<Eight>(&gen, &columns, y0, ny);
+        for (i, p) in plain.iter().enumerate() {
+            assert_eq!((quick[i], portable[i]), (*p, *p), "sample {i} of the block at {origin} step {step}");
+        }
+    }
+}
+
+#[test]
+fn eight_shapes_are_one_after_another() {
+    let gen = WorldGen::default();
+    for (origin, step) in [(IVec2::new(-40, -40), 9), (IVec2::new(-2000, 1000), 61), (IVec2::new(3500, 2500), 7), (IVec2::new(-60_000, 30_000), 997)] {
+        let n = [21, 20];
+        let (mut quick, mut portable) = (Vec::new(), Vec::new());
+        shapes(&gen, origin, step, n, &mut quick);
+        shapes_on::<Eight>(&gen, origin, step, n, &mut portable);
+        for (i, s) in quick.iter().enumerate().take(n[0] * n[1]) {
+            let p = (origin + IVec2::new((i % n[0]) as i32, (i / n[0]) as i32) * step).as_vec2();
+            let one = gen.shape(p.x, p.y);
+            assert_eq!(format!("{one:?}"), format!("{s:?}"), "at {p}");
+            assert_eq!(format!("{one:?}"), format!("{:?}", portable[i]), "at {p}");
+        }
+    }
+}
+
+#[test]
+fn quick_formations_are_the_plain_ones() {
+    let gen = WorldGen::default();
+    let mut some = 0;
+    for z in 0..60 {
+        for x in 0..60 {
+            let cell = IVec2::new(120 + x * 3, 90 - z * 5);
+            let plain = gen.place_formations(cell);
+            assert_eq!(gen.formations(cell), plain, "cell {cell}");
+            some += (plain.iter().count() > 0) as usize;
+        }
+    }
+    assert!(some > 100, "{some}");
+}
+
+#[test]
+fn rows_are_near_the_noise() {
+    let (mut worst, mut n) = (0.0f32, 0);
+    for (origin, step) in [(IVec3::new(1437, -117, 1203), 1), (IVec3::new(-2611, -60, 395), 2), (IVec3::new(9000, -124, -30_000), 4), (IVec3::new(700, -124, 900), 16)] {
+        let ys: Vec<f32> = (0..40).map(|j| (origin.y + j * step) as f32).collect();
+        let list: Vec<u32> = (0..40).collect();
+        let mut block = Block::new(7, step, origin.x, origin.z, 40, 24, ys.clone(), 0..40);
+        let mut to = [Eight([0.0; 8]); 40];
+        for k in 0..24 {
+            for g in 0..5 {
+                block.at = [k, g];
+                for (field, f) in FIELDS.iter().enumerate() {
+                    if !rows::read(&mut block, field, 0, &list, &mut to) {
+                        continue;
+                    }
+                    for (y, v) in ys.iter().zip(&to) {
+                        for (lane, v) in v.0.iter().enumerate() {
+                            let p = [(origin.x + (8 * g + lane) as i32 * step) as f32, *y, (origin.z + k as i32 * step) as f32];
+                            let exact = perlin3(f.along(0, p[0]), f.along(1, p[1]), f.along(2, p[2]), 7 + f.salt);
+                            worst = worst.max((exact - v).abs());
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{n} values, at the most {worst} off");
+    assert!(n > 1_000_000 && worst < NEAR / 2.0, "{worst} of {n}");
+}
+
+/// What this processor needs at the least for the noises a chunk can't do without, against what
+/// it takes now (`docs/research/chunk-speed.md`):
+/// `cargo test --release -p atlas-world least -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn the_least_a_chunk_costs() {
+    let best = |runs: usize, f: &mut dyn FnMut()| {
+        (0..runs).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e6 }).fold(f64::MAX, f64::min)
+    };
+    let gen = WorldGen::default();
+    // One octave of the land's noise at every column of a node, eight at a time; nothing else.
+    let mut sum = 0.0;
+    let grid = 66 * 66;
+    let octave = best(2000, &mut || sum += octaves(grid, 1));
+    // The octaves a column asks with no term skipped that this one place needs.
+    println!("columns: one octave at {grid} places {octave:.1} us");
+    for (name, key) in [("hills", IVec3::new(6, 0, -7)), ("under them", IVec3::new(6, -1, -7)), ("deep caves", IVec3::new(24, -1, 20))] {
+        let key = crate::lod::NodeKey { level: 0, index: key };
+        let o = key.sample_origin();
+        let columns = gen.columns(o.xz(), 1, [64, 64]);
+        let block = gen.fill(&columns, o.y, 64);
+        // Under the ground, a density that isn't full either way is a cave's distance: it rests
+        // on two noise values or more.
+        let partly = (0..block.len()).filter(|i| {
+            let (x, y, z) = (i % 64, i / 64 % 64, i / 4096);
+            let c = &columns.columns[x + 64 * z];
+            c.height - (o.y + y as i32) as f32 > 6.0 && !matches!(block[*i].density(), 0 | 255)
+        }).count();
+        let mut read = [Eight([0.0; 8]); 64];
+        let list: Vec<u32> = (0..64).collect();
+        let mut rows = Block::new(7, 1, o.x, o.z, 64, 1, (0..64).map(|j| (o.y + j) as f32).collect(), 0..64);
+        rows::read(&mut rows, 0, 0, &list, &mut read);
+        let value = best(20_000, &mut || assert!(std::hint::black_box(rows::read(&mut rows, 0, 0, &list, &mut read)))) / 512.0;
+        let whole = best(200, &mut || drop(std::hint::black_box(gen.fill(&columns, o.y, 64))));
+        let shapes = best(200, &mut || drop(std::hint::black_box(gen.columns(o.xz(), 1, [64, 64]))));
+        println!("{name}: columns {shapes:.0} us; samples {whole:.0} us; {partly} samples rest on 2 noise values or more, {:.4} us a value read: {:.0} us at the least", value, partly as f64 * 2.0 * value);
+    }
+    std::hint::black_box(sum);
+}
+
+on_lanes! {
+    fn octaves(places: usize, count: u32) -> f32 = octaves_on
+}
+
+#[inline(always)]
+fn octaves_on<V: Lanes>(places: usize, count: u32) -> f32 {
+    let mut sum = V::all(0.0);
+    let ahead = V::from_fn(|i| i as f32 * 0.01);
+    for j in (0..places).step_by(V::N) {
+        let x = ahead + V::all(j as f32 * 0.01);
+        for o in 0..count {
+            sum = sum + x.perlin2(x * V::all(0.7), o);
+        }
+    }
+    let mut v = [0.0; 8];
+    sum.store(&mut v);
+    v[0]
+}

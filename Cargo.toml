@@ -1,16 +1,65 @@
 [package]
-name = "bevy-verse"
+name = "atlas"
 version = "0.1.0"
 edition = "2021"
 
+[workspace]
+members = ["crates/*"]
+exclude = ["third_party"]
+# `cargo test` / `cargo build` at the root cover every crate.
+default-members = [".", "crates/*"]
+
+# Shared by the crates: the pure ones take Bevy's math and collections only,
+# so their tests build without the engine.
+[workspace.dependencies]
+bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools"] }
+bevy_math = "0.20.1"
+bevy_platform = "0.20.1"
+bevy_ecs = "0.20.1"
+flate2 = "1"
+libc = "0.2"
+atlas-voxel = { path = "crates/voxel" }
+atlas-mesh = { path = "crates/mesh" }
+atlas-world = { path = "crates/world", features = ["ecs"] }
+atlas-visibility = { path = "crates/visibility" }
+atlas-perf = { path = "crates/perf" }
+
 [dependencies]
-avian3d = { git = "https://github.com/Jondolf/avian", branch = "main" }
-bevy = { version = "0.16.0", features = ["bevy_dev_tools", "bevy_remote"] }
-bevy_panorbit_camera = "0.26"
+bevy = { workspace = true }
 mimalloc = "0.1.52"
+# The terrain's texture files; the version Bevy uses for its own.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The config files (`src/settings/files.rs`): maintained, unlike serde_yaml, and it
+# says the line of every value.
+saphyr-parser = "0.4.1"
+atlas-voxel = { workspace = true }
+atlas-mesh = { workspace = true }
+atlas-world = { workspace = true }
+atlas-visibility = { workspace = true }
+atlas-perf = { workspace = true }
+# With `--features tracy`: the version Bevy's tracing-tracy uses (they must
+# match, and match the Tracy tools: scripts/setup_tracy.sh).
+tracy-client = { version = "0.19.1", optional = true }
+
+# One change: uploads are staged in RAM, not on the graphics card (third_party/gpu-allocator/ATLAS.md).
+[patch.crates-io]
+gpu-allocator = { path = "third_party/gpu-allocator" }
 
 [features]
 dev = ["bevy/dynamic_linking"]
+# Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.
+# `debug` keeps the systems' names, which `trace` alone doesn't.
+profile = ["bevy/trace", "bevy/debug"]
+# Tracy (`docs/guides/perf-tooling.md`): every system, render pass (GPU too), the
+# game's task spans, frame marks, recorder events as messages and counters as
+# plots. Capture with tracy-capture (scripts/setup_tracy.sh builds it) or
+# the Tracy GUI.
+tracy = ["bevy/trace_tracy", "dep:tracy-client"]
+# Tracy with every allocation (mimalloc wrapped; slower).
+tracy_memory = ["tracy"]
+# Allocations counted per frame in recordings (atlas_perf::alloc; every
+# allocation touches shared counters, so not in normal builds).
+perf = []
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]
 opt-level = 1
@@ -18,3 +67,9 @@ opt-level = 1
 # Enable a large amount of optimization in the dev profile for dependencies.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Release with line tables: for Tracy's call stacks and perf (scripts/perf.py
+# setups with profile=profiling). Same optimisation as release.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
