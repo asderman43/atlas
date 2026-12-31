@@ -2,6 +2,10 @@
 
 mod panels;
 mod top;
+mod view;
+
+#[cfg(test)]
+pub use view::shown;
 
 use std::{
     path::{Path, PathBuf},
@@ -60,7 +64,15 @@ pub struct Lab {
     version: u64,
     since: Instant,
     pub map: MapView,
-    cut: CutView,
+    pub cut: CutView,
+    /// The layer the pictures show alone, by its name; never in the file.
+    pub alone: Option<String>,
+    /// Whether the button for the pictures of before is on.
+    pub before: bool,
+    /// Which of `views` this frame shows.
+    showing: usize,
+    /// The world the pictures are of: as it is here, and as the file has it.
+    views: [view::Pictured; 2],
     pub shows: Shows,
     shade: bool,
     soft: bool,
@@ -104,6 +116,7 @@ impl Lab {
         let looks = Doc::open(looks, Format { parse: materials::parse, write: |l| materials::text(l) }, NAMES.map(Look::of));
         let gen = WorldGen::new(world.value.clone());
         let (one, two) = (ctx.clone(), ctx.clone());
+        let views = [&world.value, &world.saved].map(view::Pictured::new);
         let lab = Lab {
             file: short(&world.path),
             made_of: world.value.clone(),
@@ -115,6 +128,10 @@ impl Lab {
             since: Instant::now(),
             map: MapView::new(ctx),
             cut: CutView::new(ctx),
+            alone: None,
+            before: false,
+            showing: 0,
+            views,
             shows: Shows::Biomes,
             shade: true,
             soft: false,
@@ -149,14 +166,17 @@ impl Lab {
         self.looks.look();
         self.answers();
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top(ui));
+        self.showing = self.which(ctx);
         egui::SidePanel::left("settings").default_width(355.0).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                layers_view::ui(ui, &mut self.world.value, &self.world.saved, &self.curves);
+                layers_view::ui(ui, &mut self.world.value, &self.world.saved, &self.curves, &mut self.alone);
                 self.controls.ui(ui, &mut self.world.value, &self.world.saved);
             });
         });
         let mut go = None;
         egui::SidePanel::right("pages").default_width(385.0).show(ctx, |ui| go = self.pages(ui));
+        // (After all that changes the values, and before the pictures are asked for.)
+        self.follow();
         egui::TopBottomPanel::bottom("cut").resizable(true).default_height(270.0).show(ctx, |ui| self.section(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.middle(ui));
         if let Some(go) = go {

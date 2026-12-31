@@ -1,6 +1,6 @@
 //! What the map can show, and the colours it does that in.
 
-use eframe::egui::Color32;
+use eframe::egui::{self, vec2, Align2, Color32, FontId, Painter, Pos2};
 
 use crate::{
     kinds::Kind,
@@ -101,6 +101,14 @@ pub fn colour(c: &Cell, style: &Style) -> [f32; 3] {
 
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// A line of text on a dark ground of its own, to be read over any picture.
+pub fn note(painter: &Painter, at: Pos2, align: Align2, text: &str) {
+    let galley = painter.layout_no_wrap(text.into(), FontId::proportional(12.0), Color32::WHITE);
+    let rect = align.anchor_size(at, galley.size() + vec2(10.0, 6.0));
+    painter.rect_filled(rect, egui::CornerRadius::same(3), Color32::from_black_alpha(190));
+    painter.galley(rect.min + vec2(5.0, 3.0), galley, Color32::WHITE);
 }
 
 /// The cells as pixels.

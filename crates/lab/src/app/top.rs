@@ -38,6 +38,7 @@ impl Lab {
             if ui.add_enabled(changed, egui::Button::new("Undo all")).on_hover_text("Back to the values in the file").clicked() {
                 self.world.value = self.world.saved.clone();
             }
+            ui.toggle_value(&mut self.before, "Before (B)").on_hover_text("Map and cut of the values in the file, at the same place; or hold B");
             if ui.button("All defaults").on_hover_text("The game's built-in values; the file is left as it is").clicked() {
                 self.world.value = Params::default();
             }

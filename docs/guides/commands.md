@@ -98,12 +98,17 @@ game's generator (`crates/lab`). Nothing is written until you press Save; a file
 unless you have changes of your own. The game then takes it with `--generation FILE`.
 
 - **Left:** every value of the file, and the noise layers. A name in yellow differs from the file; ⟲ is the default.
+  A layer's **curve** starts from a preset button; drag its points, double click for a new one, right click to take one
+  out. Behind it: how much of the map has each noise value, and how steep the layer is there. **Alone** shows that layer
+  only, everywhere, on flat land without hills or mountains; it is never saved.
+- **Before (B):** hold B, or the button at the top, for the map and cut of the values in the file at the same place.
+- **True scale** (by the cut): a unit up as long as one across.
 - **Middle:** the map. Drag to move, wheel to zoom, drag with the right button for the line of the cut under it.
 - **Right:** which biomes can meet and which do (click a pair to go to such a place), the square of heat and moisture
   (click to go to such a climate), and the materials, saved to `materials.yaml` by a button of their own.
 
 For a picture without a hand: `-- --shot x.png --pair savanna,desert`, with `--page`, `--show`, `--at X,Z`, `--scale`,
-`--seed`, `--size WxH` (`-- --help` lists them).
+`--seed`, `--size WxH`, `--alone NAME`, `--before`, `--true-scale` (`-- --help` lists them).
 
 ## Scripted runs
 

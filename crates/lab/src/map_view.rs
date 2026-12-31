@@ -2,23 +2,16 @@
 
 use atlas_world::generator::WorldGen;
 use bevy_math::Vec2;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui};
+use eframe::egui::{self, vec2, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui};
 
 use crate::{
-    map::{self, Cell, MapAsk, MapCells},
-    paint::{paint, Style},
-    work::Worker,
+    map::{self, Cell, MapCells},
+    map_pictures::Pictures,
+    paint::{note, Style},
 };
 
 /// Units a point of the screen, at the least and the most.
 const SCALES: (f32, f32) = (0.05, 250.0);
-
-/// A picture made and what it was painted by.
-struct Shown {
-    cells: MapCells,
-    style: Style,
-    texture: TextureHandle,
-}
 
 pub struct MapView {
     pub centre: Vec2,
@@ -26,11 +19,8 @@ pub struct MapView {
     pub scale: f32,
     /// A line drawn for the cut; else that goes through the middle, from side to side.
     pub line: Option<[Vec2; 2]>,
-    worker: Worker<MapAsk, MapCells>,
-    asked: Option<(u64, Vec2, f32, [usize; 2])>,
-    /// The newest picture, whichever it is, and the newest that is fine.
-    coarse: Option<Shown>,
-    fine: Option<Shown>,
+    /// Of the world as it is here, and as it was before: each kept while the other shows.
+    pictures: [Pictures; 2],
     drawing: Option<Vec2>,
     rect: Rect,
 }
@@ -42,26 +32,24 @@ pub struct Marks<'a> {
     pub chosen: Option<Vec2>,
     /// The place under the pointer in the cut.
     pub cut: Option<Vec2>,
+    /// What is said in the upper left corner.
+    pub note: Option<&'a str>,
 }
 
 impl MapView {
     pub fn new(ctx: &egui::Context) -> MapView {
-        let ctx = ctx.clone();
         MapView {
             centre: Vec2::splat(122.0),
             scale: 10.0,
             line: None,
-            worker: Worker::new(move || ctx.request_repaint(), map::make),
-            asked: None,
-            coarse: None,
-            fine: None,
+            pictures: [Pictures::new(ctx), Pictures::new(ctx)],
             drawing: None,
             rect: Rect::NOTHING,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.worker.busy()
+        self.pictures.iter().any(Pictures::busy)
     }
 
     /// The least corner and the size of what the map shows, once it has been drawn.
@@ -89,14 +77,18 @@ impl MapView {
     }
 
     /// Draws the map in what room there is; the place under the pointer and what is there.
-    pub fn ui(&mut self, ui: &mut Ui, gen: &WorldGen, version: u64, style: &Style, marks: &Marks) -> Option<(Vec2, Cell)> {
+    pub fn ui(&mut self, ui: &mut Ui, which: usize, gen: &WorldGen, version: u64, style: &Style, marks: &Marks) -> Option<(Vec2, Cell)> {
         let response = ui.allocate_rect(ui.available_rect_before_wrap(), Sense::click_and_drag());
         self.rect = response.rect;
         self.moved(ui, &response);
-        self.ask(gen, version);
+        self.ask(which, gen, version);
         let painter = ui.painter_at(self.rect);
         painter.rect_filled(self.rect, 0.0, Color32::from_gray(24));
-        self.pictures(ui, &painter, version, style);
+        // (Copies: the pictures are borrowed to be changed meanwhile.)
+        let (centre, scale, middle) = (self.centre, self.scale, self.rect.center());
+        let at = |p: Vec2| middle + vec2(p.x - centre.x, p.y - centre.y) / scale;
+        let place = |c: &MapCells| Rect::from_min_max(at(c.corner), at(c.corner + Vec2::new(c.n[0] as f32, c.n[1] as f32) * c.size));
+        self.pictures[which].draw(&painter, version, style, place);
 
         // The start, as large as its valley.
         let start = gen.window_centre();
@@ -117,6 +109,9 @@ impl MapView {
             painter.circle(self.to_screen(p), 4.0, Color32::from_rgb(255, 90, 90), Stroke::new(1.0_f32, Color32::WHITE));
         }
         self.scale_bar(&painter);
+        if let Some(text) = marks.note {
+            note(&painter, self.rect.left_top() + vec2(8.0, 8.0), Align2::LEFT_TOP, text);
+        }
         if self.busy() {
             painter.text(self.rect.right_top() + vec2(-8.0, 8.0), Align2::RIGHT_TOP, "…", FontId::proportional(20.0), Color32::WHITE);
         }
@@ -156,54 +151,13 @@ impl MapView {
         }
     }
 
-    fn ask(&mut self, gen: &WorldGen, version: u64) {
+    fn ask(&mut self, which: usize, gen: &WorldGen, version: u64) {
         let n = [self.rect.width(), self.rect.height()].map(|v| v.ceil().max(0.0) as usize + 1);
         // On whole cells of the world, or the picture would tremble as it moves.
         let corner = ((self.centre - Vec2::new(self.rect.width(), self.rect.height()) * 0.5 * self.scale) / self.scale).floor() * self.scale;
-        let asked = (version, corner, self.scale, n);
-        if self.rect.is_positive() && self.asked != Some(asked) {
-            self.asked = Some(asked);
-            self.worker.ask(MapAsk { gen: gen.clone(), version, corner, size: self.scale, n });
+        if self.rect.is_positive() {
+            self.pictures[which].ask(gen, (version, corner, self.scale, n));
         }
-    }
-
-    fn pictures(&mut self, ui: &Ui, painter: &egui::Painter, version: u64, style: &Style) {
-        for cells in self.worker.answers() {
-            let slot = if cells.fine { &mut self.fine } else { &mut self.coarse };
-            let image = image(&cells, style);
-            // (Its texture is written over, not made anew each time.)
-            let texture = match slot.take() {
-                Some(mut old) => {
-                    old.texture.set(image, TextureOptions::NEAREST);
-                    old.texture
-                }
-                None => ui.ctx().load_texture("map", image, TextureOptions::NEAREST),
-            };
-            *slot = Some(Shown { cells, style: *style, texture });
-        }
-        // The fine one on top while it is of this world, though the view has moved since.
-        let current = |s: &Option<Shown>| s.as_ref().is_some_and(|s| s.cells.version == version);
-        let fine_on_top = current(&self.fine);
-        let rects = [&self.coarse, &self.fine].map(|s| s.as_ref().map(|s| self.place(&s.cells)));
-        let mut both = [(&mut self.coarse, rects[0]), (&mut self.fine, rects[1])];
-        if !fine_on_top {
-            both.reverse();
-        }
-        for (shown, rect) in both {
-            if let (Some(shown), Some(rect)) = (shown, rect) {
-                if shown.style != *style {
-                    shown.texture.set(image(&shown.cells, style), TextureOptions::NEAREST);
-                    shown.style = *style;
-                }
-                painter.image(shown.texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-        }
-    }
-
-    /// Where a picture lies on the screen.
-    fn place(&self, cells: &MapCells) -> Rect {
-        let size = Vec2::new(cells.n[0] as f32, cells.n[1] as f32) * cells.size;
-        Rect::from_min_max(self.to_screen(cells.corner), self.to_screen(cells.corner + size))
     }
 
     fn scale_bar(&self, painter: &egui::Painter) {
@@ -216,8 +170,4 @@ impl MapView {
         let text = if units >= 1000.0 { format!("{} km", units / 1000.0) } else { format!("{units} units") };
         painter.text(at + vec2(0.0, -4.0), Align2::LEFT_BOTTOM, text, FontId::proportional(11.0), Color32::WHITE);
     }
-}
-
-fn image(cells: &MapCells, style: &Style) -> egui::ColorImage {
-    egui::ColorImage::new(cells.n, paint(cells, style))
 }

@@ -20,6 +20,9 @@ pub const HELP: &str = "atlas-lab [FILE]          the settings' file (assets/wor
   --pair A,B              go to where these biomes meet, such as savanna,desert
   --seed N                another seed than the file's
   --size WxH              the window's
+  --alone NAME            only the layer of that name, on flat land
+  --before                the file's values (of use with --seed)
+  --true-scale            the cut's heights as long as its widths
   --shot FILE.png         a picture of the window once all is worked out, then exit";
 
 /// What the command line asks for.
@@ -33,6 +36,9 @@ pub struct Shot {
     page: Option<Page>,
     pair: Option<(Kind, Kind)>,
     seed: Option<u32>,
+    alone: Option<String>,
+    before: bool,
+    true_scale: bool,
     shot: Option<PathBuf>,
     /// Frames since all was worked out.
     calm: u32,
@@ -51,12 +57,24 @@ fn two<T: std::str::FromStr>(text: &str, by: char) -> Result<[T; 2], String> {
 
 impl Shot {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Shot, String> {
-        let mut out = Shot { file: None, size: [1600.0, 980.0], at: None, scale: None, show: None, page: None, pair: None, seed: None, shot: None, calm: 0 };
+        let mut out = Shot { file: None, size: [1600.0, 980.0], at: None, scale: None, show: None, page: None, pair: None, seed: None, alone: None, before: false, true_scale: false, shot: None, calm: 0 };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if !arg.starts_with("--") {
                 out.file = Some(arg.into());
                 continue;
+            }
+            // (The two without a value.)
+            match arg.as_str() {
+                "--before" => {
+                    out.before = true;
+                    continue;
+                }
+                "--true-scale" => {
+                    out.true_scale = true;
+                    continue;
+                }
+                _ => {}
             }
             let value = args.next().ok_or(format!("{arg} needs a value"))?;
             match arg.as_str() {
@@ -69,6 +87,7 @@ impl Shot {
                     out.pair = Some((called(&a, &Kind::ALL)?, called(&b, &Kind::ALL)?));
                 }
                 "--seed" => out.seed = Some(value.parse().map_err(|_| "--seed needs a whole number")?),
+                "--alone" => out.alone = Some(value),
                 "--size" => out.size = two(&value, 'x')?,
                 "--shot" => out.shot = Some(value.into()),
                 _ => return Err(format!("unknown option {arg}")),
@@ -85,6 +104,14 @@ impl Shot {
         self.page.into_iter().for_each(|p| lab.page = p);
         self.pair.into_iter().for_each(|p| lab.meetings.pair = p);
         self.seed.into_iter().for_each(|s| lab.world.value.world.seed = s);
+        if let Some(name) = &self.alone {
+            if lab.world.value.layers.iter().all(|l| l.name != *name) {
+                eprintln!("--alone: the file has no layer {name}");
+            }
+            lab.alone = Some(name.clone());
+        }
+        lab.before = self.before;
+        lab.cut.true_scale = self.true_scale;
     }
 
     /// After each frame: goes to the pair's place once it is known, and takes the picture.
@@ -126,7 +153,9 @@ mod tests {
         let parse = |line: &str| Shot::parse(line.split(' ').map(String::from));
         let shot = parse("my.yaml --at 10,-20.5 --show heat --pair Desert,savanna --page climate").unwrap();
         assert_eq!((shot.file, shot.at, shot.show, shot.page, shot.pair), (Some("my.yaml".into()), Some(Vec2::new(10.0, -20.5)), Some(Shows::Heat), Some(Page::Climate), Some((Kind::Desert, Kind::Savanna))));
-        for bad in ["--at 10", "--show lava", "--what 1", "--pair desert"] {
+        let shot = parse("--before --alone cliffs --true-scale my.yaml").unwrap();
+        assert_eq!((shot.before, shot.alone, shot.true_scale, shot.file), (true, Some("cliffs".into()), true, Some("my.yaml".into())));
+        for bad in ["--alone", "--at 10", "--show lava", "--what 1", "--pair desert"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

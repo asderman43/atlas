@@ -6,7 +6,7 @@ use bevy_math::Vec2;
 use eframe::egui::{self, pos2, vec2, Event, PointerButton, Pos2, Rect};
 
 use crate::{
-    app::{assets, dress, Lab, Page},
+    app::{assets, dress, shown, Lab, Page},
     curve_view,
     paint::Shows,
 };
@@ -61,12 +61,15 @@ impl Screen {
 
     /// Where this text is written.
     fn find(&mut self, text: &str) -> Pos2 {
+        self.written(text).unwrap_or_else(|| panic!("nowhere: {text}"))
+    }
+
+    fn written(&mut self, text: &str) -> Option<Pos2> {
         let out = self.frame(vec![]);
-        let written = out.shapes.iter().find_map(|s| match &s.shape {
+        out.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
             _ => None,
-        });
-        written.unwrap_or_else(|| panic!("nowhere: {text}"))
+        })
     }
 
     fn click(&mut self, text: &str) {
@@ -143,11 +146,43 @@ fn the_window_works() {
     screen.button(empty, PointerButton::Secondary, true);
     screen.button(empty, PointerButton::Secondary, false);
     assert_eq!(screen.lab.world.value.layers[0].curve, dragged);
+    // Alone: the pictures are of this layer on flat land, the values here as they were.
+    let values = screen.lab.world.value.clone();
+    screen.click("Alone");
+    assert!(screen.lab.alone.as_deref() == Some("ridges_1") && !screen.lab.settled());
+    screen.settle();
+    assert_eq!(screen.lab.world.value, values);
+    assert_eq!(screen.lab.pictured(), &shown(&values, Some("ridges_1")));
+    screen.find("Alone: only ridges_1, the other land left out");
+
+    // Before: the file's values, which have no such layer. Made once, then there at once.
+    screen.click("Before (B)");
+    assert!(!screen.lab.settled());
+    screen.settle();
+    screen.find("Before: as in the file; the whole land, as the file has no layer ridges_1");
+    assert_eq!(screen.lab.pictured(), &screen.lab.world.saved);
+    screen.click("Before (B)");
+    screen.frame(vec![]);
+    assert!(!screen.lab.before && screen.lab.settled());
+    for pressed in [true, false] {
+        screen.frame(vec![Event::Key { key: egui::Key::B, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
+        screen.frame(vec![]);
+        assert!(screen.lab.settled(), "B made a picture again");
+        assert_eq!(screen.written("Before: as in the file; the whole land, as the file has no layer ridges_1").is_some(), pressed);
+    }
+
+    // True scale on the cut.
+    screen.click("true scale");
+    assert!(screen.lab.cut.true_scale && !screen.lab.settled());
+    screen.settle();
+    screen.click("true scale");
+    screen.settle();
     screen.click("No curve");
     assert!(screen.lab.world.value.layers[0].curve.is_empty());
     screen.settle();
     screen.click("Remove");
-    assert!(!screen.lab.world.changed());
+    screen.frame(vec![]);
+    assert!(!screen.lab.world.changed() && screen.lab.alone.is_none(), "alone goes with its layer");
 
     // A place where two biomes meet.
     screen.lab.page = Page::Meetings;

@@ -14,7 +14,7 @@ fn free_name(layers: &[Layer], like: &str) -> String {
     (1..).map(|i| format!("{like}_{i}")).find(|n| layers.iter().all(|l| l.name != *n)).expect("numbers go on")
 }
 
-pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params, curves: &Curves) {
+pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params, curves: &Curves, alone: &mut Option<String>) {
     let layers = &mut params.layers;
     let title = if *layers == saved.layers { "layers".to_string() } else { "layers (changed)".into() };
     egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt("layers").default_open(true).show(ui, |ui| {
@@ -30,6 +30,10 @@ pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params, curves: &Curves) {
                     let mut name = layer.name.clone();
                     // (A dot parts a name from its value in the messages, and two of a name are one.)
                     if ui.add(egui::TextEdit::singleline(&mut name).desired_width(130.0)).changed() && !name.trim().is_empty() && !name.contains(['.', '\n']) && !others.contains(&name) {
+                        // (It stays the one shown alone.)
+                        if alone.as_ref() == Some(&layer.name) {
+                            *alone = Some(name.clone());
+                        }
                         layer.name = name;
                     }
                     if ui.button("Copy").clicked() {
@@ -37,6 +41,10 @@ pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params, curves: &Curves) {
                     }
                     if ui.button("Remove").clicked() {
                         out = Some(i);
+                    }
+                    let on = alone.as_ref() == Some(&layer.name);
+                    if ui.add(egui::Button::new("Alone").selected(on)).on_hover_text("The pictures show this layer only, on flat land: the other layers, the hills and mountains left out. Never saved").clicked() {
+                        *alone = (!on).then(|| layer.name.clone());
                     }
                 });
                 ui.add_enabled_ui(layer.active, |ui| edit(ui, i, layer, curves.of(i)));

@@ -68,7 +68,8 @@ impl Lab {
     pub(super) fn section(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Cut").strong());
-            ui.checkbox(&mut self.cut.deep, "down to the caves");
+            ui.add_enabled(!self.cut.true_scale, egui::Checkbox::new(&mut self.cut.deep, "down to the caves"));
+            ui.checkbox(&mut self.cut.true_scale, "true scale").on_hover_text("A unit up as long as one across");
             if self.map.line.is_some() && ui.button("Along the map's middle").on_hover_text("Instead of the line drawn").clicked() {
                 self.map.line = None;
             }
@@ -78,7 +79,9 @@ impl Lab {
             }
         });
         let palette = self.textures.palette(&self.looks.value);
-        self.on_cut = self.cut.ui(ui, &self.gen, self.version, self.map.cut_line(), &palette);
+        let note = self.note();
+        let view = &self.views[self.showing];
+        self.on_cut = self.cut.ui(ui, self.showing, &view.gen, view.version, self.map.cut_line(), &palette, note.as_deref());
     }
 
     pub(super) fn middle(&mut self, ui: &mut Ui) {
@@ -103,8 +106,10 @@ impl Lab {
         let style = Style { shows: self.shows, shade: self.shade, soft: self.soft, palette };
         let on = self.page == Page::Meetings;
         let places = if on { self.meetings.places(self.census.as_ref()) } else { &[] };
-        let marks = Marks { places, chosen: self.meetings.place.and_then(|i| places.get(i).copied()), cut: self.on_cut };
-        self.on_map = self.map.ui(ui, &self.gen, self.version, &style, &marks);
+        let note = self.note();
+        let marks = Marks { places, chosen: self.meetings.place.and_then(|i| places.get(i).copied()), cut: self.on_cut, note: note.as_deref() };
+        let view = &self.views[self.showing];
+        self.on_map = self.map.ui(ui, self.showing, &view.gen, view.version, &style, &marks);
     }
 
     fn legend(&self, ui: &mut Ui) {

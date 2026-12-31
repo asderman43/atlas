@@ -22,7 +22,7 @@ Research: [Minecraft](../research/terrain-authoring-minecraft.md), [other engine
 ## Now
 
 - Agreed by the user, 2026-12-31 ("start with step 1"). The branch stands on `feature/yaml-world`, which is not in `dev` yet.
-- Step 1 is being built ("Tasks", at the end): 1 and 2 are done, 3 is open. The other steps have no tasks yet.
+- Step 1 is built ("Tasks", at the end). Open: the whole test run after `dev` is merged in, and the user trying it. The other steps have no tasks yet.
 - A layer with curve, wobble and rock makes a level-0 chunk 8 % slower to build, coarse ones 9 to 15 %; a plain one 1 %. Measured 2026-12-31.
 
 ## What there is
@@ -223,7 +223,7 @@ In `crates/lab/src`: a new `curve_view.rs`, drawn by `layers_view.rs` under each
 - `wobble` and `rock` as sliders. The help is `Layer::VALUES`'.
 - **Check:** `cargo test -p atlas-lab`, with the window test making a curve and dragging a point; a picture with a cliff in it.
 
-### [ ] 3. Alone, before and after, true scale (`implementer`)
+### [x] 3. Alone, before and after, true scale (`implementer`)
 
 In `crates/lab/src`.
 

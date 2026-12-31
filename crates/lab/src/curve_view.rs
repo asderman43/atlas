@@ -1,13 +1,14 @@
 //! A layer's curve as a widget: presets to begin from, points to drag, add and take out, and
 //! behind them how much of the map has each noise value and how steep the layer is there.
 
-use atlas_world::generator::{params::{Layer, Noise}, Curve};
+use atlas_world::generator::{params::Layer, Curve};
 use bevy_math::Vec2;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui};
 
 use crate::{
     curve::{range, Histogram},
     paint::{at, rgb, Shows},
+    presets::{self, PRESETS},
 };
 
 /// The height of the plot, and of the strip of colours under it, in points.
@@ -17,28 +18,6 @@ const STRIP: f32 = 9.0;
 const NEAR: f32 = 9.0;
 /// The most points a curve has.
 const MOST: usize = 9;
-
-/// A preset's name, what it makes, and its points.
-type Preset = (&'static str, &'static str, &'static [(f32, f32)]);
-
-/// The presets, as for hills: noise from -1 to 1, of which most lies between -0.4 and 0.4.
-const PRESETS: [Preset; 5] = [
-    ("straight", "The noise as it is", &[(-1.0, -1.0), (1.0, 1.0)]),
-    ("plateau", "Low ground, one steep wall, a flat top", &[(-1.0, 0.0), (0.0, 0.0), (0.14, 1.0), (1.0, 1.0)]),
-    ("terraces", "Flat steps with short walls between", &[(-1.0, 0.0), (-0.24, 0.0), (-0.16, 0.33), (-0.06, 0.33), (0.02, 0.67), (0.12, 0.67), (0.2, 1.0), (1.0, 1.0)]),
-    ("cliff + foot", "A slope that gets steeper, then a wall", &[(-1.0, 0.0), (-0.3, 0.02), (-0.08, 0.14), (0.02, 0.32), (0.11, 0.94), (0.2, 1.0), (1.0, 1.0)]),
-    ("valley", "A flat floor between two walls, winding", &[(-1.0, 1.0), (-0.2, 0.95), (-0.11, 0.04), (0.11, 0.04), (0.2, 0.95), (1.0, 1.0)]),
-];
-
-/// A preset's curve for a kind of noise: over the kind's range.
-fn preset(points: &[(f32, f32)], kind: Noise) -> Curve {
-    let (lo, hi) = range(kind);
-    let along = |x: f32| lo + (x + 1.0) / 2.0 * (hi - lo);
-    // (Straight goes from the lowest value to itself, not from -1.)
-    let straight = points.len() == 2;
-    let points: Vec<Vec2> = points.iter().map(|&(x, y)| Vec2::new(hundredth(along(x)), if straight { along(x) } else { y })).collect();
-    Curve::new(&points).expect("the presets will do")
-}
 
 fn hundredth(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
@@ -99,9 +78,9 @@ pub fn id(i: usize) -> egui::Id {
 pub fn ui(ui: &mut Ui, i: usize, layer: &mut Layer, made: Option<&Histogram>) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Curve");
-        for (name, about, points) in PRESETS {
+        for (name, about, _) in PRESETS {
             if ui.small_button(name).on_hover_text(about).clicked() {
-                layer.curve = preset(points, layer.kind);
+                layer.curve = presets::curve(name, layer.kind);
             }
         }
         if ui.add_enabled(!layer.curve.is_empty(), egui::Button::new("No curve").small()).on_hover_text("The noise as it is, with no curve").clicked() {
@@ -209,19 +188,6 @@ fn draw(painter: &egui::Painter, plot: Plot, layer: &Layer, made: Option<&Histog
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const KINDS: [Noise; 4] = [Noise::Hills, Noise::Ridges, Noise::Plateaus, Noise::Waves];
-
-    #[test]
-    fn every_preset_is_a_curve_over_each_kinds_range() {
-        for (kind, (name, _, points)) in KINDS.into_iter().flat_map(|k| PRESETS.map(move |p| (k, p))) {
-            let c = preset(points, kind);
-            let (lo, hi) = range(kind);
-            assert_eq!(c.points().len(), points.len(), "{name}");
-            assert_eq!((c.points()[0].x, c.points()[points.len() - 1].x), (lo, hi), "{name} {kind:?}");
-        }
-        assert_eq!(preset(PRESETS[0].2, Noise::Ridges).value(0.37), 0.37);
-    }
 
     #[test]
     fn a_point_is_kept_between_its_neighbours_and_in_range() {
