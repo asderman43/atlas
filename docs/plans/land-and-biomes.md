@@ -1,6 +1,7 @@
 ---
-status: proposed
+status: agreed
 updated: 2026-12-31
+branch: feature/land-and-biomes
 ---
 
 # Plan: land and biomes that act together
@@ -20,7 +21,8 @@ Research: [Minecraft](../research/terrain-authoring-minecraft.md), [other engine
 
 ## Now
 
-- Not agreed. Nothing is built.
+- Agreed by the user, 2026-12-31 ("start with step 1"). The branch stands on `feature/yaml-world`, which is not in `dev` yet.
+- Step 1 is being built: "Tasks", at the end. The other steps have no tasks yet.
 
 ## What there is
 
@@ -179,3 +181,53 @@ Each ends with something to use, and is checked before the next.
 
 - The shares and the order of "The biomes": the user's to change.
 - Is it fine that today's land goes in step 3? Recommended: yes; the old one stays in git.
+
+## Tasks
+
+Step 1 only; one after another, as each needs the one before. For all: `docs/guides/writing-code.md`; files under 300 lines; no digest
+change (`cargo run --release --example chunk_speed -- digest` gives `fd4b66c0e31be682`).
+
+### [ ] 1. `curve`, `wobble` and `rock` on a layer (`implementer`)
+
+In `crates/world/src/generator/{params,layers,shape}.rs` and `crates/files/src/{nested,generation}.rs`.
+
+- **`Layer.curve`**, a type of its own in a new `generator/curve.rs`: no points (the noise as it is), or 2 to 9, each noise value and share of
+  the layer's height, both -1 to 1, the first number rising by 0.01 at least. Anything else is refused with what was expected.
+- Between points a monotone cubic (Fritsch–Carlson); before the first and after the last it is flat. So it never passes its points, and
+  a layer never adds more than its height. Coefficients are worked out once, in `WorldGen::new` (`Rules`), not a column at a time.
+- On lanes: the piece is the count of `x >= knot` over fixed tables of 8, then `Lanes::look`. No closures, `inline(always)`, and plain
+  products and sums, not `near_mul_add`: one column and eight must give the same bits.
+- **`Layer.wobble`**, 0 to 1: with a curve, a finer noise added to its input (as `terrace` does with its jitter), so that cliffs aren't contour
+  rings. 0 asks no noise.
+- **`Layer.rock`**, 0 to 1: how much steep parts are rock. By the slope the layer itself has at the place (its height a unit on along x and z,
+  asked only where `rock` and the weight are over 0): `rock * step(0.9, 1.5, slope)`, the most of all layers, into `Shape.rock` by `max`.
+  Gentle ground stays grass. The roughness, stone and thinner trees follow from `Shape.rock` by themselves.
+- A layer without the three gives the bits it gives now.
+- **File:** `curve: [[-1, 0], [0.2, 1]]`; `[]` or left out for none. `nested.rs` learns a list of lists (`-1, 0; 0.2, 1`); a list mixed of both stays
+  an error. `Layer::VALUES` has the three, so messages and the file's comments follow; write the file anew (`writes_the_generation_file`).
+- **For the lab:** `WorldGen::layer_at(&Layer, &[Vec2])` gives at each place the curve's input, the height the layer would add where it
+  applies wholly, and its slope. The curve itself can be asked for its value at one input.
+- **Check:** `cargo test -p atlas-world -p atlas-files`; the digest. New tests: a curve passes through its points, is monotone between them and never passes them;
+  one column is eight; `worlds_of_other_values_hold_too` and `bounds_hold_with_steep_layers` get curves, wobble and rock; `rock` marks steep places only; file round trip and bad curves.
+
+### [ ] 2. The curve in the lab (`implementer`)
+
+In `crates/lab/src`: a new `curve_view.rs`, drawn by `layers_view.rs` under each layer.
+
+- Buttons to begin one: straight, plateau, terraces, cliff with a foot, valley. And "No curve".
+- Drag a point, double click for a new one, right click to take one out; two stay at least. Input from -1 for hills, from 0 for the others.
+- Behind it a histogram of the curve's input over the map's area, and the slope the layer gives at each part of it, coloured as the map's slope is.
+  Both from a `Worker`; the window never waits, and `settled()` waits for them. A number: the steepest hundredth.
+- `wobble` and `rock` as sliders. The help is `Layer::VALUES`'.
+- **Check:** `cargo test -p atlas-lab`, with the window test making a curve and dragging a point; a picture with a cliff in it.
+
+### [ ] 3. Solo, before and after, true scale (`implementer`)
+
+In `crates/lab/src`.
+
+- **Solo** on a layer: the pictures are made with the others left out. Never in the file, never "changed"; gone when that layer is.
+- **Before:** hold B (not while typing) or a button: map and cut of the saved values, same place and zoom, marked so. Made when first
+  asked for and kept, so that going to and fro is at once; made again when the view or the file changes.
+- **True scale** on the cut: a unit up as long as one across, about the middle of the ground there. Only the world's own heights are sampled.
+- `--solo NAME`, `--before` and `--true-scale` for `--shot`.
+- **Check:** `cargo test -p atlas-lab`, with a test of each; pictures.
