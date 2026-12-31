@@ -1,0 +1,7 @@
+# One build at a time and few jobs: Bevy compiled by 16 jobs, in several worktrees at once,
+# fills the machine's memory. More for one command: CARGO_BUILD_JOBS=12 cargo build
+# (docs/guides/shared-build.md).
+include = [{ path = "tree.toml", optional = true }] # a worktree's own, by scripts/shared_build.py
+
+[build]
+jobs = 6
