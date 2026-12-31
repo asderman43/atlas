@@ -18,6 +18,7 @@ use crate::{
     census::{self, Census, CensusAsk},
     climate_view::ClimateView,
     controls::Controls,
+    curve::Curves,
     cut_view::CutView,
     doc::{Doc, Format},
     kinds::Kind,
@@ -65,6 +66,7 @@ pub struct Lab {
     soft: bool,
     pub page: Page,
     controls: Controls,
+    pub curves: Curves,
     pub meetings: Meetings,
     climate: ClimateView,
     materials: MaterialsView,
@@ -118,6 +120,7 @@ impl Lab {
             soft: false,
             page: Page::Meetings,
             controls: Controls::default(),
+            curves: Curves::new(ctx),
             meetings: Meetings { pair: (Kind::Savanna, Kind::Desert), place: None },
             climate: ClimateView::new(),
             materials: MaterialsView::default(),
@@ -137,7 +140,7 @@ impl Lab {
 
     /// Whether every picture is that of the settings, and the world counted.
     pub fn settled(&self) -> bool {
-        self.counted == Some((self.version, self.side)) && !self.map.busy() && !self.cut.busy() && !self.census_worker.busy() && !self.rules_worker.busy()
+        self.counted == Some((self.version, self.side)) && !self.map.busy() && !self.cut.busy() && !self.curves.busy() && !self.census_worker.busy() && !self.rules_worker.busy()
     }
 
     /// The whole window, once a frame.
@@ -148,7 +151,7 @@ impl Lab {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top(ui));
         egui::SidePanel::left("settings").default_width(355.0).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                layers_view::ui(ui, &mut self.world.value, &self.world.saved);
+                layers_view::ui(ui, &mut self.world.value, &self.world.saved, &self.curves);
                 self.controls.ui(ui, &mut self.world.value, &self.world.saved);
             });
         });
@@ -177,6 +180,7 @@ impl Lab {
     }
 
     fn answers(&mut self) {
+        self.curves.answers();
         if let Some(rules) = self.rules_worker.answers().last() {
             self.rules = Some(rules);
             self.climate.stale();
@@ -197,6 +201,9 @@ impl Lab {
             self.meetings.place = None;
             self.rules_worker.ask(self.gen.clone());
             ctx.request_repaint();
+        }
+        if let Some(area) = self.map.area() {
+            self.curves.ask(&self.gen, &self.world.value, area);
         }
         if self.counted != Some((self.version, self.side)) {
             if self.since.elapsed() > CALM && !self.map.busy() && !self.cut.busy() {

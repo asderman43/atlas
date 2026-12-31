@@ -22,7 +22,7 @@ Research: [Minecraft](../research/terrain-authoring-minecraft.md), [other engine
 ## Now
 
 - Agreed by the user, 2026-12-31 ("start with step 1"). The branch stands on `feature/yaml-world`, which is not in `dev` yet.
-- Step 1 is being built ("Tasks", at the end): 1 is done, 2 and 3 (the lab) are open. The other steps have no tasks yet.
+- Step 1 is being built ("Tasks", at the end): 1 and 2 are done, 3 is open. The other steps have no tasks yet.
 - A layer with curve, wobble and rock makes a level-0 chunk 8 % slower to build, coarse ones 9 to 15 %; a plain one 1 %. Measured 2026-12-31.
 
 ## What there is
@@ -212,7 +212,7 @@ In `crates/world/src/generator/{params,layers,shape}.rs` and `crates/files/src/{
 - **Check:** `cargo test -p atlas-world -p atlas-files`; the digest. New tests: a curve passes through its points, is monotone between them and never passes them;
   one column is eight; `worlds_of_other_values_hold_too` and `bounds_hold_with_steep_layers` get curves, wobble and rock; `rock` marks steep places only; file round trip and bad curves.
 
-### [ ] 2. The curve in the lab (`implementer`)
+### [x] 2. The curve in the lab (`implementer`)
 
 In `crates/lab/src`: a new `curve_view.rs`, drawn by `layers_view.rs` under each layer.
 
@@ -223,13 +223,14 @@ In `crates/lab/src`: a new `curve_view.rs`, drawn by `layers_view.rs` under each
 - `wobble` and `rock` as sliders. The help is `Layer::VALUES`'.
 - **Check:** `cargo test -p atlas-lab`, with the window test making a curve and dragging a point; a picture with a cliff in it.
 
-### [ ] 3. Solo, before and after, true scale (`implementer`)
+### [ ] 3. Alone, before and after, true scale (`implementer`)
 
 In `crates/lab/src`.
 
-- **Solo** on a layer: the pictures are made with the others left out. Never in the file, never "changed"; gone when that layer is.
+- **Alone** on a layer: the pictures are made with the other layers left out, the land's terms off and its hills flat, and the layer everywhere
+  (its `where` may need the mountains just left out). In the land as it is, mountains of 260 hid a layer of 50. Never in the file, never "changed"; gone when that layer is.
 - **Before:** hold B (not while typing) or a button: map and cut of the saved values, same place and zoom, marked so. Made when first
   asked for and kept, so that going to and fro is at once; made again when the view or the file changes.
 - **True scale** on the cut: a unit up as long as one across, about the middle of the ground there. Only the world's own heights are sampled.
-- `--solo NAME`, `--before` and `--true-scale` for `--shot`.
+- `--alone NAME`, `--before` and `--true-scale` for `--shot`.
 - **Check:** `cargo test -p atlas-lab`, with a test of each; pictures.

@@ -7,6 +7,7 @@ use eframe::egui::{self, pos2, vec2, Event, PointerButton, Pos2, Rect};
 
 use crate::{
     app::{assets, dress, Lab, Page},
+    curve_view,
     paint::Shows,
 };
 
@@ -113,6 +114,37 @@ fn the_window_works() {
     screen.click("ridges");
     assert_eq!(screen.lab.world.value.layers.len(), 1);
     assert!(!screen.lab.settled());
+    screen.settle();
+
+    // A curve on it, and one of its points dragged.
+    screen.click("cliff + foot");
+    assert!(!screen.lab.settled());
+    screen.settle();
+    let steepest = screen.lab.curves.of(0).expect("a histogram").steepest;
+    let curve = screen.lab.world.value.layers[0].curve.clone();
+    let rect = screen.ctx.read_response(curve_view::id(0)).expect("a plot").rect;
+    // (As the widget lays it out; ridges' noise is 0 to 1.)
+    let rect = Rect::from_min_size(rect.min + vec2(6.0, 6.0), rect.size() - vec2(12.0, 21.0));
+    let plot = curve_view::Plot { rect, range: (0.0, 1.0) };
+    let from = plot.to_screen(curve.points()[3]);
+    screen.drag(from, from + vec2(0.0, 50.0), PointerButton::Primary);
+    let dragged = screen.lab.world.value.layers[0].curve.clone();
+    assert!(dragged.points()[3].y < curve.points()[3].y - 0.3, "{dragged:?}");
+    assert_eq!(dragged.points()[2], curve.points()[2]);
+    screen.settle();
+    assert_ne!(screen.lab.curves.of(0).expect("a histogram").steepest, steepest);
+    // A double click puts a point in, a right click takes it out.
+    let empty = plot.to_screen(bevy_math::Vec2::new(0.8, -0.5));
+    for _ in 0..2 {
+        screen.button(empty, PointerButton::Primary, true);
+        screen.button(empty, PointerButton::Primary, false);
+    }
+    assert_eq!(screen.lab.world.value.layers[0].curve.points().len(), dragged.points().len() + 1);
+    screen.button(empty, PointerButton::Secondary, true);
+    screen.button(empty, PointerButton::Secondary, false);
+    assert_eq!(screen.lab.world.value.layers[0].curve, dragged);
+    screen.click("No curve");
+    assert!(screen.lab.world.value.layers[0].curve.is_empty());
     screen.settle();
     screen.click("Remove");
     assert!(!screen.lab.world.changed());

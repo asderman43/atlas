@@ -10,6 +10,8 @@ mod app;
 mod census;
 mod climate_view;
 mod controls;
+mod curve;
+mod curve_view;
 mod cut;
 mod cut_view;
 mod doc;

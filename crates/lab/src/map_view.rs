@@ -64,6 +64,12 @@ impl MapView {
         self.worker.busy()
     }
 
+    /// The least corner and the size of what the map shows, once it has been drawn.
+    pub fn area(&self) -> Option<[Vec2; 2]> {
+        let size = Vec2::new(self.rect.width(), self.rect.height()) * self.scale;
+        self.rect.is_positive().then(|| [self.centre - size * 0.5, size])
+    }
+
     /// The line the cut is made along.
     pub fn cut_line(&self) -> [Vec2; 2] {
         self.line.unwrap_or_else(|| {

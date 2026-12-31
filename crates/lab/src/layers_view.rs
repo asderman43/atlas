@@ -3,14 +3,18 @@
 use atlas_world::generator::{params::{Layer, Noise, Where, MOST_LAYERS}, Params};
 use eframe::egui::{self, Color32, RichText, Slider, Ui};
 
-use crate::controls::{tidy, titled};
+use crate::{
+    controls::{tidy, titled},
+    curve::{Curves, Histogram},
+    curve_view,
+};
 
 /// A name no layer has yet.
 fn free_name(layers: &[Layer], like: &str) -> String {
     (1..).map(|i| format!("{like}_{i}")).find(|n| layers.iter().all(|l| l.name != *n)).expect("numbers go on")
 }
 
-pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params) {
+pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params, curves: &Curves) {
     let layers = &mut params.layers;
     let title = if *layers == saved.layers { "layers".to_string() } else { "layers (changed)".into() };
     egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt("layers").default_open(true).show(ui, |ui| {
@@ -35,7 +39,7 @@ pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params) {
                         out = Some(i);
                     }
                 });
-                ui.add_enabled_ui(layer.active, |ui| edit(ui, layer));
+                ui.add_enabled_ui(layer.active, |ui| edit(ui, i, layer, curves.of(i)));
             });
         }
         if let Some(i) = twice.filter(|_| layers.len() < MOST_LAYERS) {
@@ -63,7 +67,7 @@ pub fn ui(ui: &mut Ui, params: &mut Params, saved: &Params) {
     });
 }
 
-fn edit(ui: &mut Ui, layer: &mut Layer) {
+fn edit(ui: &mut Ui, i: usize, layer: &mut Layer, made: Option<&Histogram>) {
     // (What each is, by the generator's own words.)
     let help = |value: &str| Layer::VALUES.iter().find(|(v, ..)| *v == value).map_or(String::new(), |(_, help, takes)| format!("{help}\n\n{takes}"));
     titled(ui, "kind", &help("kind"), |ui| choose(ui, "kind", &mut layer.kind, Noise::ALL, Noise::name));
@@ -79,6 +83,19 @@ fn edit(ui: &mut Ui, layer: &mut Layer) {
         }
     });
     titled(ui, "pattern", &help("pattern"), |ui| _ = ui.add(Slider::new(&mut layer.pattern, 0..=1000)));
+    // (The wobble pushes the curve's input: without a curve it does nothing.)
+    ui.add_enabled_ui(!layer.curve.is_empty(), |ui| share(ui, "wobble", &help("wobble"), &mut layer.wobble));
+    share(ui, "rock", &help("rock"), &mut layer.rock);
+    curve_view::ui(ui, i, layer, made);
+}
+
+/// A value from 0 to 1.
+fn share(ui: &mut Ui, name: &str, about: &str, value: &mut f32) {
+    titled(ui, name, about, |ui| {
+        if ui.add(Slider::new(value, 0.0..=1.0).max_decimals(2)).changed() {
+            *value = tidy(*value, 0.0, 1.0);
+        }
+    });
 }
 
 fn choose<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &[(T, &str, &str)], name: fn(T) -> &'static str) {

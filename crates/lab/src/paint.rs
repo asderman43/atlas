@@ -79,7 +79,7 @@ impl Shows {
 }
 
 /// The ramp's colour at `v`.
-fn at(ramp: Ramp, v: f32) -> [f32; 3] {
+pub fn at(ramp: Ramp, v: f32) -> [f32; 3] {
     let up = ramp.partition_point(|(t, _)| *t < v).clamp(1, ramp.len() - 1);
     let ((a, from), (b, to)) = (ramp[up - 1], ramp[up]);
     let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
