@@ -55,7 +55,7 @@ code, it is the one out of date.
 ## Commands
 
 ```bash
-cargo run                              # the game
+cargo run --features dev               # the game, as agents build it: quicker, less memory (not for benchmarks)
 cargo test --workspace                 # everything, about a minute
 cargo test -p atlas-world              # one crate; the pure crates build without Bevy
 cargo clippy --workspace --all-targets
@@ -102,5 +102,7 @@ cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then 
 - A shader that doesn't compile stops nothing: the game runs, exits 0 and draws nothing with it.
   Look for `ERROR` in the log.
 - Keep `bevy` out of the pure crates, and never block the frame on a mesh.
+- Worktrees build in one shared folder and wait for each other. No `cargo clean` there, no other
+  `CARGO_TARGET_DIR`, and `third_party/` not changed before reading `docs/guides/shared-build.md`.
 - Runs can exhaust the machine's memory: put experiments in a cage
   (`docs/memory/lod-streaming.md`, "Memory").

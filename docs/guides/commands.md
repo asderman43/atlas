@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-27
+updated: 2026-12-31
 code: [src/settings, src/dev/config.rs, scripts, examples]
 ---
 
@@ -15,6 +15,7 @@ cargo run                                        # demo world (noclip camera: WA
 cargo run --features dev                         # same, with Bevy dynamic linking (faster incremental links; never ship it)
 cargo run --release --features profile           # logs each system's mean ms every 5 s, and the slowest systems of updates over --profile-ms (25); render_system includes the GPU wait
 cargo run --release --features tracy             # Tracy (docs/guides/perf-tooling.md): every system, render and GPU pass, the game's spans (`dev::span!`: node build phases, edit remesh, cull pass, window build, saves), recorder events as messages, counters as plots; tracy_memory adds every allocation; perf counts allocations per frame in recordings
+python3 scripts/shared_build.py                  # a git worktree builds in the main checkout's target/ (docs/guides/shared-build.md); --status, --off
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
 python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
