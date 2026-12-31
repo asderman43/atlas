@@ -74,8 +74,8 @@ fn felled_trees_stay_gone() {
 #[test]
 fn forests_thin_toward_the_tree_line_and_on_steep_ground() {
     let p = Vec2::new(1234.0, -567.0);
-    let seed = 7;
-    let wet = |h: f32, slope: f32| (0..200).map(|i| forest(seed, p + Vec2::new(i as f32 * 37.0, 0.0), h, slope, 0.0).0).sum::<f32>();
+    let gen = WorldGen::default();
+    let wet = |h: f32, slope: f32| (0..200).map(|i| forest(&gen, p + Vec2::new(i as f32 * 37.0, 0.0), h, slope, 0.0).0).sum::<f32>();
     assert!(wet(40.0, 0.1) > wet(130.0, 0.1));
     assert_eq!(wet(170.0, 0.1), 0.0);
     assert!(wet(40.0, 0.1) > wet(40.0, 0.6));

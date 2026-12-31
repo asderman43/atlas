@@ -1,0 +1,11 @@
+[package]
+name = "atlas-files"
+version = "0.1.0"
+edition = "2021"
+description = "The YAML files a world is made by, read and written: generation.yaml, materials.yaml"
+
+[dependencies]
+atlas-voxel = { workspace = true }
+atlas-world = { workspace = true }
+# Maintained, unlike serde_yaml, and it says the line of every value.
+saphyr-parser = "0.4.1"

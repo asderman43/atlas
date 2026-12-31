@@ -9,15 +9,9 @@ use std::{io::Write, path::Path};
 
 use saphyr_parser::{Event, Parser};
 
-use super::options::{Group, Opt, OPTIONS};
+use atlas_files::{nearest, Line};
 
-/// One `name: value` line of a file.
-#[derive(Debug, PartialEq)]
-pub struct Line {
-    pub at: usize,
-    pub name: String,
-    pub value: String,
-}
+use super::options::{Group, Opt, OPTIONS};
 
 /// The `name: value` pairs of a YAML text, with their lines; `Err` with the line where it breaks.
 /// Only one level: a value that is itself a list or a table is an error too.
@@ -78,7 +72,7 @@ fn read_group(group: Group, path: &Path, lines: Vec<Line>, values: &mut Vec<(&'s
     for Line { at, name, value } in lines {
         let place = format!("{} line {at}", path.display());
         let Some(option) = known.iter().find(|o| o.key() == name) else {
-            let near = super::launch::nearest(&name, known.iter().map(|o| (o.key(), o.key())));
+            let near = nearest(&name, known.iter().map(|o| (o.key(), o.key())));
             warnings.push(format!("{place}: unknown option {name}{}", near.map_or(String::new(), |n| format!("; did you mean {n}?"))));
             continue;
         };

@@ -4,7 +4,7 @@
 //! worked out only where its weight isn't 0, so a new region or biome costs nothing elsewhere.
 //! [`WorldGen::shape`] is one column of it.
 
-use super::*;
+use super::{layers::Land, params, *};
 use crate::{lanes::Lanes, noise::{fbm2_of as fbm2, ridged2_of as ridged2}};
 
 /// [`Shape`], of [`Lanes::N`] columns.
@@ -12,6 +12,7 @@ use crate::{lanes::Lanes, noise::{fbm2_of as fbm2, ridged2_of as ridged2}};
 pub(super) struct Shapes<V> {
     pub height: V,
     pub rock: V,
+    pub crag: V,
     pub cave: V,
     pub patch: V,
     pub deep: V,
@@ -40,9 +41,9 @@ impl<V: Lanes> Shapes<V> {
         let b = &self.biome;
         let all = [
             self.height, self.rock, self.cave, self.patch, self.deep, self.entrance, self.ravine[0], self.ravine[1], self.ravine[2], self.frozen, self.stony,
-            b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn,
+            b.desert, b.savanna, b.tundra, b.lush, b.plains, b.autumn, self.crag,
         ];
-        let mut v = [[0.0f32; 8]; 17];
+        let mut v = [[0.0f32; 8]; 18];
         for (v, x) in v.iter_mut().zip(all) {
             x.store(v);
         }
@@ -51,6 +52,7 @@ impl<V: Lanes> Shapes<V> {
             *to = Shape {
                 height: f(0),
                 rock: f(1),
+                crag: f(17),
                 cave: f(2),
                 patch: f(3),
                 deep: f(4),
@@ -110,6 +112,7 @@ impl WorldGen {
     #[inline(always)]
     pub(super) fn shapes<V: Lanes>(&self, x: V, z: V) -> Shapes<V> {
         let s = self.seed;
+        let Params { land: l, mountains: m, terms: t, biomes: b, caves: k, .. } = self.params();
         let c = V::all;
         let (one, half, zero) = (c(1.0), c(0.5), c(0.0));
         let (qx, qz) = self.warped(x, z);
@@ -123,41 +126,41 @@ impl WorldGen {
         // country instead of one mix everywhere. Near the window they give
         // way to the old weights, so the start stays as it was.
         // `wild`: 0 for low, gentle plains, 1 for rough uplands.
-        let wild = step(-0.25, 0.25, q.slow(7000.0, 2, 71));
+        let wild = step(-0.25, 0.25, q.slow(l.wild_size, 2, 71));
         // Long mountain chains: crests of a slow ridged noise.
-        let range = step(0.55, 0.9, ridged2(qx / c(6000.0), qz / c(6000.0), 2, s + 73));
+        let range = step(0.55, 0.9, ridged2(qx / c(m.range_size), qz / c(m.range_size), 2, s + 73));
 
         // Land, 0 on the lowlands to 1 inland; the window is always inland.
         // Continents tens of km across, with ragged edges.
-        let continent = q.slow(9000.0, 6, 3) + c(0.1);
+        let continent = q.slow(l.continent_size, 6, 3) + c(l.inland);
         let land = step(-0.12, 0.18, continent.max(c(0.6) * near));
         let calm = c(0.45) + c(0.55) * step(140.0, 420.0, from_window);
-        let roughness = lerp(lerp(c(0.45), c(1.7), wild), one, near);
-        let hills = calm * (c(8.0) * roughness * q.slow(190.0, 3, 4) + c(2.5) * q.slow(45.0, 2, 5));
-        let base = lerp(c(BASE_LEVEL - 11.0), c(BASE_LEVEL + 7.0), land) + land * hills;
+        let roughness = lerp(lerp(c(l.roughness.0), c(l.roughness.1), wild), one, near);
+        let hills = calm * (c(l.hill_height) * roughness * q.slow(l.hill_size, 3, 4) + c(l.bump_height) * q.slow(l.bump_size, 2, 5));
+        let base = lerp(c(l.base_level - 11.0), c(l.base_level + 7.0), land) + land * hills;
 
         // Mountains: massifs that grow taller away from the window, terraced
         // where a regional mask says mesa; and the window's own smaller
         // peaks, always terraced.
         // Away from the start, massifs rise along the ranges (the massif
         // noise shapes peaks along them), plus a few lone ones in the wilds.
-        let massif_noise = q.slow(950.0, 3, 11);
+        let massif_noise = q.slow(m.massif_size, 3, 11);
         let lone = step(-0.05, 0.35, massif_noise);
         let regional = (range * step(-0.35, 0.15, massif_noise)).max(c(0.35) * lone * wild);
-        let massif = lerp(regional, lone, near) * land;
-        let tall = c(40.0) + c(330.0) * step(250.0, 1400.0, from_window);
-        let massif = where_over_0!(massif, massif * tall * ridged2(qx / c(330.0), qz / c(330.0), 5, s + 23).each(|r| r.powf(1.3)));
+        let massif = if t.massifs { lerp(regional, lone, near) * land } else { zero };
+        let tall = c(40.0) + c(m.massif_height) * step(250.0, 1400.0, from_window);
+        let massif = where_over_0!(massif, massif * tall * ridged2(qx / c(m.ridge_size), qz / c(m.ridge_size), 5, s + 23).each(|r| r.powf(1.3)));
         // A narrow transition: half-terraced hills grow risers that are
         // neither cliff nor slope.
-        let mesa = where_over_0!(massif, {
-            let mesa = step(0.2, 0.26, q.slow(700.0, 2, 41));
+        let mesa = where_over_0!(if t.terraces { massif } else { zero }, {
+            let mesa = step(m.mesa.0, m.mesa.1, q.slow(700.0, 2, 41));
             where_over_0!(mesa, mesa * lerp(step(0.0, 0.2, q.slow(4000.0, 2, 79)), one, near))
         });
         // Only real heights terrace: low swells stay smooth hills.
         let terraced = mesa * step(4.0, 14.0, massif);
         let on = terraced.gt(zero);
         let massif = if V::any(on) {
-            let ledge = c(4.5) + c(3.5) * (half + half * (qx / c(500.0)).perlin2(qz / c(500.0), s + 43));
+            let ledge = c(m.terrace.0) + c(m.terrace.1 - m.terrace.0) * (half + half * (qx / c(500.0)).perlin2(qz / c(500.0), s + 43));
             V::pick(on, lerp(massif, self.terrace(massif, ledge, qx, qz), terraced), massif)
         } else {
             massif
@@ -171,22 +174,22 @@ impl WorldGen {
         // where a range runs high and the massif noise agrees, far from the
         // start only. Added after the terraces: peaks aren't mesas.
         let far = step(1200.0, 2400.0, from_window);
-        let peak_mask = step(0.3, 0.8, range) * step(-0.25, 0.25, massif_noise) * land * far;
+        let peak_mask = if t.peaks { step(0.3, 0.8, range) * step(-0.25, 0.25, massif_noise) * land * far } else { zero };
         let peaks = where_over_0!(peak_mask, {
             // Broad bodies (a slow noise) with ridged crests on them: a
             // sharp ridged noise alone made a forest of needles.
             let body = step(-0.15, 0.55, q.slow(700.0, 3, 153));
-            let crest = ridged2(qx / c(380.0), qz / c(380.0), 4, s + 151);
-            peak_mask * c(PEAK_HEIGHT) * body * (c(0.55) + c(0.45) * crest.each(|r| r.powf(1.5)))
+            let crest = ridged2(qx / c(m.peak_size), qz / c(m.peak_size), 4, s + 151);
+            peak_mask * c(m.peak_height) * body * (c(0.55) + c(0.45) * crest.each(|r| r.powf(1.5)))
         });
         let mountain = massif.max(local) + peaks;
         // Meadows: high grassy plateaus between the ranges, on a gentle
         // swell of their own; the land ramps up to them over a few hundred
         // units.
-        let meadow = where_over_0!(far, step(0.25, 0.5, q.slow(3500.0, 2, 167)) * (one - range) * land * far);
+        let meadow = where_over_0!(if t.meadows { far } else { zero }, step(0.25, 0.5, q.slow(m.meadow_size, 2, 167)) * (one - range) * land * far);
         let on = meadow.gt(zero);
         let base = if V::any(on) {
-            let plateau = c(MEADOW.0) + c(MEADOW.1 - MEADOW.0) * (half + half * q.slow(900.0, 2, 169)) + hills;
+            let plateau = c(m.meadow.0) + c(m.meadow.1 - m.meadow.0) * (half + half * q.slow(900.0, 2, 169)) + hills;
             V::pick(on, lerp(base, base.max(plateau), meadow), base)
         } else {
             base
@@ -194,22 +197,29 @@ impl WorldGen {
 
         // Biomes (`docs/design/biomes.md`): deserts grow dunes, long ridges
         // across a prevailing wind, wobbled so they curve and break.
-        let biome = biomes(self.climates(qx, qz, near));
-        let on = biome.desert.gt(zero);
+        let biome = biomes(b, self.climates(qx, qz, near));
+        let on = if t.dunes { biome.desert } else { zero }.gt(zero);
         let base = if V::any(on) {
-            let u = (qx * c(0.8) + qz * c(0.6)) / c(42.0) + c(1.6) * q.slow(260.0, 2, 185);
+            let u = (qx * c(0.8) + qz * c(0.6)) / c(b.dune_size) + c(1.6) * q.slow(260.0, 2, 185);
             let crest = half + half * (u * c(std::f32::consts::TAU)).each(f32::sin);
             let crest = crest * crest * crest;
-            let tall = c(3.0) + c(6.0) * (half + half * q.slow(600.0, 2, 187));
-            V::pick(on, base + biome.desert * land * step(BASE_LEVEL + 1.0, BASE_LEVEL + 6.0, base) * crest * tall, base)
+            let tall = c(b.dune_height.0) + c(b.dune_height.1 - b.dune_height.0) * (half + half * q.slow(600.0, 2, 187));
+            V::pick(on, base + biome.desert * land * step(l.base_level + 1.0, l.base_level + 6.0, base) * crest * tall, base)
         } else {
             base
         };
 
-        // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let raised = base + mountain;
+        let (raised, crag) = if self.params().layers.is_empty() {
+            (raised, zero)
+        } else {
+            let (added, crag) = self.layered(qx, qz, Land { inland: land, mountain, biome: &biome });
+            (raised + added, crag)
+        };
+        // Summits ease off above 600, so nothing reaches `WORLD_TOP`.
         let on = raised.gt(c(600.0));
         let height = if V::any(on) { V::pick(on, c(600.0) + c(90.0) * ((raised - c(600.0)) / c(90.0)).each(f32::tanh), raised) } else { raised };
+        let height = height.max(c(LOWEST));
         // Kinds of mountain, by slow regions.
         let frozen = where_over_0!(far, far * step(0.15, 0.4, q.slow(5000.0, 2, 171)));
         let stony = where_over_0!(far, far * (one - frozen) * step(0.2, 0.45, q.slow(4500.0, 2, 173)));
@@ -223,34 +233,34 @@ impl WorldGen {
         let rock = (mesa * step(0.5, 2.5, massif)).max(step(0.5, 2.5, local)).max(peaked);
 
         // Caves.
-        let high = step(BASE_LEVEL + 4.0, BASE_LEVEL + 10.0, height);
-        let cave = where_over_0!(high, c(0.11) * step(0.15, 0.45, q.slow(350.0, 2, 61)) * high);
+        let high = step(l.base_level + 4.0, l.base_level + 10.0, height);
+        let cave = where_over_0!(high, c(k.shallow_width) * step(0.15, 0.45, q.slow(350.0, 2, 61)) * high);
 
         // Deep caves, entrances and ravines: away from the start only, and
         // for ravines on land.
         let deep = step(300.0, 450.0, from_window);
-        let high = deep * step(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height);
-        let entrance = where_over_0!(high, deep * step(0.42, 0.58, q.slow(260.0, 2, 141)) * step(BASE_LEVEL + 10.0, BASE_LEVEL + 16.0, height));
-        let mask = where_over_0!(deep * land, deep * land * step(0.15, 0.4, q.slow(3000.0, 2, 137)));
+        let high = deep * step(l.base_level + 10.0, l.base_level + 16.0, height);
+        let entrance = where_over_0!(high, deep * step(k.entrances.0, k.entrances.1, q.slow(260.0, 2, 141)) * step(l.base_level + 10.0, l.base_level + 16.0, height));
+        let mask = where_over_0!(deep * land, deep * land * step(k.ravines.0, k.ravines.1, q.slow(3000.0, 2, 137)));
         let on = mask.gt(zero);
         let ravine = if V::any(on) {
             let line = (qx / c(800.0)).perlin2(qz / c(800.0), s + 131).abs() * c(800.0) / c(1.6);
-            let half_width = mask * (c(4.0) + c(6.0) * (half + half * (qx / c(300.0)).perlin2(qz / c(300.0), s + 139)));
-            let depth = c(30.0) + c(50.0) * (half + half * (qx / c(500.0)).perlin2(qz / c(500.0), s + 143));
+            let half_width = mask * (c(k.ravine_width.0) + c(k.ravine_width.1 - k.ravine_width.0) * (half + half * (qx / c(300.0)).perlin2(qz / c(300.0), s + 139)));
+            let depth = c(k.ravine_depth.0) + c(k.ravine_depth.1 - k.ravine_depth.0) * (half + half * (qx / c(500.0)).perlin2(qz / c(500.0), s + 143));
             [V::pick(on, line, zero), V::pick(on, half_width, zero), V::pick(on, depth, zero)]
         } else {
             [zero; 3]
         };
 
-        Shapes { height, rock, cave, patch: q.slow(25.0, 2, 67), deep, entrance, ravine, frozen, stony, biome }
+        Shapes { height, rock, crag, cave, patch: q.slow(25.0, 2, 67), deep, entrance, ravine, frozen, stony, biome }
     }
 
     /// `(x, z)` pushed about by a slow noise: what most noises are asked at.
     #[inline(always)]
-    fn warped<V: Lanes>(&self, x: V, z: V) -> (V, V) {
-        let (s, c) = (self.seed, V::all);
-        let (px, pz) = (x / c(420.0), z / c(420.0));
-        (x + fbm2(px, pz, 3, s + 1) * c(90.0), z + fbm2(px + c(5.2), pz + c(1.3), 3, s + 2) * c(90.0))
+    pub(super) fn warped<V: Lanes>(&self, x: V, z: V) -> (V, V) {
+        let (s, c, l) = (self.seed, V::all, &self.params().land);
+        let (px, pz) = (x / c(l.warp_size), z / c(l.warp_size));
+        (x + fbm2(px, pz, 3, s + 1) * c(l.warp), z + fbm2(px + c(5.2), pz + c(1.3), 3, s + 2) * c(l.warp))
     }
 
     /// Distance from the window's centre.
@@ -264,9 +274,9 @@ impl WorldGen {
     /// Heat and moisture at warped places, `near` the start by so much.
     #[inline(always)]
     fn climates<V: Lanes>(&self, qx: V, qz: V, near: V) -> [V; 2] {
-        let (s, c) = (self.seed, V::all);
-        let heat = c(0.5) + c(0.75) * fbm2(qx / c(5200.0) + c(31.0), qz / c(5200.0) - c(17.0), 3, s + 181);
-        let moist = c(0.5) + c(0.75) * fbm2(qx / c(3900.0) - c(7.0), qz / c(3900.0) + c(23.0), 3, s + 183);
+        let (s, c, b) = (self.seed, V::all, &self.params().biomes);
+        let heat = c(b.heat) + c(b.contrast) * fbm2(qx / c(b.heat_size) + c(31.0), qz / c(b.heat_size) - c(17.0), 3, s + 181);
+        let moist = c(b.moisture) + c(b.contrast) * fbm2(qx / c(b.moisture_size) - c(7.0), qz / c(b.moisture_size) + c(23.0), 3, s + 183);
         let (zero, one) = (c(0.0), c(1.0));
         [lerp(heat.max(zero).min(one), c(0.5), near), lerp(moist.max(zero).min(one), c(0.5), near)]
     }
@@ -298,17 +308,17 @@ impl WorldGen {
 
 /// The biome weights of a climate `[heat, moist]`. Each is 0 at the start's (0.5, 0.5).
 #[inline(always)]
-pub(super) fn biomes<V: Lanes>([heat, moist]: [V; 2]) -> Biomes<V> {
+pub(super) fn biomes<V: Lanes>(b: &params::Biomes, [heat, moist]: [V; 2]) -> Biomes<V> {
     let one = V::all(1.0);
-    let hot = step(0.56, 0.66, heat);
-    let dry = step(0.49, 0.39, moist);
+    let hot = step(b.desert_heat.0, b.desert_heat.1, heat);
+    let dry = step(b.desert_moisture.0, b.desert_moisture.1, moist);
     let desert = hot * dry;
-    let tundra = step(0.36, 0.27, heat);
-    let savanna = step(0.6, 0.68, heat) * (one - desert);
+    let tundra = step(b.tundra_heat.0, b.tundra_heat.1, heat);
+    let savanna = step(b.savanna_heat.0, b.savanna_heat.1, heat) * (one - desert);
     let temperate = one - (desert + savanna + tundra).min(one);
-    let lush = step(0.6, 0.7, moist) * temperate;
-    let plains = step(0.42, 0.33, moist) * temperate;
+    let lush = step(b.lush_moisture.0, b.lush_moisture.1, moist) * temperate;
+    let plains = step(b.plains_moisture.0, b.plains_moisture.1, moist) * temperate;
     // Cool and moist: forests in autumn colours.
-    let autumn = step(0.47, 0.41, heat) * (one - tundra) * step(0.4, 0.5, moist);
+    let autumn = step(b.autumn_heat.0, b.autumn_heat.1, heat) * (one - tundra) * step(0.4, 0.5, moist);
     Biomes { desert, savanna, tundra, lush, plains, autumn }
 }

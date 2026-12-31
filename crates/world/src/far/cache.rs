@@ -36,9 +36,11 @@ pub struct FarCache {
 }
 
 impl FarCache {
-    /// In folder `far`, of the chunks of `seed` as the sources of hash `sources` make them.
-    pub fn new(far: PathBuf, seed: u32, sources: &str) -> FarCache {
-        let own = far.join(format!("{seed}-{VERSION}-{sources}"));
+    /// In folder `far`, of the chunks of `seed` as the sources of hash `sources` make them from the
+    /// values of `fingerprint` (`WorldGen::fingerprint`).
+    pub fn new(far: PathBuf, seed: u32, sources: &str, fingerprint: u64) -> FarCache {
+        let made_by = u64::from_le_bytes(checksum(format!("{sources} {fingerprint}").as_bytes()));
+        let own = far.join(format!("{seed}-{VERSION}-{made_by:016x}"));
         FarCache { far, own, held: AtomicU64::new(0), limit: LIMIT, full: AtomicBool::new(false), failed: AtomicBool::new(false) }
     }
 
@@ -163,7 +165,7 @@ mod tests {
     fn cache(name: &str) -> FarCache {
         let dir = std::env::temp_dir().join(format!("atlas-far-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        FarCache::new(dir, 7, "0123456789abcdef")
+        FarCache::new(dir, 7, "0123456789abcdef", 1)
     }
 
     fn put(cache: &FarCache, chunk: &FarChunk) -> Option<String> {
@@ -222,7 +224,7 @@ mod tests {
             let file = std::fs::File::create(level.join(name)).unwrap();
             file.set_modified(std::time::SystemTime::now() - Duration::from_secs(hours * 3600)).unwrap();
         }
-        let again = FarCache::new(cache.far.clone(), 7, "0123456789abcdef");
+        let again = FarCache::new(cache.far.clone(), 7, "0123456789abcdef", 1);
         again.tidy();
         let left: Vec<bool> = others.iter().map(|n| cache.far.join(n).exists()).collect();
         assert_eq!(left, [false, false, true, true], "{others:?}");

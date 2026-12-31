@@ -49,7 +49,7 @@ pub(super) fn small() -> FarSurface {
 fn what_is_read_back_is_what_was_made() {
     let gen = WorldGen::default();
     let dir = std::env::temp_dir().join(format!("atlas-far-made-{}", std::process::id()));
-    let cache = FarCache::new(dir.clone(), gen.seed, "0123456789abcdef");
+    let cache = FarCache::new(dir.clone(), gen.seed, "0123456789abcdef", gen.fingerprint());
     let (mut trees, mut surfaces) = (0, 0);
     for index in [IVec3::ZERO, IVec3::new(1, 0, -1), IVec3::new(-2, 0, 1)] {
         let key = NodeKey { level: 4, index };

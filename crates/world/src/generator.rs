@@ -19,9 +19,13 @@
 
 mod caves;
 mod cones;
+mod curve;
 mod fill;
+mod layers;
+pub mod params;
 mod rows;
 mod shape;
+mod survey;
 mod window;
 #[cfg(test)]
 mod quick_tests;
@@ -37,15 +41,15 @@ use super::{
     terrain::{Terrain, CHUNK, STRIDE},
 };
 pub use cones::{Formation, Formations};
+pub use curve::Curve;
+pub use layers::LayerPlace;
+pub use params::Params;
+pub use survey::Surface;
 use shape::step as smoothstep_between;
 use atlas_voxel::{density_from_distance, APRON, Material, Sample};
 
-/// The lowlands' height, in samples: the continent's low ground bottoms
-/// out 11 under it, inland ground starts 7 over it.
-pub const BASE_LEVEL: f32 = 17.3;
-/// No generated surface lies below this: the lowlands bottom out at
-/// `BASE_LEVEL - 11` (hills only raise land above it), and the deepest
-/// caves stop at [`DEEP_FLOOR`]. Below it the
+/// No generated surface lies below this: the ground ends at [`LOWEST`], and
+/// the deepest caves stop at [`DEEP_FLOOR`]. Below it the
 /// generator is solid rock (`lod::below_ground` skips such nodes unbuilt).
 pub const GROUND_FLOOR: f32 = -124.0;
 /// The deep caves (caverns, tunnels, crawlways) close above this.
@@ -54,57 +58,20 @@ pub const DEEP_FLOOR: f32 = -116.0;
 /// Chunks in the dense, editable window.
 pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
 
-/// Amplitude of the 3D noise on rock, in samples. With the noise's
-/// frequency (`ROCK_NOISE`), its vertical slope stays below 1, so on gentle
-/// ground the surface stays a heightfield; only cliffs overhang. Broad and
-/// gentle: rock leans and hollows in big shapes, its faces stay clean planes.
-const ROCK_AMPLITUDE: f32 = 3.0;
-const ROCK_NOISE: f32 = 1.0 / 22.0;
+/// No ground is lower, whatever the land's values are: `lod::below_ground` and the deep caves'
+/// floor need rock under it.
+pub const LOWEST: f32 = -60.0;
 
 /// The start's shallow tunnels lie between these depths below the column's
 /// surface, and above [`CAVE_FLOOR`].
 const CAVE_DEPTH: (f32, f32) = (3.0, 42.0);
 const CAVE_FLOOR: f32 = 6.0;
-/// Cave noise wavelength, and its distance per noise unit (wavelength over
-/// the noise's typical slope).
-const CAVE_SCALE: f32 = 45.0;
-const CAVE_DISTANCE: f32 = CAVE_SCALE / 1.6;
-
-/// Deep caves (`docs/design/caves-and-mountains.md`): caverns are big blobs of a
-/// squashed noise above a threshold, with pillars where a tall thin noise
-/// is high; tunnels and crawlways are the two-noise kind, long and wide or
-/// short and narrow. Wavelengths (x/z, y), and distance per noise unit.
-const CAVERN_SCALE: (f32, f32) = (90.0, 45.0);
-const CAVERN_DISTANCE: f32 = CAVERN_SCALE.1 / 1.6;
-const PILLAR_SCALE: (f32, f32) = (16.0, 70.0);
-const PILLAR_DISTANCE: f32 = PILLAR_SCALE.0 / 1.6;
-const TUNNEL_SCALE: f32 = 70.0;
-const CRAWL_SCALE: f32 = 24.0;
-/// No cavern this near the surface.
-const CAVERN_COVER: f32 = 12.0;
-/// Stone turns to deep stone below this height, over a dithered band
-/// `DEEP_STONE_BLEND` deep (`docs/design/caves-and-mountains.md` §4).
-const DEEP_STONE_Y: f32 = -10.0;
-const DEEP_STONE_BLEND: f32 = 8.0;
-/// Snow lies above this height, give or take `SNOW_WAVER`, where the
-/// ground is gentler than `SNOW_SLOPE` (a height gradient); higher on
-/// slopes facing the sun, lower in frozen regions, never on stony peaks.
-pub const SNOW_LINE: f32 = 300.0;
-const SNOW_WAVER: f32 = 30.0;
-const SNOW_SLOPE: f32 = 0.75;
-/// The sun's direction over the ground (`demo.rs` `SUN`), for sunny slopes.
+/// A cave noise's wavelength over this is its distance per noise unit: its typical slope.
+const SLOPE: f32 = 1.6;
+/// The sun's direction over the ground (`app.rs` `SUN`), for sunny slopes.
 const SUNWARD: Vec2 = Vec2::new(-0.707, 0.707);
-/// How much the great peaks add along the ranges, at most.
-const PEAK_HEIGHT: f32 = 400.0;
-/// Meadow plateaus' height range.
-const MEADOW: (f32, f32) = (150.0, 250.0);
-/// Stalactites and stalagmites: at most one per this many units square,
-/// in this share of cells (`formations`).
+/// Stalactites and stalagmites: at most one per this many units square (`cones.rs`).
 const FORM_CELL: f32 = 8.0;
-const FORM_CHANCE: u32 = 80;
-/// Moss grows in caves where a slow 3D noise is over this.
-const MOSS: f32 = 0.4;
-const MOSS_SCALE: f32 = 40.0;
 
 /// Parameters of the generated world.
 #[derive(Clone, Debug)]
@@ -112,12 +79,53 @@ pub struct WorldGen {
     pub seed: u32,
     /// The window's extent in x and z, in samples, from the origin.
     pub window: Vec2,
+    pub(crate) rules: Arc<Rules>,
+}
+
+/// [`Params`], and what is worked out from them once.
+#[derive(Debug)]
+pub(crate) struct Rules {
+    params: Params,
+    fields: caves::Fields,
+    /// Those of [`Params::layers`], in their order.
+    curves: Vec<Option<curve::Cubic>>,
+    fingerprint: u64,
 }
 
 impl Default for WorldGen {
     fn default() -> Self {
+        WorldGen::new(Params::default())
+    }
+}
+
+impl WorldGen {
+    /// The world of `params`, by their seed.
+    pub fn new(params: Params) -> Self {
         let w = (WINDOW_CHUNKS * STRIDE as u32).as_vec3() + 2.0 * APRON as f32;
-        WorldGen { seed: 7, window: Vec2::new(w.x, w.z) }
+        // (The text has every value: another value, another text.)
+        let fingerprint = format!("{params:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        let (seed, fields) = (params.world.seed, caves::fields(&params));
+        let curves = params.layers.iter().map(|l| l.curve.cubic()).collect();
+        WorldGen { seed, window: Vec2::new(w.x, w.z), rules: Arc::new(Rules { params, fields, curves, fingerprint }) }
+    }
+
+    /// The same with another seed: a saved world keeps its own.
+    pub fn with_seed(&self, seed: u32) -> Self {
+        let mut params = self.params().clone();
+        params.world.seed = seed;
+        WorldGen { window: self.window, ..WorldGen::new(params) }
+    }
+
+    /// The values it is made by. Its seed is [`Self::seed`], which a test may
+    /// set alone.
+    #[inline(always)]
+    pub fn params(&self) -> &Params {
+        &self.rules.params
+    }
+
+    /// Tells sets of values apart: another one, another world (but for the seed).
+    pub fn fingerprint(&self) -> u64 {
+        self.rules.fingerprint
     }
 }
 
@@ -125,8 +133,11 @@ impl Default for WorldGen {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shape {
     pub height: f32,
-    /// 0 for soil, 1 for bare rock.
+    /// 0 for soil, 1 for bare rock: the land's own. A column's, and a [`Surface`]'s, has its
+    /// layers' crags too ([`WorldGen::rock_at`]).
     pub rock: f32,
+    /// How much layers with `rock` apply here: so much is rock of what is steep. 0 without.
+    pub crag: f32,
     /// Cave tunnel radius, in noise units: 0 where there are no caves.
     pub cave: f32,
     /// Noise for patches of dirt, in [-1, 1].
@@ -174,11 +185,11 @@ pub struct Biome {
     pub autumn: f32,
 }
 
-impl Climate {
-    /// The biome weights of this climate. Each is 0 at the start's
+impl WorldGen {
+    /// The biome weights of a climate. Each is 0 at the start's
     /// climate (0.5, 0.5).
-    pub fn biome(self) -> Biome {
-        let shape::Biomes { desert, savanna, tundra, lush, plains, autumn } = shape::biomes([self.heat, self.moist]);
+    pub fn biome(&self, climate: Climate) -> Biome {
+        let shape::Biomes { desert, savanna, tundra, lush, plains, autumn } = shape::biomes(&self.params().biomes, [climate.heat, climate.moist]);
         Biome { desert, savanna, tundra, lush, plains, autumn }
     }
 }
@@ -218,6 +229,8 @@ pub struct Bounds {
     pub deep: bool,
     /// How far below the surface a ravine reaches.
     pub ravine: f32,
+    /// How far rough cliffs reach over the highest surface, and under the lowest.
+    pub rough: f32,
 }
 
 impl Bounds {
@@ -226,7 +239,7 @@ impl Bounds {
     pub fn uniform(self, y0: i32, ny: usize) -> Option<bool> {
         let step = self.step as f32;
         let top = y0 as f32 + (ny as f32 - 1.0) * step;
-        let margin = ROCK_AMPLITUDE + 2.0 * step + 1.0;
+        let margin = self.rough + 2.0 * step + 1.0;
         let caves = if self.caves { CAVE_DEPTH.1 } else { 0.0 }.max(self.ravine);
         // Deep caves can be anywhere above their floor.
         let floor = if self.deep { DEEP_FLOOR } else { f32::INFINITY };
@@ -238,9 +251,6 @@ impl Bounds {
             None
         }
     }
-}
-
-impl Bounds {
 }
 
 /// The columns of a block of samples, `n[0] × n[1]` at `step`.
@@ -257,6 +267,8 @@ pub struct Columns {
     any_deep: bool,
     /// The deepest ravine.
     ravine: f32,
+    /// [`Bounds::rough`].
+    rough: f32,
     /// A node's: those of the nodes a level coarser on its faces ([`Self::on_face`]).
     faces: Option<Box<Columns>>,
 }
@@ -284,7 +296,7 @@ impl Columns {
     }
 
     pub fn bounds(&self) -> Bounds {
-        Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine }
+        Bounds { min: self.min, max: self.max, step: self.step, caves: self.any_caves, deep: self.any_deep, ravine: self.ravine, rough: self.rough }
     }
 }
 
@@ -296,9 +308,9 @@ impl Columns {
 #[derive(Clone, Default)]
 pub struct ColumnCache(Arc<Mutex<ColumnMap>>);
 
-/// Seed, window (its bits: the shape depends on its centre), origin, step
+/// Seed, fingerprint, window (its bits: the shape depends on its centre), origin, step
 /// and size.
-type ColumnKey = (u32, [u32; 2], IVec2, i32, [usize; 2]);
+type ColumnKey = (u32, u64, [u32; 2], IVec2, i32, [usize; 2]);
 
 #[derive(Default)]
 struct ColumnMap {
@@ -315,7 +327,7 @@ impl ColumnCache {
 
     /// `gen.columns(origin, step, n)`, from the cache if there.
     pub fn columns(&self, gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Arc<Columns> {
-        let key = (gen.seed, gen.window.to_array().map(f32::to_bits), origin, step, n);
+        let key = (gen.seed, gen.fingerprint(), gen.window.to_array().map(f32::to_bits), origin, step, n);
         let slot = {
             let Ok(mut map) = self.0.lock() else {
                 return Arc::new(gen.columns(origin, step, n));
@@ -330,7 +342,7 @@ impl ColumnCache {
                 while map.held + size > Self::LIMIT && !map.blocks.is_empty() {
                     let oldest = *map.blocks.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| k).unwrap();
                     map.blocks.remove(&oldest);
-                    map.held -= oldest.4[0] * oldest.4[1];
+                    map.held -= oldest.5[0] * oldest.5[1];
                 }
                 let slot = Arc::new(OnceLock::new());
                 map.blocks.insert(key, (slot.clone(), clock));
@@ -364,7 +376,7 @@ impl WorldGen {
     /// `origin + (i, k) · step`.
     pub fn columns(&self, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
         // One extra column each side, for the slope.
-        with_shapes(self, origin - step, step, n.map(|n| n + 2), |shapes| Self::columns_of(shapes, n[0] + 2, 0, 1, origin, step, n))
+        with_shapes(self, origin - step, step, n.map(|n| n + 2), |shapes| self.columns_of(shapes, n[0] + 2, 0, 1, origin, step, n))
     }
 
     /// [`Self::columns`] of a node's buffer, with those of its faces a level coarser: they are
@@ -372,17 +384,51 @@ impl WorldGen {
     pub fn node_columns(&self, origin: IVec2, step: i32) -> Columns {
         let wide = CHUNK + 2;
         with_shapes(self, origin - step, step, [wide; 2], |shapes| {
-            let mut columns = Self::columns_of(shapes, wide, 0, 1, origin, step, [CHUNK; 2]);
+            let mut columns = self.columns_of(shapes, wide, 0, 1, origin, step, [CHUNK; 2]);
             // The faces begin at sample APRON; a coarse column's neighbours are two samples off.
-            let faces = Self::columns_of(shapes, wide, APRON - 1, 2, origin + APRON as i32 * step, 2 * step, [FACE; 2]);
+            let faces = self.columns_of(shapes, wide, APRON - 1, 2, origin + APRON as i32 * step, 2 * step, [FACE; 2]);
             columns.faces = Some(Box::new(faces));
             columns
         })
     }
 
+    /// The ground of a column whose height rises by `gx` and `gz` a unit: its slope, how much of
+    /// it is rock and what lies on top.
+    #[inline(always)]
+    fn top(&self, shape: &Shape, gx: f32, gz: f32) -> (f32, f32, Material) {
+        let (snow, base_level) = (&self.params().ground, self.params().land.base_level);
+        let slope = (gx * gx + gz * gz).sqrt();
+        let rock = self.rock_at(shape, slope);
+        // Facing the sun: the downhill direction is −∇h.
+        let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
+        // Tundra: snow down to the lowlands; deserts and savanna none.
+        let b = shape.biome;
+        let snow_line = snow.snow_line + snow.snow_waver * shape.patch + snow.snow_sun * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
+            - (snow.snow_line - base_level).max(0.0) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
+            + 300.0 * (b.desert + b.savanna).min(1.0);
+        // High above the line snow lies on any ground: the shader
+        // bares steep faces by the mesh's own normal (smooth, unlike
+        // this per-sample slope, which speckles rugged peaks).
+        let holds = snow.snow_slope + 0.45 * shape.frozen + 4.0 * smoothstep_between(snow_line, snow_line + 120.0, shape.height);
+        let top = if shape.height > snow_line && slope < holds {
+            Material::Snow
+        } else if rock > 0.5 || slope > 1.25 {
+            Material::Stone
+        } else if b.desert + 0.2 * shape.patch > 0.5 {
+            // The desert: sand, on slopes too.
+            Material::Sand
+        } else if slope > 0.95 + 0.25 * shape.patch {
+            // Steep banks show earth.
+            Material::Dirt
+        } else {
+            Material::Grass
+        };
+        (slope, rock, top)
+    }
+
     /// Columns from the shapes of a grid `wide` across: their neighbours' too, every `every`th
     /// place, from `(first, first)` on.
-    fn columns_of(shapes: &[Shape], wide: usize, first: usize, every: usize, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
+    fn columns_of(&self, shapes: &[Shape], wide: usize, first: usize, every: usize, origin: IVec2, step: i32, n: [usize; 2]) -> Columns {
         let at = |i: usize, k: usize| first + every * i + wide * (first + every * k);
         let h = |i: usize, k: usize| shapes[at(i, k)].height;
         let (mut min, mut max, mut any_caves, mut any_deep, mut ravine) = (f32::MAX, f32::MIN, false, false, 0.0f32);
@@ -392,39 +438,21 @@ impl WorldGen {
                 let shape = shapes[at(i, k)];
                 let gx = (h(i + 1, k) - h(i - 1, k)) / (2 * step) as f32;
                 let gz = (h(i, k + 1) - h(i, k - 1)) / (2 * step) as f32;
-                let slope = (gx * gx + gz * gz).sqrt();
-                // Facing the sun: the downhill direction is −∇h.
-                let sunny = if slope > 0.05 { (-Vec2::new(gx, gz) / slope).dot(SUNWARD) * slope.min(1.0) } else { 0.0 };
-                // Tundra: snow down to the lowlands; deserts and savanna none.
-                let b = shape.biome;
-                let snow_line = SNOW_LINE + SNOW_WAVER * shape.patch + 45.0 * sunny - 110.0 * shape.frozen + 1000.0 * shape.stony.powi(2)
-                    - (SNOW_LINE - BASE_LEVEL) * smoothstep_between(0.35, 0.75, b.tundra + 0.15 * shape.patch)
-                    + 300.0 * (b.desert + b.savanna).min(1.0);
-                // High above the line snow lies on any ground: the shader
-                // bares steep faces by the mesh's own normal (smooth, unlike
-                // this per-sample slope, which speckles rugged peaks).
-                let holds = SNOW_SLOPE + 0.45 * shape.frozen + 4.0 * smoothstep_between(snow_line, snow_line + 120.0, shape.height);
-                let top = if shape.height > snow_line && slope < holds {
-                    Material::Snow
-                } else if shape.rock > 0.5 || slope > 1.25 {
-                    Material::Stone
-                } else if b.desert + 0.2 * shape.patch > 0.5 {
-                    // The desert: sand, on slopes too.
-                    Material::Sand
-                } else if slope > 0.95 + 0.25 * shape.patch {
-                    // Steep banks show earth.
-                    Material::Dirt
-                } else {
-                    Material::Grass
-                };
+                let (slope, rock, top) = self.top(&shape, gx, gz);
                 min = min.min(shape.height);
                 max = max.max(shape.height);
                 any_caves |= shape.cave > 0.0;
                 any_deep |= shape.deep > 0.0;
                 ravine = ravine.max(if shape.ravine.y > 0.0 { shape.ravine.z } else { 0.0 });
-                columns.push(Column::new(&shape, 1.0 / (1.0 + slope * slope).sqrt(), top));
+                columns.push(Column::new(&Shape { rock, ..shape }, 1.0 / (1.0 + slope * slope).sqrt(), top));
             }
         }
+        // Roughness is of the distance to a slope, which is less than the height over it.
+        let most = self.params().ground.cliff_roughness;
+        let rough = columns.iter().fold(most, |rough, c| {
+            let by = most * c.rock / c.scale;
+            rough.max(c.height + by - max).max(min - c.height + by)
+        });
         Columns {
             origin,
             step,
@@ -435,6 +463,7 @@ impl WorldGen {
             any_caves,
             any_deep,
             ravine,
+            rough,
             faces: None,
         }
     }
@@ -606,7 +635,7 @@ mod tests {
             let f = t as f32 / 100.0;
             for p in [Vec2::new(f * w.x, 0.0), Vec2::new(f * w.x, w.y), Vec2::new(0.0, f * w.y), Vec2::new(w.x, f * w.y)] {
                 let h = gen.shape(p.x, p.y).height;
-                assert!(h > BASE_LEVEL + 2.0, "border at {p} is {h}");
+                assert!(h > gen.params().land.base_level + 2.0, "border at {p} is {h}");
             }
         }
     }
@@ -660,7 +689,7 @@ mod tests {
             .map(|i| from + Vec2::new((i % 20) as f32, (i / 20) as f32) * 97.0)
             .find(|p| {
                 let s = gen.shape(p.x, p.y);
-                s.deep == 1.0 && s.height > BASE_LEVEL + 30.0 && s.height < 200.0 && s.ravine.y == 0.0
+                s.deep == 1.0 && s.height > gen.params().land.base_level + 30.0 && s.height < 200.0 && s.ravine.y == 0.0
             })
             .expect("no far land")
     }
@@ -753,6 +782,7 @@ mod material_tests {
     #[test]
     fn caves_have_gravel_floors_moss_and_deep_stone() {
         let gen = WorldGen::default();
+        let ground = gen.params().ground;
         let (block, y0, ny) = deep_block(&gen, IVec2::new(840, 900));
         let at = |i: usize, j: usize, k: usize| block[i + 64 * (j + ny * k)];
         let mut count = [0usize; 9];
@@ -767,7 +797,7 @@ mod material_tests {
                     count[m as usize] += 1;
                     let y = y0 + j as i32;
                     if m == Material::DeepStone {
-                        assert!((y as f32) < DEEP_STONE_Y + DEEP_STONE_BLEND, "deep stone at {y}");
+                        assert!((y as f32) < ground.deep_stone + ground.deep_stone_blend, "deep stone at {y}");
                     }
                     // Gravel lies on floors: open above it.
                     if m == Material::Gravel && j + 1 < ny {
@@ -835,7 +865,7 @@ mod mountain_tests {
                     (top, highest) = (s.height, p);
                 }
                 over_450 += (s.height > 450.0) as u32;
-                meadows += (s.height > MEADOW.0 && s.height < MEADOW.1 + 40.0 && s.rock < 0.5) as u32;
+                meadows += (s.height > gen.params().mountains.meadow.0 && s.height < gen.params().mountains.meadow.1 + 40.0 && s.rock < 0.5) as u32;
             }
         }
         // The crest near the highest sample, finely.

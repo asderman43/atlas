@@ -24,7 +24,7 @@ impl World {
         let _ = std::fs::remove_dir_all(&dir);
         let gen = WorldGen::default();
         let mut lod = TerrainLod::new(gen, Window::at_origin(atlas_world::generator::WINDOW_CHUNKS), Handle::default());
-        let cache = Arc::new(FarCache::new(dir.clone(), lod.gen.seed, "0123456789abcdef"));
+        let cache = Arc::new(FarCache::new(dir.clone(), lod.gen.seed, "0123456789abcdef", lod.gen.fingerprint()));
         lod.far_cache = Some(cache.clone());
         World { lod, cache, dir, key: NodeKey { level: 4, index: IVec3::ZERO } }
     }

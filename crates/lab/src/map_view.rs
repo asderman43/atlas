@@ -1,0 +1,173 @@
+//! The map on screen: moved, zoomed, and a line drawn on it for the cut.
+
+use atlas_world::generator::WorldGen;
+use bevy_math::Vec2;
+use eframe::egui::{self, vec2, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui};
+
+use crate::{
+    map::{self, Cell, MapCells},
+    map_pictures::Pictures,
+    paint::{note, Style},
+};
+
+/// Units a point of the screen, at the least and the most.
+const SCALES: (f32, f32) = (0.05, 250.0);
+
+pub struct MapView {
+    pub centre: Vec2,
+    /// Units a point.
+    pub scale: f32,
+    /// A line drawn for the cut; else that goes through the middle, from side to side.
+    pub line: Option<[Vec2; 2]>,
+    /// Of the world as it is here, and as it was before: each kept while the other shows.
+    pictures: [Pictures; 2],
+    drawing: Option<Vec2>,
+    rect: Rect,
+}
+
+/// What is drawn over the map.
+pub struct Marks<'a> {
+    pub places: &'a [Vec2],
+    /// The one among them that is looked at.
+    pub chosen: Option<Vec2>,
+    /// The place under the pointer in the cut.
+    pub cut: Option<Vec2>,
+    /// What is said in the upper left corner.
+    pub note: Option<&'a str>,
+}
+
+impl MapView {
+    pub fn new(ctx: &egui::Context) -> MapView {
+        MapView {
+            centre: Vec2::splat(122.0),
+            scale: 10.0,
+            line: None,
+            pictures: [Pictures::new(ctx), Pictures::new(ctx)],
+            drawing: None,
+            rect: Rect::NOTHING,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pictures.iter().any(Pictures::busy)
+    }
+
+    /// The least corner and the size of what the map shows, once it has been drawn.
+    pub fn area(&self) -> Option<[Vec2; 2]> {
+        let size = Vec2::new(self.rect.width(), self.rect.height()) * self.scale;
+        self.rect.is_positive().then(|| [self.centre - size * 0.5, size])
+    }
+
+    /// The line the cut is made along.
+    pub fn cut_line(&self) -> [Vec2; 2] {
+        self.line.unwrap_or_else(|| {
+            let half = Vec2::X * self.rect.width().max(100.0) * 0.5 * self.scale;
+            [self.centre - half, self.centre + half]
+        })
+    }
+
+    fn to_screen(&self, p: Vec2) -> Pos2 {
+        let d = (p - self.centre) / self.scale;
+        self.rect.center() + vec2(d.x, d.y)
+    }
+
+    fn to_world(&self, p: Pos2) -> Vec2 {
+        let d = p - self.rect.center();
+        self.centre + Vec2::new(d.x, d.y) * self.scale
+    }
+
+    /// Draws the map in what room there is; the place under the pointer and what is there.
+    pub fn ui(&mut self, ui: &mut Ui, which: usize, gen: &WorldGen, version: u64, style: &Style, marks: &Marks) -> Option<(Vec2, Cell)> {
+        let response = ui.allocate_rect(ui.available_rect_before_wrap(), Sense::click_and_drag());
+        self.rect = response.rect;
+        self.moved(ui, &response);
+        self.ask(which, gen, version);
+        let painter = ui.painter_at(self.rect);
+        painter.rect_filled(self.rect, 0.0, Color32::from_gray(24));
+        // (Copies: the pictures are borrowed to be changed meanwhile.)
+        let (centre, scale, middle) = (self.centre, self.scale, self.rect.center());
+        let at = |p: Vec2| middle + vec2(p.x - centre.x, p.y - centre.y) / scale;
+        let place = |c: &MapCells| Rect::from_min_max(at(c.corner), at(c.corner + Vec2::new(c.n[0] as f32, c.n[1] as f32) * c.size));
+        self.pictures[which].draw(&painter, version, style, place);
+
+        // The start, as large as its valley.
+        let start = gen.window_centre();
+        painter.circle_stroke(self.to_screen(start), (110.0 / self.scale).max(4.0), Stroke::new(1.5_f32, Color32::WHITE));
+        if self.scale < 40.0 {
+            painter.text(self.to_screen(start) + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, "start", FontId::proportional(11.0), Color32::WHITE);
+        }
+        for p in marks.places {
+            painter.circle(self.to_screen(*p), 2.5, Color32::WHITE, Stroke::new(1.0_f32, Color32::BLACK));
+        }
+        if let Some(p) = marks.chosen {
+            painter.circle_stroke(self.to_screen(p), 9.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 60, 160)));
+        }
+        let [a, b] = self.cut_line().map(|p| self.to_screen(p));
+        painter.line_segment([a, b], Stroke::new(3.0_f32, Color32::from_black_alpha(120)));
+        painter.line_segment([a, b], Stroke::new(1.2_f32, Color32::from_rgb(255, 90, 90)));
+        if let Some(p) = marks.cut {
+            painter.circle(self.to_screen(p), 4.0, Color32::from_rgb(255, 90, 90), Stroke::new(1.0_f32, Color32::WHITE));
+        }
+        self.scale_bar(&painter);
+        if let Some(text) = marks.note {
+            note(&painter, self.rect.left_top() + vec2(8.0, 8.0), Align2::LEFT_TOP, text);
+        }
+        if self.busy() {
+            painter.text(self.rect.right_top() + vec2(-8.0, 8.0), Align2::RIGHT_TOP, "…", FontId::proportional(20.0), Color32::WHITE);
+        }
+        let p = self.to_world(response.hover_pos()?);
+        // (Worked out for the place itself: the picture may be of another moment.)
+        map::cells(gen, &[p]).pop().map(|c| (p, c))
+    }
+
+    /// Drag to move, wheel to zoom, drag with the right button for a cut, double click for none.
+    fn moved(&mut self, ui: &Ui, response: &egui::Response) {
+        if response.dragged_by(PointerButton::Primary) || response.dragged_by(PointerButton::Middle) {
+            let d = response.drag_delta();
+            self.centre -= Vec2::new(d.x, d.y) * self.scale;
+        }
+        if let Some(pointer) = response.hover_pos() {
+            let turned = ui.input(|i| i.smooth_scroll_delta.y * 0.004 + i.zoom_delta().ln());
+            if turned != 0.0 {
+                let under = self.to_world(pointer);
+                self.scale = (self.scale * (-turned).exp()).clamp(SCALES.0, SCALES.1);
+                self.centre += under - self.to_world(pointer);
+            }
+        }
+        if let Some(pointer) = response.interact_pointer_pos().map(|p| self.to_world(p)) {
+            if response.drag_started_by(PointerButton::Secondary) {
+                // (Where it was pressed: a drag is one only after a few points.)
+                self.drawing = ui.input(|i| i.pointer.press_origin()).map(|p| self.to_world(p));
+            }
+            if let Some(from) = self.drawing.filter(|f| f.distance(pointer) > 4.0 * self.scale) {
+                self.line = Some([from, pointer]);
+            }
+        }
+        if response.drag_stopped() {
+            self.drawing = None;
+        }
+        if response.double_clicked() {
+            self.line = None;
+        }
+    }
+
+    fn ask(&mut self, which: usize, gen: &WorldGen, version: u64) {
+        let n = [self.rect.width(), self.rect.height()].map(|v| v.ceil().max(0.0) as usize + 1);
+        // On whole cells of the world, or the picture would tremble as it moves.
+        let corner = ((self.centre - Vec2::new(self.rect.width(), self.rect.height()) * 0.5 * self.scale) / self.scale).floor() * self.scale;
+        if self.rect.is_positive() {
+            self.pictures[which].ask(gen, (version, corner, self.scale, n));
+        }
+    }
+
+    fn scale_bar(&self, painter: &egui::Painter) {
+        let most = 160.0 * self.scale;
+        let ten = 10f32.powf(most.log10().floor());
+        let units = [5.0, 2.0, 1.0].map(|t| t * ten).into_iter().find(|u| *u <= most).unwrap_or(ten);
+        let (at, wide) = (self.rect.left_bottom() + vec2(12.0, -12.0), units / self.scale);
+        painter.rect_filled(Rect::from_min_max(at + vec2(-6.0, -20.0), at + vec2(wide + 6.0, 6.0)), 3.0, Color32::from_black_alpha(140));
+        painter.line_segment([at, at + vec2(wide, 0.0)], Stroke::new(3.0_f32, Color32::WHITE));
+        let text = if units >= 1000.0 { format!("{} km", units / 1000.0) } else { format!("{units} units") };
+        painter.text(at + vec2(0.0, -4.0), Align2::LEFT_BOTTOM, text, FontId::proportional(11.0), Color32::WHITE);
+    }
+}

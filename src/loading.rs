@@ -120,13 +120,25 @@ fn load_textures(shape: Shape) -> Layers {
     layers
 }
 
+/// How the world is made: the game's file, or the one of `--generation`.
+fn generation() -> atlas_world::generator::Params {
+    let path = config().generation.clone().unwrap_or_else(|| crate::asset_dir().join("world/generation.yaml"));
+    let (params, warnings) = atlas_files::generation::read(&path);
+    warnings.iter().for_each(|w| warn!("{w}"));
+    params
+}
+
 /// The startup build, off the main thread: the save, the window, and every
 /// terrain node around the camera.
 pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>) -> World0 {
     use std::sync::atomic::Ordering::Relaxed;
-    let generator = WorldGen::default();
+    let mut generator = WorldGen::new(generation());
     // The last save, if there is one to load.
     let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
+    if let Some((save, _)) = save.as_ref().filter(|(s, _)| s.seed != generator.seed) {
+        info!("the world keeps its seed, {}: that of the generation file, {}, is for new ones", save.seed, generator.seed);
+        generator = generator.with_seed(save.seed);
+    }
     progress.stage.store(0, Relaxed);
     if let Some((_, loaded)) = &save {
         let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
@@ -180,7 +192,7 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     info!("waited {:.3} ms for the terrain textures", waited.elapsed().as_secs_f64() * 1e3);
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    lod.far_cache = crate::terrain::stream::far::open(&config().data, generator.seed);
+    lod.far_cache = crate::terrain::stream::far::open(&config().data, &generator);
     let culling = crate::visibility::Culling::default();
     World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, held, eye, focus }
 }
@@ -275,7 +287,7 @@ pub(crate) fn finish_loading(
         commands.insert_resource(GlobalAmbientLight { brightness: 0.0, ..default() });
     }
 
-    let climate = crate::render::terrain::climate::neutral_images().map(|image| images.add(image));
+    let climate = crate::render::terrain::climate::neutral_images(&lod.gen).map(|image| images.add(image));
     commands.insert_resource(crate::render::terrain::climate::ClimateMap::new(climate[0].clone(), climate[1].clone()));
     let repeats = textures.repeats;
     let [textures, broad] = textures.images().map(|image| images.add(image));

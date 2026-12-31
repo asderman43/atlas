@@ -4,14 +4,11 @@ use bevy_math::prelude::*;
 
 use super::{cell_hash, column_top, smoothstep, unit, Felled, Kind, Tree, CELL};
 use crate::{
-    generator::WorldGen,
+    generator::{Shape, WorldGen},
     lod::NodeKey,
     noise::{fbm2, hash, perlin2},
 };
 use atlas_voxel::{Material, VoxelBuffer};
-
-/// Heights where forests thin out, to none at the top.
-pub const TREE_LINE: (f32, f32) = (95.0, 160.0);
 
 /// How much of the candidate lattice a node at `level` keeps: every
 /// `thin`th cell each way.
@@ -26,19 +23,53 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// The forest field at `p`, 0 (no forest) to 1 (closed forest), and the
 /// share of conifers there. `height` is the ground's, `slope` its
 /// gradient (rise per unit).
-pub fn forest(seed: u32, p: Vec2, height: f32, slope: f32, rock: f32) -> (f32, f32) {
+pub fn forest(gen: &WorldGen, p: Vec2, height: f32, slope: f32, rock: f32) -> (f32, f32) {
+    let (seed, plants) = (gen.seed, &gen.params().plants);
     // Moisture: slow.
-    let wet = 0.5 + 0.55 * fbm2(p.x / 900.0, p.y / 900.0, 3, seed + 401);
+    let wet = 0.5 + 0.55 * fbm2(p.x / plants.forest_size, p.y / plants.forest_size, 3, seed + 401);
     // Altitude: up to the tree line.
-    let high = smoothstep(TREE_LINE.0, TREE_LINE.1, height);
+    let high = smoothstep(plants.tree_line.0, plants.tree_line.1, height);
     let moisture = wet - 0.6 * high;
     // Clearings, a few hundred units across.
-    let clear = smoothstep(-0.5, -0.32, perlin2(p.x / 150.0, p.y / 150.0, seed + 409));
+    let clear = smoothstep(-0.5, -0.32, perlin2(p.x / plants.clearing_size, p.y / plants.clearing_size, seed + 409));
     let ground = smoothstep(0.75, 0.4, slope) * (1.0 - smoothstep(0.1, 0.4, rock));
-    let f = smoothstep(0.5, 0.56, moisture) * clear * ground * (1.0 - high);
+    let f = smoothstep(plants.forest.0, plants.forest.1, moisture) * clear * ground * (1.0 - high);
     // Conifers take over up high, and on the slopes.
     let conifer = smoothstep(45.0, 110.0, height).max(0.7 * smoothstep(0.3, 0.6, slope)).max(0.25 * smoothstep(0.55, 0.9, wet));
     (f, conifer)
+}
+
+/// How trees stand at a place.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    /// The forest's, 0 to 1.
+    pub density: f32,
+    /// The share of conifers in it.
+    pub conifer: f32,
+    /// 0 under the tree line to 1 where trees end.
+    high: f32,
+    /// The share of places that have a tree, lone ones too: one place per [`CELL`] units square.
+    pub keep: f32,
+}
+
+/// How trees stand at `p`, on ground that takes them (grass, a desert's sand, the tundra's
+/// snow), of this height and slope.
+pub fn stand(gen: &WorldGen, p: Vec2, height: f32, slope: f32, shape: &Shape) -> Stand {
+    let (plants, b) = (&gen.params().plants, shape.biome);
+    let (density, conifer) = forest(gen, p, height, slope, shape.rock);
+    let high = smoothstep(plants.tree_line.0, plants.tree_line.1, height);
+    let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
+    // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
+    // country closes into forest, the tundra keeps a thin taiga,
+    // the desert only cacti.
+    let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
+    let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
+    let density = lerp(density, 0.22 * flat, b.tundra);
+    // Lone trees in the meadows, where the forest field is low;
+    // more on the savanna, cacti in the desert.
+    let lone = (plants.lone_trees + plants.savanna_trees * b.savanna) * flat * (1.0 - b.desert) + plants.cacti * b.desert * flat;
+    let keep = density * plants.forest_density + lone;
+    Stand { density, conifer, high, keep }
 }
 
 /// The trees standing in node `key`, whose buffer (generator + edits) is
@@ -115,19 +146,7 @@ pub fn place(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer, felled: &Felled
             Material::Snow if b.tundra < 0.5 => continue,
             _ => {}
         }
-        let (density, conifer) = forest(seed, p, root_y, slope, shape.rock);
-        let high = smoothstep(TREE_LINE.0, TREE_LINE.1, root_y);
-        let flat = smoothstep(0.75, 0.3, slope) * (1.0 - high);
-        // Biomes (`docs/design/biomes.md`): plains and savanna open up, wet
-        // country closes into forest, the tundra keeps a thin taiga,
-        // the desert only cacti.
-        let open = (1.0 - 0.85 * b.plains) * (1.0 - 0.9 * b.savanna) * (1.0 - b.desert);
-        let density = (density * open).max(0.95 * b.lush * flat * (1.0 - smoothstep(0.1, 0.4, shape.rock)));
-        let density = lerp(density, 0.22 * flat, b.tundra);
-        // Lone trees in the meadows, where the forest field is low;
-        // more on the savanna, cacti in the desert.
-        let lone = (0.012 + 0.03 * b.savanna) * flat * (1.0 - b.desert) + 0.035 * b.desert * flat;
-        let keep = density * 0.9 + lone;
+        let Stand { density, conifer, high, keep } = stand(gen, p, root_y, slope, &shape);
         if r >= keep {
             continue;
         }

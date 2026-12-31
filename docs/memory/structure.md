@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 ---
 
@@ -18,13 +18,15 @@ A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 - `crates/mesh` (`atlas-mesh`): flying edges, `Masks`, tables, caps (seams), transition patches (out of use), `Surface`, test maps.
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 - `crates/visibility` (`atlas-visibility`, over world): what can be seen. `fan/` (lines from the eye), `words.rs` (what each chunk keeps of its samples for them), `grid.rs`, `crests.rs`, `objects/` (trees and what else stands or hangs: which chunks it touches, and which of it is drawn). The game side is `src/visibility/` (`docs/memory/culling.md`).
+- `crates/files` (`atlas-files`, over voxel and world): the YAML files a world is made by, read and written: `generation.rs`, `materials.rs`, `nested.rs`.
+- `crates/lab` (`atlas-lab`, a program; `docs/plans/world-lab.md`): the world lab, an egui window over world and files. Nothing uses it, and it isn't in `default-members`: `-p atlas-lab` or `--workspace` builds it. eframe stays at a version that takes the game's winit and image (`Cargo.toml` there), for the lock file is shared.
 - `crates/perf` (`atlas-perf`, only `libc`): the counting allocator (`--features perf`), OS counters (`os`: getrusage, `/proc` memory, a per-thread schedstat sampler), the GPU sidecar (`gpu`: `nvidia-smi`), the replay format (`replay`: a recording's frames.csv as a camera path and keys) (`docs/guides/perf-tooling.md`).
 
 Beside them `tools/`: Python tools for making assets, one uv project, a folder for each (`tools/README.md`: `texture_maker`). `scripts/` holds the checks and measurements, plain Python. Tracy's programs go into `tools/bin`, which git leaves out.
 
 `third_party/gpu-allocator` is a crate of others with one change of ours, used by `[patch.crates-io]`: uploads are staged in RAM (`third_party/gpu-allocator/ATLAS.md`). Look at it whenever Bevy is updated: cargo only warns if the patch is no longer used, and the slow frames come back.
 
-The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_math`, all but voxel `bevy_platform` too; perf only `libc`). Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
+The pure crates never use `bevy` or a GUI crate (voxel, mesh, world, files and visibility use `bevy_math`, all but voxel `bevy_platform` too; perf only `libc`). Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 
 ## The game
 

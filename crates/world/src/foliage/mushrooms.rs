@@ -39,7 +39,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             }
             // In patches: most of a cave has none.
             let patch = smoothstep(0.15, 0.45, perlin2(p.x / 19.0, p.y / 19.0, seed + 433));
-            if unit(hash(h ^ 0x3131)) > 0.55 * patch {
+            if unit(hash(h ^ 0x3131)) > gen.params().plants.mushrooms * patch {
                 continue;
             }
             let l = p - origin.xz().as_vec2();
@@ -77,6 +77,11 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             }
             let t = crossing_t(s.density(), buffer.get(i, y + 1, k).density());
             let root = Vec3::new(p.x, origin.y as f32 + y as f32 + t, p.y);
+            // The block's middle can lie well over a chunk that is in the open here, on a cliff.
+            let roofed = (y + 2..n).any(|y| buffer.get(i, y, k).is_solid());
+            if !roofed && root.y >= gen.shape(p.x, p.y).height - 1.0 {
+                continue;
+            }
             if root.y < min.y as f32 || root.y >= max.y as f32 {
                 continue;
             }

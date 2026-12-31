@@ -5,6 +5,8 @@
 //! three sources read this table; `dev::config::Config` turns the values into
 //! what the game asks for. **A new option is a row here and a field there.**
 
+use atlas_files::on_off;
+
 use super::keys;
 
 /// What an option belongs to: a heading in `--help`, and for some a config file.
@@ -104,15 +106,6 @@ pub fn by_old(var: &str) -> Option<&'static Opt> {
 }
 
 const ON_OFF: &str = "on|off";
-
-/// `on`, `true`, `yes` or their opposites.
-pub fn on_off(v: &str) -> Option<bool> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" => Some(true),
-        "off" | "false" | "no" => Some(false),
-        _ => None,
-    }
-}
 
 fn is_on_off(v: &str) -> Result<(), String> {
     on_off(v).map(|_| ()).ok_or_else(|| "expected on or off".into())
@@ -233,6 +226,7 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: "data", old: Old::None, group: Group::World, takes: "DIR", check: text, default: "", help: "Where saves and config are kept (default: data, in the working directory)." },
     Opt { name: "save", old: Old::Is("ATLAS_SAVE"), group: Group::World, takes: "PATH", check: text, default: "", help: "Slot 1's world folder (default: data/saves/world); slots 2 to 4 add -2 to -4. A file such as w.bvs keeps the old layout." },
     Opt { name: "fresh", old: Old::Is("ATLAS_FRESH"), group: Group::World, takes: "", check: is_on_off, default: "", help: "A new world: neither load at the start nor save on exit." },
+    Opt { name: "generation", old: Old::None, group: Group::World, takes: "FILE", check: text, default: "", help: "How the world is made, instead of assets/world/generation.yaml. A saved world keeps its seed." },
     // Scripted runs.
     Opt { name: "screenshot", old: Old::Is("ATLAS_SCREENSHOT"), group: Group::Testing, takes: "FILE", check: text, default: "", help: "Take a picture, then exit. Leaves saves alone without --save, and config without --data." },
     Opt { name: "screenshot-after", old: Old::Is("ATLAS_SCREENSHOT_SECS"), group: Group::Testing, takes: "SECONDS", check: |v| within(v, 0.0, f32::MAX), default: "", help: "Seconds to wait for it once the world is ready (6)." },

@@ -16,7 +16,8 @@ use crate::{dev::config::config, settings::DATA, terrain::window::WORLD_CHUNKS};
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub(crate) struct HeldSlots(pub(crate) [Option<String>; SLOTS as usize]);
 
-/// Slot 1's world, if there is one to load, and the slots held. `copying` is told of each old save
+/// Slot 1's world, if there is one to load, and the slots held. The world may have another seed
+/// than `gen`: the game goes on with that one. `copying` is told of each old save
 /// being copied.
 pub(crate) fn load_at_start(gen: &WorldGen, copying: impl FnMut(&str)) -> (Option<(SaveGame, Loaded)>, HeldSlots) {
     let (new, slots) = (config().data.join("saves"), std::array::from_fn(|i| world_files(i as u8 + 1)));
@@ -55,7 +56,7 @@ fn same_place(a: &Path, b: &Path) -> bool {
 
 fn load_slot_1(gen: &WorldGen, mut held: HeldSlots) -> (Option<(SaveGame, Loaded)>, HeldSlots) {
     let files = world_files(1);
-    match read_or_set_aside(&files, |files| read(files, gen)) {
+    match read_or_set_aside(&files, |files| read_whatever_seed(files, gen)) {
         Ok(loaded) => (loaded, held),
         Err(why) => {
             held.0[0] = Some(why);
@@ -116,11 +117,26 @@ fn held_by_copy(result: Result<Vec<(String, Outcome)>, String>, new: &Path) -> H
     held
 }
 
-/// A slot's world, as F9 and the start read it.
+/// A slot's world, as F9 reads it: only one of the seed being played.
 pub(crate) fn read(files: &WorldFiles, gen: &WorldGen) -> Result<(SaveGame, Loaded), String> {
     files.known()?;
     let save = SaveGame::read(&files.state())?;
     let loaded = save.load(gen, WORLD_CHUNKS, &files.chunks())?;
+    Ok((save, loaded))
+}
+
+/// What to tell of a world at `files` of another seed than `seed`: F9 can't load it, and a save
+/// would replace it.
+pub(crate) fn other_seed(files: &WorldFiles, seed: u32) -> Option<String> {
+    let theirs = SaveGame::read(&files.state()).ok()?.seed;
+    (theirs != seed).then(|| format!("a world of another seed, {theirs}, is there; start with --save {} to play it", files.path().display()))
+}
+
+/// The world at `files` by the seed it was made with, whichever `gen` gives new ones.
+fn read_whatever_seed(files: &WorldFiles, gen: &WorldGen) -> Result<(SaveGame, Loaded), String> {
+    files.known()?;
+    let save = SaveGame::read(&files.state())?;
+    let loaded = save.load(&gen.with_seed(save.seed), WORLD_CHUNKS, &files.chunks())?;
     Ok((save, loaded))
 }
 
@@ -167,6 +183,22 @@ mod tests {
         std::fs::write(files.chunks().dir.join("r.0.0.bvr"), "x").unwrap();
         assert_eq!(read_or_set_aside::<u8>(&files, |_| Err("broken".into())), Ok(None));
         assert!(!files.any() && root.join("world.unloaded/chunks/r.0.0.bvr").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Another seed in the generation file must not move the player's world aside.
+    #[test]
+    fn the_start_takes_a_world_of_another_seed() {
+        let root = test_dir("start-seed");
+        let files = WorldFiles::Folder(root.join("world"));
+        std::fs::create_dir_all(files.chunks().dir).unwrap();
+        let gen = WorldGen::default();
+        let theirs = gen.with_seed(gen.seed + 1);
+        SaveGame::capture(&theirs, WORLD_CHUNKS, Default::default(), Default::default(), &Default::default(), &[], 0.0).write(&files.state()).unwrap();
+        assert_eq!(read_whatever_seed(&files, &gen).unwrap().0.seed, theirs.seed);
+        assert!(read(&files, &gen).is_err(), "F9 stays in the world being played");
+        assert!(other_seed(&files, gen.seed).unwrap().contains("--save"), "and F5 doesn't replace it");
+        assert_eq!(other_seed(&files, theirs.seed), None);
         std::fs::remove_dir_all(root).unwrap();
     }
 

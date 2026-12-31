@@ -49,6 +49,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
 - [far-chunks](plans/far-chunks.md): far chunks to 5 km, drawn without the culling (agreed)
+- [yaml-world](plans/yaml-world.md): generation, textures and materials from YAML files (agreed)
+- [world-lab](plans/world-lab.md): a window for making and checking worlds and biomes, and noise layers in the YAML (agreed)
+- [land-and-biomes](plans/land-and-biomes.md): landforms, biomes and caves as entries that read the same fields; quick testing first (agreed)
 - [ideas](plans/ideas.md): blending textures by a mask (proposed); far chunks on disk (built)
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
@@ -67,6 +70,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 - [2026-12-26 Bevy 0.20](decisions/2026-12-26-bevy-0-20.md): what acts differently, before and after, why the slowest frames are slower
 - [2026-12-26 far chunks](decisions/2026-12-26-far-chunks.md): to 5 km without the culling; what was tried and dropped
+- [2026-12-28 chunk sizes stay constants](decisions/2026-12-28-chunk-sizes-stay-constants.md): not in YAML; what other sizes gave
 
 ## Design
 
@@ -101,6 +105,9 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [chunk-memory](research/chunk-memory.md): what to keep of a chunk so it need not be generated again: formats, sizes, how often one comes back
 - [chunk-generation](research/chunk-generation.md): where the time of making a chunk goes, and ways to cut it
 - [lod-loading](research/lod-loading.md): the order chunks are built in, where a hole can show, and how others hide the wait
+- [terrain-authoring-minecraft](research/terrain-authoring-minecraft.md): land and biomes as data in Minecraft; what is hard to change there
+- [terrain-authoring-engines](research/terrain-authoring-engines.md): biomes and landforms in Luanti, Vintage Story, Terra, Veloren; the rule for overlaps and gaps
+- [terrain-authoring-tools](research/terrain-authoring-tools.md): curve editors and previews for trying a cliff or hill; what the lab lacks, in order
 - [terrain-texturing](research/terrain-texturing.md): what the terrain's texturing costs, measured, and the least it can
 - [texture-repetition](research/texture-repetition.md): hiding that a texture repeats, at about one sample a pixel
 - [texture-projection-edges](research/texture-projection-edges.md): the edges where two sides' textures meet
