@@ -341,6 +341,7 @@ pub(crate) fn load_on_key(
     to.held.0[slot.0 as usize - 1] = None;
     *to.edits = edits;
     lod.begin_load();
+    lod.far_cache = crate::terrain::stream::far::open(&files, lod.gen.seed);
     // Every node rebuilds once the window is in (`rebuild_all`).
     lod.felled = felled;
     *to.torches = Torches(torches);

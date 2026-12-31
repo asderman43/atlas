@@ -18,7 +18,7 @@ There the lines of sight would save only a few cheap draws. Plan: [far-chunks](.
   and depth do the rest. Nothing is precomputed.
 - `VIEW` 3400 to 5000, the fog's end 3200 to 4800, the climate map's texel 16 to 32 units.
 - How levels are picked and how seams close stay as they were.
-- A far chunk is generated once, then read from `data/cache/far/` ([saves](../memory/saves.md)). Only land
+- A far chunk is generated once, then read from `cache/far/` in the world's folder ([saves](../memory/saves.md)). Only land
   nobody has changed; the key is the seed and a hash of the sources that decide a chunk.
 
 ## What it replaced

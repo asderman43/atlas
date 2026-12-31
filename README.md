@@ -539,7 +539,8 @@ and that material drawn by the code as before.
 
 At the first start they are made into one BC7 texture array with mips, 11 MB
 whatever files are used (3 with `--texture-quality low`), kept in
-`data/cache/` and read back from then on, beside the world's build.
+`data/cache/` and read back from then on, beside the world's build. What is cached of a
+world is in its own folder, `data/saves/<world>/cache/`: delete the folder and all of it is gone.
 
 `terrain.wesl` gives a pixel one sample of one material, from the side its
 triangle faces most. Where materials meet near the camera it takes two, and the

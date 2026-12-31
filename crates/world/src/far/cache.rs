@@ -78,15 +78,16 @@ impl FarCache {
         }
     }
 
+    /// Removes every key's folder in `far`, and `far` if nothing else is in it.
+    pub fn remove_all(far: &Path) {
+        remove_keys(far, None);
+        let _ = std::fs::remove_dir(far);
+    }
+
     /// At the start: removes the folders of other keys and what writes were cut off at a day ago,
     /// and counts what is held.
     pub fn tidy(&self) {
-        for entry in entries(&self.far) {
-            let ours = entry.path() == self.own;
-            if !ours && is_key(&entry.file_name().to_string_lossy()) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        remove_keys(&self.far, Some(&self.own));
         for entry in entries(&self.own).flat_map(|level| entries(&level.path())) {
             let Ok(about) = entry.metadata() else { continue };
             let unfinished = entry.path().extension().is_some_and(|e| e == "tmp");
@@ -97,6 +98,15 @@ impl FarCache {
             } else {
                 self.held.fetch_add(about.len(), Relaxed);
             }
+        }
+    }
+}
+
+fn remove_keys(far: &Path, but: Option<&Path>) {
+    for entry in entries(far) {
+        let kept = but.is_some_and(|b| b == entry.path());
+        if !kept && is_key(&entry.file_name().to_string_lossy()) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -229,6 +239,8 @@ mod tests {
         assert!(!level.join("old.1-1.tmp").exists() && level.join("new.1-2.tmp").exists());
         assert_eq!(again.read(KEY), Some(FarChunk::Rock));
         assert_eq!(again.held.load(Relaxed), size);
+        FarCache::remove_all(&cache.far);
+        assert!(!cache.own.exists() && cache.far.join("mine").exists());
         std::fs::remove_dir_all(&cache.far).unwrap();
     }
 }

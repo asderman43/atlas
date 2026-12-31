@@ -5,11 +5,12 @@
 //!   world.yaml                 what it is: name, format of the folder, seed, when saved
 //!   world.bvs                  window, camera, felled trees, torches (`world/save.rs`)
 //!   chunks/r.<x>.<z>.bvr       the chunks (`world/regions/`)
+//!   cache/                     what can be made again (`terrain/stream/far.rs`); no part of the world
 //! ```
 //!
 //! What a world holds besides later (player, objects, a simulation) gets a file or
 //! folder of its own here. `--save w.bvs`, a path to a file, still means the layout
-//! before: that file with `w.regions/` beside it.
+//! before: that file with `w.regions/` and `w.cache/` beside it.
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +62,14 @@ impl WorldFiles {
         match self {
             WorldFiles::Folder(dir) => Regions { dir: dir.join("chunks") },
             WorldFiles::Beside(file) => Regions::beside(file),
+        }
+    }
+
+    /// What is made from the world and can be made again, so that deleting the world deletes it too.
+    pub(crate) fn cache(&self) -> PathBuf {
+        match self {
+            WorldFiles::Folder(dir) => dir.join("cache"),
+            WorldFiles::Beside(file) => file.with_extension("cache"),
         }
     }
 
@@ -144,6 +153,8 @@ mod tests {
         assert_eq!(at("x/w.bvs", 1), WorldFiles::Beside("x/w.bvs".into()));
         assert_eq!(at("x/w.bvs", 2).state(), Path::new("x/w-2.bvs"));
         assert_eq!(at("x/w.bvs", 2).chunks().dir, Path::new("x/w-2.regions"));
+        assert_eq!(at("data/saves/world", 3).cache(), Path::new("data/saves/world-3/cache"));
+        assert_eq!(at("x/w.bvs", 2).cache(), Path::new("x/w-2.cache"));
         // A folder with a dot in its name is still a folder.
         let dir = test_dir("dotted").join("my.world");
         std::fs::create_dir_all(&dir).unwrap();
