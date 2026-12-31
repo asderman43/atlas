@@ -1,14 +1,16 @@
 ---
 status: proposed
-updated: 2026-12-28
+updated: 2026-12-31
 ---
 
 # Plan: land and biomes that act together
 
 The user, 2026-12-28, wants Minecraft's way ("choosing biomes based on terrain features or making the 2 act together") and quick
-testing of new shapes. Wanted: huge mountains that are fun to climb (BOTW), huge snowy mountain country (RDR2), volcanoes, islands
+testing of new shapes. Wanted: huge mountains that are fun to climb (BOTW), huge snowy mountain country (RDR2), volcanic land, islands
 where mainland meets sea, swamps, huge grass fields with mountains behind, hills, cliffs with a valley inside, beaches with
 coconut palms, deadly areas with special features, huge underground biomes such as a mushroom cave (Terraria).
+
+**Volcanic land is a hot, dry, very uncommon region, as in BOTW** (the user, 2026-12-31): no lava, no eruptions.
 
 **Water is not planned here**, at the user's word: keep it in mind only ("Room for water", below).
 
@@ -55,8 +57,10 @@ landforms:
 **4. Underground biomes.** A list of their own: ranges on depth and on a slow field for underground, so they lie under any
 land. An entry sets the size of caverns within the proofs' limits, floor and wall materials, plants and glow.
 
-**5. Landmarks.** Volcanoes: at most one a cell some km wide, a function of the cell alone, as stalactites are
-(`generator/cones.rs`). A profile (cone, rim, crater) replaces the height round it, and it gives a field of its own, `volcano`, for its biome to read.
+**Volcanic land** needs no system of its own: a landform and a biome on the same narrow ranges, such as `heat: [0.8, 1]`,
+`moisture: [0, 0.25]`, `rugged: [0.5, 1]`. If the fields don't follow each other that is about 2.5 % of the world; the lab shows the
+true share, and the ranges are narrowed until it is rare enough. Bare, dark, rough rock, steep slopes, dead trees, no grass.
+It stands before the desert in the list, or the desert takes its place.
 
 ## The wishes
 
@@ -68,7 +72,7 @@ land. An entry sets the size of caverns within the proofs' limits, floor and wal
 | hills | `rugged` in the middle |
 | valley inside cliffs | a curve that drops at once, on a winding ridge noise |
 | deadly areas | `strange` high: own landforms, ground, plants. What harms is for a game with a player |
-| volcanoes | landmarks |
+| volcanic land | `heat` high, `moisture` low, `rugged` high: rare because all three must meet |
 | mushroom caves | underground biomes |
 | islands, beaches, swamps | the land only, until there is water |
 
@@ -84,11 +88,11 @@ Each ends with something to use, and is checked before the next.
 1. **Quick testing, on today's layers.** `curve`, `wobble` and `rock` on a layer. In the lab: a curve to drag over the noise's
    histogram, the slope it gives, one layer alone, before and after, a cut at true scale. No curves: the same world, bit for bit.
 2. **A 3D patch in the lab**, some 250 units wide, by the game's generator and mesher, turned with the mouse.
-3. **Fields and landforms.** The new land: mountains, snow country, fields, hills, cliff valleys. The old terms go. **The
+3. **Fields and landforms.** The new land: mountains, snow country, fields, hills, cliff valleys, volcanic slopes. The old terms go. **The
    default world changes here.**
-4. **Biomes as entries**, with add, copy and delete in the lab, and each one's true share of the world. The deadly areas.
+4. **Biomes as entries**, with add, copy and delete in the lab, and each one's true share of the world. The deadly areas and
+   the volcanic land.
 5. **Underground biomes**, the mushroom cave first.
-6. **Volcanoes.**
 
 ## Limits it lives with
 
