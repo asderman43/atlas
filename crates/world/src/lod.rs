@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::{
     edits::Overlay,
     generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
+    nest::Nest,
     terrain::{CHUNK, STRIDE},
 };
 use atlas_mesh::{
@@ -493,17 +494,13 @@ pub fn node_surface(buffer: &VoxelBuffer) -> Option<Surface> {
 /// Returns the old nodes to retire, and for each wanted built node whether
 /// it shows.
 pub fn swap<R>(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, R>) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
-    let old: Vec<NodeKey> = resident.keys().filter(|k| !wanted.contains(*k)).copied().collect();
-    let retire: Vec<NodeKey> = old
-        .iter()
-        .filter(|o| wanted.iter().filter(|w| w.overlaps(**o)).all(|w| resident.contains_key(w)))
-        .copied()
-        .collect();
-    let staying: Vec<NodeKey> = old.into_iter().filter(|o| !retire.contains(o)).collect();
+    let missing: Nest = wanted.iter().filter(|w| !resident.contains_key(*w)).copied().collect();
+    let (staying, retire): (Vec<NodeKey>, Vec<NodeKey>) = resident.keys().filter(|k| !wanted.contains(*k)).copied().partition(|o| missing.meets(*o));
+    let staying: Nest = staying.into_iter().collect();
     let shown = resident
         .keys()
         .filter(|k| wanted.contains(*k))
-        .map(|&k| (k, !staying.iter().any(|o| o.overlaps(k))))
+        .map(|&k| (k, !staying.meets(k)))
         .collect();
     (retire, shown)
 }

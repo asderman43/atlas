@@ -29,7 +29,7 @@ use bevy::{
 
 use atlas_voxel::VoxelBuffer;
 use atlas_mesh::{flying_edges, transition::{packed_patch, plane_axes, Sheet, ALL_FACES}, Masks, Packed, Surface};
-use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::{Terrain, CHUNK}};
+use atlas_world::{generator::WorldGen, edits::{EditStore, Overlay}, far::FarCache, foliage::{grass, mushrooms, Felled, Tree as Plant, Tuft}, lod::{ancestor, coarse_face_cached, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, nest::Nest, terrain::{Terrain, CHUNK}};
 use crate::visibility::{far::is_far, sight::{self, Learned}, Culling};
 use super::standing::Standing;
 use order::{build_order, is_buried, swap_risen};
@@ -718,11 +718,11 @@ impl TerrainLod {
     fn in_order(&self, todo: Vec<NodeKey>, culling: &Culling, eye: Vec3) -> Vec<NodeKey> {
         let old = || self.resident.iter().filter(|(k, r)| !self.wanted.contains(*k) && is_drawn(**k, r, &self.parts, &self.standing, culling));
         // Of some only trees are drawn, on no ground: a line that gets there finds nothing.
-        let ground: Vec<NodeKey> = old().filter(|o| o.1.entity.is_some()).map(|o| *o.0).collect();
-        let old: Vec<NodeKey> = old().map(|o| *o.0).collect();
+        let ground: Nest = old().filter(|o| o.1.entity.is_some()).map(|o| *o.0).collect();
+        let old: Nest = old().map(|o| *o.0).collect();
         build_order(todo, &old, &self.urgent, eye, |k, instead| {
             let rank = culling.sight().rank(k, instead);
-            if instead && !ground.iter().any(|o| o.overlaps(k)) { rank.min(culling.sight().rank(k, false)) } else { rank }
+            if instead && !ground.meets(k) { rank.min(culling.sight().rank(k, false)) } else { rank }
         })
     }
 
@@ -815,7 +815,7 @@ impl TerrainLod {
         touched.retain(|k, _| wanted.contains(k));
         buried.retain(|k, _| wanted.contains(k));
         let home = NodeKey::holding(eye.floor().as_ivec3(), 0);
-        let old: Vec<NodeKey> = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
+        let old: Nest = resident.iter().filter(|(k, r)| !wanted.contains(*k) && is_drawn(**k, r, parts, standing, culling)).map(|(k, _)| *k).collect();
         let mut unseen = |k: &&NodeKey| {
             // No line says anything of a far one: all are there.
             if is_far(**k) {
@@ -831,8 +831,8 @@ impl TerrainLod {
             }
             // Known sky or bedrock costs nothing to know.
             let known = !resident.contains_key(*k) && bounds.known_empty(**k) && edits_for(**k, edits).is_empty();
-            let needed = |o: &NodeKey| o.overlaps(**k) && !(o.level > k.level && *buried.entry(**k).or_insert_with(|| is_buried(**k, gen)) && !culling.gets_to(*o, **k));
-            !known && !pending.contains_key(*k) && !old.iter().any(needed)
+            let mut needed = |o: NodeKey| !(*buried.entry(**k).or_insert_with(|| is_buried(**k, gen)) && !culling.gets_to(o, **k));
+            !known && !pending.contains_key(*k) && !old.is_within(**k) && !old.around(**k).any(&mut needed)
         };
         wanted.iter().filter(|k| unseen(k)).copied().collect()
     }
@@ -845,9 +845,13 @@ impl TerrainLod {
     /// The chunks lines go through: those wanted, and while one isn't known, the old one
     /// in its place that is.
     pub(crate) fn looked_through(&self, sight: &sight::Sight) -> Vec<NodeKey> {
-        let old: Vec<NodeKey> = self.resident.keys().filter(|k| !self.wanted.contains(*k) && sight.knows(**k)).copied().collect();
-        let mut out: Vec<NodeKey> = self.wanted.iter().filter(|w| sight.knows(**w) || !old.iter().any(|o| o.overlaps(**w))).copied().collect();
-        out.extend(old.iter().filter(|o| self.wanted.iter().any(|w| w.overlaps(**o) && !sight.knows(*w))));
+        let old = || self.resident.keys().filter(|k| !self.wanted.contains(*k) && sight.knows(**k)).copied();
+        let (known, unknown): (Vec<NodeKey>, Vec<NodeKey>) = self.wanted.iter().copied().partition(|w| sight.knows(*w));
+        let there: Nest = old().collect();
+        let mut out = known;
+        out.extend(unknown.iter().filter(|w| !there.meets(**w)));
+        let unknown: Nest = unknown.into_iter().collect();
+        out.extend(old().filter(|o| unknown.meets(*o)));
         out
     }
 
