@@ -47,7 +47,6 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
-- [half-chunks](plans/half-chunks.md): chunks of 34 samples over the same ground, to save memory (agreed)
 - [ideas](plans/ideas.md): blending textures by a mask, far chunks on disk (proposed)
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
@@ -56,6 +55,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)
 - [split-foliage](plans/done/split-foliage.md): `foliage.rs` into a folder (done)
+- [half-chunks](plans/done/half-chunks.md): chunks of 34 samples over the same ground, to save memory (done)
 
 ## Decisions
 
@@ -64,6 +64,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-12 no sky or weather](decisions/2026-12-12-no-sky-or-weather.md)
 - [2026-12-22 no skirts](decisions/2026-12-22-no-skirts.md)
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
+- [2027-01-01 coarser chunks](decisions/2027-01-01-coarser-chunks.md): half the resolution everywhere, to save memory
 
 ## Design
 

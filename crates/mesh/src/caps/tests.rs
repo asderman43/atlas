@@ -5,7 +5,7 @@ use crate::{chunk, flying_edges::mesh_chunk, test_maps};
 use atlas_voxel::CHUNK;
 
 /// The chunks the game has, and the coarser ones.
-const SIZES: [usize; 2] = [CHUNK, 34];
+const SIZES: [usize; 2] = [CHUNK, 64];
 
 type Corner = [u32; 3];
 

@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn a_peak_is_its_columns_crest() {
-        for size in [CHUNK, 34] {
+        for size in [CHUNK, 64] {
             let cells = size - 2 * APRON;
             let (floor, tall, at) = (size / 4, size - 14, cells * 5 / 8);
             // One in the third column, and one in the far corner.

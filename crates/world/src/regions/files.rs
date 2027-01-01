@@ -2,6 +2,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use bevy_math::prelude::*;
@@ -19,6 +20,19 @@ pub struct SavedChunk {
     pub version: u32,
     /// Whether it holds edits (version 1 didn't say: `false`).
     pub edited: bool,
+}
+
+/// Gives a finished file or folder the name `to`, which isn't taken.
+pub fn rename_new(from: &Path, to: &Path) -> Result<(), String> {
+    // On Windows a virus scanner may have one of its files open for a moment.
+    let until = Instant::now() + Duration::from_secs(3);
+    while let Err(e) = std::fs::rename(from, to) {
+        if to.exists() || !from.exists() || Instant::now() > until {
+            return Err(format!("{}: {e}", to.display()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 fn region_of(chunk: IVec3) -> IVec2 {
@@ -103,12 +117,11 @@ impl Regions {
             if old.exists() {
                 std::fs::remove_dir_all(&old).map_err(|e| at(&old, e))?;
             }
-            std::fs::rename(&self.dir, &old).map_err(|e| at(&self.dir, e))?;
+            rename_new(&self.dir, &old)?;
         }
-        std::fs::rename(&new.dir, &self.dir).map_err(|e| {
+        rename_new(&new.dir, &self.dir).inspect_err(|_| {
             // The old world back in its place.
-            let _ = std::fs::rename(&old, &self.dir);
-            at(&self.dir, e)
+            let _ = rename_new(&old, &self.dir);
         })?;
         // The save is in place: what is left of the old one does no harm.
         let _ = std::fs::remove_dir_all(&old);

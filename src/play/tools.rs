@@ -23,6 +23,9 @@ use crate::{render::light::torches::{Torches, TAKE_REACH}, terrain::stream::Terr
 /// goes from empty to solid in about half a second.
 pub(crate) const BRUSH_RATE: f32 = 520.0;
 
+/// The shortest time a brush works at once: shorter, and what it changes rounds to nothing.
+const BRUSH_STEP: f32 = 1.0 / 120.0;
+
 /// How far past the brush radius building stops short of the camera.
 pub(crate) const BUILD_CLEARANCE: f32 = 1.5;
 
@@ -152,6 +155,7 @@ pub(crate) fn edit(
     mut lod: ResMut<TerrainLod>,
     mut patch: ResMut<FarPatch>,
     (mut torches, build): EditExtras,
+    mut waited: Local<f32>,
 ) {
     let Some(action) = [KeyCode::KeyE, KeyCode::KeyR].into_iter().find(|&k| keys.pressed(k)) else {
         return;
@@ -178,7 +182,11 @@ pub(crate) fn edit(
     if matches!(hit, CursorHit::Window(h) if !brush_fits(&terrain, h, LARGEST_BRUSH)) {
         return;
     }
-    let dt = time.delta_secs().min(0.05);
+    *waited += time.delta_secs();
+    if *waited < BRUSH_STEP {
+        return;
+    }
+    let dt = std::mem::take(&mut *waited).min(0.05);
     let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * dt / VOXEL as f32);
     // Never build into the camera: held, R grows a column
     // toward the eye until the camera sits inside it.

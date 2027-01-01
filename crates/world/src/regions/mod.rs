@@ -49,7 +49,7 @@ mod saves;
 mod store;
 pub(crate) use before::upgrade;
 pub use codec::{decode, decode_edited, encode, encode_edited, Blob};
-pub use files::SavedChunk;
+pub use files::{rename_new, SavedChunk};
 pub use jobs::{chunk_samples, encode_jobs, owned_of, ChunkJob, ChunkSource};
 pub use saves::{ChunkSaves, READY_BYTES};
 pub use store::{ChunkStore, Decoded};

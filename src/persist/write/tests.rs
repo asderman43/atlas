@@ -117,11 +117,33 @@ fn a_cut_off_copy_and_one_made_before_are_left_whole() {
     assert_eq!(tree(&root.join("w/before-half/chunks")), BTreeMap::from([(PathBuf::from("r.0.-1.bvr"), Some(old.clone()))]));
     assert!(!root.join(&ours).exists());
 
-    // An old world there again: the first copy stays as it is.
+    // The same old world there again, as after a save that failed once the copy was made: that will do.
     let first = tree(&root.join("w/before-half"));
     old_world(&files);
     load_and_save(&files).unwrap();
     assert_eq!(tree(&root.join("w/before-half")), first);
+    assert!(!root.join("w/before-half-2").exists());
+    // Another: the first copy stays as it is.
+    old_world(&files);
+    std::fs::write(root.join("w/world.yaml"), "name: \"other\"\nformat: 1\n").unwrap();
+    load_and_save(&files).unwrap();
+    assert_eq!(tree(&root.join("w/before-half")), first);
     assert_eq!(std::fs::read(root.join("w/before-half-2/chunks/r.0.-1.bvr")).unwrap(), old);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A save from before `data/` copied there has files of the old resolution: its folder says so, or the
+/// older game, which can read them, would refuse it, and the copy of it too.
+#[test]
+fn an_old_save_copied_says_it_is_old() {
+    let root = test_dir("before-half-old");
+    std::fs::create_dir_all(root.join("saves")).unwrap();
+    old_world(&WorldFiles::Beside(root.join("saves/world.bvs")));
+    old::copy_all(&root.join("saves"), &root.join("new"), |_| {}).unwrap();
+    let files = WorldFiles::Folder(root.join("new/world"));
+    let format = |dir: &str| std::fs::read_to_string(root.join(dir).join("world.yaml")).unwrap().lines().find_map(|l| l.strip_prefix("format: ").map(str::to_string)).unwrap();
+    assert_eq!(format("new/world"), "1");
+    load_and_save(&files).unwrap();
+    assert_eq!((format("new/world"), format("new/world/before-half")), (FORMAT.to_string(), "1".into()));
     std::fs::remove_dir_all(root).unwrap();
 }

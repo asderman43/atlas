@@ -102,7 +102,7 @@ fn a_cave_is_the_plain_mesh_packed() {
 
 #[test]
 fn light_is_spread_as_the_world_does() {
-    for size in [CHUNK, 34] {
+    for size in [CHUNK, 64] {
         let cave = cave(size);
         let masks = Masks::of_buffer(&cave);
         for open_top in [false, true] {

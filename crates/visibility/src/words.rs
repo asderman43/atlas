@@ -294,8 +294,8 @@ mod tests {
     use super::*;
     use atlas_voxel::{Material, Sample, VoxelBuffer};
 
-    /// The chunks the game has, and the coarser ones.
-    const SIZES: [usize; 2] = [CHUNK, 34];
+    /// The chunks the game has: the clamps go by [`CHUNK`].
+    const SIZES: [usize; 1] = [CHUNK];
 
     fn masks(size: usize, solid: impl Fn(Vec3) -> bool) -> Masks {
         Masks::of_buffer(&VoxelBuffer::from_fn(size, |x, y, z| if solid(Vec3::new(x as f32, y as f32, z as f32)) { Sample::new(255, Material::Stone) } else { Sample::AIR }))

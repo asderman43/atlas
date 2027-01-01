@@ -116,7 +116,7 @@ mod tests {
     /// material and many.
     #[test]
     fn a_patch_is_the_plain_one_packed() {
-        for size in [CHUNK, 34] {
+        for size in [CHUNK, 64] {
             let noise = test_maps::pseudo_random(size, 3);
             let hills = test_maps::hills(size, Material::Grass);
             let ball = test_maps::sphere(size, size as f32 / 2.0 - 2.5, Material::Stone);

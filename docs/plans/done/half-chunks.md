@@ -1,37 +1,9 @@
 ---
-status: agreed
+status: done
 updated: 2027-01-01
-branch: feature/half-chunks
 ---
 
 # Chunks of half the resolution, over the same ground
-
-## Now
-
-- **Agreed 2027-01-01**, in the user's words: "make our chunks have less resolution with 32 samples instead 64,
-  same distance tho so we save memory", "in a seperate branch", and of two ways shown with numbers: "Coarser everywhere".
-- *Measured before* on `dev`, release, 1280x720, one run a view, the detail of this plan tried by a throwaway switch
-  (split at half the distance, nothing finer than level 1). Ground meshes: 93.0 to 34.7 MB over the cliff
-  (`60,100,85,22,48,30`), 104.9 to 48.5 MB in the hills (`-400,60,500,-300,45,400`). Working set 516 to 487 MB.
-- **Built 2027-01-01**, tasks 1 to 6. *Measured*, release, GTX 1060, i5-9400F, 1280x720, the same code with 64 samples a
-  unit apart against 34 two apart:
-
-  | | 64 | 34 |
-  |---|---|---|
-  | ground meshes, cliff (2 runs) | 91.6, 90.1 MB | 20.5, 20.2 MB |
-  | ground meshes, in flight over hills (2 runs) | 123.1, 124.3 MB | 28.0, 28.8 MB |
-  | working set, cliff | 532, 493 MB | 455, 411 MB |
-  | working set, in flight | 598, 577 MB | 478, 426 MB |
-  | main pass on the card, in flight | 1.68, 1.45 ms | 0.31, 0.31 ms |
-
-  Part of the working set is the column cache, now 256 blocks of `CHUNK`² (some 37 MB less, *calculated*). Frames in flight are held
-  to 80 a second by the cap in both. Single stutters of 100 to 270 ms came in both alike, at no fixed place: something else
-  on that machine.
-- **No holes:** the cliff with a pit and the hills are to the pixel what they are with every chunk built and the culling off.
-- **What is lost to the eye:** far mountains are smoother than in the trial above, and where grass, dirt and rock meet on slopes the edge is
-  more jagged.
-- An old world loaded, saved and loaded again in the game: its copy is byte for byte the old files.
-- Next: review, then a PR into `dev`.
 
 ## Goal
 
@@ -75,6 +47,34 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
     an untouched chunk is dropped, as the generator makes it again.
   - **Nothing of the old world is deleted:** before the first save over it, its folder's `chunks/` and `world.bvs` are kept beside it
     as `before-half/`. Detail finer than 2 units is lost in the game, not in that copy.
+
+## Result
+
+- **Agreed 2027-01-01**, in the user's words: "make our chunks have less resolution with 32 samples instead 64,
+  same distance tho so we save memory", "in a seperate branch", and of two ways shown with numbers: "Coarser everywhere".
+- *Measured before* on `dev`, release, 1280x720, one run a view, the detail of this plan tried by a throwaway switch
+  (split at half the distance, nothing finer than level 1). Ground meshes: 93.0 to 34.7 MB over the cliff
+  (`60,100,85,22,48,30`), 104.9 to 48.5 MB in the hills (`-400,60,500,-300,45,400`). Working set 516 to 487 MB.
+- **Built 2027-01-01**, tasks 1 to 6. *Measured*, release, GTX 1060, i5-9400F, 1280x720, the same code with 64 samples a
+  unit apart against 34 two apart:
+
+  | | 64 | 34 |
+  |---|---|---|
+  | ground meshes, cliff (2 runs) | 91.6, 90.1 MB | 20.5, 20.2 MB |
+  | ground meshes, in flight over hills (2 runs) | 123.1, 124.3 MB | 28.0, 28.8 MB |
+  | working set, cliff | 532, 493 MB | 455, 411 MB |
+  | working set, in flight | 598, 577 MB | 478, 426 MB |
+  | main pass on the card, in flight | 1.68, 1.45 ms | 0.31, 0.31 ms |
+
+  Part of the working set is the column cache, now 256 blocks of `CHUNK`² (some 37 MB less, *calculated*). Frames in flight are held
+  to 80 a second by the cap in both. Single stutters of 100 to 270 ms came in both alike, at no fixed place: something else
+  on that machine.
+- **No holes:** the cliff with a pit and the hills are to the pixel what they are with every chunk built and the culling off.
+- **What is lost to the eye:** far mountains are smoother than in the trial above, and where grass, dirt and rock meet on slopes the edge is
+  more jagged.
+- An old world loaded, saved and loaded again in the game: its copy is byte for byte the old files.
+- No sums had to be made anew: `golden` keeps none, it prints them. That a sample goes by its place and step alone is held by
+  `a_block_matches_the_window_where_they_overlap`.
 
 ## Left out
 

@@ -6,11 +6,11 @@
 //! whole; one cut off is thrown away and made again. `copied.txt` lists the names
 //! dealt with: without it, a world deleted later would come back.
 
-use std::{io::Write, path::{Path, PathBuf}, time::{Duration, Instant}};
+use std::{io::Write, path::{Path, PathBuf}, time::Duration};
 
-use atlas_world::{regions::Regions, save::SaveGame};
+use atlas_world::{regions::{rename_new, Regions}, save::SaveGame};
 
-use super::files::{with_suffix, WorldFiles};
+use super::files::{with_suffix, WorldFiles, BEFORE_HALF, FORMAT};
 
 /// Where saves were.
 pub(crate) const OLD: &str = "saves";
@@ -152,7 +152,9 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     if let Ok(game) = SaveGame::read(save) {
         let saved = std::fs::metadata(save).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::now());
         let name = to.file_name().map_or("world".into(), |n| n.to_string_lossy());
-        world.describe_as(&name, game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
+        // What its files are, or an older game that can read them would refuse the folder.
+        let today = made.len() > 1 && !world.chunks().holds_before_half()?;
+        world.describe_as(&name, if today { FORMAT } else { BEFORE_HALF }, game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
         made.push(half.join("world.yaml"));
     }
     // All that was copied is there, and nothing else.
@@ -170,19 +172,6 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     }
     rename_new(half, to)?;
     Ok(bytes)
-}
-
-/// Gives the finished copy `half` the name `to`, which isn't taken.
-pub(super) fn rename_new(half: &Path, to: &Path) -> Result<(), String> {
-    // On Windows a virus scanner may have one of the new files open for a moment.
-    let until = Instant::now() + Duration::from_secs(3);
-    while let Err(e) = std::fs::rename(half, to) {
-        if to.exists() || Instant::now() > until {
-            return Err(format!("{}: {e}", to.display()));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(())
 }
 
 /// Copies the region files of `from` into `to`, which is there, as [`copy_file`] does. The copies

@@ -289,7 +289,7 @@ mod tests {
     use bevy_platform::collections::HashMap;
 
     /// The chunks the game has, and the coarser ones.
-    const SIZES: [usize; 2] = [CHUNK, 34];
+    const SIZES: [usize; 2] = [CHUNK, 64];
 
     /// A wavy ground with a tunnel through the seam plane (`x = size − 2`), as a
     /// density at world `p` sampled `step` apart, over nodes of `size` samples a side.
