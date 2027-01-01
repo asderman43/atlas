@@ -18,7 +18,7 @@ const PLANE: i32 = (N * N) as i32;
 #[target_feature(enable = "avx2")]
 pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out: &mut Out) {
     let (total, room) = (v.total, v.total + 8);
-    debug_assert!(v.edges[..total].iter().all(|&e| [e % 64, e / 64 % 64, e / 4096].iter().all(|c| (2..=62).contains(c))));
+    debug_assert!(v.edges[..total].iter().all(|&e| [e % N as u32, e / N as u32 % N as u32, e / (N * N) as u32].iter().all(|&c| (FIRST..=LAST).contains(&(c as usize)))));
     assert!(v.edges.len() >= room && v.uses.len() >= room);
     assert!(buffer.samples().len() == N * N * N && v.normals.len() >= room);
     assert!(out.positions.capacity() >= room && out.normals.capacity() >= room && out.weights.iter().all(|w| w.capacity() >= room));
@@ -35,7 +35,7 @@ pub(super) unsafe fn fill(buffer: &VoxelBuffer, light: i8, v: &mut Vertices, out
         hi: [_mm256_set1_ps(f32::NEG_INFINITY); 3],
     };
     // SAFETY: there is room for eight more than all, and every sample read is in the buffer: an
-    // edge's ends are 2 to 62 along each axis. What the last eight of a run make too many of is
+    // edge's ends are `FIRST` to `LAST` along each axis. What the last eight of a run make too many of is
     // written over by the next.
     unsafe {
         for z in FIRST..=LAST {
@@ -83,6 +83,19 @@ struct To {
     light: i8,
     lo: [__m256; 3],
     hi: [__m256; 3],
+}
+
+/// Where samples `x + N y + N² z` are. All in floats, which have them exactly; half a sample on,
+/// so that a whole number of rows isn't rounded under itself.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn place(at: __m256i) -> [__m256; 3] {
+    let (n, per, half) = (_mm256_set1_ps(N as f32), _mm256_set1_ps(1.0 / N as f32), _mm256_set1_ps(0.5));
+    let rows_of = |v: __m256| _mm256_floor_ps(_mm256_mul_ps(_mm256_add_ps(v, half), per));
+    let at = _mm256_cvtepi32_ps(at);
+    let row = rows_of(at);
+    let z = rows_of(row);
+    [_mm256_sub_ps(at, _mm256_mul_ps(row, n)), _mm256_sub_ps(row, _mm256_mul_ps(z, n)), z]
 }
 
 /// The density in the lower half of each lane, as a number.
@@ -162,8 +175,7 @@ impl To {
             let (a, b) = (density(first), density(second));
             let t = _mm256_div_ps(_mm256_sub_ps(_mm256_set1_ps(CROSSING), a), _mm256_sub_ps(b, a));
 
-            let low = _mm256_set1_epi32(63);
-            let mut p = [_mm256_cvtepi32_ps(_mm256_and_si256(edge, low)), _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<6>(edge), low)), _mm256_cvtepi32_ps(_mm256_srli_epi32::<12>(edge))];
+            let mut p = place(edge);
             p[AXIS] = _mm256_add_ps(p[AXIS], t);
             for (k, p) in p.iter().enumerate() {
                 self.lo[k] = _mm256_min_ps(self.lo[k], _mm256_blendv_ps(self.lo[k], *p, real));

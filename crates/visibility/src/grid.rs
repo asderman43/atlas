@@ -3,8 +3,7 @@
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use atlas_voxel::APRON;
-use atlas_world::{lod::{NodeKey, LEVELS}, terrain::STRIDE};
+use atlas_world::lod::{NodeKey, LEVELS};
 
 /// Chunks a side, of each level, round the eye. A chunk is drawn at a level only
 /// within about four of its sizes, so this holds them all with room to move.
@@ -42,8 +41,7 @@ impl Grid {
         let first = std::array::from_fn(|l| NodeKey::holding(at, l as u8).index - SIDE / 2);
         let mut out = Grid { first, ids: vec![NONE; (SIDE * SIDE * SIDE) as usize * LEVELS as usize + 1], away: HashMap::default(), origin: at, found: Vec::with_capacity(keys.len()) };
         for (i, k) in keys.iter().enumerate() {
-            let size = (STRIDE as i32) << k.level;
-            out.found.push(Found { id: i, level: k.level, lo: (k.index * size + APRON as i32 - at).as_vec3(), size: size as f32 });
+            out.found.push(Found { id: i, level: k.level, lo: (k.min() - at).as_vec3(), size: k.size() as f32 });
             if let Some(j) = out.slot(k.level, k.index) {
                 out.ids[j] = i as u16;
             } else {
@@ -78,17 +76,16 @@ impl Grid {
         std::array::from_fn(|axis| std::array::from_fn(|l| self.first.get(l).map_or(0, |f| f[axis])))
     }
 
-    /// Where lines are measured from, in finest chunks, and the samples left over.
-    pub(crate) fn split(&self) -> (IVec3, IVec3) {
-        let (at, side) = (self.origin - APRON as i32, IVec3::splat(STRIDE as i32));
-        (at.div_euclid(side), at.rem_euclid(side))
+    /// The finest chunk holding [`Grid::origin`], where in it that lies, and such a chunk's side.
+    pub(crate) fn split(&self) -> (IVec3, IVec3, i32) {
+        let k = NodeKey::holding(self.origin, 0);
+        (k.index, self.origin - k.min(), k.size())
     }
 
     /// The chunk holding `p` (from [`Grid::origin`]); looked for first at `level`.
     pub fn find(&self, p: Vec3, level: u8) -> Option<Found> {
-        let q = p.floor().as_ivec3() + self.origin - APRON as i32;
         // One division; every level's place is a shift away.
-        let fine = q.div_euclid(IVec3::splat(STRIDE as i32));
+        let fine = NodeKey::holding(p.floor().as_ivec3() + self.origin, 0).index;
         let at = |l: u8| {
             if l >= LEVELS {
                 return None;

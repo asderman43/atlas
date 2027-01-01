@@ -6,8 +6,6 @@ use bevy_math::prelude::*;
 use atlas_mesh::Masks;
 use atlas_voxel::APRON;
 
-use crate::CELLS;
-
 const N: usize = 4;
 const NONE: u8 = u8::MAX;
 
@@ -18,11 +16,13 @@ pub struct Crests([[u8; 3]; N * N]);
 impl Crests {
     pub fn of(masks: &Masks) -> Crests {
         let mut out = [[NONE; 3]; N * N];
-        let side = CELLS / N;
+        let cells = masks.size() - 2 * APRON;
+        // The columns along an axis differ by a cell where the cells don't divide by them.
+        let from = |column: usize| column * cells / N;
         for (i, crest) in out.iter_mut().enumerate() {
-            let (x0, z0) = (i % N * side, i / N * side);
-            let bits = ((1u64 << side) - 1) << (x0 + APRON);
-            *crest = (0..CELLS).rev().find_map(|y| (z0..z0 + side).find_map(|z| {
+            let (x0, x1, z0, z1) = (from(i % N), from(i % N + 1), from(i / N), from(i / N + 1));
+            let bits = ((1u64 << (x1 - x0)) - 1) << (x0 + APRON);
+            *crest = (0..cells).rev().find_map(|y| (z0..z1).find_map(|z| {
                 let top = masks.row(y + APRON, z + APRON) & !masks.row(y + APRON + 1, z + APRON) & bits;
                 (top != 0).then(|| [(top.trailing_zeros() as usize - APRON) as u8, y as u8, z as u8])
             })).unwrap_or([NONE; 3]);
@@ -47,16 +47,23 @@ impl Crests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_voxel::{Material, Sample, VoxelBuffer};
+    use atlas_voxel::{Material, Sample, VoxelBuffer, CHUNK};
 
     #[test]
     fn a_peak_is_its_columns_crest() {
-        let solid = |x: usize, y: usize, z: usize| y < 20 || (x == 40 && z == 9 && y < 50);
-        let masks = Masks::of_buffer(&VoxelBuffer::from_fn(64, |x, y, z| if solid(x, y, z) { Sample::new(255, Material::Stone) } else { Sample::AIR }));
-        let c = Crests::of(&masks);
-        // Column (2, 0): samples 38, 7 in from the apron.
-        assert_eq!(c.pick(2.5 / 16.0), Some(Vec3::new(38.0, 47.0, 7.0)));
-        assert_eq!(c.pick(0.0).unwrap().y, 17.0);
-        assert_eq!(c.highest(Vec3::new(-100.0, 20.0, 7.0)), Some(Vec3::new(38.0, 47.0, 7.0)));
+        for size in [CHUNK, 34] {
+            let cells = size - 2 * APRON;
+            let (floor, tall, at) = (size / 4, size - 14, cells * 5 / 8);
+            // One in the third column, and one in the far corner.
+            let peak = |x: usize, z: usize| (x == at + APRON && z == 8) || (x == cells + 1 && z == cells + 1);
+            let solid = |x: usize, y: usize, z: usize| y < floor || (peak(x, z) && y < tall);
+            let masks = Masks::of_buffer(&VoxelBuffer::from_fn(size, |x, y, z| if solid(x, y, z) { Sample::new(255, Material::Stone) } else { Sample::AIR }));
+            let c = Crests::of(&masks);
+            let top = (tall - 1 - APRON) as f32;
+            assert_eq!(c.pick(2.5 / 16.0), Some(Vec3::new(at as f32, top, 6.0)), "{size} a side");
+            assert_eq!(c.pick(15.5 / 16.0), Some(Vec3::new(cells as f32 - 1.0, top, cells as f32 - 1.0)), "{size} a side");
+            assert_eq!(c.pick(0.0).unwrap().y, (floor - 1 - APRON) as f32);
+            assert_eq!(c.highest(Vec3::new(-100.0, floor as f32, 6.0)), Some(Vec3::new(at as f32, top, 6.0)), "{size} a side");
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! Sky light as bits: the same light as `atlas_world::light` spreads sample by sample, a row of
-//! 64 samples at a time, from the chunk's [`Masks`].
+//! samples at a time, from the chunk's [`Masks`].
 //!
 //! Open samples under open sky have [`FULL`] light; it spreads through open samples, a level
 //! less for each. Most chunks need none of that: all open samples lie under the sky, or none.

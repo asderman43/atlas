@@ -7,15 +7,21 @@
 //! block they are in, so a chunk costs what its surface does: 8 bytes for each 4³ samples
 //! it passes through.
 //!
+//! A chunk's buffer may be smaller than the 64³: past its last sample, on each axis, that one
+//! is repeated. No line asks of what lies wholly beyond it, and none of that has a leaf.
+//!
 //! A line steps by the largest block that is all air. It stops in the first sample that
 //! is solid, taken as a cube round it: half a cell from the mesh at most.
 
 use bevy_math::{prelude::*, Vec3A};
 
 use atlas_mesh::Masks;
-use atlas_voxel::APRON;
+use atlas_voxel::{APRON, CHUNK};
 
 use crate::Pass;
+
+/// The highest place of a line, as [`Words::pass`] keeps them: just inside the buffer's last sample.
+pub(crate) const TOP: f32 = 64.0 + CHUNK as f32 - 0.001;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -43,11 +49,15 @@ pub struct Words {
     leaves: Box<[u64]>,
 }
 
-/// The 4³ samples from `lo` on.
+/// The 4³ samples from `lo` on; past the buffer's last one, on each axis, that one again.
 fn leaf(masks: &Masks, lo: [usize; 3]) -> u64 {
+    let last = masks.size() - 1;
     let mut out = 0;
     for i in 0..16 {
-        out |= (masks.row(lo[1] + (i & 3), lo[2] + (i >> 2)) >> lo[0] & 15) << (4 * i);
+        let row = masks.row((lo[1] + (i & 3)).min(last), (lo[2] + (i >> 2)).min(last));
+        // The last sample's bit, on to the top.
+        let row = row | 0u64.wrapping_sub(row >> last & 1) << last;
+        out |= (row >> lo[0] & 15) << (4 * i);
     }
     out
 }
@@ -110,13 +120,15 @@ impl Words {
             let mut block = Block { first: leaves.len() as u64, ..Block::default() };
             for j in 0..64 {
                 let p = place(j);
-                match leaf(masks, [at[0] + p[0] * 4, at[1] + p[1] * 4, at[2] + p[2] * 4]) {
-                    0 => {}
+                let lo = [at[0] + p[0] * 4, at[1] + p[1] * 4, at[2] + p[2] * 4];
+                match leaf(masks, lo) {
                     u64::MAX => block.rock |= 1 << j,
-                    some => {
+                    // One wholly past the buffer is never asked of: left as air.
+                    some if some != 0 && lo.iter().all(|&v| v < masks.size()) => {
                         block.mixed |= 1 << j;
                         leaves.push(some);
                     }
+                    _ => {}
                 }
             }
             if block.rock == u64::MAX {
@@ -154,7 +166,7 @@ impl Words {
         let still = d.cmpeq(Vec3A::ZERO);
         let (blocks, leaves) = (&self.blocks[..], &self.leaves[..]);
         let root = blocks[0];
-        let place = |t: f32| (a + d * (t + 1e-3)).clamp(Vec3A::splat(64.0), Vec3A::splat(127.999));
+        let place = |t: f32| (a + d * (t + 1e-3)).clamp(Vec3A::splat(64.0), Vec3A::splat(TOP));
         // Nothing but air in the box round the whole way.
         if (root.rock | root.mixed) & span(place(0.0).to_array().map(f32::to_bits), place(length).to_array().map(f32::to_bits), 21) == 0 {
             return Pass::default();
@@ -235,18 +247,18 @@ impl Words {
 
     /// Whether `p` (owned cells) is in rock: in the cube round a solid sample, as lines take it.
     pub fn solid_at(&self, p: Vec3) -> bool {
-        self.solid((p + APRON as f32 + 0.5).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(63)).as_uvec3())
+        self.solid((p + APRON as f32 + 0.5).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(CHUNK as i32 - 1)).as_uvec3())
     }
 
     /// Whether the chunk is solid at `p` (owned cells) or a cell beside it.
     pub fn solid_by(&self, p: Vec3) -> bool {
-        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
+        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(CHUNK as i32 - 2)).as_uvec3();
         (0..8).any(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2)))
     }
 
     /// Whether the surface passes the cell holding `p` (owned cells).
     pub fn cut_by(&self, p: Vec3) -> bool {
-        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(62)).as_uvec3();
+        let c = (p + APRON as f32).floor().as_ivec3().clamp(IVec3::ZERO, IVec3::splat(CHUNK as i32 - 2)).as_uvec3();
         let solid = (0..8).filter(|i| self.solid(c + UVec3::new(i & 1, i >> 1 & 1, i >> 2))).count();
         (1..8).contains(&solid)
     }
@@ -271,7 +283,8 @@ impl Words {
             return None;
         }
         let (i, j) = (place(i.trailing_zeros() as usize), place(mixed.trailing_zeros() as usize));
-        let at = |k: usize| (i[k] * 16 + j[k] * 4) as f32 + random[k + 1] * 4.0 - APRON as f32 - 0.5;
+        // (A leaf may reach past the buffer.)
+        let at = |k: usize| ((i[k] * 16 + j[k] * 4) as f32 + random[k + 1] * 4.0).min(CHUNK as f32) - APRON as f32 - 0.5;
         Some(Vec3::new(at(0), at(1), at(2)))
     }
 }
@@ -281,81 +294,110 @@ mod tests {
     use super::*;
     use atlas_voxel::{Material, Sample, VoxelBuffer};
 
-    fn blobs(seed: u32, n: usize) -> Masks {
+    /// The chunks the game has, and the coarser ones.
+    const SIZES: [usize; 2] = [CHUNK, 34];
+
+    fn masks(size: usize, solid: impl Fn(Vec3) -> bool) -> Masks {
+        Masks::of_buffer(&VoxelBuffer::from_fn(size, |x, y, z| if solid(Vec3::new(x as f32, y as f32, z as f32)) { Sample::new(255, Material::Stone) } else { Sample::AIR }))
+    }
+
+    fn blobs(size: usize, seed: u32, n: usize) -> Masks {
         let mut s = seed;
         let mut next = move || {
             s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (s >> 8) as f32 / (1 << 24) as f32
         };
-        let balls: Vec<(Vec3, f32)> = (0..n).map(|_| (Vec3::new(next(), next(), next()) * 64.0, 1.0 + next() * 12.0)).collect();
-        let solid = |p: Vec3| balls.iter().any(|b| b.0.distance(p) < b.1);
-        Masks::of_buffer(&VoxelBuffer::from_fn(64, |x, y, z| if solid(Vec3::new(x as f32, y as f32, z as f32)) { Sample::new(255, Material::Stone) } else { Sample::AIR }))
+        let scale = size as f32 / 64.0;
+        let balls: Vec<(Vec3, f32)> = (0..n).map(|_| (Vec3::new(next(), next(), next()) * size as f32, (1.0 + next() * 12.0) * scale)).collect();
+        masks(size, |p| balls.iter().any(|b| b.0.distance(p) < b.1))
     }
 
     /// Every line stops where the samples say, walked a cube at a time.
     #[test]
     fn lines_stop_where_the_samples_say() {
-        let (mut stopped, mut passed) = (0, 0);
-        for seed in 1..9 {
-            let masks = blobs(seed, seed as usize * 4);
-            let words = Words::of(&masks);
-            let mut s = seed;
-            let mut next = || {
-                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (s >> 8) as f32 / (1 << 24) as f32
-            };
-            for _ in 0..4000 {
-                let (a, b) = (Vec3::new(next(), next(), next()) * 60.0, Vec3::new(next(), next(), next()) * 60.0);
-                let (d, length) = ((b - a).normalize(), a.distance(b));
-                let pass = words.pass(a, d, length, true);
-                // In small steps: a cube only grazed may go either way.
-                let deep = |by: f32| (0..(length * 40.0) as usize).any(|i| {
-                    let p = a + d * (i as f32 / 40.0) + 2.5;
-                    let c = p.as_uvec3();
-                    let f = p - p.floor();
-                    masks.row(c.y as usize, c.z as usize) >> c.x & 1 != 0 && f.min(1.0 - f).min_element() > by
-                });
-                let near = || (0..=(length * 40.0) as usize + 1).any(|i| (0..8).any(|k| {
-                    let off = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32) * 0.1 - 0.05;
-                    let c = (a + d * (i as f32 / 40.0) + 2.5 + off).as_uvec3().min(UVec3::splat(63));
-                    masks.row(c.y as usize, c.z as usize) >> c.x & 1 != 0
-                }));
-                if deep(0.05) {
-                    assert!(pass.stops, "{a} to {b} passes rock");
-                    stopped += 1;
-                } else if !near() {
-                    assert!(!pass.stops, "{a} to {b} stops in air");
-                    passed += 1;
+        for size in SIZES {
+            let (mut stopped, mut passed) = (0, 0);
+            let cells = (size - 2 * APRON) as f32;
+            for seed in 1..9 {
+                let masks = blobs(size, seed, seed as usize * 4);
+                let words = Words::of(&masks);
+                let mut s = seed;
+                let mut next = || {
+                    s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (s >> 8) as f32 / (1 << 24) as f32
+                };
+                for _ in 0..4000 {
+                    let (a, b) = (Vec3::new(next(), next(), next()) * cells, Vec3::new(next(), next(), next()) * cells);
+                    let (d, length) = ((b - a).normalize(), a.distance(b));
+                    let pass = words.pass(a, d, length, true);
+                    // In small steps: a cube only grazed may go either way.
+                    let deep = |by: f32| (0..(length * 40.0) as usize).any(|i| {
+                        let p = a + d * (i as f32 / 40.0) + 2.5;
+                        let c = p.as_uvec3();
+                        let f = p - p.floor();
+                        masks.row(c.y as usize, c.z as usize) >> c.x & 1 != 0 && f.min(1.0 - f).min_element() > by
+                    });
+                    let near = || (0..=(length * 40.0) as usize + 1).any(|i| (0..8).any(|k| {
+                        let off = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32) * 0.1 - 0.05;
+                        let c = (a + d * (i as f32 / 40.0) + 2.5 + off).as_uvec3().min(UVec3::splat(size as u32 - 1));
+                        masks.row(c.y as usize, c.z as usize) >> c.x & 1 != 0
+                    }));
+                    if deep(0.05) {
+                        assert!(pass.stops, "{size} a side: {a} to {b} passes rock");
+                        stopped += 1;
+                    } else if !near() {
+                        assert!(!pass.stops, "{size} a side: {a} to {b} stops in air");
+                        passed += 1;
+                    }
                 }
             }
+            assert!(stopped > 1000 && passed > 1000, "{size} a side: {stopped} {passed}");
         }
-        assert!(stopped > 1000 && passed > 1000, "{stopped} {passed}");
     }
 
     #[test]
     fn it_holds_every_sample() {
-        for seed in 1..6 {
-            let masks = blobs(seed * 11, 3 * seed as usize);
-            let words = Words::of(&masks);
-            for i in 0..64 * 64 * 64u32 {
-                let s = UVec3::new(i & 63, i >> 6 & 63, i >> 12);
-                assert_eq!(words.solid(s), masks.row(s.y as usize, s.z as usize) >> s.x & 1 != 0, "{s}");
+        for size in SIZES {
+            for seed in 1..6 {
+                let masks = blobs(size, seed * 11, 3 * seed as usize);
+                let words = Words::of(&masks);
+                let n = size as u32;
+                for i in 0..n * n * n {
+                    let s = UVec3::new(i % n, i / n % n, i / (n * n));
+                    assert_eq!(words.solid(s), masks.row(s.y as usize, s.z as usize) >> s.x & 1 != 0, "{size} a side: {s}");
+                }
             }
+        }
+    }
+
+    /// A buffer smaller than the tree is repeated on to its edge: rock stays rock, and what has
+    /// no sample of the buffer makes no leaf.
+    #[test]
+    fn past_the_buffer_nothing_costs() {
+        for size in SIZES {
+            let rock = Words::of(&masks(size, |_| true));
+            assert_eq!(rock.bytes(), size_of::<Block>(), "{size} a side");
+            assert!(rock.solid(UVec3::splat(63)), "{size} a side");
+            // A floor: one layer of leaves, as many a side as have a sample of the buffer.
+            let floor = Words::of(&masks(size, |p| p.y < 17.0));
+            assert_eq!(floor.leaves.len(), size.div_ceil(4).pow(2), "{size} a side");
         }
     }
 
     #[test]
     fn picks_lie_where_rock_and_air_mix() {
-        let masks = blobs(5, 6);
-        let words = Words::of(&masks);
-        for i in 0..500 {
-            let r = |k: u32| (i as f32 * 0.618_034 * (k + 1) as f32).fract();
-            let p = words.pick([r(0), r(1), r(2), r(3)]).unwrap() + 2.5;
-            let lo = (p / 4.0).floor().as_uvec3() * 4;
-            let leaf = leaf(&masks, lo.to_array().map(|v| v as usize));
-            assert!(leaf != 0 && leaf != u64::MAX, "{p}");
+        for size in SIZES {
+            let masks = blobs(size, 5, 6);
+            let words = Words::of(&masks);
+            for i in 0..500 {
+                let r = |k: u32| (i as f32 * 0.618_034 * (k + 1) as f32).fract();
+                let p = words.pick([r(0), r(1), r(2), r(3)]).unwrap() + 2.5;
+                let lo = (p / 4.0).floor().as_uvec3() * 4;
+                let leaf = leaf(&masks, lo.to_array().map(|v| v as usize));
+                assert!(leaf != 0 && leaf != u64::MAX, "{size} a side: {p}");
+            }
+            let air = Words::of(&blobs(size, 1, 0));
+            assert!(air.pick([0.3; 4]).is_none() && air.bytes() == size_of::<Block>());
         }
-        let air = Words::of(&blobs(1, 0));
-        assert!(air.pick([0.3; 4]).is_none() && air.bytes() == size_of::<Block>());
     }
 }

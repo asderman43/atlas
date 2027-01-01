@@ -30,7 +30,7 @@
 //!
 //! The fine node builds the patches, one per face, for the game to show
 //! only while the node across that face is one level coarser: it has its
-//! fine samples, and the coarse samples on a face are few (31², generated
+//! fine samples, and the coarse samples on a face are few (a quarter as many, generated
 //! at the coarse step by the world crate).
 
 mod packed;
@@ -284,15 +284,18 @@ fn each_triangle(fine: &Sheet, coarse: &Sheet, size: usize, face: usize, mut out
 mod tests {
     use super::*;
     use crate::flying_edges;
-    use atlas_voxel::{density_from_distance, Material};
+    use atlas_voxel::{density_from_distance, Material, CHUNK};
     use bevy_math::IVec3;
     use bevy_platform::collections::HashMap;
 
-    const SIZE: usize = 64;
+    /// The chunks the game has, and the coarser ones.
+    const SIZES: [usize; 2] = [CHUNK, 34];
 
-    /// A wavy ground with a tunnel through the seam plane (`x = 62`), as a
-    /// density at world `p` sampled `step` apart.
-    fn field(p: Vec3, step: f32) -> Sample {
+    /// A wavy ground with a tunnel through the seam plane (`x = size − 2`), as a
+    /// density at world `p` sampled `step` apart, over nodes of `size` samples a side.
+    fn field(p: Vec3, step: f32, size: usize) -> Sample {
+        // The shapes are given for 64.
+        let (p, step) = (p * (64.0 / size as f32), step * (64.0 / size as f32));
         let ground = 30.0 + 7.0 * (p.x / 9.0).sin() + 5.0 * (p.z / 6.0).cos() - p.y;
         let tunnel = ((p.y - 22.0).powi(2) + (p.z - 31.0).powi(2)).sqrt() - 4.5;
         // Solid under the ground and outside the tunnel.
@@ -302,27 +305,29 @@ mod tests {
     }
 
     /// A node's buffer: sample `i` at world `origin + i·step`.
-    fn buffer(origin: IVec3, step: i32, f: impl Fn(Vec3, f32) -> Sample) -> VoxelBuffer {
-        let mut samples = Vec::with_capacity(SIZE * SIZE * SIZE);
-        for z in 0..SIZE {
-            for y in 0..SIZE {
-                for x in 0..SIZE {
+    fn buffer(size: usize, origin: IVec3, step: i32, f: impl Fn(Vec3, f32, usize) -> Sample) -> VoxelBuffer {
+        let mut samples = Vec::with_capacity(size * size * size);
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
                     let p = origin + IVec3::new(x as i32, y as i32, z as i32) * step;
-                    samples.push(f(p.as_vec3(), step as f32));
+                    samples.push(f(p.as_vec3(), step as f32, size));
                 }
             }
         }
-        VoxelBuffer::from_samples(samples, SIZE)
+        VoxelBuffer::from_samples(samples, size)
     }
 
-    /// The coarse node across the fine node's `+x` face: owning world
-    /// `x = 62..182`, its lattice on every other fine sample of the face.
-    const COARSE_ORIGIN: IVec3 = IVec3::new(58, -2, -2);
+    /// The first sample of the coarse node across the fine node's `+x` face: it owns world `x` from
+    /// `size − 2` on, its lattice on every other fine sample of the face.
+    fn coarse_origin(size: usize) -> IVec3 {
+        IVec3::new(size as i32 - 6, -2, -2)
+    }
 
     fn coarse_sheet(coarse: &VoxelBuffer) -> Sheet {
-        // Its samples on the plane over the fine face: buffer x = 2
-        // (world 62), y and z 2..=32 (world 2..=62).
-        let n = (SIZE - 2 * APRON) / 2 + 1;
+        // Its samples on the plane over the fine face: buffer x = 2, y and z from 2
+        // to half the fine face on.
+        let n = (coarse.size() - 2 * APRON) / 2 + 1;
         let mut samples = Vec::with_capacity(n * n);
         for j in 0..n {
             for i in 0..n {
@@ -342,10 +347,11 @@ mod tests {
     /// over the fine face's inside, as directed edges between quantised
     /// points, edges split at any point of another lying on them (the
     /// patch's pieces meet with T-junctions): each must have its reverse.
-    fn assert_closed(fine: &Surface, coarse: &Surface, patch: &Surface) {
+    fn assert_closed(size: usize, fine: &Surface, coarse: &Surface, patch: &Surface) {
         let mut edges: Vec<(IVec3, IVec3)> = Vec::new();
-        let plane = key(Vec3::splat(62.0)).x;
-        let (lo, hi) = (key(Vec3::splat(2.0)).y, key(Vec3::splat(62.0)).y);
+        let far = Vec3::splat((size - APRON) as f32);
+        let plane = key(far).x;
+        let (lo, hi) = (key(Vec3::splat(APRON as f32)).y, key(far).y);
         let mut add = |s: &Surface, to_world: &dyn Fn(Vec3) -> Vec3| {
             for t in s.indices.as_chunks::<3>().0 {
                 let p = t.map(|i| key(to_world(s.positions[i as usize])));
@@ -361,7 +367,7 @@ mod tests {
             }
         };
         add(fine, &|p| p);
-        add(coarse, &|p| COARSE_ORIGIN.as_vec3() + p * 2.0);
+        add(coarse, &|p| coarse_origin(size).as_vec3() + p * 2.0);
         add(patch, &|p| p);
         // Split each edge at the points lying on it.
         let points: Vec<IVec3> = edges.iter().flat_map(|&(a, b)| [a, b]).collect::<bevy_platform::collections::HashSet<_>>().into_iter().collect();
@@ -387,44 +393,52 @@ mod tests {
         assert!(open.is_empty(), "{} directed edges unmatched in the seam plane, e.g. {:?}", count.iter().filter(|(&(a, b), &n)| count.get(&(b, a)).copied().unwrap_or(0) != n).count(), open);
     }
 
-    fn fine_and_coarse(coarse_field: impl Fn(Vec3, f32) -> Sample) -> (VoxelBuffer, VoxelBuffer) {
-        (buffer(IVec3::ZERO, 1, field), buffer(COARSE_ORIGIN, 2, coarse_field))
+    fn fine_and_coarse(size: usize, coarse_field: impl Fn(Vec3, f32, usize) -> Sample) -> (VoxelBuffer, VoxelBuffer) {
+        (buffer(size, IVec3::ZERO, 1, field), buffer(size, coarse_origin(size), 2, coarse_field))
     }
 
     #[test]
     fn the_patch_closes_the_seam_to_a_coarser_node() {
-        let (fine, coarse) = fine_and_coarse(field);
-        let fine_mesh = flying_edges::mesh_chunk(&fine);
-        let coarse_mesh = flying_edges::mesh_chunk(&coarse);
-        let mut patch = Surface::default();
-        let n = add_patch(&mut patch, &fine, 1, &coarse_sheet(&coarse));
-        assert!(n > 0, "the contours differ, so there is a gap to fill");
-        assert_closed(&fine_mesh, &coarse_mesh, &patch);
+        for size in SIZES {
+            let (fine, coarse) = fine_and_coarse(size, field);
+            let fine_mesh = flying_edges::mesh_chunk(&fine);
+            let coarse_mesh = flying_edges::mesh_chunk(&coarse);
+            let mut patch = Surface::default();
+            let n = add_patch(&mut patch, &fine, 1, &coarse_sheet(&coarse));
+            assert!(n > 0, "{size} a side: the contours differ, so there is a gap to fill");
+            assert_closed(size, &fine_mesh, &coarse_mesh, &patch);
+        }
     }
 
     #[test]
     fn the_patch_closes_the_seam_whatever_the_coarse_samples() {
         // Coarse samples unrelated to the fine ones: noise, so signs
         // disagree everywhere, as caves only the fine level has do.
-        let (fine, coarse) = fine_and_coarse(|p, _| {
-            let h = (p.x as i32).wrapping_mul(73_856_093) ^ (p.y as i32).wrapping_mul(19_349_663) ^ (p.z as i32).wrapping_mul(83_492_791);
-            Sample::new((h as u32 >> 8) as u8, Material::Stone)
-        });
-        let mut patch = Surface::default();
-        add_patch(&mut patch, &fine, 1, &coarse_sheet(&coarse));
-        assert_closed(&flying_edges::mesh_chunk(&fine), &flying_edges::mesh_chunk(&coarse), &patch);
+        for size in SIZES {
+            let (fine, coarse) = fine_and_coarse(size, |p, _, _| {
+                let h = (p.x as i32).wrapping_mul(73_856_093) ^ (p.y as i32).wrapping_mul(19_349_663) ^ (p.z as i32).wrapping_mul(83_492_791);
+                Sample::new((h as u32 >> 8) as u8, Material::Stone)
+            });
+            let mut patch = Surface::default();
+            add_patch(&mut patch, &fine, 1, &coarse_sheet(&coarse));
+            assert_closed(size, &flying_edges::mesh_chunk(&fine), &flying_edges::mesh_chunk(&coarse), &patch);
+        }
     }
 
     #[test]
     fn no_patch_where_both_sides_agree_everywhere() {
-        let all = |solid: bool| Sheet { n: 61, samples: vec![Sample::new(if solid { 255 } else { 0 }, Material::Stone); 61 * 61] };
-        let coarse = |solid: bool| Sheet { n: 31, samples: vec![Sample::new(if solid { 255 } else { 0 }, Material::Stone); 31 * 31] };
-        assert!(patch(&all(true), &coarse(true)).is_empty());
-        assert!(patch(&all(false), &coarse(false)).is_empty());
-        // One side solid, the other not: the whole face, facing the air.
-        let whole = patch(&all(true), &coarse(false));
-        assert!((whole.iter().map(|p| area(&p.corners)).sum::<f32>() - 3600.0).abs() < 1e-2);
-        assert!(whole.iter().all(|p| p.fine_solid));
+        for size in SIZES {
+            let sheet = |n: usize, solid: bool| Sheet { n, samples: vec![Sample::new(if solid { 255 } else { 0 }, Material::Stone); n * n] };
+            let cells = size - 2 * APRON;
+            let all = |solid| sheet(cells + 1, solid);
+            let coarse = |solid| sheet(cells / 2 + 1, solid);
+            assert!(patch(&all(true), &coarse(true)).is_empty());
+            assert!(patch(&all(false), &coarse(false)).is_empty());
+            // One side solid, the other not: the whole face, facing the air.
+            let whole = patch(&all(true), &coarse(false));
+            assert!((whole.iter().map(|p| area(&p.corners)).sum::<f32>() - (cells * cells) as f32).abs() < 1e-2, "{size} a side");
+            assert!(whole.iter().all(|p| p.fine_solid));
+        }
     }
 
     #[test]

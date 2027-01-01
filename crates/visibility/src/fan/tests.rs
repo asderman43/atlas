@@ -1,5 +1,5 @@
 use super::*;
-use atlas_voxel::{Material, Sample, VoxelBuffer};
+use atlas_voxel::{Material, Sample, VoxelBuffer, CHUNK};
 use bevy_platform::collections::HashSet;
 
 fn key(x: i32, y: i32, z: i32) -> NodeKey {
@@ -7,9 +7,9 @@ fn key(x: i32, y: i32, z: i32) -> NodeKey {
 }
 
 fn masks(k: NodeKey, solid: &dyn Fn(Vec3) -> bool) -> Result<Arc<Masks>, bool> {
-    let b = VoxelBuffer::from_fn(64, |x, y, z| if solid(k.to_world(Vec3::new(x as f32, y as f32, z as f32))) { Sample::new(255, Material::Stone) } else { Sample::AIR });
+    let b = VoxelBuffer::from_fn(CHUNK, |x, y, z| if solid(k.to_world(Vec3::new(x as f32, y as f32, z as f32))) { Sample::new(255, Material::Stone) } else { Sample::AIR });
     let m = Masks::of_buffer(&b);
-    if (0..63).any(|z| (0..63).any(|y| m.cut(y, z) != 0)) { Ok(Arc::new(m)) } else { Err(m.row(5, 5) != 0) }
+    if (0..CHUNK - 1).any(|z| (0..CHUNK - 1).any(|y| m.cut(y, z) != 0)) { Ok(Arc::new(m)) } else { Err(m.row(5, 5) != 0) }
 }
 
 /// A fan over chunks `0..n`, which builds what is asked for, as the game does, and
