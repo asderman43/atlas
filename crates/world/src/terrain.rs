@@ -4,8 +4,7 @@ use bevy_math::prelude::*;
 
 use atlas_voxel::{chunk_stride, density_from_distance, Material, Sample, VoxelBuffer, APRON, CROSSING, ISO};
 
-/// Samples per axis of a chunk buffer, apron included.
-pub const CHUNK: usize = 64;
+pub use atlas_voxel::{CHUNK, VOXEL};
 
 /// Sample stride between chunk buffers: each chunk owns this many cells per
 /// axis.
