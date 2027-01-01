@@ -18,4 +18,8 @@ A chunk covers the ground it did, 60 units at level 0, with 30 cells of 2 units 
 **What else was offered.** Full detail close by and half further out (`SPLIT` at 0.5): 24 to 42 % less ground instead of some
 77. The user chose the same coarseness everywhere.
 
+**Not coarser still.** 15 cells of 4 units (19 samples) was tried on `experiment/quarter-chunks`, and the user stayed with this
+one: ground goes from 27 to 6 MB over the cliff and from 30 to 7 in the hills (*measured*, one run each), main memory not surely at all, but
+mountains lose their peaks, small rock goes, and a pit is 12 units wide at least. 15 cells don't halve between two levels either.
+
 **34 samples, not 32:** two on each side are the neighbours' (`APRON`), and 28 cells don't divide 60 units.
