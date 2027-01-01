@@ -130,12 +130,12 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     progress.stage.store(0, Relaxed);
     if let Some((_, loaded)) = &save {
         let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
-        info!("loaded {}: {} chunks, {edited} with edits{}", world_files(1).path().display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
+        info!("loaded {}: {} chunks, {edited} with edits", world_files(1).path().display(), loaded.chunks.len());
     }
     // The save's time of day is left: there is no day cycle now.
-    let (mut origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
+    let (mut origin, camera, Loaded { mut edits, chunks, felled, torches }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
-        None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
+        None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
     };
     // A replay starts with the window where its path starts, as
     // `follow_camera_with_window` would put it.
@@ -146,10 +146,9 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         let around = LodWindow { chunks: WORLD_CHUNKS, origin };
         origin = around.follow(focus, Some(height)).unwrap_or(around).origin;
     }
-    // Slot 1 holds these chunks as they are (if it was loaded, and in the
-    // current region format: an old one is written whole next time).
+    // Slot 1 holds these chunks as they are (if it was loaded).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
-    if !chunks.is_empty() && !upgraded {
+    if !chunks.is_empty() {
         chunk_saves.synced[0] = Some(chunks.clone());
     }
     chunk_saves.visited = chunks;

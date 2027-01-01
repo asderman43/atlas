@@ -6,11 +6,11 @@
 //! whole; one cut off is thrown away and made again. `copied.txt` lists the names
 //! dealt with: without it, a world deleted later would come back.
 
-use std::{io::Write, path::{Path, PathBuf}, time::Duration};
+use std::{io::Write, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-use atlas_world::{regions::{rename_new, Regions}, save::SaveGame};
+use atlas_world::{regions::Regions, save::SaveGame};
 
-use super::files::{with_suffix, WorldFiles, BEFORE_HALF, FORMAT};
+use super::files::{with_suffix, WorldFiles};
 
 /// Where saves were.
 pub(crate) const OLD: &str = "saves";
@@ -112,7 +112,7 @@ fn copy(save: &Path, to: &Path) -> Result<u64, String> {
 
 /// Throws away what cut-off copies to `to` left. One of another process may still be going on, so
 /// only after a day.
-pub(super) fn clear_cut_off(to: &Path) {
+fn clear_cut_off(to: &Path) {
     let old = |p: &Path| written(p).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(24 * 3600));
     // As earlier builds named it.
     let mut left = vec![with_suffix(to, ".copying")];
@@ -143,18 +143,20 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     let aside = with_suffix(&regions, ".old");
     let from = if !regions.exists() && aside.exists() { aside } else { regions };
     if from.exists() {
-        for (copy, size) in copy_regions(&from, &chunks)? {
-            bytes += size;
-            made.push(copy);
+        for entry in std::fs::read_dir(&from).map_err(|e| at(&from, e))? {
+            let file = entry.map_err(|e| at(&from, e))?.path();
+            if file.extension().is_some_and(|e| e == "bvr") {
+                let copy = chunks.join(file.file_name().expect("a listed file has a name"));
+                bytes += copy_file(&file, &copy)?;
+                made.push(copy);
+            }
         }
     }
     // An unreadable save is copied as it is: loading says what is wrong with it.
     if let Ok(game) = SaveGame::read(save) {
         let saved = std::fs::metadata(save).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::now());
         let name = to.file_name().map_or("world".into(), |n| n.to_string_lossy());
-        // What its files are, or an older game that can read them would refuse the folder.
-        let today = made.len() > 1 && !world.chunks().holds_before_half()?;
-        world.describe_as(&name, if today { FORMAT } else { BEFORE_HALF }, game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
+        world.describe_as(&name, game.seed, &crate::dev::record::utc(saved, " ", ":"))?;
         made.push(half.join("world.yaml"));
     }
     // All that was copied is there, and nothing else.
@@ -170,28 +172,19 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     if made != there {
         return Err(format!("{}: {} files are there, {} were copied", half.display(), there.len(), made.len()));
     }
-    rename_new(half, to)?;
+    // On Windows a virus scanner may have one of the new files open for a moment.
+    let until = Instant::now() + Duration::from_secs(3);
+    while let Err(e) = std::fs::rename(half, to) {
+        if to.exists() || Instant::now() > until {
+            return Err(at(to, e));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     Ok(bytes)
 }
 
-/// Copies the region files of `from` into `to`, which is there, as [`copy_file`] does. The copies
-/// and their sizes.
-pub(super) fn copy_regions(from: &Path, to: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
-    let at = |e: std::io::Error| format!("{}: {e}", from.display());
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(from).map_err(at)? {
-        let file = entry.map_err(at)?.path();
-        if file.extension().is_some_and(|e| e == "bvr") {
-            let copy = to.join(file.file_name().expect("a listed file has a name"));
-            let size = copy_file(&file, &copy)?;
-            out.push((copy, size));
-        }
-    }
-    Ok(out)
-}
-
 /// Copies a file, forces it to disk, reads it back and compares. Its size.
-pub(super) fn copy_file(from: &Path, to: &Path) -> Result<u64, String> {
+fn copy_file(from: &Path, to: &Path) -> Result<u64, String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let bytes = std::fs::read(from).map_err(|e| at(from, e))?;
     let mut file = std::fs::File::create(to).map_err(|e| at(to, e))?;

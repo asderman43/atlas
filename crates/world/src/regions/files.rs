@@ -1,39 +1,15 @@
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
 };
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use super::{before::LAST_OLD, Blob, Regions, MAGIC, REGION, VERSION};
+use super::{Blob, Regions, MAGIC, REGION, VERSION};
 
-/// A chunk as a region file holds it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SavedChunk {
-    pub chunk: IVec3,
-    /// Compressed.
-    pub bytes: Vec<u8>,
-    /// Of its file: says how the bytes are laid out.
-    pub version: u32,
-    /// Whether it holds edits (version 1 didn't say: `false`).
-    pub edited: bool,
-}
-
-/// Gives a finished file or folder the name `to`, which isn't taken.
-pub fn rename_new(from: &Path, to: &Path) -> Result<(), String> {
-    // On Windows a virus scanner may have one of its files open for a moment.
-    let until = Instant::now() + Duration::from_secs(3);
-    while let Err(e) = std::fs::rename(from, to) {
-        if to.exists() || !from.exists() || Instant::now() > until {
-            return Err(format!("{}: {e}", to.display()));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(())
-}
+/// Bytes a chunk has in a file's list.
+const ENTRY: usize = 28;
 
 fn region_of(chunk: IVec3) -> IVec2 {
     chunk.xz().div_euclid(IVec2::splat(REGION))
@@ -49,8 +25,8 @@ impl Regions {
         self.dir.join(format!("r.{}.{}.bvr", r.x, r.y))
     }
 
-    /// Every saved chunk, compressed.
-    pub fn read_all(&self) -> Result<Vec<SavedChunk>, String> {
+    /// Every saved chunk.
+    pub fn read_all(&self) -> Result<Vec<(IVec3, Blob)>, String> {
         self.recover()?;
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -69,41 +45,13 @@ impl Regions {
         Ok(out)
     }
 
-    /// Whether a region file here holds chunks of the old resolution
-    /// (version 1 or 2): such a world is copied before it is saved over.
-    pub fn holds_before_half(&self) -> Result<bool, String> {
-        self.recover()?;
-        let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(at(&self.dir, e)),
-        };
-        for entry in entries {
-            let path = entry.map_err(|e| at(&self.dir, e))?.path();
-            if path.extension().is_none_or(|e| e != "bvr") {
-                continue;
-            }
-            let mut head = Vec::with_capacity(8);
-            std::fs::File::open(&path).and_then(|f| f.take(8).read_to_end(&mut head)).map_err(|e| at(&path, e))?;
-            if head.len() == 8 && head[..4] == MAGIC[..] && u32::from_le_bytes([head[4], head[5], head[6], head[7]]) <= LAST_OLD {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Writes chunks into their region files, keeping the other chunks
-    /// there; not into a world of the old resolution, whose chunks can't lie
-    /// beside today's.
+    /// there.
     /// With `wipe`, the save is a whole world: it is written beside the old
     /// one, which goes only once every file of the new one is there.
     pub fn write(&self, chunks: Vec<(IVec3, Arc<Blob>)>, wipe: bool) -> Result<(), String> {
         self.recover()?;
         if !wipe {
-            if self.holds_before_half()? {
-                return Err(format!("{}: holds chunks of the old resolution, not to be written into", self.dir.display()));
-            }
             return self.write_into(chunks);
         }
         let new = Regions { dir: self.beside_dir("new") };
@@ -117,11 +65,12 @@ impl Regions {
             if old.exists() {
                 std::fs::remove_dir_all(&old).map_err(|e| at(&old, e))?;
             }
-            rename_new(&self.dir, &old)?;
+            std::fs::rename(&self.dir, &old).map_err(|e| at(&self.dir, e))?;
         }
-        rename_new(&new.dir, &self.dir).inspect_err(|_| {
+        std::fs::rename(&new.dir, &self.dir).map_err(|e| {
             // The old world back in its place.
-            let _ = rename_new(&old, &self.dir);
+            let _ = std::fs::rename(&old, &self.dir);
+            at(&self.dir, e)
         })?;
         // The save is in place: what is left of the old one does no harm.
         let _ = std::fs::remove_dir_all(&old);
@@ -154,7 +103,7 @@ impl Regions {
         for (r, new) in by_region {
             let path = self.file(r);
             let mut all: HashMap<IVec3, Arc<Blob>> = if path.exists() {
-                read_region(&path)?.into_iter().map(|s| (s.chunk, Arc::new(Blob { bytes: s.bytes, edited: s.edited }))).collect()
+                read_region(&path)?.into_iter().map(|(c, blob)| (c, Arc::new(blob))).collect()
             } else {
                 HashMap::default()
             };
@@ -165,7 +114,7 @@ impl Regions {
     }
 }
 
-pub(super) fn read_region(path: &Path) -> Result<Vec<SavedChunk>, String> {
+pub(super) fn read_region(path: &Path) -> Result<Vec<(IVec3, Blob)>, String> {
     let err = |e: String| format!("{}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| err(e.to_string()))?;
     let u32_at = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| err("cut short".into()));
@@ -173,24 +122,23 @@ pub(super) fn read_region(path: &Path) -> Result<Vec<SavedChunk>, String> {
         return Err(err("not a region file".into()));
     }
     let version = u32_at(4)?;
-    if !(1..=VERSION).contains(&version) {
+    if version != VERSION {
         return Err(err(format!("region version {version}, expected {VERSION}")));
     }
-    let entry = if version == 1 { 24 } else { 28 };
     let count = u32_at(8)? as usize;
     // Garbage would ask for gigabytes.
-    if count > (bytes.len() - 12) / entry {
+    if count > (bytes.len() - 12) / ENTRY {
         return Err(err("cut short".into()));
     }
     let mut out = Vec::with_capacity(count);
     for k in 0..count {
-        let e = 12 + k * entry;
+        let e = 12 + k * ENTRY;
         let c = IVec3::new(u32_at(e)? as i32, u32_at(e + 4)? as i32, u32_at(e + 8)? as i32);
         let offset = u32_at(e + 12)? as usize | (u32_at(e + 16)? as usize) << 32;
         let len = u32_at(e + 20)? as usize;
-        let edited = version != 1 && u32_at(e + 24)? & 1 != 0;
+        let edited = u32_at(e + 24)? & 1 != 0;
         let blob = offset.checked_add(len).and_then(|end| bytes.get(offset..end)).ok_or_else(|| err("chunk past the end".into()))?;
-        out.push(SavedChunk { chunk: c, bytes: blob.to_vec(), version, edited });
+        out.push((c, Blob { bytes: blob.to_vec(), edited }));
     }
     Ok(out)
 }
@@ -202,7 +150,7 @@ fn write_region(path: &Path, chunks: HashMap<IVec3, Arc<Blob>>) -> Result<(), St
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
-    let mut offset = 12 + chunks.len() * 28;
+    let mut offset = 12 + chunks.len() * ENTRY;
     for (c, blob) in &chunks {
         for v in c.to_array() {
             out.extend_from_slice(&v.to_le_bytes());

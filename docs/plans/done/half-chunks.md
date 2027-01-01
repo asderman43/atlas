@@ -41,12 +41,7 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
 - **Mesher:** `N` is `CHUNK`. Masks keep the quick way for 34 a row (32 and 2).
 - **Culling:** `Words` stays a tree of 64³; past the last sample it repeats it, so rock stays rock and costs nothing.
   A line is scaled by `CELLS / size`, which is right as it is; places that take `STRIDE` for units take `NodeKey`'s box.
-- **Old saves, 60³ a chunk.** The chunk boxes are the same, so chunk `c` stays chunk `c`.
-  - Region files go to version 3, the folder to `FORMAT` 2, so that an older atlas leaves them alone.
-  - Read from version 1 or 2, a chunk keeps every second sample of its *edits*, rescaled (`at_step`), over the generator's;
-    an untouched chunk is dropped, as the generator makes it again.
-  - **Nothing of the old world is deleted:** before the first save over it, its folder's `chunks/` and `world.bvs` are kept beside it
-    as `before-half/`. Detail finer than 2 units is lost in the game, not in that copy.
+- **Old saves don't load:** region files go to version 3. (Converting them was built, then taken out: the user, 2027-01-02.)
 
 ## Result
 
@@ -72,7 +67,6 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
 - **No holes:** the cliff with a pit and the hills are to the pixel what they are with every chunk built and the culling off.
 - **What is lost to the eye:** far mountains are smoother than in the trial above, and where grass, dirt and rock meet on slopes the edge is
   more jagged.
-- An old world loaded, saved and loaded again in the game: its copy is byte for byte the old files.
 - No sums had to be made anew: `golden` keeps none, it prints them. That a sample goes by its place and step alone is held by
   `a_block_matches_the_window_where_they_overlap`.
 
@@ -90,7 +84,7 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
 | 1 (done) | `crates/voxel`, `crates/mesh`, `crates/visibility`: every 64, 60, 61, 62, 63 that means a chunk comes from `CHUNK`; masks and `Words` right for 34 as for 64. `CHUNK` still 64 | implementer | their tests, with new ones at 34; `mesh_speed` the same meshes, no slower |
 | 2 (done) | `crates/world`, `src`, `examples`: samples and units told apart as above. `CHUNK` 64, `VOXEL` 1, `ORIGIN` 2 still | implementer | all tests, golden sums unchanged |
 | 3 (done) | The switch: 34 and 2. Tests that name old numbers; golden sums made anew, only after a test shows level L's samples equal the old level L+1's at the same places | implementer | all tests, clippy |
-| 4 (done) | Old saves | implementer | a world written by the old code, kept as a test file, loads with its edits; the copy is there; a cut-off copy harms nothing |
+| 4 | Old saves: built, then taken out | | |
 | 5 (done) | Measure and look: bytes, working set, build time, pictures, digging, seams | main chat | numbers here |
 | 6 (done) | `docs/memory` | docs-writer | `check_docs.py` |
 

@@ -1,12 +1,11 @@
 //! Saving and loading: four slots, chunk regions, F5/F6/F9, save on exit.
 //!
-//! `files.rs`: where a world is on disk. `write.rs`: writing one. `old.rs`: saves from before `data/`.
+//! `files.rs`: where a world is on disk. `old.rs`: saves from before `data/`.
 //! `start.rs`: what start-up loads, and the slots that must not be saved to.
 
 mod files;
 mod old;
 mod start;
-mod write;
 pub(crate) use files::WorldFiles;
 pub(crate) use start::{load_at_start, HeldSlots};
 
@@ -167,7 +166,12 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
             };
             let bytes = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
             crate::dev::span!("save: write");
-            write::write_world(&to, &save, blobs, wipe)?;
+            to.chunks().write(blobs, wipe)?;
+            save.write(&to.state())?;
+            // The world is saved by now, whatever becomes of what it says of itself.
+            if let Err(e) = to.describe(save.seed, &crate::dev::record::utc(std::time::SystemTime::now(), " ", ":")) {
+                warn!("{e}");
+            }
             Ok(bytes)
         })
         .expect("starting the save thread");
@@ -321,7 +325,7 @@ pub(crate) fn load_on_key(
     }
     status.shown_until = time.elapsed_secs() + 4.0;
     let files = world_files(slot.0);
-    let (save, Loaded { edits, chunks, felled, torches, upgraded }) = match start::read(&files, &lod.gen) {
+    let (save, Loaded { edits, chunks, felled, torches }) = match start::read(&files, &lod.gen) {
         Ok(l) => l,
         Err(e) => {
             // What is there may be whole and only unknown to this game: no save goes over it.
@@ -345,9 +349,7 @@ pub(crate) fn load_on_key(
     for s in to.chunk_saves.synced.iter_mut() {
         *s = None;
     }
-    if !upgraded {
-        to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
-    }
+    to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
     to.chunk_saves.visited = chunks;
     to.chunk_saves.new_world();
     to.patch.0 = None;

@@ -218,19 +218,14 @@ impl EditStore {
     }
 }
 
-/// A level-0 sample as a block at `step` units sees it.
-pub(crate) fn at_step(s: Sample, step: i32) -> Sample {
-    coarsened(s, step / VOXEL)
-}
-
-/// A sample for a lattice `times` as coarse as its own: its density ramp rescaled
+/// A level-0 sample as a block at `step` units sees it: its density ramp rescaled
 /// as the generator's are. Clamped ends mean "at least this far": they stay.
-pub(crate) fn coarsened(s: Sample, times: i32) -> Sample {
-    if times == 1 || s.density() == 0 || s.density() == S_MAX {
+pub(crate) fn at_step(s: Sample, step: i32) -> Sample {
+    if step == VOXEL || s.density() == 0 || s.density() == S_MAX {
         s
     } else {
         let d = (s.density() as f32 - CROSSING) / RAMP;
-        s.with_density(density_from_distance(d / times as f32))
+        s.with_density(density_from_distance(d / (step / VOXEL) as f32))
     }
 }
 

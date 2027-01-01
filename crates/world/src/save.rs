@@ -25,7 +25,7 @@ use super::{
     edits::EditStore,
     foliage::Felled,
     generator::WorldGen,
-    regions::{upgrade, ChunkStore, Regions},
+    regions::{ChunkStore, Regions},
 };
 
 const MAGIC: &[u8; 4] = b"BVSV";
@@ -54,9 +54,6 @@ pub struct Loaded {
     pub edits: EditStore,
     /// The chunks saved beside it: the window had held them.
     pub chunks: HashSet<IVec3>,
-    /// Some came from region files of the old resolution (made into today's
-    /// on loading): write the save whole next time.
-    pub upgraded: bool,
     pub felled: Felled,
     pub torches: Vec<Vec3>,
 }
@@ -78,17 +75,14 @@ impl SaveGame {
                 self.seed, self.chunks, gen.seed, chunks
             ));
         }
-        let read = regions.read_all()?;
-        // Every chunk read was visited, whether or not it is still kept.
-        let chunks: HashSet<IVec3> = read.iter().map(|s| s.chunk).collect();
-        let upgraded = read.iter().any(|s| s.version < Regions::VERSION);
-        let blobs = upgrade(gen, read)?;
+        let blobs = regions.read_all()?;
+        let chunks: HashSet<IVec3> = blobs.iter().map(|b| b.0).collect();
         let edits = EditStore::with_saved(ChunkStore::new(blobs));
         let mut felled = Felled::default();
         for &c in &self.felled {
             felled.insert(c);
         }
-        Ok(Loaded { edits, chunks, felled, torches: self.torches.clone(), upgraded })
+        Ok(Loaded { edits, chunks, felled, torches: self.torches.clone() })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -262,8 +256,7 @@ mod tests {
         assert_eq!(loaded.time, 0.6, "the time of day comes back");
 
         let regions = save_chunks(&w, "restore");
-        let Loaded { edits, chunks, felled, torches, upgraded } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
-        assert!(!upgraded);
+        let Loaded { edits, chunks, felled, torches } = loaded.load(&w.gen, WINDOW_CHUNKS, &regions).unwrap();
         assert_eq!(torches, vec![Vec3::new(1.5, 20.0, -3.0)], "torches come back");
         assert_eq!(felled, w.felled, "felled trees stay felled");
         std::fs::remove_dir_all(&regions.dir).unwrap();

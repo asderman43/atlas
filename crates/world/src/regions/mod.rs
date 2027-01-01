@@ -14,10 +14,8 @@
 //! "BVRG" version:u32 count:u32 (x:i32 y:i32 z:i32 offset:u64 length:u32 flags:u32)* blobs
 //! ```
 //!
-//! `flags` bit 0: the chunk holds edits (version 1 had no flags). Versions
-//! 1 and 2 hold chunks of twice the resolution: they are read, made into
-//! today's on loading (`before.rs`), and never written into. A region
-//! file is rewritten whole (a temporary file renamed over it), keeping the
+//! `flags` bit 0: the chunk holds edits Only files of
+//! today's [`VERSION`] are read. A region file is rewritten whole (a temporary file renamed over it), keeping the
 //! blobs of the chunks not written again.
 //!
 //! Loading reads the blobs into a [`ChunkStore`], compressed, and nothing
@@ -41,15 +39,12 @@ use super::{
     terrain::STRIDE,
 };
 
-mod before;
 mod codec;
 mod files;
 mod jobs;
 mod saves;
 mod store;
-pub(crate) use before::upgrade;
 pub use codec::{decode, decode_edited, encode, encode_edited, Blob};
-pub use files::{rename_new, SavedChunk};
 pub use jobs::{chunk_samples, encode_jobs, owned_of, ChunkJob, ChunkSource};
 pub use saves::{ChunkSaves, READY_BYTES};
 pub use store::{ChunkStore, Decoded};
@@ -71,11 +66,6 @@ pub fn chunk_of(p: IVec3) -> IVec3 {
 /// A save's region files.
 pub struct Regions {
     pub dir: PathBuf,
-}
-
-impl Regions {
-    /// The region files' version, as written.
-    pub const VERSION: u32 = VERSION;
 }
 
 #[cfg(test)]

@@ -5,8 +5,6 @@
 //!   world.yaml                 what it is: name, format of the folder, seed, when saved
 //!   world.bvs                  window, camera, felled trees, torches (`world/save.rs`)
 //!   chunks/r.<x>.<z>.bvr       the chunks (`world/regions/`)
-//!   before-half/               these three as they were before chunks lost half their
-//!                              resolution, if the world is from then (`write.rs`)
 //! ```
 //!
 //! What a world holds besides later (player, objects, a simulation) gets a file or
@@ -19,9 +17,7 @@ use atlas_world::regions::Regions;
 
 /// How a world's folder is laid out. Raise it when a game that knows only this one would read a
 /// folder wrongly or lose part of it by saving into it.
-pub(crate) const FORMAT: u32 = 2;
-/// That of worlds from before chunks lost half their resolution.
-pub(super) const BEFORE_HALF: u32 = 1;
+pub(crate) const FORMAT: u32 = 1;
 
 /// A saved world's files.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,14 +79,14 @@ impl WorldFiles {
     /// Writes what the folder is, when the rest of a save is in place.
     pub(crate) fn describe(&self, seed: u32, saved: &str) -> Result<(), String> {
         let name = self.path().file_name().map_or("world".into(), |n| n.to_string_lossy());
-        self.describe_as(&name, FORMAT, seed, saved)
+        self.describe_as(&name, seed, saved)
     }
 
-    /// The same for a folder that is to get another name, its files of `format`.
-    pub(super) fn describe_as(&self, name: &str, format: u32, seed: u32, saved: &str) -> Result<(), String> {
+    /// The same for a folder that is to get another name.
+    pub(crate) fn describe_as(&self, name: &str, seed: u32, saved: &str) -> Result<(), String> {
         let WorldFiles::Folder(dir) = self else { return Ok(()) };
         let name = name.replace('\\', "\\\\").replace('"', "\\\"");
-        let text = format!("# Written by atlas at every save.\nname: \"{name}\"\n# How this folder is laid out.\nformat: {format}\nseed: {seed}\n# In UTC.\nsaved: {saved}\n");
+        let text = format!("# Written by atlas at every save.\nname: \"{name}\"\n# How this folder is laid out.\nformat: {FORMAT}\nseed: {seed}\n# In UTC.\nsaved: {saved}\n");
         let (path, tmp) = (dir.join("world.yaml"), dir.join("world.yaml.tmp"));
         std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -171,7 +167,7 @@ mod tests {
         // One it can't make out is no reason to refuse a world.
         std::fs::write(world.path().join("world.yaml"), "format: \"\n").unwrap();
         assert_eq!(world.known(), Ok(()));
-        std::fs::write(world.path().join("world.yaml"), format!("format: {}\nmore: [1]\n", FORMAT + 1)).unwrap();
+        std::fs::write(world.path().join("world.yaml"), "format: 2\nmore: [1]\n").unwrap();
         assert!(world.known().unwrap_err().contains("newer"));
         std::fs::remove_dir_all(root).unwrap();
     }
