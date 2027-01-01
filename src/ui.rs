@@ -8,7 +8,7 @@ use crate::render::MainCamera;
 
 use bevy::prelude::*;
 
-use atlas_world::terrain::STRIDE;
+use atlas_world::terrain::CHUNK_UNITS;
 use crate::terrain::stream::TerrainLod;
 
 #[derive(Component)]
@@ -152,7 +152,7 @@ pub(crate) fn debug_page(
         let look = (focus - eye).normalize_or(Vec3::NEG_Z);
         let yaw = look.x.atan2(-look.z).to_degrees();
         let pitch = look.y.asin().to_degrees();
-        let chunk = (eye / STRIDE as f32).floor().as_ivec3();
+        let chunk = (eye / CHUNK_UNITS as f32).floor().as_ivec3();
         let _ = writeln!(out, "eye {:.1} / {:.1} / {:.1}   chunk [{}, {}, {}]", eye.x, eye.y, eye.z, chunk.x, chunk.y, chunk.z);
         let _ = writeln!(out, "focus {:.1} / {:.1} / {:.1}   {:.0} away", focus.x, focus.y, focus.z, eye.distance(focus));
         let _ = writeln!(out, "facing {} (yaw {:.0}, pitch {:.0})", facing(yaw), yaw, pitch);
@@ -216,8 +216,8 @@ pub(crate) fn debug_page(
         out,
         "window at chunk {} (y {}..{})",
         lod.window.origin,
-        lod.window.origin.y * STRIDE as i32,
-        (lod.window.origin.y + WORLD_CHUNKS.y as i32) * STRIDE as i32,
+        lod.window.origin.y * CHUNK_UNITS,
+        (lod.window.origin.y + WORLD_CHUNKS.y as i32) * CHUNK_UNITS,
     );
     // GPU pass times, when ATLAS_GPU_TIMES turned them on.
     let mut passes: Vec<(String, f64)> = diagnostics

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2027-01-01
 code: [Cargo.toml, src/app.rs, src/loading.rs, src/main.rs]
 ---
 
@@ -14,7 +14,7 @@ Reasoning: `docs/design/structure.md`.
 
 A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 
-- `crates/voxel` (`atlas-voxel`): `Sample`, `VoxelBuffer`, `Material`, `ISO`/`S_MAX`/`CROSSING`/`RAMP`, `density_from_distance`, `APRON`, `chunk_stride`, and `crossing_t` / `sample_gradient`. These are the rules for where the ground lies between samples: anything that must meet the drawn terrain exactly uses them.
+- `crates/voxel` (`atlas-voxel`): `Sample`, `VoxelBuffer`, `Material`, `ISO`/`S_MAX`/`CROSSING`/`RAMP`, `density_from_distance`, `CHUNK`, `VOXEL`, `APRON`, `chunk_stride`, and `crossing_t` / `sample_gradient`. These are the rules for where the ground lies between samples: anything that must meet the drawn terrain exactly uses them.
 - `crates/mesh` (`atlas-mesh`): flying edges, `Masks`, tables, caps (seams), transition patches (out of use), `Surface`, test maps.
 - `crates/world` (`atlas-world`): generator, noise, the window (`terrain.rs`, with `brush`), edits, LOD, sky light, foliage placement, regions and saves. The `ecs` feature only adds `Resource` derives.
 - `crates/visibility` (`atlas-visibility`, over world): what can be seen. `fan/` (lines from the eye), `words.rs` (what each chunk keeps of its samples for them), `grid.rs`, `crests.rs`, `objects/` (trees and what else stands or hangs: which chunks it touches, and which of it is drawn). The game side is `src/visibility/` (`docs/memory/culling.md`).
@@ -30,7 +30,7 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
 
 - `src/` (`atlas`, the game):
   - `app.rs`: `AtlasPlugin`, all wiring. `AppState` (`Loading`, `Playing`) gates the world's systems. `Update` runs in `Step` sets, chained: `Load`, `Window`, `Act`, `Terrain`, `Show`. A new system goes in the step it belongs to, rather than getting its own `.after()`;
-  - `loading.rs`, `persist.rs` (save/load systems; `persist/`: the world folder, old saves, the start), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs`: this run's settings, use `dev::config::config()`, never `std::env`; `profile.rs`);
+  - `loading.rs`, `persist.rs` (save/load systems; `persist/`: the world folder, the start), `ui.rs` (HUD, menus, debug page), `dev/` (scripted runs; `console.rs`: the ` dev console, commands as rows of `COMMANDS` run on the `World`, game keys cleared while it is open; `config.rs`: this run's settings, use `dev::config::config()`, never `std::env`; `profile.rs`);
   - `settings/` (where the settings come from: launch options, old variables, `data/config/*.yaml`, key bindings; `docs/memory/play-dev.md`);
   - `terrain/` (`stream.rs`: LOD streaming; `standing.rs`: trees of chunks that aren't there; `window.rs`: the moving window and remeshing);
   - `visibility/` (`Culling`, a resource of its own: each node's cull data, the cull pass `cull_terrain`, the stand-ins seen into; the stream tells it when a node is built or gone and asks it which buried nodes to build; `objects.rs`: which groups of trees the camera sees; `world_tests.rs` and `world_tests/trees.rs` run streaming and culling headless on a world dug into and loaded over);

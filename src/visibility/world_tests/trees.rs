@@ -5,7 +5,7 @@ use super::*;
 
 use bevy::camera::{primitives::Aabb, visibility::NoAutoAabb};
 
-use atlas_world::foliage::{place, Tree};
+use atlas_world::{foliage::{place, Tree}, terrain::VOXEL};
 
 /// The trees of a wanted chunk as they stand, from its samples made afresh.
 fn trees_of(lod: &TerrainLod, edits: &EditStore, key: NodeKey) -> Vec<Tree> {
@@ -47,12 +47,14 @@ fn check_trees(app: &mut App, what: &str) -> [usize; 3] {
 
 /// Digs a box out of the ground, in the window or not.
 fn dig_far(app: &mut App, at: IVec3, half: i32) {
+    let at = at.div_euclid(IVec3::splat(VOXEL)) * VOXEL;
     let (lo, hi) = (at - half, at + half);
     let w = app.world_mut();
     let mut edits = w.resource_mut::<EditStore>();
-    for i in 0..(2 * half + 1).pow(3) {
-        let n = 2 * half + 1;
-        edits.set(lo + IVec3::new(i % n, i / n % n, i / (n * n)), Sample::AIR);
+    // Samples a side.
+    let n = 2 * half / VOXEL + 1;
+    for i in 0..n.pow(3) {
+        edits.set(lo + IVec3::new(i % n, i / n % n, i / (n * n)) * VOXEL, Sample::AIR);
     }
     w.resource_mut::<DirtyChunks>().0.extend(NodeKey::level_zero_reading(lo, hi));
     w.resource_mut::<TerrainLod>().edited(lo, hi);

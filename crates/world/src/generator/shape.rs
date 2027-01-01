@@ -106,7 +106,7 @@ macro_rules! where_over_0 {
 }
 
 impl WorldGen {
-    /// The shape of the columns `(x, z)`, in world samples.
+    /// The shape of the columns `(x, z)`, in world units.
     #[inline(always)]
     pub(super) fn shapes<V: Lanes>(&self, x: V, z: V) -> Shapes<V> {
         let s = self.seed;

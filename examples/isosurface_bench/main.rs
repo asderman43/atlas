@@ -78,12 +78,12 @@ fn bands() {
         metric(format!("bands {name}: 1"), one);
         print!("{name:<24} 1: {one:>8.2?}");
         for k in [2, 4, 8, 16, 30] {
-            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(64), k));
+            let (t, _, s) = time(20, || atlas::terrain::stream::mesh_chunk_on_pool(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(buffer.size()), k));
             assert!(s == flying_edges::mesh_chunk(buffer), "bands differ");
             metric(format!("bands {name}: {k}"), t);
             print!("  {k}: {t:>8.2?}");
         }
-        let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(64), 8, |f, k| (0..k).for_each(f)));
+        let (serial, _, _) = time(20, || flying_edges::mesh_parallel(buffer, &atlas_mesh::Masks::of_buffer(buffer), &MeshOptions::chunk(buffer.size()), 8, |f, k| (0..k).for_each(f)));
         println!("  8 bands on one thread: {serial:>8.2?}");
     }
 }

@@ -3,10 +3,7 @@
 
 use bevy_math::prelude::*;
 
-use atlas_voxel::APRON;
 use atlas_world::lod::{NodeKey, LEVELS};
-
-use crate::CELLS;
 
 /// The finest chunks a box touches.
 pub(super) fn cells_of(lo: Vec3, hi: Vec3) -> impl Iterator<Item = IVec3> {
@@ -18,11 +15,12 @@ pub(super) fn cells_of(lo: Vec3, hi: Vec3) -> impl Iterator<Item = IVec3> {
 /// The finest chunks that some triangle comes within `sway` of.
 pub(super) fn cells(triangles: impl Iterator<Item = [Vec3; 3]>, sway: f32) -> Vec<IVec3> {
     let mut out = Vec::new();
-    let half = CELLS as f32 * 0.5;
     for t in triangles {
         let (lo, hi) = (t[0].min(t[1]).min(t[2]) - sway, t[0].max(t[1]).max(t[2]) + sway);
         for c in cells_of(lo, hi) {
-            let middle = (c * CELLS as i32 + APRON as i32).as_vec3() + half;
+            let chunk = NodeKey { level: 0, index: c };
+            let half = chunk.size() as f32 * 0.5;
+            let middle = chunk.min().as_vec3() + half;
             if !out.contains(&c) && meets(t, middle, Vec3::splat(half + sway)) {
                 out.push(c);
             }

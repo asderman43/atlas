@@ -138,5 +138,5 @@ pub(super) unsafe fn fetch(at: Wide, old: Wide, mask: Wide) -> Wide {
 #[target_feature(enable = "avx2")]
 pub(super) fn place(a: __m256, d: __m256, t: __m256) -> __m256i {
     let p = _mm256_add_ps(a, _mm256_mul_ps(d, _mm256_add_ps(t, _mm256_set1_ps(1e-3))));
-    _mm256_castps_si256(_mm256_min_ps(_mm256_max_ps(p, _mm256_set1_ps(64.0)), _mm256_set1_ps(127.999)))
+    _mm256_castps_si256(_mm256_min_ps(_mm256_max_ps(p, _mm256_set1_ps(64.0)), _mm256_set1_ps(crate::words::TOP)))
 }

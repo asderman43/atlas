@@ -9,7 +9,7 @@
 use crate::render::MainCamera;
 use bevy::{pbr::FogFalloff, prelude::*};
 
-use atlas_world::{generator::WorldGen, terrain::Terrain};
+use atlas_world::{generator::WorldGen, terrain::{Terrain, VOXEL}};
 use crate::terrain::stream::TerrainLod;
 
 /// Fog in a cave: colour, start, end.
@@ -24,7 +24,8 @@ const FADE: f32 = 1.2;
 /// Whether world point `p` is under rock: a solid sample over it in its
 /// column, up to the window's top. `None` outside the window.
 pub fn under_rock(terrain: &Terrain, p: Vec3) -> Option<bool> {
-    let local = (p - terrain.origin().as_vec3()).floor().as_ivec3();
+    // In samples.
+    let local = ((p - terrain.origin().as_vec3()) / VOXEL as f32).floor().as_ivec3();
     let [nx, ny, nz] = terrain.dims().map(|d| d as i32);
     if local.cmplt(IVec3::ZERO).any() || local.x >= nx || local.z >= nz {
         return None;
@@ -174,15 +175,16 @@ mod tests {
     #[test]
     fn under_the_roof_is_underground_and_beyond_it_open() {
         let terrain = half_roofed();
-        let o = terrain.origin().as_vec3();
-        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 2.0, 20.0)), Some(true));
-        assert_eq!(under_rock(&terrain, o + Vec3::new(5.0, 6.0, 20.0)), Some(false), "on the roof");
-        assert_eq!(under_rock(&terrain, o + Vec3::new(30.0, 2.0, 20.0)), Some(false));
+        // A place given in samples, in the world.
+        let at = |x: f32, y: f32, z: f32| terrain.origin().as_vec3() + Vec3::new(x, y, z) * VOXEL as f32;
+        assert_eq!(under_rock(&terrain, at(5.0, 2.0, 20.0)), Some(true));
+        assert_eq!(under_rock(&terrain, at(5.0, 6.0, 20.0)), Some(false), "on the roof");
+        assert_eq!(under_rock(&terrain, at(30.0, 2.0, 20.0)), Some(false));
         assert_eq!(under_rock(&terrain, Vec3::ZERO), None, "outside the window");
         // Deep in: enclosed; at the roof's edge, partly.
         let none = |_| None;
-        assert_eq!(enclosure(&terrain, o + Vec3::new(5.0, 2.0, 20.0), none), Some(1.0));
-        let edge = enclosure(&terrain, o + Vec3::new(20.5, 2.0, 20.0), none).unwrap();
+        assert_eq!(enclosure(&terrain, at(5.0, 2.0, 20.0), none), Some(1.0));
+        let edge = enclosure(&terrain, at(20.5, 2.0, 20.0), none).unwrap();
         assert!(edge > 0.2 && edge < 0.8, "{edge}");
     }
 

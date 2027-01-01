@@ -7,8 +7,7 @@
 #   scripts/reset_world.sh --data DIR      # as the game's own --data
 #   scripts/reset_world.sh --save PATH     # as the game's own --save (or ATLAS_SAVE)
 #
-# The saves from before data/ (saves/) are never touched. Close the game first: it
-# saves on exit and would write the world back.
+# Close the game first: it saves on exit and would write the world back.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -30,12 +29,6 @@ base="${base%/}"
 if pgrep -x atlas >/dev/null 2>&1 || tasklist 2>/dev/null | grep -qi '^atlas\.exe'; then
     echo "the game is running: close it first (it saves on exit)" >&2
     exit 1
-fi
-
-# The game copies saves/ over once, and lists what it did: before that, a world deleted
-# here would come from there.
-if [[ "$base" == "$data/saves/world" && -e saves/world.bvs ]] && ! grep -qsx world "$data/saves/copied.txt"; then
-    echo "note: saves/world.bvs is not copied yet; the next start copies it. For a new world: --fresh"
 fi
 
 # What slot $1 has on disk: a world folder, or a file with its .regions/ (the old layout),
@@ -60,8 +53,7 @@ if [[ -n "$all" ]]; then
 fi
 
 # Why $1 isn't a world to delete; nothing if it is. A folder is one if it holds world.bvs or
-# chunks/ itself, and no other world: --save may name the folder worlds are kept in, and saves/
-# from before data/ has a world.bvs of its own.
+# chunks/ itself, and no other world: --save may name the folder worlds are kept in.
 not_a_world() {
     local t="$1" other
     [[ -d "$t" && "$t" != *.regions && "$t" != *.regions.unloaded* ]] || return 0

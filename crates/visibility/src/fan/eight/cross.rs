@@ -3,7 +3,7 @@
 use std::arch::x86_64::*;
 
 use atlas_voxel::APRON;
-use atlas_world::{lod::LEVELS, terrain::STRIDE};
+use atlas_world::lod::LEVELS;
 use bevy_math::prelude::*;
 
 use crate::{grid::{NONE, SIDE}, words::Root, CELLS};
@@ -20,11 +20,11 @@ impl Fan {
         let going = mask_of(*between);
         // As `Grid::find`: at its level, then one coarser.
         let ahead = _mm256_add_ps(t, _mm256_set1_ps(2e-3));
-        let (whole, rest) = self.grid.split();
+        let (whole, rest, side) = self.grid.split();
         let fine: [__m256i; 3] = three!(x => {
             let p = _mm256_floor_ps(_mm256_add_ps(o[x], _mm256_mul_ps(d[x], ahead)));
-            // Half a sample on, so that a whole number of chunks isn't rounded under itself.
-            let p = _mm256_mul_ps(_mm256_add_ps(p, _mm256_set1_ps(rest[x] as f32 + 0.5)), _mm256_set1_ps(1.0 / STRIDE as f32));
+            // Half a unit on, so that a whole number of chunks isn't rounded under itself.
+            let p = _mm256_mul_ps(_mm256_add_ps(p, _mm256_set1_ps(rest[x] as f32 + 0.5)), _mm256_set1_ps(1.0 / side as f32));
             _mm256_add_epi32(_mm256_cvtps_epi32(_mm256_floor_ps(p)), _mm256_set1_epi32(whole[x]))
         });
         let first = self.grid.firsts();
@@ -69,7 +69,7 @@ impl Fan {
             } else if l.rounds[k] >= 256 {
                 *between &= !(1 << k);
             } else {
-                l.t.0[k] += CELLS as f32 * 0.5;
+                l.t.0[k] += side as f32 * 0.5;
             }
         }
         let now = *between & !waits;

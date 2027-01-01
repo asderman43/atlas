@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use atlas_voxel::{Material, Sample, APRON, S_MAX};
+use atlas_voxel::{Material, Sample, S_MAX};
 
 use super::*;
 use super::files::read_region;
 use crate::{
     edits::EditStore,
     generator::WorldGen,
-    terrain::{Terrain, STRIDE},
+    terrain::{Terrain, CHUNK, CHUNK_UNITS, ORIGIN, STRIDE, VOXEL},
 };
 
 #[test]
@@ -40,17 +40,17 @@ fn saved_chunks_are_used_whole() {
 
     // A level-0 block: every sample of the chunk in it; a coarse one
     // only the samples marked as edits (here a 20³ box of them).
-    let o = IVec3::splat(APRON as i32);
-    let (n, step) = (64usize, 2);
-    let mask: Vec<bool> = (0..VOLUME).map(|i| i % 60 < 20 && i / 60 % 60 < 20 && i / 3600 < 20).collect();
+    let o = IVec3::splat(ORIGIN);
+    let (n, step) = (CHUNK, 2 * VOXEL);
+    let mask: Vec<bool> = (0..VOLUME).map(|i| i % STRIDE < 20 && i / STRIDE % STRIDE < 20 && i / (STRIDE * STRIDE) < 20).collect();
     let marked = Blob { bytes: encode_edited(&vec![sand; VOLUME], Some(&mask)), edited: true };
     for (edited, coarse_sand) in [(false, 0), (true, 10 * 10 * 10)] {
         let edits = EditStore::with_saved(ChunkStore::new([(c, if edited { marked.clone() } else { blob(false) })]));
         let mut block = vec![Sample::AIR; n * n * n];
-        edits.overlay(o, o + 64).lay_over(&mut block, o, n);
+        edits.overlay(o, o + n as i32 * VOXEL).lay_over(&mut block, o, n);
         assert_eq!(block.iter().filter(|s| **s == sand).count(), VOLUME);
         let mut coarse = vec![Sample::AIR; n * n * n];
-        let overlay = edits.overlay(o, o + 64 * step);
+        let overlay = edits.overlay(o, o + n as i32 * step);
         assert_eq!(overlay.lays(step), edited);
         overlay.lay_over_step(&mut coarse, o, n, step);
         assert_eq!(coarse.iter().filter(|s| **s == sand).count(), coarse_sand);
@@ -59,13 +59,14 @@ fn saved_chunks_are_used_whole() {
 
     // This session's edits go over the saved chunk.
     let mut edits = EditStore::with_saved(ChunkStore::new([(c, blob(false))]));
-    let p = o + IVec3::new(10, 30, 10);
+    let up = STRIDE / 2;
+    let p = o + IVec3::new(10, up as i32, 10) * VOXEL;
     edits.set(p, Sample::AIR);
     let samples = chunk_samples(&gen, &edits, c);
     assert_eq!(samples.iter().filter(|s| **s == sand).count(), VOLUME - 1);
     assert_eq!(chunk_of(p), c);
     let mut expect = vec![false; VOLUME];
-    expect[10 + 60 * (30 + 60 * 10)] = true;
+    expect[10 + STRIDE * (up + STRIDE * 10)] = true;
     assert_eq!(edits.edited_in(c), expect, "this session's edits are marked");
 }
 
@@ -78,16 +79,17 @@ fn coarse_nodes_see_saved_edits_as_made() {
     let mut live = EditStore::default();
     // A pit and a pillar in chunk (1, 0, 1).
     let c = IVec3::new(1, 0, 1);
-    let base = c * STRIDE as i32 + APRON as i32;
-    for z in 0..60 {
-        for y in 0..60 {
-            for x in 0..60 {
+    let base = c * CHUNK_UNITS + ORIGIN;
+    let (n, pillar) = (STRIDE as i32, STRIDE as i32 * 2 / 3);
+    for z in 0..n {
+        for y in 0..n {
+            for x in 0..n {
                 let p = IVec3::new(x, y, z);
                 if (p - IVec3::new(20, 20, 20)).length_squared() < 100 {
-                    live.set(base + p, Sample::AIR);
+                    live.set(base + p * VOXEL, Sample::AIR);
                 }
-                if (40..44).contains(&x) && (40..44).contains(&z) {
-                    live.set(base + p, Sample::new(S_MAX, Material::Stone));
+                if (pillar..pillar + 4).contains(&x) && (pillar..pillar + 4).contains(&z) {
+                    live.set(base + p * VOXEL, Sample::new(S_MAX, Material::Stone));
                 }
             }
         }
@@ -96,9 +98,9 @@ fn coarse_nodes_see_saved_edits_as_made() {
     let mask = live.edited_in(c);
     let saved = EditStore::with_saved(ChunkStore::new([(c, Blob { bytes: encode_edited(&samples, Some(&mask)), edited: true })]));
     for level in 0..4 {
-        let key = NodeKey { level, index: (c * STRIDE as i32).div_euclid(IVec3::splat(STRIDE as i32 * (1 << level))) };
+        let key = NodeKey::holding(base, level);
         let lo = key.sample_origin();
-        let hi = lo + 64 * key.step();
+        let hi = lo + CHUNK as i32 * key.step();
         let cache = BoundsCache::default();
         let a = node_buffer(key, &gen, &live.overlay(lo, hi), &cache).map(|b| b.samples().to_vec());
         let b = node_buffer(key, &gen, &saved.overlay(lo, hi), &cache).map(|b| b.samples().to_vec());
@@ -116,27 +118,19 @@ fn region_files_keep_other_chunks() {
     let far = (IVec3::new(40, 0, -3), blob(vec![6], false));
     regions.write(vec![a.clone(), far.clone()], true).unwrap();
     regions.write(vec![b.clone(), (a.0, blob(vec![9], false))], false).unwrap();
+    let chunk = |c: IVec3, bytes: Vec<u8>, edited| (c, Blob { bytes, edited });
     let mut all = regions.read_all().unwrap();
-    all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
-    assert_eq!(all, vec![(a.0, vec![9], Some(false)), (b.0, vec![4, 5], Some(false)), (far.0, vec![6], Some(false))]);
+    all.sort_by_key(|(c, _)| (c.x, c.y, c.z));
+    assert_eq!(all, vec![chunk(a.0, vec![9], false), chunk(b.0, vec![4, 5], false), chunk(far.0, vec![6], false)]);
     regions.write(vec![(a.0, blob(vec![7], true))], true).unwrap();
-    assert_eq!(regions.read_all().unwrap(), vec![(a.0, vec![7], Some(true))]);
+    assert_eq!(regions.read_all().unwrap(), vec![chunk(a.0, vec![7], true)]);
 
-    // A version-1 file (no flags) still reads, unmarked.
-    let mut v1 = Vec::new();
-    v1.extend_from_slice(MAGIC);
-    v1.extend_from_slice(&1u32.to_le_bytes());
-    v1.extend_from_slice(&1u32.to_le_bytes());
-    for v in [40i32, 0, 5] {
-        v1.extend_from_slice(&v.to_le_bytes());
-    }
-    v1.extend_from_slice(&36u64.to_le_bytes());
-    v1.extend_from_slice(&2u32.to_le_bytes());
-    v1.extend_from_slice(&[8, 9]);
-    std::fs::write(regions.file(IVec2::new(1, 0)), v1).unwrap();
-    let mut all = regions.read_all().unwrap();
-    all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
-    assert_eq!(all, vec![(a.0, vec![7], Some(true)), (IVec3::new(40, 0, 5), vec![8, 9], None)]);
+    // A file of another version is refused, not misread.
+    let file = regions.file(IVec2::ZERO);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes[4..8].copy_from_slice(&(VERSION - 1).to_le_bytes());
+    std::fs::write(&file, bytes).unwrap();
+    assert!(regions.read_all().unwrap_err().contains("version"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -153,14 +147,14 @@ fn a_failed_save_keeps_the_old_world() {
     assert!(regions.write(vec![(near, blob(3))], true).is_err());
     let mut all = regions.read_all().unwrap();
     all.sort_by_key(|c| c.0.x);
-    assert_eq!(all, vec![(near, vec![1], Some(true)), (far, vec![2], Some(true))]);
+    assert_eq!(all, vec![(near, (*blob(1)).clone()), (far, (*blob(2)).clone())]);
     std::fs::remove_file(regions.beside_dir("new")).unwrap();
     // Cut off with the old world aside and the new one not in yet.
     std::fs::rename(&dir, regions.beside_dir("old")).unwrap();
     assert_eq!(regions.read_all().unwrap().len(), 2);
     // Done, it leaves only the new one.
     regions.write(vec![(near, blob(3))], true).unwrap();
-    assert_eq!(regions.read_all().unwrap(), vec![(near, vec![3], Some(true))]);
+    assert_eq!(regions.read_all().unwrap(), vec![(near, (*blob(3)).clone())]);
     assert!(!regions.beside_dir("old").exists() && !regions.beside_dir("new").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -188,7 +182,7 @@ fn chunks_compressed_ahead_go_stale_when_edited() {
     let mut saves = ChunkSaves::new(1);
     let blob = |n: u8| Arc::new(Blob { bytes: vec![n], edited: false });
     let (a, b) = (IVec3::ZERO, IVec3::X);
-    let p = |c: IVec3| c * STRIDE as i32 + APRON as i32 + 5;
+    let p = |c: IVec3| c * CHUNK_UNITS + ORIGIN + 5 * VOXEL;
     edits.set(p(a), Sample(1));
     saves.keep_ready(saves.world, edits.stamp(), vec![(a, blob(1)), (b, blob(2))]);
     assert!(saves.ready(a, &edits).is_some(), "the edit came before");

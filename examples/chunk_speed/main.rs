@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use atlas::terrain::stream::measure::{build, digest, phases, PHASES};
 use atlas_voxel::{density_from_distance, Material, Sample};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey, LEVELS}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey, LEVELS}, terrain::{CHUNK, VOXEL}};
 use bevy::math::IVec3;
 
 /// The app's allocator, so the numbers match what the app pays.
@@ -54,10 +54,13 @@ fn edits(gen: &WorldGen, places: &[places::Place]) -> EditStore {
     for p in places {
         let y = gen.shape(p.at.x as f32, p.at.y as f32).height as i32;
         for (centre, solid) in [(IVec3::new(p.at.x, y, p.at.y), false), (IVec3::new(p.at.x + 14, y + 2, p.at.y + 5), true)] {
+            // On the samples' lattice.
+            let centre = centre.div_euclid(IVec3::splat(VOXEL)) * VOXEL;
             for i in 0..19 * 19 * 19 {
                 let d = IVec3::new(i % 19, i / 19 % 19, i / 361) - 9;
                 let inside = 7.0 - d.as_vec3().length();
-                if inside > -2.0 {
+                if inside > -2.0 * VOXEL as f32 && d % VOXEL == IVec3::ZERO {
+                    let inside = inside / VOXEL as f32;
                     store.set(centre + d, Sample::new(density_from_distance(if solid { inside } else { -inside }), Material::Dirt));
                 }
             }
@@ -86,7 +89,7 @@ fn digests(gen: &WorldGen, places: &[places::Place]) {
         while let Some(&(_, key, edited)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
             let i = out.len();
             let lo = key.sample_origin();
-            let overlay = if edited { store.overlay(lo, lo + 64 * key.step()) } else { Default::default() };
+            let overlay = if edited { store.overlay(lo, lo + CHUNK as i32 * key.step()) } else { Default::default() };
             let samples = node_buffer(key, gen, &overlay, &cache).map_or(0, |b| b.samples().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, s| (h ^ s.0 as u64).wrapping_mul(PRIME)));
             out.push((key, edited, samples, digest(&build(key, gen, &overlay, &cache))));
             debug_assert!(out.len() > i);

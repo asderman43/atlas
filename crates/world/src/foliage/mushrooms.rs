@@ -22,7 +22,8 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
         return Vec::new();
     }
     let (min, max) = (key.min(), key.max());
-    let origin = key.sample_origin();
+    // The buffer's samples are `step` world units apart.
+    let (origin, step) = (key.sample_origin(), key.step());
     let n = buffer.size();
     let seed = gen.seed;
     // The generated surface per 6-unit block.
@@ -42,7 +43,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
             if unit(hash(h ^ 0x3131)) > 0.55 * patch {
                 continue;
             }
-            let l = p - origin.xz().as_vec2();
+            let l = (p - origin.xz().as_vec2()) / step as f32;
             let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
             if i + 1 >= n || k + 1 >= n {
                 continue;
@@ -52,7 +53,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
                 let c = (block.as_vec2() + 0.5) * CELL as f32;
                 gen.shape(c.x, c.y).height
             });
-            let buried = ((origin.y + n as i32 - 1) as f32) < surface - 6.0;
+            let buried = ((origin.y + (n as i32 - 1) * step) as f32) < surface - 6.0;
             // Floors down the column: solid under empty, at the cell and
             // its +x and +z neighbours alike (flat enough to stand on).
             let floor = |x: usize, y: usize, z: usize| buffer.get(x, y, z).is_solid() && !buffer.get(x, y + 1, z).is_solid();
@@ -76,7 +77,7 @@ pub fn mushrooms(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft
                 continue;
             }
             let t = crossing_t(s.density(), buffer.get(i, y + 1, k).density());
-            let root = Vec3::new(p.x, origin.y as f32 + y as f32 + t, p.y);
+            let root = Vec3::new(p.x, (origin.y + y as i32 * step) as f32 + t * step as f32, p.y);
             if root.y < min.y as f32 || root.y >= max.y as f32 {
                 continue;
             }

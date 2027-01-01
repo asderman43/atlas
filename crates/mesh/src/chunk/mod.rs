@@ -28,12 +28,12 @@ use std::{cell::RefCell, ops::Range};
 
 use bevy_math::Vec3;
 
-use atlas_voxel::{VoxelBuffer, APRON};
+use atlas_voxel::{VoxelBuffer, APRON, CHUNK};
 
 use crate::{packed::Indexes, sky::{Sky, FULL}, Masks, Packed};
 
 /// Samples a side of the chunks this meshes.
-const N: usize = 64;
+const N: usize = CHUNK;
 /// The first and the last sample plane a chunk's own cells touch.
 const FIRST: usize = APRON;
 const LAST: usize = N - APRON;
@@ -89,7 +89,7 @@ struct Vertices {
     total: usize,
     /// Per plane and axis, the number after the last.
     ends: [[usize; 3]; N],
-    /// The first sample of its edge (`x + 64 y + 4096 z`).
+    /// The first sample of its edge (`x + N y + N² z`).
     edges: Vec<u32>,
     /// [`FACE`] and the others.
     uses: Vec<u8>,
@@ -122,10 +122,10 @@ const SHARP: u8 = 8;
 
 thread_local!(static SCRATCH: RefCell<Scratch> = RefCell::default());
 
-/// Meshes the cells a chunk of 64³ samples owns; `None` if the surface cuts none of them.
+/// Meshes the cells a chunk of [`CHUNK`]³ samples owns; `None` if the surface cuts none of them.
 ///
 /// # Panics
-/// If the buffer isn't 64 a side.
+/// If the buffer isn't [`CHUNK`] a side.
 pub fn mesh(buffer: &VoxelBuffer, masks: &Masks, sky: &Sky) -> Option<Packed> {
     mesh_by(buffer, masks, sky, able(), &mut || {})
 }

@@ -33,8 +33,16 @@ const fn place(axis: usize, x: usize, y: usize) -> usize {
     if axis == 0 { y + N * x } else { x + N * y }
 }
 
-/// In the list of a layer's cells, `x + 64 y`, the bits from here on are its case.
+/// In the list of a layer's cells, `x + N y`, the bits from here on are its case.
 const CASE: u32 = 12;
+const _: () = assert!(N * N <= 1 << CASE);
+
+/// A cell of that list: where it is, and its case.
+#[inline(always)]
+fn listed(cell: u32) -> (usize, usize, usize) {
+    let at = cell as usize & ((1 << CASE) - 1);
+    (at % N, at / N, cell as usize >> CASE)
+}
 
 /// Per case, how many indexes its triangles have.
 const LENGTH: [u8; 256] = {
@@ -265,10 +273,10 @@ impl<I: Index> Walk<'_, I> {
                 let (edges, uses): (&mut [u32; 8], &mut [u8; 8]) = ((&mut self.edges[v..v + 8]).try_into().unwrap(), (&mut self.uses[v..v + 8]).try_into().unwrap());
                 *uses = kinds.eight::<EIGHT>();
                 for (k, edge) in edges.iter_mut().enumerate() {
-                    let x = bits.trailing_zeros() as usize;
+                    // (No bit left: 64, taken as 0, a place no edge has.)
+                    let x = bits.trailing_zeros() as usize & 63;
                     bits &= bits.wrapping_sub(1);
                     *edge = (N * i + x) as u32;
-                    // (No bit left: x is 64, a place no edge has.)
                     ids[place(AXIS, x, y)] = (v + k) as u16;
                 }
                 at += 8;
@@ -303,7 +311,7 @@ impl<I: Index> Walk<'_, I> {
         let rows: &[u64; 2 * N] = self.rows[N * z..][..2 * N].try_into().unwrap();
         let cells = &mut self.cells[..n];
         for cell in &mut *cells {
-            let (x, y) = (*cell as usize % N, *cell as usize / N % N);
+            let (x, y, _) = listed(*cell);
             let four = |i: usize| (rows[i % (2 * N)] >> x) as u32 & 3;
             let case = 255 ^ (four(y) | four(y + 1) << 2 | four(y + N) << 4 | four(y + N + 1) << 6);
             *cell |= case << CASE;
@@ -315,7 +323,7 @@ impl<I: Index> Walk<'_, I> {
         unsafe {
             let mut to = self.out.as_mut_ptr().add(start);
             for &cell in &*cells {
-                let (x, y, case) = (cell as usize % N, cell as usize / N % N, cell as usize >> CASE);
+                let (x, y, case) = listed(cell);
                 #[cfg(target_arch = "x86_64")]
                 if EIGHT {
                     eight::cell(self.ids, z & 1, x, y, case, first, to);
@@ -340,7 +348,7 @@ impl<I: Index> Walk<'_, I> {
         unsafe {
             let (all_own, all_borders) = (self.own.as_mut_ptr(), self.borders.as_mut_ptr());
             for &cell in &*cells {
-                let (x, y, case) = (cell as usize % N, cell as usize / N % N, cell as usize >> CASE);
+                let (x, y, case) = listed(cell);
                 let (soft, sharp) = (layer.soft[y] >> x & 1, layer.sharp[y] >> x & 1);
                 for t in 0..5 {
                     all_own.add(own + t).write(have + 3 * t as u32);

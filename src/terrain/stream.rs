@@ -391,7 +391,7 @@ impl TerrainLod {
         self.stats.window_moved = true;
     }
 
-    /// Marks the coarse nodes whose buffers read the world samples
+    /// Marks the coarse nodes whose buffers read the world box
     /// `min..=max` for a rebuild in the background (level 0 remeshes at
     /// once: [`Self::remesh`]), those being built too: they may have copied
     /// the samples before the edit.

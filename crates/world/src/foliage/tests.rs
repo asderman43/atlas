@@ -1,12 +1,12 @@
 use super::*;
 use crate::{edits::EditStore, lod::node_buffer, lod::BoundsCache};
 use bevy_platform::collections::HashSet;
-use crate::{generator::WorldGen, lod::NodeKey};
+use crate::{generator::WorldGen, lod::NodeKey, terrain::CHUNK};
 
 fn trees_of(gen: &WorldGen, key: NodeKey, felled: &Felled) -> Vec<Tree> {
     let edits = EditStore::default();
     let lo = key.sample_origin();
-    let overlay = edits.overlay(lo, lo + 64 * key.step());
+    let overlay = edits.overlay(lo, lo + CHUNK as i32 * key.step());
     match node_buffer(key, gen, &overlay, &BoundsCache::default()) {
         Some(b) => place(gen, key, &b, felled),
         None => Vec::new(),
@@ -89,10 +89,15 @@ fn grass_grows_in_its_node() {
     let mut total = 0;
     for key in surface_nodes(0, 2) {
         let lo = key.sample_origin();
-        let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + 64), &BoundsCache::default()) else { continue };
+        let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32 * key.step()), &BoundsCache::default()) else { continue };
         for t in grass(&gen, key, &b) {
             total += 1;
             assert!(t.root.cmpge(key.min().as_vec3()).all() && t.root.cmplt(key.max().as_vec3()).all());
+            // On the ground of its buffer: solid a sample under the root, open one over it.
+            let l = (t.root - key.sample_origin().as_vec3()) / key.step() as f32;
+            let (x, z) = (l.x.round() as usize, l.z.round() as usize);
+            let (under, over) = ((l.y - 1.0).floor() as usize, (l.y + 1.0).ceil() as usize);
+            assert!(b.get(x, under, z).is_solid() && !b.get(x, over, z).is_solid(), "{t:?} of {key:?} is off the ground");
         }
     }
     assert!(total > 10_000, "{total} tufts round the start");
@@ -108,7 +113,7 @@ fn mushrooms_glow_on_cave_floors_under_rock() {
             for x in -4..=4 {
                 let key = NodeKey { level: 0, index: IVec3::new(x, y, z) };
                 let lo = key.sample_origin();
-                let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + 64), &BoundsCache::default()) else { continue };
+                let Some(b) = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32 * key.step()), &BoundsCache::default()) else { continue };
                 for t in mushrooms(&gen, key, &b) {
                     total += 1;
                     assert!(t.glow.is_some() && t.flower.is_none());

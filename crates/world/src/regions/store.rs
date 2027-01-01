@@ -6,9 +6,9 @@ use std::{
 use bevy_math::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use atlas_voxel::{APRON, Sample};
+use atlas_voxel::Sample;
 
-use crate::terrain::STRIDE;
+use crate::terrain::{CHUNK_UNITS, ORIGIN, STRIDE, VOXEL};
 use super::{chunk_of, decode_edited, Blob};
 
 /// A decoded saved chunk.
@@ -18,7 +18,7 @@ pub struct Decoded {
     pub edited: Option<Vec<bool>>,
 }
 
-/// Decoded chunks kept at once ([`ChunkStore::samples`]): 432 KB each.
+/// Decoded chunks kept at once ([`ChunkStore::samples`]): 81 KB each with its mask.
 const DECODED: usize = 64;
 
 /// A loaded save's chunks, compressed, decoded when a build reads them (the
@@ -61,7 +61,7 @@ impl ChunkStore {
         self.chunks.get(&c).is_some_and(|b| b.edited)
     }
 
-    /// The saved chunks owning samples in the box `lo..hi`.
+    /// The saved chunks owning samples in the world box `lo..hi`.
     pub fn in_box(&self, lo: IVec3, hi: IVec3) -> Vec<IVec3> {
         if self.chunks.is_empty() {
             return Vec::new();
@@ -107,29 +107,30 @@ impl ChunkStore {
     }
 
     /// Writes saved chunk `c` into a block of `dims` samples, sample `i` at
-    /// world `origin + i·step` (X-major): at step 1 all its samples, coarser
+    /// world `origin + i·step` (X-major): at level 0 all its samples, coarser
     /// only its edits on that lattice, ramps rescaled to the step.
     pub fn lay_over(&self, c: IVec3, samples: &mut [Sample], origin: IVec3, dims: [usize; 3], step: i32) {
         let Some(saved) = self.samples(c) else { return };
-        let base = c * STRIDE as i32 + APRON as i32;
+        // The chunk's first sample, in the world.
+        let base = c * CHUNK_UNITS + ORIGIN;
         let n = STRIDE as i32;
         // Per axis, the block indices whose lattice points fall in the chunk.
         let range = |axis: usize| {
             let ceil = |a: i32| -(-a).div_euclid(step);
             let lo = ceil(base[axis] - origin[axis]).max(0);
-            let hi = ceil(base[axis] + n - origin[axis]).min(dims[axis] as i32);
+            let hi = ceil(base[axis] + CHUNK_UNITS - origin[axis]).min(dims[axis] as i32);
             lo..hi
         };
         let (rx, ry, rz) = (range(0), range(1), range(2));
         let (nx, ny) = (dims[0], dims[1]);
         for k in rz {
-            let lz = origin.z + k * step - base.z;
+            let lz = (origin.z + k * step - base.z) / VOXEL;
             for j in ry.clone() {
-                let ly = origin.y + j * step - base.y;
+                let ly = (origin.y + j * step - base.y) / VOXEL;
                 for i in rx.clone() {
-                    let lx = origin.x + i * step - base.x;
+                    let lx = (origin.x + i * step - base.x) / VOXEL;
                     let at = (lx + n * (ly + n * lz)) as usize;
-                    if step > 1 && !saved.edited.as_ref().is_some_and(|m| m[at]) {
+                    if step > VOXEL && !saved.edited.as_ref().is_some_and(|m| m[at]) {
                         continue;
                     }
                     samples[i as usize + nx * (j as usize + ny * k as usize)] = crate::edits::at_step(saved.samples[at], step);

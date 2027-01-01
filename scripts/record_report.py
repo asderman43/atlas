@@ -160,7 +160,7 @@ def hints(r, hitch_ms):
     return h
 
 
-STRIDE = 60  # a level-0 chunk's owned samples a side (world/terrain.rs)
+STRIDE = 60  # a level-0 chunk's side in world units (CHUNK_UNITS, world/terrain.rs)
 
 
 def when(p, play, hitches, events):
@@ -251,7 +251,7 @@ def analyse(dir_, hitch_ms, top_n):
             ts, ys = zip(*mem)
             rate = slope_per_min(ts, ys)
             p(f"resident {ys[0]:.0f} MB -> {ys[-1]:.0f} MB (lowest {min(ys):.0f}, highest {max(ys):.0f}; process peak {play[-1]['peak_rss_mb']:.0f})")
-            p(f"trend {rate:+.1f} MB/min over {ts[-1] - ts[0]:.0f} s" + ("   <- growing: a leak, or caches still filling (column cache ~41 MB, ready saves up to 256 MB)" if rate > 10 and ts[-1] - ts[0] > 60 else ""))
+            p(f"trend {rate:+.1f} MB/min over {ts[-1] - ts[0]:.0f} s" + ("   <- growing: a leak, or caches still filling (column cache ~14 MB, ready saves up to 256 MB)" if rate > 10 and ts[-1] - ts[0] > 60 else ""))
             jumps, last = [], -1e9
             for i in range(10, len(play)):
                 d = play[i]["rss_mb"] - play[i - 10]["rss_mb"]

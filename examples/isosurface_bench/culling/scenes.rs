@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bevy::math::{IVec3, Vec2, Vec3};
 use atlas_voxel::{density_from_distance, Material, Sample};
-use atlas_world::{edits::EditStore, generator::WorldGen};
+use atlas_world::{edits::EditStore, generator::WorldGen, terrain::VOXEL};
 
 use super::world::{Ground, Source, World};
 
@@ -35,8 +35,9 @@ fn line(edits: &mut EditStore, a: Vec3, b: Vec3, r: f32, dig: bool) {
             for x in lo.x..=hi.x {
                 let p = Vec3::new(x as f32, y as f32, z as f32);
                 let t = ((p - a).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
-                let inside = r - p.distance(a + way * t);
-                if inside > if dig { 0.0 } else { -1.0 } {
+                let inside = (r - p.distance(a + way * t)) / VOXEL as f32;
+                let on_lattice = IVec3::new(x, y, z) % VOXEL == IVec3::ZERO;
+                if on_lattice && inside > if dig { 0.0 } else { -1.0 } {
                     edits.set(IVec3::new(x, y, z), Sample::new(density_from_distance(if dig { -inside } else { inside }), Material::Stone));
                 }
             }

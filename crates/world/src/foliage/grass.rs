@@ -40,7 +40,8 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
         return Vec::new();
     }
     let (min, max) = (key.min(), key.max());
-    let origin = key.sample_origin();
+    // The buffer's samples are `step` world units apart.
+    let (origin, step) = (key.sample_origin(), key.step() as f32);
     let n = buffer.size();
     let seed = gen.seed;
     // The ground's top per buffer column, once.
@@ -57,7 +58,7 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
             if p.x < min.x as f32 || p.x >= max.x as f32 || p.y < min.z as f32 || p.y >= max.z as f32 {
                 continue;
             }
-            let l = p - origin.xz().as_vec2();
+            let l = (p - origin.xz().as_vec2()) / step;
             let (i, k) = (l.x.floor() as usize, l.y.floor() as usize);
             if i + 1 >= n || k + 1 >= n {
                 continue;
@@ -68,10 +69,11 @@ pub fn grass(gen: &WorldGen, key: NodeKey, buffer: &VoxelBuffer) -> Vec<Tuft> {
                 continue;
             }
             let f = l - Vec2::new(i as f32, k as f32);
-            let y = (t00.0 * (1.0 - f.x) + t10.0 * f.x) * (1.0 - f.y) + (t01.0 * (1.0 - f.x) + t11.0 * f.x) * f.y + origin.y as f32;
+            let y = ((t00.0 * (1.0 - f.x) + t10.0 * f.x) * (1.0 - f.y) + (t01.0 * (1.0 - f.x) + t11.0 * f.x) * f.y) * step + origin.y as f32;
             if y < min.y as f32 || y >= max.y as f32 {
                 continue;
             }
+            // (Rise per unit: a sample over a sample.)
             let slope = Vec2::new(t10.0 - t00.0 + t11.0 - t01.0, t01.0 - t00.0 + t11.0 - t10.0).length() / 2.0;
             let r = unit(hash(h ^ 0x3131));
             // Thinner on slopes, and in patches.

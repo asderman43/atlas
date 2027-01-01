@@ -75,10 +75,11 @@ fn chunk(key: NodeKey, gen: &WorldGen) -> Option<Chunk> {
     let open_top = ground.is_none_or(|g| top > g - 2.0);
     // The rows with a cut cell say how much it goes up and down.
     let masks = Masks::of_buffer(&buffer);
-    let rows: Vec<usize> = (2..CHUNK - 2).filter(|&y| (2..CHUNK - 2).any(|z| masks.cut(y, z) & (u64::MAX >> 4 << 2) != 0)).collect();
+    let rows: Vec<usize> = (2..CHUNK - 2).filter(|&y| (2..CHUNK - 2).any(|z| masks.cut(y, z) & (u64::MAX >> (68 - CHUNK) << 2) != 0)).collect();
     let kind = match (rows.first(), rows.last()) {
         (Some(_), Some(&hi)) if ground.is_some_and(|g| ((key.sample_origin().y + hi as i32 * key.step()) as f32) < g - 4.0) => "caves",
-        (Some(&lo), Some(&hi)) => match hi - lo {
+        // By height as of 60 cells a side.
+        (Some(&lo), Some(&hi)) => match (hi - lo) * 60 / (CHUNK - 4) {
             0..10 => "flat",
             10..34 => "hills",
             _ => "mountains",
@@ -98,7 +99,7 @@ fn dug(c: &Chunk) -> Chunk {
         (seed >> 16) as f32 / 65536.0
     };
     for ball in 0..6 {
-        let (at, r) = (Vec3::new(random(), random(), random()) * 64.0, 3.0 + 6.0 * random());
+        let (at, r) = (Vec3::new(random(), random(), random()) * CHUNK as f32, 3.0 + 6.0 * random());
         for z in 0..CHUNK {
             for y in 0..CHUNK {
                 for x in 0..CHUNK {

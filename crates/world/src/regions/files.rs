@@ -8,6 +8,9 @@ use bevy_platform::collections::HashMap;
 
 use super::{Blob, Regions, MAGIC, REGION, VERSION};
 
+/// Bytes a chunk has in a file's list.
+const ENTRY: usize = 28;
+
 fn region_of(chunk: IVec3) -> IVec2 {
     chunk.xz().div_euclid(IVec2::splat(REGION))
 }
@@ -22,9 +25,8 @@ impl Regions {
         self.dir.join(format!("r.{}.{}.bvr", r.x, r.y))
     }
 
-    /// Every saved chunk, compressed, and whether it holds edits (`None`:
-    /// a version-1 file, which didn't say).
-    pub fn read_all(&self) -> Result<Vec<(IVec3, Vec<u8>, Option<bool>)>, String> {
+    /// Every saved chunk.
+    pub fn read_all(&self) -> Result<Vec<(IVec3, Blob)>, String> {
         self.recover()?;
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -44,7 +46,7 @@ impl Regions {
     }
 
     /// Writes chunks into their region files, keeping the other chunks
-    /// there (one a version-1 file left unflagged is taken to hold edits).
+    /// there.
     /// With `wipe`, the save is a whole world: it is written beside the old
     /// one, which goes only once every file of the new one is there.
     pub fn write(&self, chunks: Vec<(IVec3, Arc<Blob>)>, wipe: bool) -> Result<(), String> {
@@ -101,7 +103,7 @@ impl Regions {
         for (r, new) in by_region {
             let path = self.file(r);
             let mut all: HashMap<IVec3, Arc<Blob>> = if path.exists() {
-                read_region(&path)?.into_iter().map(|(c, bytes, edited)| (c, Arc::new(Blob { bytes, edited: edited.unwrap_or(true) }))).collect()
+                read_region(&path)?.into_iter().map(|(c, blob)| (c, Arc::new(blob))).collect()
             } else {
                 HashMap::default()
             };
@@ -112,7 +114,7 @@ impl Regions {
     }
 }
 
-pub(super) fn read_region(path: &Path) -> Result<Vec<(IVec3, Vec<u8>, Option<bool>)>, String> {
+pub(super) fn read_region(path: &Path) -> Result<Vec<(IVec3, Blob)>, String> {
     let err = |e: String| format!("{}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| err(e.to_string()))?;
     let u32_at = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| err("cut short".into()));
@@ -120,24 +122,23 @@ pub(super) fn read_region(path: &Path) -> Result<Vec<(IVec3, Vec<u8>, Option<boo
         return Err(err("not a region file".into()));
     }
     let version = u32_at(4)?;
-    if version != 1 && version != VERSION {
+    if version != VERSION {
         return Err(err(format!("region version {version}, expected {VERSION}")));
     }
-    let entry = if version == 1 { 24 } else { 28 };
     let count = u32_at(8)? as usize;
     // Garbage would ask for gigabytes.
-    if count > (bytes.len() - 12) / entry {
+    if count > (bytes.len() - 12) / ENTRY {
         return Err(err("cut short".into()));
     }
     let mut out = Vec::with_capacity(count);
     for k in 0..count {
-        let e = 12 + k * entry;
+        let e = 12 + k * ENTRY;
         let c = IVec3::new(u32_at(e)? as i32, u32_at(e + 4)? as i32, u32_at(e + 8)? as i32);
         let offset = u32_at(e + 12)? as usize | (u32_at(e + 16)? as usize) << 32;
         let len = u32_at(e + 20)? as usize;
-        let edited = if version == 1 { None } else { Some(u32_at(e + 24)? & 1 != 0) };
+        let edited = u32_at(e + 24)? & 1 != 0;
         let blob = offset.checked_add(len).and_then(|end| bytes.get(offset..end)).ok_or_else(|| err("chunk past the end".into()))?;
-        out.push((c, blob.to_vec(), edited));
+        out.push((c, Blob { bytes: blob.to_vec(), edited }));
     }
     Ok(out)
 }
@@ -149,7 +150,7 @@ fn write_region(path: &Path, chunks: HashMap<IVec3, Arc<Blob>>) -> Result<(), St
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
-    let mut offset = 12 + chunks.len() * 28;
+    let mut offset = 12 + chunks.len() * ENTRY;
     for (c, blob) in &chunks {
         for v in c.to_array() {
             out.extend_from_slice(&v.to_le_bytes());

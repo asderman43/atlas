@@ -2,8 +2,8 @@
 //! (and every chunk edited from afar) is written with all its samples, so
 //! the world you explored stays as it was even if the generator changes.
 //!
-//! A chunk is a level-0 node's owned box: world samples from
-//! `index · STRIDE + APRON`, `STRIDE`³ of them. Stored as two planes (the
+//! A chunk is a level-0 node's owned box: `STRIDE`³ samples, [`VOXEL`](crate::terrain::VOXEL)
+//! world units apart, from `index · CHUNK_UNITS + ORIGIN`. Stored as two planes (the
 //! densities, then the materials, which repeat far more than interleaved
 //! samples do), and for a chunk holding edits a third, which samples are
 //! edits (0/1), zlib-compressed. Chunks are grouped in **region files** of
@@ -14,8 +14,8 @@
 //! "BVRG" version:u32 count:u32 (x:i32 y:i32 z:i32 offset:u64 length:u32 flags:u32)* blobs
 //! ```
 //!
-//! `flags` bit 0: the chunk holds edits (version 1 had no flags). A region
-//! file is rewritten whole (a temporary file renamed over it), keeping the
+//! `flags` bit 0: the chunk holds edits Only files of
+//! today's [`VERSION`] are read. A region file is rewritten whole (a temporary file renamed over it), keeping the
 //! blobs of the chunks not written again.
 //!
 //! Loading reads the blobs into a [`ChunkStore`], compressed, and nothing
@@ -50,7 +50,7 @@ pub use saves::{ChunkSaves, READY_BYTES};
 pub use store::{ChunkStore, Decoded};
 
 const MAGIC: &[u8; 4] = b"BVRG";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Chunk columns per region side.
 pub const REGION: i32 = 32;
@@ -58,7 +58,7 @@ pub const REGION: i32 = 32;
 /// Samples in a chunk.
 const VOLUME: usize = STRIDE * STRIDE * STRIDE;
 
-/// The chunk owning world sample `p`.
+/// The chunk owning world place `p`.
 pub fn chunk_of(p: IVec3) -> IVec3 {
     super::lod::NodeKey::holding(p, 0).index
 }

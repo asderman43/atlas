@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-23
+updated: 2027-01-01
 code: [crates/voxel]
 ---
 
@@ -16,4 +16,5 @@ Everything here is a convention other crates rely on. Getting one wrong usually 
   - `S_MAX = 255`, `ISO = 127`, `CROSSING`, `RAMP` are constants in `crates/voxel/src/lib.rs`, not per-job or config values; keep it that way.
   - Writers should produce ramps (`density_from_distance`), not hard steps.
 - **Corner index:** `i` = x bit 0, y bit 1, z bit 2 (`VERTEX_POSITIONS`, in `crates/mesh/src/tables.rs`, as is the edge table). Trust `EDGE_VERTEX_INDICES` for edge numbering. Vertical edges are 1, 3, 5, 7, and edges 8–11 run along z. Tables written for Bourke's layout can't be reused unremapped.
-- **Coordinates:** `Terrain` is window-local; `NodeKey`, `EditStore` and everything drawn are world. Convert at the boundary (cursor ray, brush box, dirty keys).
+- **Sizes** (`crates/voxel/src/lib.rs`): `CHUNK = 34` samples a side of a chunk's buffer, `APRON = 2` of them on each side, so 30 cells are owned. `VOXEL = 2` world units between level-0 samples; at level `L` the step is `VOXEL << L`.
+- **Coordinates:** two spaces. Places in a buffer or in `Terrain`'s grid are *samples* (window-local in `Terrain`). `NodeKey`, `EditStore`, everything drawn, and what `Terrain`'s `density_at`, `raycast`, `brush` and `brush_fits` take are *world units*. Convert at the boundary (`window-edits.md`, "Coordinates").

@@ -11,14 +11,14 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use bevy::{math::{IVec3, Vec3}, platform::collections::HashMap};
 use atlas_mesh::Surface;
-use atlas_voxel::VoxelBuffer;
-use atlas_world::lod::{NodeKey, LEVELS};
+use atlas_voxel::{VoxelBuffer, APRON};
+use atlas_world::{lod::{NodeKey, LEVELS}, terrain::STRIDE};
 
 use super::world::{Known, World, THREADS};
 
 /// Cells a side, and the first owned one.
-const N: usize = 60;
-const A: usize = 2;
+const N: usize = STRIDE;
+const A: usize = APRON;
 
 /// A chunk's triangles, found by cell.
 pub struct Mesh {

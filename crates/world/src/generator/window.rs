@@ -10,7 +10,7 @@ struct Patch {
 }
 
 impl WorldGen {
-    /// Fills the dense window `terrain` with the world, at step 1 from its
+    /// Fills the dense window `terrain` with the world, at level 0's step from its
     /// origin, on every core.
     pub fn generate(&self, terrain: &mut Terrain) {
         self.generate_on(terrain, std::thread::available_parallelism().map_or(4, |n| n.get()).min(16));
@@ -30,7 +30,8 @@ impl WorldGen {
     pub fn generate_moved(&self, terrain: &mut Terrain, old: &Terrain, threads: usize) {
         let dims = terrain.dims();
         let [nx, ny, nz] = dims;
-        let by = terrain.origin() - old.origin();
+        // In samples.
+        let by = (terrain.origin() - old.origin()) / VOXEL;
         // Both windows' part in x and z, in the new one's place.
         let (min, max) = ((-by.xz()).max(IVec2::ZERO), (IVec2::new(nx as i32, nz as i32) - by.xz()).min(IVec2::new(nx as i32, nz as i32)));
         if by.y != 0 || old.dims() != dims || min.cmpge(max).any() {
@@ -70,7 +71,7 @@ impl WorldGen {
                     .map(|z| {
                         let deep = slab.min(patch.max.y as usize - z);
                         scope.spawn(move || {
-                            let columns = self.columns(o.xz() + IVec2::new(patch.min.x as i32, z as i32), 1, [wide, deep]);
+                            let columns = self.columns(o.xz() + IVec2::new(patch.min.x as i32, z as i32) * VOXEL, VOXEL, [wide, deep]);
                             (z, self.fill(&columns, o.y, ny))
                         })
                     })

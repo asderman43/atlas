@@ -109,8 +109,8 @@ impl World {
             }
             Source::Made(shape, _) => {
                 let (o, step) = (key.sample_origin().as_vec3(), key.step() as f32);
-                let middle = shape(o + 32.0 * step);
-                if middle.abs() > STEEP * 56.0 * step {
+                let middle = shape(o + (CHUNK / 2) as f32 * step);
+                if middle.abs() > STEEP * (CHUNK / 2) as f32 * 1.75 * step {
                     return Err(middle > 0.0);
                 }
                 let b = VoxelBuffer::from_fn(CHUNK, |x, y, z| Sample::new(density_from_distance(shape(o + Vec3::new(x as f32, y as f32, z as f32) * step) / step), Material::Stone));
@@ -126,7 +126,7 @@ impl World {
         let surface = flying_edges::mesh_chunk_masked(&buffer, &masks);
         let took = started.elapsed();
         if surface.is_empty() {
-            return Err(buffer.get(32, 32, 32).is_solid());
+            return Err(buffer.get(CHUNK / 2, CHUNK / 2, CHUNK / 2).is_solid());
         }
         let vertices = surface.vertex_count();
         let bytes = vertices * 24 + surface.indices.len() * if vertices < 65536 { 2 } else { 4 };
@@ -152,7 +152,7 @@ impl World {
         match &self.nodes[&key] {
             Err(solid) => *solid,
             Ok(n) => {
-                let l: UVec3 = (p - key.sample_origin()).as_uvec3();
+                let l: UVec3 = ((p - key.sample_origin()) / key.step()).as_uvec3();
                 n.masks.row(l.y as usize, l.z as usize) >> l.x & 1 != 0
             }
         }

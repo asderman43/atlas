@@ -32,10 +32,15 @@ impl Masks {
         assert!(n <= MAX_SIZE, "buffer of {n} samples: at most {MAX_SIZE}");
         let (mut rows, mut faceted) = (vec![0; n * n].into_boxed_slice(), vec![0; n * n].into_boxed_slice());
         #[cfg(target_arch = "x86_64")]
-        let done = n == MAX_SIZE && is_x86_feature_detected!("avx2") && {
+        let done = is_x86_feature_detected!("avx2") && {
+            // A copy for each length of row a chunk has: with it known, the loop is quicker.
             // SAFETY: the processor has AVX2.
-            unsafe { rows_of_64(buffer.samples(), &mut rows, &mut faceted) };
-            true
+            match n {
+                MAX_SIZE => unsafe { rows_by_32::<MAX_SIZE>(buffer.samples(), &mut rows, &mut faceted) },
+                34 => unsafe { rows_by_32::<34>(buffer.samples(), &mut rows, &mut faceted) },
+                _ => {}
+            }
+            n == MAX_SIZE || n == 34
         };
         #[cfg(not(target_arch = "x86_64"))]
         let done = false;
@@ -121,10 +126,11 @@ fn row_of(line: &[Sample]) -> (u64, u64) {
     })
 }
 
-/// [`row_of`] of every 64 samples, 32 at a time.
+/// [`row_of`] of every line of `N` samples (32 to 64), 32 at a time: its first 32 and its last,
+/// which overlap where it is shorter than 64.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn rows_of_64(samples: &[Sample], rows: &mut [u64], faceted: &mut [u64]) {
+fn rows_by_32<const N: usize>(samples: &[Sample], rows: &mut [u64], faceted: &mut [u64]) {
     use atlas_voxel::Material;
     use std::arch::x86_64::*;
     // Bit 7 of a density says solid.
@@ -132,19 +138,20 @@ fn rows_of_64(samples: &[Sample], rows: &mut [u64], faceted: &mut [u64]) {
     // Stone, deep stone, and ids unknown, which read as stone.
     const { assert!(Material::Stone as i16 == 4 && Material::DeepStone as i16 == 5 && Material::Moss as i16 == 8) };
     let bits = |a: __m256i, b: __m256i| _mm256_movemask_epi8(_mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packs_epi16(a, b))) as u32 as u64;
-    for ((line, solid), faceted) in samples.as_chunks::<64>().0.iter().zip(rows).zip(faceted) {
+    const { assert!(32 <= N && N <= 64) };
+    for ((line, solid), faceted) in samples.as_chunks::<N>().0.iter().zip(rows).zip(faceted) {
         (*solid, *faceted) = (0, 0);
-        for half in 0..2 {
-            // SAFETY: 32 samples from 32 `half` on are in the line.
-            let v = unsafe { [_mm256_loadu_si256(line.as_ptr().add(32 * half).cast()), _mm256_loadu_si256(line.as_ptr().add(32 * half + 16).cast())] };
+        for from in [0, N - 32] {
+            // SAFETY: 32 samples from `from` on are in the line.
+            let v = unsafe { [_mm256_loadu_si256(line.as_ptr().add(from).cast()), _mm256_loadu_si256(line.as_ptr().add(from + 16).cast())] };
             let rock = |v: __m256i| {
                 let id = _mm256_srli_epi16::<8>(v);
                 let stone = _mm256_cmpeq_epi16(_mm256_or_si256(id, _mm256_set1_epi16(1)), _mm256_set1_epi16(5));
                 _mm256_or_si256(stone, _mm256_cmpgt_epi16(id, _mm256_set1_epi16(8)))
             };
             let s = bits(_mm256_slli_epi16::<8>(v[0]), _mm256_slli_epi16::<8>(v[1]));
-            *solid |= s << (32 * half);
-            *faceted |= (s & bits(rock(v[0]), rock(v[1]))) << (32 * half);
+            *solid |= s << from;
+            *faceted |= (s & bits(rock(v[0]), rock(v[1]))) << from;
         }
     }
 }
@@ -157,7 +164,7 @@ mod tests {
     /// Each set of cells against its definition, corner by corner.
     #[test]
     fn cell_sets_follow_their_corners() {
-        for n in [2, 7, 33, 64] {
+        for n in [2, 7, 33, 34, 64] {
             let mut buffer = VoxelBuffer::new(n);
             let mut seed = 12345u64 ^ n as u64;
             for z in 0..n {
@@ -195,13 +202,16 @@ mod tests {
         }
     }
 
-    /// Any sample there is, all 65536, in rows of 64.
+    /// The quick way against the plain one: any sample there is, all 65536, in rows of 64, and
+    /// as many as fit in rows of 34.
     #[test]
     fn rows_are_their_samples() {
-        let buffer = VoxelBuffer::from_fn(64, |x, y, z| Sample((x + 64 * y + 4096 * z) as u16 ^ (z as u16) << 9));
-        let masks = Masks::of_buffer(&buffer);
-        for (i, line) in buffer.samples().chunks(64).enumerate() {
-            assert_eq!((masks.rows[i], masks.faceted[i]), row_of(line), "row {i}");
+        for n in [MAX_SIZE, 34] {
+            let buffer = VoxelBuffer::from_fn(n, |x, y, z| Sample((x + n * (y + n * z)) as u16 ^ (z as u16) << 9));
+            let masks = Masks::of_buffer(&buffer);
+            for (i, line) in buffer.samples().chunks(n).enumerate() {
+                assert_eq!((masks.rows[i], masks.faceted[i]), row_of(line), "n {n} row {i}");
+            }
         }
     }
 }

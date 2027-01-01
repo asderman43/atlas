@@ -34,13 +34,13 @@ use bevy_platform::collections::HashMap;
 use super::{
     lanes::{on_lanes, Lanes},
     noise::hash,
-    terrain::{Terrain, CHUNK, STRIDE},
+    terrain::{Terrain, CHUNK, CHUNK_UNITS, ORIGIN, STRIDE, VOXEL},
 };
 pub use cones::{Formation, Formations};
 use shape::step as smoothstep_between;
 use atlas_voxel::{density_from_distance, APRON, Material, Sample};
 
-/// The lowlands' height, in samples: the continent's low ground bottoms
+/// The lowlands' height, in world units: the continent's low ground bottoms
 /// out 11 under it, inland ground starts 7 over it.
 pub const BASE_LEVEL: f32 = 17.3;
 /// No generated surface lies below this: the lowlands bottom out at
@@ -54,7 +54,7 @@ pub const DEEP_FLOOR: f32 = -116.0;
 /// Chunks in the dense, editable window.
 pub const WINDOW_CHUNKS: UVec3 = UVec3::new(4, 2, 4);
 
-/// Amplitude of the 3D noise on rock, in samples. With the noise's
+/// Amplitude of the 3D noise on rock, in world units. With the noise's
 /// frequency (`ROCK_NOISE`), its vertical slope stays below 1, so on gentle
 /// ground the surface stays a heightfield; only cliffs overhang. Broad and
 /// gentle: rock leans and hollows in big shapes, its faces stay clean planes.
@@ -110,13 +110,13 @@ const MOSS_SCALE: f32 = 40.0;
 #[derive(Clone, Debug)]
 pub struct WorldGen {
     pub seed: u32,
-    /// The window's extent in x and z, in samples, from the origin.
+    /// The window's extent in x and z, in world units, from the origin.
     pub window: Vec2,
 }
 
 impl Default for WorldGen {
     fn default() -> Self {
-        let w = (WINDOW_CHUNKS * STRIDE as u32).as_vec3() + 2.0 * APRON as f32;
+        let w = (WINDOW_CHUNKS.as_ivec3() * CHUNK_UNITS + 2 * ORIGIN).as_vec3();
         WorldGen { seed: 7, window: Vec2::new(w.x, w.z) }
     }
 }
@@ -290,7 +290,7 @@ impl Columns {
 
 /// Recent [`WorldGen::columns`], shared: the nodes stacked over one
 /// footprint (same level, x and z index, any y) ask for the same columns,
-/// about half a millisecond a 64² block. The least recently asked go first once over
+/// about half a millisecond for 64² of them. The least recently asked go first once over
 /// [`Self::LIMIT`] columns; a block being worked out is waited for, not
 /// worked out twice. Thread-safe; clones share the cache.
 #[derive(Clone, Default)]
@@ -309,9 +309,9 @@ struct ColumnMap {
 }
 
 impl ColumnCache {
-    /// Columns kept: 256 blocks of 64², about 51 MB (`Column` is 40 bytes, and a node's faces
+    /// Columns kept: 256 chunks' blocks, about 14 MB (`Column` is 40 bytes, and a node's faces
     /// have a quarter as many again).
-    pub const LIMIT: usize = 256 * 64 * 64;
+    pub const LIMIT: usize = 256 * CHUNK * CHUNK;
 
     /// `gen.columns(origin, step, n)`, from the cache if there.
     pub fn columns(&self, gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Arc<Columns> {
@@ -348,7 +348,7 @@ impl WorldGen {
         self.window * 0.5
     }
 
-    /// The shape of column `(x, z)`, in world samples.
+    /// The shape of column `(x, z)`, in world units.
     pub fn shape(&self, x: f32, z: f32) -> Shape {
         let mut out = [Shape::default()];
         self.shapes(x, z).store(&mut out);
@@ -539,15 +539,15 @@ mod tests {
         gen.generate(&mut terrain);
         let [nx, ny, nz] = terrain.dims();
         // A block straddling the window's corner.
-        let origin = IVec3::new(30, 0, 40);
+        let origin = IVec3::new(30, terrain.origin().y, 40);
         let n = 40;
-        let columns = gen.columns(origin.xz(), 1, [n, n]);
+        let columns = gen.columns(origin.xz(), VOXEL, [n, n]);
         let block = gen.fill(&columns, origin.y, ny);
         let mut compared = 0;
         for k in 0..n {
             for j in 0..ny {
                 for i in 0..n {
-                    let p = origin + IVec3::new(i as i32, j as i32, k as i32);
+                    let p = terrain.sample_of(origin + IVec3::new(i as i32, j as i32, k as i32) * VOXEL);
                     if (p.x as usize) < nx && (p.z as usize) < nz {
                         assert_eq!(block[i + n * (j + ny * k)], terrain.get(p.x as usize, p.y as usize, p.z as usize), "at {p}");
                         compared += 1;

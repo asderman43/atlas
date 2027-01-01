@@ -58,6 +58,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)
 - [split-foliage](plans/done/split-foliage.md): `foliage.rs` into a folder (done)
+- [half-chunks](plans/done/half-chunks.md): chunks of 34 samples over the same ground, to save memory (done)
 
 ## Decisions
 
@@ -68,6 +69,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 - [2026-12-26 Bevy 0.20](decisions/2026-12-26-bevy-0-20.md): what acts differently, before and after, why the slowest frames are slower
 - [2026-12-26 far chunks](decisions/2026-12-26-far-chunks.md): to 5 km without the culling; what was tried and dropped
+- [2027-01-01 coarser chunks](decisions/2027-01-01-coarser-chunks.md): half the resolution everywhere, to save memory
 
 ## Design
 

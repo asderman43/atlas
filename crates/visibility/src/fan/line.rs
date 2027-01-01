@@ -250,7 +250,7 @@ impl Fan {
                     events.push(Event { ray, id: 0, what: What::Free });
                     return;
                 }
-                w.t += CELLS as f32 * 0.5;
+                w.t += self.grid.split().2 as f32 * 0.5;
                 continue;
             };
             (w.entered, w.level) = (true, c.level);

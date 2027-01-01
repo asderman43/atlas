@@ -1,10 +1,9 @@
 //! Saving and loading: four slots, chunk regions, F5/F6/F9, save on exit.
 //!
-//! `files.rs`: where a world is on disk. `old.rs`: saves from before `data/`.
+//! `files.rs`: where a world is on disk.
 //! `start.rs`: what start-up loads, and the slots that must not be saved to.
 
 mod files;
-mod old;
 mod start;
 pub(crate) use files::WorldFiles;
 pub(crate) use start::{load_at_start, HeldSlots};
@@ -325,7 +324,7 @@ pub(crate) fn load_on_key(
     }
     status.shown_until = time.elapsed_secs() + 4.0;
     let files = world_files(slot.0);
-    let (save, Loaded { edits, chunks, felled, torches, upgraded }) = match start::read(&files, &lod.gen) {
+    let (save, Loaded { edits, chunks, felled, torches }) = match start::read(&files, &lod.gen) {
         Ok(l) => l,
         Err(e) => {
             // What is there may be whole and only unknown to this game: no save goes over it.
@@ -349,9 +348,7 @@ pub(crate) fn load_on_key(
     for s in to.chunk_saves.synced.iter_mut() {
         *s = None;
     }
-    if !upgraded {
-        to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
-    }
+    to.chunk_saves.synced[slot.0 as usize - 1] = Some(chunks.clone());
     to.chunk_saves.visited = chunks;
     to.chunk_saves.new_world();
     to.patch.0 = None;

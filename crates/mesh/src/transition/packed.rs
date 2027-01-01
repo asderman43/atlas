@@ -110,33 +110,36 @@ impl Found {
 mod tests {
     use super::*;
     use crate::{test_maps, transition::add_patch, Surface};
-    use atlas_voxel::{Material, Sample};
+    use atlas_voxel::{Material, Sample, CHUNK};
 
     /// Slopes and noise on both sides, few corners and enough to make the table grow, one
     /// material and many.
     #[test]
     fn a_patch_is_the_plain_one_packed() {
-        let noise = test_maps::pseudo_random(64, 3);
-        let hills = test_maps::hills(64, Material::Grass);
-        let ball = test_maps::sphere(64, 29.5, Material::Stone);
-        let coarse_of = |b: &VoxelBuffer, face: usize| {
-            let fine = Sheet::of_face(b, face);
-            let shifted = |u: usize| (2 * u + 1).min(fine.n - 1);
-            Sheet { n: 31, samples: (0..31 * 31).map(|i| fine.get(shifted(i % 31), 2 * (i / 31))).collect() }
-        };
-        let air = test_maps::filled(64, Sample::AIR);
-        let mut patches = 0;
-        for (name, fine, other) in [("hills", &hills, &hills), ("ball", &ball, &ball), ("noise", &noise, &noise), ("noise on hills", &hills, &noise), ("hills on air", &air, &hills)] {
-            for face in 0..6 {
-                let coarse = coarse_of(other, face);
-                let mut surface = Surface::default();
-                add_patch(&mut surface, fine, face, &coarse);
-                let want = Packed::of_surface(&surface, |_| 1.0);
-                let got = packed_patch(fine, face, &coarse);
-                assert!(got == want, "{name}, face {face}: {:?} triangles, {:?} in the plain one, or other vertices", got.map(|g| g.triangle_count()), want.map(|w| w.triangle_count()));
-                patches += got.is_some() as usize;
+        for size in [CHUNK, 64] {
+            let noise = test_maps::pseudo_random(size, 3);
+            let hills = test_maps::hills(size, Material::Grass);
+            let ball = test_maps::sphere(size, size as f32 / 2.0 - 2.5, Material::Stone);
+            let coarse_of = |b: &VoxelBuffer, face: usize| {
+                let fine = Sheet::of_face(b, face);
+                let n = fine.n.div_ceil(2);
+                let shifted = |u: usize| (2 * u + 1).min(fine.n - 1);
+                Sheet { n, samples: (0..n * n).map(|i| fine.get(shifted(i % n), 2 * (i / n))).collect() }
+            };
+            let air = test_maps::filled(size, Sample::AIR);
+            let mut patches = 0;
+            for (name, fine, other) in [("hills", &hills, &hills), ("ball", &ball, &ball), ("noise", &noise, &noise), ("noise on hills", &hills, &noise), ("hills on air", &air, &hills)] {
+                for face in 0..6 {
+                    let coarse = coarse_of(other, face);
+                    let mut surface = Surface::default();
+                    add_patch(&mut surface, fine, face, &coarse);
+                    let want = Packed::of_surface(&surface, |_| 1.0);
+                    let got = packed_patch(fine, face, &coarse);
+                    assert!(got == want, "{size} a side, {name}, face {face}: {:?} triangles, {:?} in the plain one, or other vertices", got.map(|g| g.triangle_count()), want.map(|w| w.triangle_count()));
+                    patches += got.is_some() as usize;
+                }
             }
+            assert!(patches > 15, "{size} a side: only {patches} patches had anything to compare");
         }
-        assert!(patches > 15, "only {patches} patches had anything to compare");
     }
 }

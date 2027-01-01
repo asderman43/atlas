@@ -34,7 +34,7 @@ use bevy::{
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain, CHUNK_UNITS}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::array::{self, Layers, Shape},
@@ -57,7 +57,7 @@ pub(crate) struct StartProgress {
     pub(crate) stage: std::sync::atomic::AtomicUsize,
 }
 
-pub(crate) const STAGES: [&str; 4] = ["reading the save", "generating the window", "making the terrain's textures", "copying the old saves to their new place"];
+pub(crate) const STAGES: [&str; 3] = ["reading the save", "generating the window", "making the terrain's textures"];
 
 /// The world is in place but its terrain is still being built round the
 /// camera ([`TerrainLod::start_all`]): the progress line stays up, and the
@@ -126,16 +126,15 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();
     // The last save, if there is one to load.
-    let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
-    progress.stage.store(0, Relaxed);
+    let (save, held) = load_at_start(&generator);
     if let Some((_, loaded)) = &save {
         let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
-        info!("loaded {}: {} chunks, {edited} with edits{}", world_files(1).path().display(), loaded.chunks.len(), if loaded.upgraded { " (old region format: the next save rewrites it)" } else { "" });
+        info!("loaded {}: {} chunks, {edited} with edits", world_files(1).path().display(), loaded.chunks.len());
     }
     // The save's time of day is left: there is no day cycle now.
-    let (mut origin, camera, Loaded { mut edits, chunks, felled, torches, upgraded }) = match save {
+    let (mut origin, camera, Loaded { mut edits, chunks, felled, torches }) = match save {
         Some((save, loaded)) => (save.origin, Some(save.camera), loaded),
-        None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new(), upgraded: false }),
+        None => (IVec3::ZERO, None, Loaded { edits: EditStore::default(), chunks: Default::default(), felled: Default::default(), torches: Vec::new() }),
     };
     // A replay starts with the window where its path starts, as
     // `follow_camera_with_window` would put it.
@@ -146,10 +145,9 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         let around = LodWindow { chunks: WORLD_CHUNKS, origin };
         origin = around.follow(focus, Some(height)).unwrap_or(around).origin;
     }
-    // Slot 1 holds these chunks as they are (if it was loaded, and in the
-    // current region format: an old one is written whole next time).
+    // Slot 1 holds these chunks as they are (if it was loaded).
     let mut chunk_saves = ChunkSaves::new(SLOTS as usize);
-    if !chunks.is_empty() && !upgraded {
+    if !chunks.is_empty() {
         chunk_saves.synced[0] = Some(chunks.clone());
     }
     chunk_saves.visited = chunks;
@@ -162,14 +160,14 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         let mut terrain = Terrain::new_at(WORLD_CHUNKS, at);
         generator.generate(&mut terrain);
         edits.apply(&mut terrain);
-        let local = centre - terrain.origin().as_vec3();
-        let (lo, hi) = brush(&mut terrain, local, radius, true, Material::Stone, S_MAX as f32);
+        let (lo, hi) = brush(&mut terrain, centre, radius, true, Material::Stone, S_MAX as f32);
         edits.record(&terrain, lo, hi);
     }
     let terrain = build_window(&generator, &edits, origin, None);
 
-    let [nx, _, nz] = terrain.dims();
-    let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
+    // Over the window's middle, 20 up from its chunks' floor.
+    let middle = LodWindow { chunks: WORLD_CHUNKS, origin }.centre();
+    let centre = Vec3::new(middle.x, (origin.y * CHUNK_UNITS) as f32 + 20.0, middle.y);
     let (eye, focus) = view_override().or(replay).or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
 
     // Terrain: built round the camera once this is in place. The material

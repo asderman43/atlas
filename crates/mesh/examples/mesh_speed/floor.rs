@@ -4,7 +4,7 @@
 use std::hint::black_box;
 
 use atlas_mesh::{packed::Indexes, Packed};
-use atlas_voxel::{Sample, VoxelBuffer};
+use atlas_voxel::{Sample, VoxelBuffer, CHUNK};
 
 /// All samples, 32 bytes at a time, into one number.
 pub fn read(buffer: &VoxelBuffer) -> u64 {
@@ -24,7 +24,7 @@ fn read_avx2(samples: &[Sample]) -> u64 {
 
 #[inline(always)]
 fn all(samples: &[Sample]) -> u64 {
-    samples.chunks_exact(64).fold([0u16; 64], |mut a, s| {
+    samples.as_chunks::<CHUNK>().0.iter().fold([0u16; CHUNK], |mut a, s| {
         a.iter_mut().zip(s).for_each(|(a, s)| *a |= s.0);
         a
     })
