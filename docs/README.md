@@ -47,6 +47,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [culling-metadata](plans/culling-metadata.md): the culling by `words`: the brief it was built from, and where it stands (agreed)
 - [launch-config](plans/launch-config.md): launch options, config files, one data folder (agreed)
 - [object-visibility](plans/object-visibility.md): trees, buildings and hanging things that reach into a shown chunk (agreed)
+- [half-chunks](plans/half-chunks.md): chunks of 34 samples over the same ground, to save memory (agreed)
 - [ideas](plans/ideas.md): blending textures by a mask, far chunks on disk (proposed)
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
