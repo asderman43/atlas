@@ -13,7 +13,25 @@ branch: feature/half-chunks
 - *Measured before* on `dev`, release, 1280x720, one run a view, the detail of this plan tried by a throwaway switch
   (split at half the distance, nothing finer than level 1). Ground meshes: 93.0 to 34.7 MB over the cliff
   (`60,100,85,22,48,30`), 104.9 to 48.5 MB in the hills (`-400,60,500,-300,45,400`). Working set 516 to 487 MB.
-- Next: tasks 1 and 2.
+- **Built 2027-01-01**, tasks 1 to 6. *Measured*, release, GTX 1060, i5-9400F, 1280x720, the same code with 64 samples a
+  unit apart against 34 two apart:
+
+  | | 64 | 34 |
+  |---|---|---|
+  | ground meshes, cliff (2 runs) | 91.6, 90.1 MB | 20.5, 20.2 MB |
+  | ground meshes, in flight over hills (2 runs) | 123.1, 124.3 MB | 28.0, 28.8 MB |
+  | working set, cliff | 532, 493 MB | 455, 411 MB |
+  | working set, in flight | 598, 577 MB | 478, 426 MB |
+  | main pass on the card, in flight | 1.68, 1.45 ms | 0.31, 0.31 ms |
+
+  Part of the working set is the column cache, now 256 blocks of `CHUNK`² (some 37 MB less, *calculated*). Frames in flight are held
+  to 80 a second by the cap in both. Single stutters of 100 to 270 ms came in both alike, at no fixed place: something else
+  on that machine.
+- **No holes:** the cliff with a pit and the hills are to the pixel what they are with every chunk built and the culling off.
+- **What is lost to the eye:** far mountains are smoother than in the trial above, and where grass, dirt and rock meet on slopes the edge is
+  more jagged.
+- An old world loaded, saved and loaded again in the game: its copy is byte for byte the old files.
+- Next: review, then a PR into `dev`.
 
 ## Goal
 
@@ -68,12 +86,12 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
 
 | # | what | agent | check |
 |---|---|---|---|
-| 1 | `crates/voxel`, `crates/mesh`, `crates/visibility`: every 64, 60, 61, 62, 63 that means a chunk comes from `CHUNK`; masks and `Words` right for 34 as for 64. `CHUNK` still 64 | implementer | their tests, with new ones at 34; `mesh_speed` the same meshes, no slower |
-| 2 | `crates/world`, `src`, `examples`: samples and units told apart as above. `CHUNK` 64, `VOXEL` 1, `ORIGIN` 2 still | implementer | all tests, golden sums unchanged |
-| 3 | The switch: 34 and 2. Tests that name old numbers; golden sums made anew, only after a test shows level L's samples equal the old level L+1's at the same places | implementer | all tests, clippy |
-| 4 | Old saves | implementer | a world written by the old code, kept as a test file, loads with its edits; the copy is there; a cut-off copy harms nothing |
-| 5 | Measure and look: bytes, working set, build time, pictures, digging, seams | main chat | numbers here |
-| 6 | `docs/memory` | docs-writer | `check_docs.py` |
+| 1 (done) | `crates/voxel`, `crates/mesh`, `crates/visibility`: every 64, 60, 61, 62, 63 that means a chunk comes from `CHUNK`; masks and `Words` right for 34 as for 64. `CHUNK` still 64 | implementer | their tests, with new ones at 34; `mesh_speed` the same meshes, no slower |
+| 2 (done) | `crates/world`, `src`, `examples`: samples and units told apart as above. `CHUNK` 64, `VOXEL` 1, `ORIGIN` 2 still | implementer | all tests, golden sums unchanged |
+| 3 (done) | The switch: 34 and 2. Tests that name old numbers; golden sums made anew, only after a test shows level L's samples equal the old level L+1's at the same places | implementer | all tests, clippy |
+| 4 (done) | Old saves | implementer | a world written by the old code, kept as a test file, loads with its edits; the copy is there; a cut-off copy harms nothing |
+| 5 (done) | Measure and look: bytes, working set, build time, pictures, digging, seams | main chat | numbers here |
+| 6 (done) | `docs/memory` | docs-writer | `check_docs.py` |
 
 1 and 2 may run together: they share no file but the constants, which task 1 puts in `crates/voxel` first.
 

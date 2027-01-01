@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2027-01-01
 code: [src/render, assets/shaders]
 ---
 
@@ -16,5 +16,5 @@ Look: `docs/design/art-direction.md`. Trees: `foliage.md`. Frame rate: `docs/res
 - **Keep the vertex shader's output at 13 numbers.** Each costs: a twelfth took 0.1 ms at 1080p on the GTX 1060; the last two are the smooth normal's x and z. Noise per vertex was slower than a sample per pixel: far off there are as many vertices as pixels.
 - **Texture memory** is fixed whatever files are used: 12.8 MB (high), 4.5 MB (low). RAM copies go at the upload.
 - **Lighting is off** (the user, 2026-12-24: the game gets a model of its own). Terrain, trees and cards are `unlit` materials, their textures' own colour in the fog; no sun, shadows, ambient, lantern or cave fog. Don't tune the old light. `render/light/mod.rs` `lit`: `--experiment lit` runs it, as the next point describes.
-- **Light, with `--experiment lit`.** Far plane 12 000. `terrain.wgsl` adds a hemisphere fill after PBR lighting (constant). Caves are dark (`docs/design/caves-and-mountains.md` §3 "As built"): `atlas_mesh::sky` per node buffer (from the sky, −1 per sample, `FULL` 15), per vertex in the terrain normal's w (±1..127), scaling ambient (`diffuse_occlusion`) and the fill. `render/light/cave.rs`: the lantern (point light at the camera) and cave fog, both by `enclosure` (share of a 5×5 grid with a solid sample above it in the window, `under_rock`), eased. Ores are shader-only nuggets in rock by depth (coal, iron, gold, diamond; `docs/design/caves-and-mountains.md` "Ores"). Ores' places hash integers (`ihash`), in every shader: `fract(sin(..))` shards at large coordinates (it broke terrain.wgsl's macro noise into squares).
+- **Light, with `--experiment lit`.** Far plane 12 000. `terrain.wgsl` adds a hemisphere fill after PBR lighting (constant). Caves are dark (`docs/design/caves-and-mountains.md` §3 "As built"): `atlas_mesh::sky` per node buffer (from the sky, −1 per sample, `FULL` 15, so it reaches 30 units at level 0), per vertex in the terrain normal's w (±1..127), scaling ambient (`diffuse_occlusion`) and the fill. `render/light/cave.rs`: the lantern (point light at the camera) and cave fog, both by `enclosure` (share of a 5×5 grid with a solid sample above it in the window, `under_rock`), eased. Ores are shader-only nuggets in rock by depth (coal, iron, gold, diamond; `docs/design/caves-and-mountains.md` "Ores"). Ores' places hash integers (`ihash`), in every shader: `fract(sin(..))` shards at large coordinates (it broke terrain.wgsl's macro noise into squares).
 - **No sky, day-night, weather, fireflies or animals** (`docs/decisions/2026-12-12-no-sky-or-weather.md`). The sun is fixed at `app.rs` `SUN`, ambient 900, fog `FOG` (260–3200) and `ClearColor` its colour, so far terrain fades into the background; `cave::DayFog` is fixed (day). Saves still carry a time of day (v14), written as `persist::SAVED_TIME` and ignored on load.

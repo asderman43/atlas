@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2027-01-01
 code: [crates/world/src/terrain.rs, crates/world/src/edits.rs, src/terrain/window.rs, crates/world/src/lod.rs, src/play/tools.rs, src/play/cursor.rs]
 ---
 
@@ -13,20 +13,25 @@ Saving: `saves.md`. Coordinate and sample conventions: `voxel.md`.
 ## The window
 
 - `Terrain` (`crates/world/src/terrain.rs`) is one dense grid of `WINDOW_CHUNKS` = 4×2×4 chunks (`crates/world/src/generator.rs`) at a world chunk origin (`Terrain::new_at`).
-- Chunk buffers are `CHUNK = 64` samples a side, laid out at a stride of `STRIDE = 60`, and own the cells based at `APRON..size-APRON`, with `APRON = 2`. So world chunk `c` owns samples from `c * 60 + 2`, not from `c * 60`.
+- Chunk buffers are `CHUNK = 34` samples a side, `VOXEL = 2` world units apart at level 0, laid out at a stride of `STRIDE = 30` cells, and own the cells based at `APRON..size-APRON`, with `APRON = 2` samples. World chunk `c` owns the world box from `c * 60 + 2` (`CHUNK_UNITS = 60`, `ORIGIN = 2`, both in units), not from `c * 60`.
+- The window is 124 × 64 × 124 samples (`STRIDE` per chunk plus the aprons), about 1.9 MB.
 - `lod::Window` (`crates/world/src/lod.rs`) says where the window is. `TerrainLod::window` and the `Terrain` resource are swapped together and must agree.
 - The samples are shared copy-on-write (`Arc`): a clone is free until one copy is written.
-- A move copies what the old window held, edits and all, and makes only the rest (`WorldGen::generate_moved`). The old one is shared with the task meanwhile, so the first edit during a move copies it (14 MB, 2.7 ms on the main thread, once a move: `the_first_edit_of_a_move_timed`).
+- A move copies what the old window held, edits and all, and makes only the rest (`WorldGen::generate_moved`). The old one is shared with the task meanwhile, so the first edit during a move copies it on the main thread, once a move (about 1.9 MB; time it with `the_first_edit_of_a_move_timed`).
 
 ## Coordinates
 
-- **Window-local:** `Terrain`'s samples and local chunks (`get`, `set`, `chunk_buffer`, `chunks_containing`, `raycast`), the boxes `brush` returns, and the box `EditStore::record` takes.
-- **World:** `Terrain::origin` and `origin_chunk`, `EditStore::get` and `set`, `NodeKey`, `TerrainLod::edited`, `NodeKey::level_zero_reading`, `PendingMove::edited`.
+There are two spaces, and a place that mixes them compiles. *World units:* every point, length and box outside a buffer. *Samples:* places in a buffer or in `Terrain`'s grid, and only those.
+
+- **Window-local samples:** `Terrain::get`, `set`, `dims`, the sample boxes `brush` returns, `chunks_containing` takes and `EditStore::record` takes. `chunk_buffer` takes a window-local chunk.
+- **World:** `Terrain::density_at`, `raycast`, `brush` and `brush_fits` take world points and lengths; `origin` is the world place of sample 0 (`origin_chunk` is a chunk number). `EditStore`, `NodeKey`, `TerrainLod::edited`, `NodeKey::level_zero_reading`, `PendingMove::edited`, `copy_box`.
+- Between them: `Terrain::world_of`, `sample_of`, and `world_box` for a box.
+- `EditStore::get` and `set` take world places on the lattice (multiples of `VOXEL`, `debug_assert`ed); it numbers its bricks by sample.
 - `Window::local` turns a world `NodeKey` into a local chunk. `NodeKey::chunk(c)` uses `c` as the world index, so it is right only for a window at the world origin.
 
 ## Edits
 
-- `EditStore` (`crates/world/src/edits.rs`) holds every sample edited this session, in world coordinates, in 16³ `Arc` bricks. Under them it holds the loaded save's chunks (`saved`). `get` and `samples` see only this session's edits.
+- `EditStore` (`crates/world/src/edits.rs`) holds every sample edited this session, by world place, in 16³-sample `Arc` bricks (32 units a side). Under them it holds the loaded save's chunks (`saved`). `get` and `samples` see only this session's edits.
 - A chunk is the generator, then the saved chunk, then this session's edits. The window is a cache of that.
 - **Every sample change must reach both the store and the window** (where the window holds it):
   - Not `record`ed: lost when the window moves.
@@ -36,7 +41,7 @@ Saving: `saves.md`. Coordinate and sample conventions: `voxel.md`.
 
 The player's edit (`src/play/tools.rs` `edit`) does all of these. A new way of editing must too:
 
-1. `brush`, then `record`.
+1. `brush`, then `record` its sample box, then turn it into world with `world_box` for the steps below. The brush speed (`BRUSH_RATE`) is divided by `VOXEL`, so that the ground moves as fast whatever the samples' spacing.
 2. Keep the far patch and the window in step (`copy_box`).
 3. Add `NodeKey::level_zero_reading(min, max)` to `DirtyChunks` (level 0 remesh).
 4. Call `TerrainLod::edited(min, max)` (coarse nodes).

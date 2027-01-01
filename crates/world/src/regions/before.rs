@@ -59,11 +59,13 @@ fn of_today(gen: &WorldGen, saved: &SavedChunk) -> Result<Option<Blob>, String> 
         return Ok(None);
     }
     let (old, mask) = decode_sized(bytes, OLD_VOLUME).map_err(|e| format!("chunk {chunk}: {e}"))?;
-    // Without a mask, the edits are where it differs from the generator.
-    let mask = mask.unwrap_or_else(|| old.iter().zip(generated_then(gen, chunk)).map(|(s, g)| *s != g).collect());
+    // The edits are where it differs from the generator. A mask marks a brush's whole box: what in
+    // it is as the generator left it has the old resolution's layers, a strip of bare dirt in grass.
+    let then = generated_then(gen, chunk);
+    let edit = |i: usize| mask.as_ref().is_none_or(|m| m[i]) && old[i] != then[i];
     // Where today's sample `i` was.
     let was = |i: usize| EVERY * (i % STRIDE + OLD_STRIDE * (i / STRIDE % STRIDE + OLD_STRIDE * (i / (STRIDE * STRIDE))));
-    let kept: Vec<bool> = (0..VOLUME).map(|i| mask[was(i)]).collect();
+    let kept: Vec<bool> = (0..VOLUME).map(|i| edit(was(i))).collect();
     if !kept.contains(&true) {
         return Ok(None);
     }

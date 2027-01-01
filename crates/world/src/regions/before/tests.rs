@@ -62,9 +62,12 @@ fn an_old_world_loads_with_its_edits() {
         // Outside the edits, the generator's own; and the edits are about the balls.
         let generated = chunk_samples(&gen, &EditStore::default(), EDITED);
         let base = EDITED * CHUNK_UNITS + ORIGIN;
+        let then = generated_then(&gen, EDITED);
         for i in 0..VOLUME {
             let p = base + VOXEL * IVec3::new((i % STRIDE) as i32, (i / STRIDE % STRIDE) as i32, (i / (STRIDE * STRIDE)) as i32);
             if mask[i] {
+                let was = EVERY * (i % STRIDE + OLD_STRIDE * (i / STRIDE % STRIDE + OLD_STRIDE * (i / (STRIDE * STRIDE))));
+                assert!(old[was] != then[was], "v{version}: marked at {p}, but never changed");
                 assert!(BALLS.iter().any(|(c, r, _)| (p - *c).abs().max_element() <= r + 3), "v{version}: an edit at {p}");
             } else {
                 assert_eq!(new.samples[i], generated[i], "v{version}: at {p}");

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2027-01-01
 code: [crates/visibility, src/visibility, src/terrain/standing.rs, examples/isosurface_bench/culling]
 ---
 
@@ -18,7 +18,7 @@ One rule for caves, hills and mountains, at every level: **a chunk is there if a
 
 - **`fan/`**: `Fan::look` chooses some 500 lines a pass, by what earlier passes met, then `Fan::follow` follows them all and writes down what they found. Following changes nothing (`&self`). What a line meets is in sight for `HOLD` seconds, or for as long as the eye rests. A chunk no line gets to costs nothing.
 - **`fan/eight.rs`** follows them eight at a time where the processor has AVX2; `Fan::line` does elsewhere, and is what a test holds it to. Change what a line does in both, or in what they share (`Fan::passed`, `at_rock`). It reads `flat` and `roots`, which `Fan::refresh` makes with `here`: whoever changes `here` or the grid sets `stale`.
-- **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`, about 2.7 KB. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
+- **`words.rs`**: what a chunk keeps of its samples: all of them where rock and air mix, as a tree of `u64`. The tree spans 64³: past the 34³ buffer's last sample, on each axis, that one is repeated (so rock stays rock), and no leaf lies wholly outside the buffer. Made from its own samples alone; it outlives them and the mesh. A sample is a cube; a line that skims the upper half-cell over one meets it (the mesh stands up to a cell over its highest sample).
 - **`crests.rs`** (48 bytes): the highest ground, to aim at.
 - **Lines know nothing of trees** (the user's order, 2026-12-25). Don't bring the check back: the chunks a tree touches say whether it is in sight.
 - **`fan/through.rs`**: which chunks with surface the lines from the eye went through and out of again, and how low the lowest was (`Fan::seen_through`): a write by place in the list. It changes no line and nothing met. Lines from round the eye don't count.

@@ -290,7 +290,7 @@ impl Columns {
 
 /// Recent [`WorldGen::columns`], shared: the nodes stacked over one
 /// footprint (same level, x and z index, any y) ask for the same columns,
-/// about half a millisecond a 64² block. The least recently asked go first once over
+/// about half a millisecond for 64² of them. The least recently asked go first once over
 /// [`Self::LIMIT`] columns; a block being worked out is waited for, not
 /// worked out twice. Thread-safe; clones share the cache.
 #[derive(Clone, Default)]
@@ -309,9 +309,9 @@ struct ColumnMap {
 }
 
 impl ColumnCache {
-    /// Columns kept: 256 blocks of 64², about 51 MB (`Column` is 40 bytes, and a node's faces
+    /// Columns kept: 256 chunks' blocks, about 14 MB (`Column` is 40 bytes, and a node's faces
     /// have a quarter as many again).
-    pub const LIMIT: usize = 256 * 64 * 64;
+    pub const LIMIT: usize = 256 * CHUNK * CHUNK;
 
     /// `gen.columns(origin, step, n)`, from the cache if there.
     pub fn columns(&self, gen: &WorldGen, origin: IVec2, step: i32, n: [usize; 2]) -> Arc<Columns> {
