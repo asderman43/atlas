@@ -180,7 +180,7 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     info!("waited {:.3} ms for the terrain textures", waited.elapsed().as_secs_f64() * 1e3);
     let mut lod = TerrainLod::new(generator.clone(), LodWindow { chunks: WORLD_CHUNKS, origin }, Handle::default());
     lod.felled = felled;
-    lod.far_cache = crate::terrain::stream::far::open(&config().data, generator.seed);
+    lod.far_cache = crate::terrain::stream::far::open(&world_files(1), generator.seed);
     let culling = crate::visibility::Culling::default();
     World0 { terrain, textures, lod, culling, chunk_saves, edits, torches, held, eye, focus }
 }

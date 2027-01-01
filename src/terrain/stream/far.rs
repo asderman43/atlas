@@ -3,24 +3,29 @@
 //! so it neither reads nor writes. Read and made in the node's own build task; written in one of
 //! its own, so showing the node doesn't wait.
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use bevy::{prelude::*, tasks::IoTaskPool};
 
 use atlas_world::{far::{FarCache, FarChunk, FarSurface}, foliage::{Felled, Tree as Plant}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}};
 
 use super::{caps::Faces, make::{make, Made}, Source};
-use crate::dev::span;
+use crate::{dev::{config::config, span}, persist::WorldFiles};
 
-/// The cache under `data`, tidied in the background; `None` with `--experiment nofarcache`, or
+/// The cache in `world`'s own folder, tidied in the background; `None` with `--experiment nofarcache`, or
 /// `nopatches` (chunks then have no outlines to save).
-pub(crate) fn open(data: &Path, seed: u32) -> Option<Arc<FarCache>> {
+pub(crate) fn open(world: &WorldFiles, seed: u32) -> Option<Arc<FarCache>> {
     if crate::dev::exp("nofarcache") || crate::dev::exp("nopatches") {
         return None;
     }
-    let cache = Arc::new(FarCache::new(data.join("cache/far"), seed, env!("ATLAS_FAR_SOURCES")));
+    let cache = Arc::new(FarCache::new(world.cache().join("far"), seed, env!("ATLAS_FAR_SOURCES")));
     let tidied = cache.clone();
-    IoTaskPool::get().spawn(async move { tidied.tidy() }).detach();
+    IoTaskPool::get().spawn(async move {
+        tidied.tidy();
+        // Where builds before this one kept it, for all worlds together.
+        FarCache::remove_all(&config().data.join("cache/far"));
+    })
+    .detach();
     Some(cache)
 }
 

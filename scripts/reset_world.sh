@@ -50,7 +50,7 @@ add_slot() {
     else
         local stem="${name%.*}" ext="${name##*.}"
         [[ "$name" == *.* ]] || ext=bvs
-        targets+=("$dir/$stem$suffix.$ext" "$dir/$stem$suffix.regions")
+        targets+=("$dir/$stem$suffix.$ext" "$dir/$stem$suffix.regions" "$dir/$stem$suffix.cache")
     fi
 }
 add_slot ""
@@ -64,7 +64,9 @@ fi
 # from before data/ has a world.bvs of its own.
 not_a_world() {
     local t="$1" other
-    [[ -d "$t" && "$t" != *.regions && "$t" != *.regions.unloaded* ]] || return 0
+    [[ -d "$t" && "$t" != *.regions && "$t" != *.cache && "$t" != *.regions.unloaded* ]] || return 0
+    # Only a cache: left by a run that never saved.
+    [[ "$(ls -A "$t")" != cache ]] || return 0
     if [[ ! -e "$t/world.bvs" && ! -d "$t/chunks" ]]; then
         echo "holds no world.bvs or chunks/"
         return 0
