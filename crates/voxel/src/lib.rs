@@ -50,11 +50,11 @@ pub fn density_from_distance(d: f32) -> u8 {
 pub const APRON: usize = 2;
 
 /// Samples per axis of a chunk's buffer, apron included.
-pub const CHUNK: usize = 64;
+pub const CHUNK: usize = 34;
 
 /// World units between the samples of a level-0 chunk. Places in a buffer are in samples, all
 /// others in world units.
-pub const VOXEL: i32 = 1;
+pub const VOXEL: i32 = 2;
 
 /// The sample stride between chunk buffers of `size` samples, so that their
 /// owned cells tile space exactly.

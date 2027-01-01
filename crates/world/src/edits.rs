@@ -112,18 +112,7 @@ impl EditStore {
 
     /// Every chunk holding an edit made this session.
     pub fn chunks(&self) -> bevy_platform::collections::HashSet<IVec3> {
-        let mut out = bevy_platform::collections::HashSet::default();
-        for b in self.bricks.keys() {
-            let (lo, hi) = (super::regions::chunk_of(*b * BRICK * VOXEL), super::regions::chunk_of((*b * BRICK + BRICK - 1) * VOXEL));
-            for z in lo.z..=hi.z {
-                for y in lo.y..=hi.y {
-                    for x in lo.x..=hi.x {
-                        out.insert(IVec3::new(x, y, z));
-                    }
-                }
-            }
-        }
-        out
+        self.last.keys().copied().collect()
     }
 
     /// Which of chunk `c`'s samples (`x + STRIDE (y + STRIDE z)`) are

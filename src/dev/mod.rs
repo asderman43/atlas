@@ -90,7 +90,8 @@ pub(crate) fn screenshot_and_exit(
                     }
                 }
                 let [trees, hidden] = lod.tree_counts(&culling);
-                let (_, foliage, bytes) = lod.mesh_bytes()[1];
+                let [(meshes, ground, size), (_, foliage, bytes)] = lod.mesh_bytes();
+                info!("ground: {} k triangles in {meshes} meshes, {:.1} MB", ground / 1000, size as f32 / 1e6);
                 info!("trees: {} k triangles in {} meshes, {:.1} MB; {} k in {} of them hidden; grass {} k, {:.1} MB", trees.1 / 1000, trees.0, trees.2 as f32 / 1e6, hidden.1 / 1000, hidden.0, (foliage - trees.1) / 1000, (bytes - trees.2) as f32 / 1e6);
                 let c = culling.stats;
                 info!(
