@@ -10,7 +10,7 @@
 use bevy::{
     input::{
         keyboard::{Key, KeyboardInput},
-        InputSystem,
+        InputSystems,
     },
     prelude::*,
 };
@@ -81,7 +81,7 @@ impl Plugin for ConsolePlugin {
             .init_resource::<FoliageChanged>()
             .add_systems(Startup, spawn_console)
             // After the keyboard's state is updated, before anything reads it.
-            .add_systems(PreUpdate, type_into_console.after(InputSystem))
+            .add_systems(PreUpdate, type_into_console.after(InputSystems))
             .add_systems(Update, (run_commands, apply_foliage, show_console).chain())
             .add_systems(Update, run_scripted.run_if(in_state(AppState::Playing)));
     }
@@ -104,14 +104,14 @@ fn spawn_console(mut commands: Commands) {
             Visibility::Hidden,
         ))
         .with_children(|p| {
-            p.spawn((ConsoleText, Text::new(""), TextFont { font_size: 17.0, ..default() }, TextColor(Color::srgb(0.85, 0.92, 0.85))));
+            p.spawn((ConsoleText, Text::new(""), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(Color::srgb(0.85, 0.92, 0.85))));
         });
 }
 
 /// Typing: ` opens and closes, Enter runs, Up/Down go through the
 /// history, Esc closes. While open (and on the key that closes it) the
 /// game's keys are cleared.
-fn type_into_console(mut events: EventReader<KeyboardInput>, mut console: ResMut<Console>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+fn type_into_console(mut events: MessageReader<KeyboardInput>, mut console: ResMut<Console>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     let was_open = console.open;
     for ev in events.read() {
         if !ev.state.is_pressed() {
@@ -257,10 +257,10 @@ fn culling(world: &mut World, args: &[&str]) -> Result<String, String> {
 
 fn shadows(world: &mut World, args: &[&str]) -> Result<String, String> {
     let mut q = world.query::<&mut DirectionalLight>();
-    let current = q.iter(world).next().ok_or("no sun")?.shadows_enabled;
+    let current = q.iter(world).next().ok_or("no sun")?.shadow_maps_enabled;
     let on = switch(args, current)?;
     for mut light in q.iter_mut(world) {
-        light.shadows_enabled = on;
+        light.shadow_maps_enabled = on;
     }
     Ok(format!("shadows {}", on_off(on)))
 }

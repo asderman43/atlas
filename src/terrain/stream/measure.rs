@@ -10,7 +10,7 @@ use bevy::{prelude::*, render::mesh::{Indices, VertexAttributeValues}};
 use atlas_mesh::{chunk, sky::Sky, transition::ALL_FACES, Masks};
 use atlas_world::{edits::Overlay, foliage::{grass, mushrooms, place, Felled}, generator::WorldGen, lod::{node_buffer, BoundsCache, NodeKey}, terrain::CHUNK};
 
-use super::{build_mesh, faces_of, Built, Faces, Source};
+use super::{build_mesh, make::faces_of, Built, Faces, Source};
 use crate::render::{foliage::{groups::tree_groups, impostors::{CARD_LEVEL, KINDS}, trees::foliage_mesh}, terrain::material::terrain_mesh};
 
 /// The cards' extents, as if the atlas were baked.
@@ -18,7 +18,7 @@ const EXTENTS: [Vec2; KINDS.len()] = [Vec2::new(4.0, 9.0); KINDS.len()];
 
 /// Builds a node as streaming does.
 pub fn build(key: NodeKey, gen: &WorldGen, edits: &Overlay, cache: &BoundsCache) -> Built {
-    build_mesh(key, gen, Source { window: None, edits: edits.clone() }, cache, ALL_FACES, &Felled::default(), Some(EXTENTS), 1)
+    build_mesh(key, gen, Source { window: None, edits: edits.clone(), disk: None }, cache, ALL_FACES, &Felled::default(), Some(EXTENTS), 1)
 }
 
 /// FNV-1a, 64 bits.

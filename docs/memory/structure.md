@@ -22,6 +22,8 @@ A Cargo workspace (`docs/design/structure.md`). Dependencies point down only:
 
 Beside them `tools/`: Python tools for making assets, one uv project, a folder for each (`tools/README.md`: `texture_maker`). `scripts/` holds the checks and measurements, plain Python. Tracy's programs go into `tools/bin`, which git leaves out.
 
+`third_party/gpu-allocator` is a crate of others with one change of ours, used by `[patch.crates-io]`: uploads are staged in RAM (`third_party/gpu-allocator/ATLAS.md`). Look at it whenever Bevy is updated: cargo only warns if the patch is no longer used, and the slow frames come back.
+
 The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_math`, all but voxel `bevy_platform` too; perf only `libc`). Keep engine types (`Entity`, `Transform`, `Mesh`) out of them.
 
 ## The game
@@ -39,6 +41,8 @@ The pure crates never use `bevy` (voxel, mesh, world and visibility use `bevy_ma
 
 - **Wiring.** `app.rs` registers everything. Edits (`play/tools.rs`) are remeshed by `TerrainLod::remesh`: sources copied, meshes built on the compute pool, a batch installed together by `finish_remeshes` once all are done, one batch in flight. Never block the frame on a mesh.
 - **Loading.** `loading.rs` `setup` only starts `build_world` (save, window, textures) on the async pool and shows a progress line; `finish_loading` puts it in place, then `TerrainLod::start_all` streams the terrain in. Systems touching the world run in `AppState::Playing` (`Window`/`Act`/`Show` sets gate on it; `stream_terrain` runs from `TerrainLod` existing, so it streams during loading too). `WorldReady { at }` says since when: scripted timings (screenshot delay, `PRESS`) count from it.
+
+- **Threads.** `main.rs` runs each of the frame's schedules on one thread (`one_thread_a_schedule`): their systems are hundreds of a few microseconds, and handing them out costs more than running them. So a heavy system isn't run beside its neighbours: share its work out itself (`par_iter`, a task on a pool). Drawing still runs beside the game. A schedule added to the frame goes in that list. The pools are sized there too (`task_pools`), and video memory's blocks (`small_blocks`). Why, with numbers: `docs/decisions/2026-12-26-bevy-0-20.md`.
 
 ## Where the tests are
 

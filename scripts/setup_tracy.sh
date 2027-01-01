@@ -6,16 +6,15 @@
 #   tools/bin/tracy             the GUI (tools/bin/tracy file.tracy, or live)
 #
 # The version must match the game's tracy-client exactly (the network
-# protocol): Bevy 0.16 -> tracy-client 0.18.5 -> tracy-client-sys 0.29.0 ->
-# Tracy 0.14.0 (protocol 82). Bevy 0.20 would move to Tracy 0.15. Check after
-# a Bevy upgrade:
+# protocol): Bevy 0.20 -> tracy-client 0.19.1 -> tracy-client-sys 0.31.0 ->
+# Tracy 0.15.0 (protocol 83). Check after a Bevy upgrade:
 #   grep -A1 'name = "tracy-client-sys"' Cargo.lock
 #   grep 'Minor\|Patch' ~/.cargo/registry/src/*/tracy-client-sys-<v>/tracy/common/TracyVersion.hpp
 set -euo pipefail
 
-VERSION=0.14.0
+VERSION=0.15.0
 # GitHub's digest for the release's linux zip.
-SHA256=acaf3f3d5971eb5846879d28ff1b8f31d1359b6e820f6314656a84c86066892b
+SHA256=62e6208655d857659cc79e1bea24a190241b10fa88a7f7f88ae2d434725bce39
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLS="$ROOT/tools"
 ZIP="$TOOLS/dl/linux-$VERSION.zip"

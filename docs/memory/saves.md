@@ -1,12 +1,12 @@
 ---
 status: current
 updated: 2027-01-01
-code: [crates/world/src/regions, crates/world/src/save.rs, src/persist.rs, src/persist]
+code: [crates/world/src/regions, crates/world/src/save.rs, src/persist.rs, src/persist, crates/world/src/far, src/terrain/stream/far.rs, src/terrain/stream/make.rs, build.rs]
 ---
 
 # Saves
 
-**Check a change with:** `cargo test -p atlas-world`; `cargo test -p atlas persist`.
+**Check a change with:** `cargo test -p atlas-world`; `cargo test -p atlas persist`; the far cache also `cargo test -p atlas far`.
 
 A mistake here loses a player's world. A format change bumps `VERSION`.
 
@@ -16,3 +16,16 @@ A mistake here loses a player's world. A format change bumps `VERSION`.
 - **Held slots** (`src/persist/start.rs`, `HeldSlots`). A slot whose old save couldn't be copied, or whose world would neither load nor be moved aside (`.unloaded`), isn't saved to that session, by F5 or on exit; the HUD says so. So is one F9 couldn't load, and in a `--fresh` run every slot with a world, `--save`'s too. Loading it lets it go. Replays and screenshots without `--save` never save. **Not covered:** F6 to a slot with another world, then leaving, saves over that world.
 
 - **Saves.** Terrain as whole chunks, Minecraft-style (`world/regions/`: `codec`, `store`, `jobs`, `files`, `saves`): every chunk the window has held (`ChunkSaves::visited`, `track_visited`) and every chunk with edits, 30³ owned samples, 2 units apart, as two planes (density, material) plus, for a chunk holding edits, a third (which samples are edits), zlib (`flate2`), in region files of 32×32 chunk columns, `chunks/r.<x>.<z>.bvr` (v3, an edited flag per chunk; older ones below), rewritten whole keeping chunks not written again. A save writes only chunks changed since that slot last held them (`ChunkSaves::synced`, `EditStore::take_changed`), a slot this session hasn't saved/loaded is written whole beside the old one, which goes once the new one is complete (`Regions::write`); a loaded chunk without new edits is written back as its loaded blob. Saving is off the frame (`persist::start_save`, ~0.1 ms on it): the lists are made and the window snapshotted (`Terrain` keeps its samples in an `Arc`, copy-on-write: a clone is free until the next edit), then a thread of its own compresses on 2 threads and writes the files; `finish_saves` records what the slot holds when it ends. One at a time: a second F5, F9 and exit wait for it; exit saves on every core. Chunks the window leaves are compressed ahead on the async pool from the old window (`terrain/window.rs` `compress_left`, as Minecraft writes chunks out on unload) into `ChunkSaves` ready blobs, so a save mostly just writes: each carries the `EditStore::stamp` it was taken at (stale once its chunk is edited after, `edited_since`), a load drops them (`ChunkSaves::world`), at most `READY_BYTES` (256 MB) are kept. Loading compares nothing: the blobs go into a `regions::ChunkStore` inside the `EditStore` (`EditStore::saved`), compressed, decoded when a build reads them (the last 64 kept). Saved chunks replace the generator for the window, level-0 nodes and the cursor patch (`EditStore::apply`, `Overlay::lay_over_step` at step `VOXEL`); coarse nodes lay only their edited samples (the mask), as they do this session's edits: a saved sample's ramp ends two samples (4 units) from the surface, so laying whole chunks on a coarse lattice puts the surface mid-cell (`coarse_nodes_see_saved_edits_as_made`). A changed generator leaves explored chunks as saved up close. `world/save.rs` (v14; older versions are refused): felled trees, torches (`render/light/torches.rs` `Torches`, world feet; only the 24 nearest within 160 are lit; digging takes those in the brush box), time of day, window origin, camera. Four slots; F9 loads at runtime through a `PendingMove { load: true }` (`TerrainLod::rebuild_all`). Unvisited land comes from the generator, so changing it still changes the world around saved chunks (seams at their edges, as in Minecraft); bump `VERSION` when the format changes.
+
+## Far chunks on disk (`data/cache/far/`)
+
+A cache, not part of any world: **safe to delete at any time**. Why: `docs/decisions/2026-12-26-far-chunks.md`.
+
+- **What.** A far chunk (level 4 and up) is made once, then read back: `<key>/<level>/<x>.<y>.<z>.bin` holds all air, all rock, or the packed ground, the six faces' outlines and the trees. No samples. Layout and file checks: `crates/world/src/far/{codec,cache}.rs`; the game's side: `src/terrain/stream/far.rs`.
+- **Only untouched land.** A chunk with edits in reach is neither read nor written (`TerrainLod::source`). Trees are saved unfelled; the felled ones are left out after reading.
+- **The key** is the seed, `VERSION` and a hash (`build.rs`) of `crates/voxel`, `crates/mesh`, `crates/world` (all files), `rust-toolchain.toml`, `Cargo.lock`, `src/terrain/stream/make.rs` and `far.rs`. Changing any of them throws the cache away: at the start every other key's folder is deleted, another seed's too.
+- **Breaks silently:** the hash doesn't see the rest. If something outside those files comes to change a far chunk (in `stream.rs`), old chunks are still read: raise `VERSION`.
+- **Trees larger than `LARGEST`** (1.36, `codec.rs`) are refused on reading, and the whole chunk with them: it is made again every time. Raise it with the trees (`forest.rs`).
+- A missing, cut-off or damaged file is made again and written over. Read in the chunk's build task, written in a task of its own. Past 2 GB nothing more is written; that and a failed write are logged once.
+- **Off** with `--experiment nofarcache` (or `nopatches`), and in tests unless one sets `TerrainLod::far_cache`. Screenshot runs use it: to time generation, turn it off.
+- A start isn't sooner for it: near chunks take the time.

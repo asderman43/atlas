@@ -1,6 +1,12 @@
 use bevy::{
-    dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin},
+    core_pipeline::{Core2d, Core3d},
+    dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin, FrameTimeGraphConfig},
+    ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
     prelude::*,
+    render::{
+        settings::{MemoryHints, WgpuSettings},
+        ExtractSchedule, Render, RenderApp, RenderPlugin,
+    },
     window::{PresentMode, WindowResolution},
 };
 use atlas::{app::AtlasPlugin, dev::config::config};
@@ -61,6 +67,44 @@ fn task_pools() -> TaskPoolOptions {
     }
 }
 
+/// Video memory taken in small blocks: wgpu's own choice, large ones, left 250 to 300 MB of
+/// them empty, and was no faster (`docs/decisions/2026-12-26-bevy-0-20.md`).
+fn small_blocks() -> RenderPlugin {
+    let settings = WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() };
+    RenderPlugin { render_creation: settings.into(), ..default() }
+}
+
+/// Runs each of the frame's schedules on one thread. They are hundreds of systems of a few
+/// microseconds, and to hand those from thread to thread takes longer than to run them: a
+/// third of the frame rate in Bevy 0.20 (`docs/decisions/2026-12-26-bevy-0-20.md`). What is
+/// worth sharing out still is (`par_iter`, the pools' tasks), and drawing still runs beside
+/// the game. `ATLAS_DEFAULT_POOLS` keeps Bevy's way, to compare.
+fn one_thread_a_schedule(app: &mut App) {
+    if config().default_pools {
+        return;
+    }
+    fn one(app: &mut SubApp, schedule: impl ScheduleLabel) {
+        app.edit_schedule(schedule, |s| {
+            s.set_executor(SingleThreadedExecutor::new());
+        });
+    }
+    let main = app.main_mut();
+    one(main, First);
+    one(main, PreUpdate);
+    one(main, StateTransition);
+    one(main, RunFixedMainLoop);
+    one(main, Update);
+    one(main, SpawnScene);
+    one(main, PostUpdate);
+    one(main, Last);
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        one(render, ExtractSchedule);
+        one(render, Render);
+        one(render, Core3d);
+        one(render, Core2d);
+    }
+}
+
 fn main() {
     match atlas::settings::launch(std::env::args_os().skip(1)) {
         Ok(None) => {}
@@ -75,7 +119,7 @@ fn main() {
     // frames back (a blanked or hidden screen).
     let present_mode = if config().novsync { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     // `--window`: the pixels asked for, whatever the screen's scale, for measuring.
-    let sized = config().window.map(|[w, h]| WindowResolution::new(w as f32, h as f32).with_scale_factor_override(1.0));
+    let sized = config().window.map(|[w, h]| WindowResolution::new(w, h).with_scale_factor_override(1.0));
     let mut app = App::new();
     app.add_plugins((
             DefaultPlugins
@@ -91,15 +135,18 @@ fn main() {
                     ..default()
                 })
                 .set(log_plugin())
+                .set(small_blocks())
                 .set(TaskPoolPlugin { task_pool_options: task_pools() })
                 .set(AssetPlugin { file_path: atlas::asset_path(), ..default() }),
 
             AtlasPlugin,
             FpsOverlayPlugin {
                 config: FpsOverlayConfig {
-                    text_config: TextFont { font_size: 18.0, ..default() },
+                    text_config: TextFont { font_size: FontSize::Px(18.0), ..default() },
                     text_color: Color::srgb(0.0, 1.0, 0.0),
                     enabled: true,
+                    // The number alone: `--frame-log` and F8 have the times.
+                    frame_time_graph_config: FrameTimeGraphConfig { enabled: false, ..default() },
                     ..default()
                 },
             },
@@ -109,5 +156,6 @@ fn main() {
     if config().gpu_times {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
+    one_thread_a_schedule(&mut app);
     app.run();
 }

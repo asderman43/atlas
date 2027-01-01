@@ -82,7 +82,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
     solid cell. Light then spreads sideways and down a few cells (like
     Minecraft's sky light, falling off by one per cell) through open
     cells, so an entrance glows and fades inward.
-  - The value goes into a vertex attribute. `terrain.wgsl` scales the sun,
+  - The value goes into a vertex attribute. `terrain.wesl` scales the sun,
     ambient and hemisphere fill by it.
   - Far nodes (coarse levels) read it the same way.
 - **A light on the character:** a warm point light at the shoulder (a
@@ -103,7 +103,7 @@ fill), which is the biggest thing missing for a Minecraft-like cave.
   (`light_at`), packed into the terrain normal's w (±1..127, the sign is
   still "flat").
   - It is computed outside the mesher, so the `Surface` is unchanged.
-  - `terrain.wgsl` curves it as `0.8^(15·(1−l))` into
+  - `terrain.wesl` curves it as `0.8^(15·(1−l))` into
     `diffuse_occlusion` (ambient) and the hemisphere fill. The sun is left
     alone, because its shadows already darken caves.
   - Light doesn't cross node edges, so a cave mouth within 15 samples of
@@ -135,7 +135,7 @@ changes together:
 - the mesher;
 - skirts;
 - the texture array (8 × 4 variants);
-- `terrain.wgsl`'s height blend.
+- `terrain.wesl`'s height blend.
 
 - **Deep stone.** A darker, denser rock below y ≈ 0. It blends into stone
   over 8 units with a dithered boundary, so there is no flat line.
@@ -162,7 +162,7 @@ changes together:
   - Packed vertices are 24 bytes: a second `Unorm8x4` attribute. In the
     fragment it rides in `world_tangent` (Bevy reads tangents only for
     normal maps).
-  - `terrain.wgsl` height-blends all eight in a loop. Deep stone shares
+  - `terrain.wesl` height-blends all eight in a loop. Deep stone shares
     stone's two-scale slab sampling; snow on slopes gives way to the rock
     under it, as grass gives way to dirt.
 - **Dripstone isn't a material:** four plus five would be nine.
@@ -240,7 +240,7 @@ screenshots of the start match before and after.
   - The snow line (300 ± 30) is 45 higher on slopes facing the sun, 110
     lower where frozen, and gone where stony.
   - Snow holds on steeper ground in frozen regions. 120 above the line
-    the generator lays it on any slope, and `terrain.wgsl` bares the steep
+    the generator lays it on any slope, and `terrain.wesl` bares the steep
     faces by the mesh normal; above 380 it clings to steeper faces
     (n.y down to about 0.16). The generator's per-sample slope alone
     speckled rugged peaks.
@@ -256,7 +256,7 @@ screenshots of the start match before and after.
 
 ## Ores (as built)
 
-Shader only (`terrain.wgsl`, after the badlands bands): rock (stone and deep
+Shader only (`terrain.wesl`, after the badlands bands): rock (stone and deep
 stone shares over 0.1) is split into 2-unit cells hashed with `ihash`; a cell
 under a kind's share and depth is an ore cluster, drawn as specks on a
 0.33-unit lattice: coal (10% of cells, below y 160), iron (4%, below 60, rust),

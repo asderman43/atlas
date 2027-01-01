@@ -104,8 +104,8 @@ chunks remain.
 | untouched samples | no | packed, within the memory limit |
 | meshes | no, of no chunk | on the graphics card, within their own cap |
 
-The user has since proposed an exception (2026-12-26, not agreed): finished meshes of *far* chunks, level 4 and coarser,
-from 1 km on. See [ideas](ideas.md), "Far chunks on disk".
+One exception, agreed and built (2026-12-26): finished meshes of *far* chunks, level 4 and coarser, from 1 km on
+([saves](../memory/saves.md), [why](../decisions/2026-12-26-far-chunks.md)).
 
 So turning round is quick, and a new start makes the land again. It rests on a fast generator.
 

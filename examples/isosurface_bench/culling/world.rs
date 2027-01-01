@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bevy::{math::{IVec3, UVec3, Vec3}, platform::collections::{HashMap, HashSet}};
 use atlas_mesh::{flying_edges, Masks};
 use atlas_voxel::{density_from_distance, Material, Sample, VoxelBuffer};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, select, BoundsCache, NodeKey, Window}, terrain::CHUNK};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::{node_buffer, select, BoundsCache, NodeKey, Window, VIEW}, terrain::CHUNK};
 use atlas::terrain::window::WORLD_CHUNKS;
 
 use super::truth::Mesh;
@@ -80,7 +80,7 @@ impl World {
 
     /// The chunks the game wants round `eye`, built.
     pub fn leaves(&mut self, eye: Vec3) -> Vec<NodeKey> {
-        let keys = select(eye, self.window(eye), &HashSet::default()).leaves;
+        let keys = select(eye, self.window(eye), VIEW, &HashSet::default()).leaves;
         self.build(&keys);
         keys
     }

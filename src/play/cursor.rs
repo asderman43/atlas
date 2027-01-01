@@ -3,17 +3,17 @@
 
 use crate::render::MainCamera;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, window::CursorOptions};
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
 
 use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, CHUNK_UNITS, VOXEL}};
 
 /// The cursor's ray, in world space: origin and direction.
-pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
-    let window = windows.single().ok()?;
+pub(crate) fn cursor_ray(windows: &Query<(&Window, &CursorOptions)>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
+    let (window, options) = windows.single().ok()?;
     // Scripted runs aim at the middle of the screen.
     let centre = Vec2::new(window.width(), window.height()) / 2.0;
-    let cursor = if crate::play::camera::mouse_locked(window) {
+    let cursor = if crate::play::camera::mouse_locked(options) {
         centre
     } else {
         window.cursor_position().or_else(|| crate::dev::config::config().press.as_ref().map(|_| centre))?
@@ -113,7 +113,7 @@ pub(crate) const LARGEST_BRUSH: f32 = 3.0;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cursor_hit(
-    windows: &Query<&Window>,
+    windows: &Query<(&Window, &CursorOptions)>,
     cameras: &Query<(&Camera, &GlobalTransform), MainCamera>,
     terrain: &Terrain,
     gen: &WorldGen,

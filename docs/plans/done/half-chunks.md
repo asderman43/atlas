@@ -79,8 +79,9 @@ had 60 of 1. Levels, distances, chunk boxes, trees and what is culled stay as th
 ## Left out
 
 - Light spreads a level a *sample*, so at level 0 it reaches twice as far into a cave as today, as level 1 does now.
-- The light, day and far-chunk branches (`feature/vertex-lighting`, `feature/two-suns`, `feature/far-chunks`) have 64 written
-  in shaders and a cache of their own on disk. They are not in `dev`; whoever joins them to this does that there.
+- The light and day branches (`feature/vertex-lighting`, `feature/two-suns`) have 64 written in shaders. They are not in `dev`;
+  whoever joins them to this does that there. (Far chunks came into `dev` meanwhile and go by `CHUNK`; their cache on disk is
+  made anew, as its key holds the sources.)
 
 ## Tasks
 

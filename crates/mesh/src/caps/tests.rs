@@ -143,14 +143,14 @@ fn a_face_of_rock_is_two_triangles_and_one_of_air_none() {
 /// covers and the other doesn't.
 #[test]
 fn real_chunks_of_two_levels_are_closed_dug_or_not() {
-    use atlas_world::{edits::EditStore, generator::WorldGen, lod::{ancestor, node_buffer, select, BoundsCache, NodeKey, Window}, terrain::STRIDE};
+    use atlas_world::{edits::EditStore, generator::WorldGen, lod::{ancestor, node_buffer, select, BoundsCache, NodeKey, Window, VIEW}, terrain::STRIDE};
     use bevy_math::{IVec3, UVec3};
     let (gen, cache) = (WorldGen::default(), BoundsCache::default());
     let window = Window::at_origin(UVec3::new(4, 2, 4));
     let mut pairs: Vec<(NodeKey, usize, NodeKey)> = Vec::new();
     // Hills, a hillside, mountains, over deep caves.
     for eye in [Vec3::new(-400.0, 60.0, 500.0), Vec3::new(-1659.6, 46.2, 435.2), Vec3::new(900.0, 200.0, -700.0), Vec3::new(1470.0, -30.0, 1230.0)] {
-        let leaves = select(eye, window, &Default::default()).leaves;
+        let leaves = select(eye, window, VIEW, &Default::default()).leaves;
         for level in 0..5 {
             let of = leaves.iter().filter(|k| k.level == level && k.index.y <= 1 && k.index.y >= -1 - (level == 0) as i32);
             let at_border = of.flat_map(|k| (0..6).map(move |face| (*k, face))).filter_map(|(k, face)| {

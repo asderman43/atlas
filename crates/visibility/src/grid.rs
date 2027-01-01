@@ -105,6 +105,21 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_world::lod::{select, Window};
+    use bevy_platform::collections::HashSet;
+
+    /// At the longest view distance the game takes (24 km) every chunk selected round an eye
+    /// has a place in its level's grid, none is left to the slower way.
+    #[test]
+    fn the_grid_holds_the_longest_view() {
+        for eye in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-3839.0, 700.0, 3839.0), Vec3::new(20_000.0, 80.0, -1.0)] {
+            let window = Window::at_origin(UVec3::new(4, 2, 4));
+            let start = window.follow(eye, None).unwrap_or(window);
+            let keys = select(eye, start, 24_000.0, &HashSet::default()).leaves;
+            let grid = Grid::new(&keys, eye);
+            assert!(grid.away.is_empty() && keys.len() < NONE as usize, "from {eye}: {} of {} past the grid", grid.away.len(), keys.len());
+        }
+    }
 
     /// Every chunk is found from inside it, near the eye or far from it, whatever level is
     /// tried first; and nothing where there is none.

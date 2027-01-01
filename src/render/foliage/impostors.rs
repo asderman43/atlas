@@ -1,7 +1,7 @@
 //! Far trees as cards (`docs/design/far-trees.md`, step 2): each kind's simplified
 //! shape, the one levels 2–3 draw, is baked at start-up into an atlas, seen
 //! from [`VIEWS`] directions round it. Past level 3 a tree is one card
-//! turned toward the camera about its upright axis (`cards.wgsl`), showing
+//! turned toward the camera about its upright axis (`cards.wesl`), showing
 //! the two nearest views blended and lit from the baked normals, so it
 //! shades like the mesh it replaces.
 //!
@@ -12,17 +12,18 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::primitives::Aabb,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     render::{
-        mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
-        primitives::Aabb,
         render_resource::{
-            AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+            AsBindGroup, Extent3d, RenderPipelineDescriptor, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
             TextureViewDimension, VertexFormat,
         },
     },
+    shader::ShaderRef,
 };
 
 use crate::render::{draw::DrawMode, foliage::trees::{add_tree, Builder, Detail}};
@@ -296,14 +297,14 @@ pub const ATTRIBUTE_CARD: MeshVertexAttribute = MeshVertexAttribute::new("Card",
 pub const ATTRIBUTE_CARD_CORNER: MeshVertexAttribute = MeshVertexAttribute::new("CardCorner", 988_540_202, VertexFormat::Uint32);
 
 /// A tree's tint (-1..1), dryness and autumn (0..1) in one float, a
-/// hundredth apart: `cards.wgsl` unpacks it.
+/// hundredth apart: `cards.wesl` unpacks it.
 pub fn pack_leaves(tint: f32, dry: f32, autumn: f32) -> f32 {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round();
     q((tint + 1.0) * 0.5) + 101.0 * q(dry) + 10201.0 * q(autumn)
 }
 
 /// The cards for a node's trees, in its local units (positions are the
-/// roots: `cards.wgsl` spreads the corners), its box, and its triangle
+/// roots: `cards.wesl` spreads the corners), its box, and its triangle
 /// count. `wide` widens canopies as `foliage_mesh` does for thinned nodes.
 pub fn cards_mesh(trees: &[Tree], origin: Vec3, step: i32, wide: f32, extents: &[Vec2; KINDS.len()]) -> Option<(Mesh, Aabb, usize)> {
     if trees.is_empty() {
@@ -339,7 +340,7 @@ pub fn cards_mesh(trees: &[Tree], origin: Vec3, step: i32, wide: f32, extents: &
     Some((mesh, Aabb::from_min_max(lo, hi), triangles))
 }
 
-/// The card material: Bevy's PBR lit from the atlas (`cards.wgsl`).
+/// The card material: Bevy's PBR lit from the atlas (`cards.wesl`).
 pub type CardMaterial = ExtendedMaterial<StandardMaterial, CardExtension>;
 
 /// The extension half of [`CardMaterial`].
@@ -367,19 +368,19 @@ impl From<&CardExtension> for DrawMode {
 
 impl MaterialExtension for CardExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/foliage/cards.wgsl".into()
+        "shaders/foliage/cards.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/foliage/cards.wgsl".into()
+        "shaders/foliage/cards.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/foliage/cards.wgsl".into()
+        "shaders/foliage/cards.wesl".into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
-        "shaders/foliage/cards.wgsl".into()
+        "shaders/foliage/cards.wesl".into()
     }
 
     /// Every pass reads the card vertex with the shader's own vertex stage;

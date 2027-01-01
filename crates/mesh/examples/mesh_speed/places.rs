@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use atlas_mesh::{transition::Sheet, Masks};
 use atlas_voxel::{density_from_distance, Sample, VoxelBuffer};
-use atlas_world::{edits::Overlay, generator::WorldGen, lod::{coarse_face, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS}, terrain::CHUNK};
+use atlas_world::{edits::Overlay, generator::WorldGen, lod::{coarse_face, node_buffer, select, BoundsCache, NodeKey, Window, LEVELS, VIEW}, terrain::CHUNK};
 use bevy_math::{IVec3, UVec3, Vec3};
 
 pub struct Chunk {
@@ -33,7 +33,7 @@ pub fn chunks() -> Vec<Chunk> {
     let mut keys: Vec<NodeKey> = Vec::new();
     let mut seen = HashSet::new();
     for eye in EYES {
-        let mut leaves: Vec<NodeKey> = select(eye, window, &Default::default()).leaves.into_iter().collect();
+        let mut leaves: Vec<NodeKey> = select(eye, window, VIEW, &Default::default()).leaves.into_iter().collect();
         let under: Vec<NodeKey> = leaves.iter().filter(|k| k.index.y == 0).map(|k| NodeKey { level: k.level, index: k.index - IVec3::Y }).collect();
         leaves.extend(under);
         leaves.sort_by_key(|k| (k.level, k.index.y, k.index.x, k.index.z));

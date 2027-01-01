@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-25
+updated: 2026-12-31
 code: [.claude, CLAUDE.md]
 ---
 
@@ -88,7 +88,8 @@ Skip all this for small things: just ask.
 | each push (`.githooks/pre-push`) | refuses `master`, `dev`, and dropping commits already pushed |
 | each PR (`.github/workflows/ci.yml`) | all tests and clippy on Ubuntu and Windows, the docs, no `bevy` in the pure crates, and into `master` only from `dev` |
 
-The first commit in a new clone or worktree builds everything and is slow. `git commit
+The first commit in a new clone builds everything and is slow; a worktree shares the main
+checkout's build ([shared-build](shared-build.md)). `git commit
 --no-verify` skips the hook: only a branch rule on GitHub, asking for the check `ci`, can't
 be skipped. Shaders are checked by none of these: run the game.
 

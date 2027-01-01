@@ -3,7 +3,7 @@
 
 use super::*;
 
-use bevy::render::primitives::Aabb;
+use bevy::camera::{primitives::Aabb, visibility::NoAutoAabb};
 
 use atlas_world::{foliage::{place, Tree}, terrain::VOXEL};
 
@@ -58,6 +58,17 @@ fn dig_far(app: &mut App, at: IVec3, half: i32) {
     }
     w.resource_mut::<DirtyChunks>().0.extend(NodeKey::level_zero_reading(lo, hi));
     w.resource_mut::<TerrainLod>().edited(lo, hi);
+}
+
+/// A mesh's box is the stream's own, and Bevy leaves it alone: from a far tree's mesh, its roots
+/// alone, it would make one with no height, and the tree would go at the screen's edge.
+#[test]
+fn every_mesh_keeps_the_box_it_was_given() {
+    let mut app = world(793.4, 233.2, 3.0);
+    let w = app.world_mut();
+    let kept = w.query_filtered::<(), (With<Mesh3d>, With<Aabb>, With<NoAutoAabb>)>().iter(w).count();
+    let all = w.query_filtered::<(), With<Mesh3d>>().iter(w).count();
+    assert!(all > 100 && kept == all, "{kept} of {all}");
 }
 
 /// Over a ridge trees show whose ground doesn't. Felled, dug under and seen from elsewhere, all that

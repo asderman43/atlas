@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::{
     edits::Overlay,
     generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
+    nest::Nest,
     terrain::{CHUNK, CHUNK_UNITS, ORIGIN, STRIDE, VOXEL},
 };
 use atlas_mesh::{
@@ -24,8 +25,8 @@ use atlas_mesh::{
 };
 use atlas_voxel::{VoxelBuffer, APRON};
 
-/// Levels `0..LEVELS`; the top level's nodes are 3840 units across.
-pub const LEVELS: u8 = 7;
+/// Levels `0..LEVELS`; the top level's nodes are 7680 units across.
+pub const LEVELS: u8 = 8;
 
 /// A node splits when the camera is within `SPLIT` times its size of it:
 /// about 18–27 px per triangle at 1280–1920 px across. 1.5 drew 9 M
@@ -37,8 +38,10 @@ pub const SPLIT: f32 = 1.0;
 /// camera hovering at the threshold doesn't flip it every frame.
 pub const MERGE: f32 = 1.25;
 
-/// Nodes farther than this from the camera aren't drawn: past the fog.
-pub const VIEW: f32 = 3400.0;
+/// How far from the camera nodes are drawn, in world units (8 km), unless the
+/// player says otherwise: the default of `--view-distance`, and what tests and
+/// examples pass to [`select`].
+pub const VIEW: f32 = 8000.0;
 
 /// No terrain reaches this high (the great peaks top out near 650), so no
 /// node above it is selected.
@@ -254,14 +257,15 @@ pub struct Selection {
     pub split: HashSet<NodeKey>,
 }
 
-/// Selects the nodes to draw around `camera`. Nodes touching the window
+/// Selects the nodes to draw around `camera`, none farther than `view`
+/// world units (but the window's). Nodes touching the window
 /// always split down to level 0. Leaves sharing a face are at most one
 /// level apart ([`balance`]).
-pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Selection {
+pub fn select(camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKey>) -> Selection {
     let top = LEVELS - 1;
     let size = CHUNK_UNITS << top;
-    let lo = ((camera.xz() - VIEW) / size as f32).floor().as_ivec2();
-    let hi = ((camera.xz() + VIEW) / size as f32).floor().as_ivec2();
+    let lo = ((camera.xz() - view) / size as f32).floor().as_ivec2();
+    let hi = ((camera.xz() + view) / size as f32).floor().as_ivec2();
     let mut out = Selection::default();
     let mut roots: Vec<IVec2> = (lo.y..=hi.y).flat_map(|z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z))).collect();
     // The window is always drawn, however far the camera goes.
@@ -273,27 +277,27 @@ pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Sele
             }
         }
     }
-    // Two rows of roots: y index 0 owns from 2 up, -1 the 3840
+    // Two rows of roots: y index 0 owns from 2 up, -1 the 7680
     // below. With row 0 alone nothing under y = 2 was ever drawn beyond the
     // window (the seabed, anything dug or carved deeper). Solid rock below
     // the surface costs nothing: the bounds cache knows it is uniform.
     for r in roots {
         for y in [-1, 0] {
-            visit(NodeKey { level: top, index: IVec3::new(r.x, y, r.y) }, camera, window, previous, &mut out);
+            visit(NodeKey { level: top, index: IVec3::new(r.x, y, r.y) }, camera, window, view, previous, &mut out);
         }
     }
-    balance(&mut out, camera, window);
+    balance(&mut out, camera, window, view);
     out
 }
 
 /// Whether a node is drawn at all: in view and under [`WORLD_TOP`], or
 /// touching the window.
-fn in_view(key: NodeKey, camera: Vec3, window: Window) -> bool {
-    (key.distance(camera) <= VIEW && key.min().y < WORLD_TOP) || window.touches(key)
+fn in_view(key: NodeKey, camera: Vec3, window: Window, view: f32) -> bool {
+    (key.distance(camera) <= view && key.min().y < WORLD_TOP) || window.touches(key)
 }
 
-fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>, out: &mut Selection) {
-    if !in_view(key, camera, window) {
+fn visit(key: NodeKey, camera: Vec3, window: Window, view: f32, previous: &HashSet<NodeKey>, out: &mut Selection) {
+    if !in_view(key, camera, window, view) {
         return;
     }
     let d = key.distance(camera);
@@ -301,7 +305,7 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>
     if key.level > 0 && (d < reach || window.touches(key)) {
         out.split.insert(key);
         for child in key.children() {
-            visit(child, camera, window, previous, out);
+            visit(child, camera, window, view, previous, out);
         }
     } else {
         out.leaves.push(key);
@@ -320,7 +324,7 @@ fn visit(key: NodeKey, camera: Vec3, window: Window, previous: &HashSet<NodeKey>
 /// tree (split, or a leaf); where one is inside a coarser leaf, that leaf
 /// is split down to it, and the nodes split so are checked in turn. Regions
 /// with nothing drawn (out of view, over [`WORLD_TOP`]) stay so.
-fn balance(out: &mut Selection, camera: Vec3, window: Window) {
+fn balance(out: &mut Selection, camera: Vec3, window: Window, view: f32) {
     let mut leaves: HashSet<NodeKey> = out.leaves.drain(..).collect();
     let mut work: Vec<NodeKey> = out.split.iter().copied().collect();
     while let Some(node) = work.pop() {
@@ -337,7 +341,7 @@ fn balance(out: &mut Selection, camera: Vec3, window: Window) {
                 leaves.remove(&leaf);
                 out.split.insert(leaf);
                 work.push(leaf);
-                leaves.extend(leaf.children().into_iter().filter(|c| in_view(*c, camera, window)));
+                leaves.extend(leaf.children().into_iter().filter(|c| in_view(*c, camera, window, view)));
                 leaf = ancestor(n, leaf.level - 1);
                 if !leaves.contains(&leaf) {
                     break;
@@ -492,17 +496,13 @@ pub fn node_surface(buffer: &VoxelBuffer) -> Option<Surface> {
 /// Returns the old nodes to retire, and for each wanted built node whether
 /// it shows.
 pub fn swap<R>(wanted: &HashSet<NodeKey>, resident: &HashMap<NodeKey, R>) -> (Vec<NodeKey>, Vec<(NodeKey, bool)>) {
-    let old: Vec<NodeKey> = resident.keys().filter(|k| !wanted.contains(*k)).copied().collect();
-    let retire: Vec<NodeKey> = old
-        .iter()
-        .filter(|o| wanted.iter().filter(|w| w.overlaps(**o)).all(|w| resident.contains_key(w)))
-        .copied()
-        .collect();
-    let staying: Vec<NodeKey> = old.into_iter().filter(|o| !retire.contains(o)).collect();
+    let missing: Nest = wanted.iter().filter(|w| !resident.contains_key(*w)).copied().collect();
+    let (staying, retire): (Vec<NodeKey>, Vec<NodeKey>) = resident.keys().filter(|k| !wanted.contains(*k)).copied().partition(|o| missing.meets(*o));
+    let staying: Nest = staying.into_iter().collect();
     let shown = resident
         .keys()
         .filter(|k| wanted.contains(*k))
-        .map(|&k| (k, !staying.iter().any(|o| o.overlaps(k))))
+        .map(|&k| (k, !staying.meets(k)))
         .collect();
     (retire, shown)
 }
@@ -646,19 +646,19 @@ mod tests {
             for dz in [-90.0, 0.0, 90.0] {
                 for dy in [-60.0, 0.0, 80.0] {
                     let camera = Vec3::new(centre.x + dx, mid + dy, centre.y + dz);
-                    assert_balanced(&select(camera, WINDOW, &HashSet::default()), &format!("camera {camera}"));
+                    assert_balanced(&select(camera, WINDOW, VIEW, &HashSet::default()), &format!("camera {camera}"));
                 }
             }
         }
         for far in [Vec3::new(700.0, 60.0, 0.0), Vec3::new(-300.0, 400.0, 900.0)] {
-            assert_balanced(&select(Vec3::new(centre.x, mid, centre.y) + far, WINDOW, &HashSet::default()), &format!("far {far}"));
+            assert_balanced(&select(Vec3::new(centre.x, mid, centre.y) + far, WINDOW, VIEW, &HashSet::default()), &format!("far {far}"));
         }
         // A moving camera, with the merge hysteresis.
         let mut split = HashSet::default();
         for i in 0..200 {
             let t = i as f32;
             let camera = Vec3::new(centre.x + 6.0 * t, mid + 40.0 * (t * 0.05).sin(), centre.y - 3.0 * t);
-            let s = select(camera, WINDOW, &split);
+            let s = select(camera, WINDOW, VIEW, &split);
             assert_balanced(&s, &format!("step {i}"));
             split = s.split;
         }
@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn selection_tiles_space_and_keeps_the_window() {
         for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
-            let s = select(camera, WINDOW, &HashSet::default());
+            let s = select(camera, WINDOW, VIEW, &HashSet::default());
             check(&s, camera);
             // Two rows of roots: about half the leaves are solid rock below
             // the surface, known uniform and never built.
@@ -700,17 +700,64 @@ mod tests {
         }
         // Near the camera, level 0.
         let camera = Vec3::new(-700.0, 40.0, 900.0);
-        let s = select(camera, WINDOW, &HashSet::default());
+        let s = select(camera, WINDOW, VIEW, &HashSet::default());
         assert!(s.leaves.iter().any(|k| k.level == 0 && k.distance(camera) == 0.0));
         assert!(s.leaves.iter().any(|k| k.level >= 4));
+    }
+
+    /// The view distance only says where the drawing ends: within it, all is there, and a
+    /// longer one changes nothing nearer.
+    #[test]
+    fn a_longer_view_only_adds_farther_nodes() {
+        const NEAR: f32 = 5000.0;
+        for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
+            let near = select(camera, WINDOW, NEAR, &HashSet::default());
+            let near_set: HashSet<NodeKey> = near.leaves.iter().copied().collect();
+            for view in [2000.0, NEAR, VIEW, 12_000.0, 24_000.0] {
+                let s = select(camera, WINDOW, view, &HashSet::default());
+                for k in &s.leaves {
+                    assert!(WINDOW.touches(*k) || (k.distance(camera) <= view && k.min().y < WORLD_TOP), "view {view}: {k:?} at {} from {camera}", k.distance(camera));
+                }
+                // Every top node in reach has something drawn in it. The rim is `ORIGIN` short:
+                // the roots are counted from 0 and start at `ORIGIN`.
+                let rim = ORIGIN as f32;
+                let top = LEVELS - 1;
+                let size = CHUNK_UNITS << top;
+                let reach = (view / size as f32) as i32 + 2;
+                let centre = NodeKey::holding(camera.as_ivec3(), top).index;
+                for z in -reach..=reach {
+                    for x in -reach..=reach {
+                        let root = NodeKey { level: top, index: IVec3::new(centre.x + x, 0, centre.z + z) };
+                        assert!(root.distance(camera) >= view - rim || s.leaves.iter().any(|k| root.contains(*k)), "view {view}: nothing in {root:?}");
+                    }
+                }
+                let both = |k: &NodeKey| WINDOW.touches(*k) || k.distance(camera) < view.min(NEAR) - rim;
+                let within: HashSet<NodeKey> = s.leaves.iter().copied().filter(both).collect();
+                let want: HashSet<NodeKey> = near_set.iter().copied().filter(both).collect();
+                assert_eq!(within, want, "view {view} from {camera}");
+            }
+        }
+    }
+
+    /// The coarsest level is only for what is farther than its own size, and there it is used.
+    #[test]
+    fn the_top_level_starts_past_its_own_size() {
+        for camera in [Vec3::new(120.0, 60.0, 120.0), Vec3::new(-900.0, 300.0, 1500.0), Vec3::new(5000.0, 80.0, 0.0)] {
+            let s = select(camera, WINDOW, 24_000.0, &HashSet::default());
+            check(&s, camera);
+            assert_balanced(&s, &format!("from {camera}"));
+            let top = s.leaves.iter().filter(|k| k.level == LEVELS - 1).count();
+            assert!(top > 8, "{top} chunks of the top level from {camera}");
+        }
     }
 
     #[test]
     fn hysteresis_keeps_a_split_just_past_the_threshold() {
         let camera = Vec3::new(-2000.0, 50.0, 300.0);
-        let first = select(camera, WINDOW, &HashSet::default());
-        // A node split by distance (not by the window).
-        let key = *first.split.iter().find(|k| k.level == 3 && !WINDOW.touches(**k)).unwrap();
+        let first = select(camera, WINDOW, VIEW, &HashSet::default());
+        // A node split by distance (not by the window, nor by `balance`, which has no hysteresis).
+        let by_distance = |k: &&NodeKey| k.distance(camera) < SPLIT * k.size() as f32;
+        let key = *first.split.iter().filter(by_distance).find(|k| k.level == 3 && !WINDOW.touches(**k)).unwrap();
         // Move the camera to just past where it would merge without hysteresis.
         let c = (key.min() + key.max()).as_vec3() * 0.5;
         let reach = SPLIT * key.size() as f32;
@@ -718,8 +765,8 @@ mod tests {
         let mut camera = c + away * (key.size() as f32 * 0.5 + reach * 1.1);
         camera.y = c.y;
         assert!(key.distance(camera) > reach);
-        assert!(select(camera, WINDOW, &first.split).split.contains(&key));
-        assert!(!select(camera, WINDOW, &HashSet::default()).split.contains(&key));
+        assert!(select(camera, WINDOW, VIEW, &first.split).split.contains(&key));
+        assert!(!select(camera, WINDOW, VIEW, &HashSet::default()).split.contains(&key));
     }
 
     #[test]
@@ -760,7 +807,7 @@ mod tests {
     fn a_moved_window_is_selected_and_owned() {
         let window = Window { chunks: WINDOW_CHUNKS, origin: IVec3::new(-30, 0, 12) };
         let camera = Vec3::new(5000.0, 80.0, 0.0);
-        let s = select(camera, window, &HashSet::default());
+        let s = select(camera, window, VIEW, &HashSet::default());
         for z in 0..WINDOW_CHUNKS.z as i32 {
             for y in 0..WINDOW_CHUNKS.y as i32 {
                 for x in 0..WINDOW_CHUNKS.x as i32 {
@@ -796,8 +843,8 @@ mod tests {
         let gen = WorldGen::default();
         let window = Window { chunks: WINDOW_CHUNKS, origin: IVec3::new(-11, 4, -16) };
         let camera = Vec3::new(-505.0, 300.0, -815.0);
-        let mut s = select(camera, window, &HashSet::default());
-        s = select(camera, window, &s.split);
+        let mut s = select(camera, window, VIEW, &HashSet::default());
+        s = select(camera, window, VIEW, &s.split);
         let (lo, hi) = (Vec3::new(-625.0, 100.0, -870.0), Vec3::new(-590.0, 140.0, -835.0));
         let cache = BoundsCache::default();
         let edits = EditStore::default();

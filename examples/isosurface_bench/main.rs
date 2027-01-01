@@ -23,7 +23,7 @@ use bevy::{
 };
 use atlas_voxel::{Material, VoxelBuffer};
 use atlas_mesh::{flying_edges, test_maps, Masks, MeshOptions};
-use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window}, terrain::{Terrain, CHUNK}};
+use atlas_world::{edits::{EditStore, Overlay}, generator::WorldGen, lod::{node_buffer, node_surface, select, BoundsCache, NodeKey, Window, VIEW}, terrain::{Terrain, CHUNK}};
 use atlas::terrain::window::{build_window, WORLD_CHUNKS};
 
 /// Timings for `--json`: name, mean ms.
@@ -108,7 +108,7 @@ fn node_build(generator: &WorldGen) {
     println!("-- node build --");
     let window = Window::at_origin(WORLD_CHUNKS);
     let cache = BoundsCache::default();
-    let mut leaves: Vec<NodeKey> = select(Vec3::new(-400.0, 60.0, 500.0), window, &HashSet::default()).leaves.into_iter().collect();
+    let mut leaves: Vec<NodeKey> = select(Vec3::new(-400.0, 60.0, 500.0), window, VIEW, &HashSet::default()).leaves.into_iter().collect();
     leaves.sort_by_key(|k| (k.level, k.index.y, k.index.x, k.index.z));
     let nodes: Vec<(NodeKey, VoxelBuffer)> = leaves.iter().filter_map(|&k| node_buffer(k, generator, &Overlay::default(), &cache).map(|b| (k, b))).collect();
     let (mesh, _, _) = time(3, || nodes.iter().map(|(_, b)| flying_edges::mesh_chunk(b).triangle_count()).sum::<usize>());
@@ -198,7 +198,7 @@ fn main() {
         println!("{name:<28} generate {mean:>8.2?}  mesh {mesh:>8.2?}  {tris:>7} tris");
     }
     let camera = Vec3::new(-400.0, 60.0, 500.0);
-    let (mean, _, s) = time(20, || select(camera, window, &HashSet::default()));
+    let (mean, _, s) = time(20, || select(camera, window, VIEW, &HashSet::default()));
     metric("lod select", mean);
     println!("select around the camera: {:.2?}, {} nodes", mean, s.leaves.len());
     // The whole view, built on every core as the demo's first frame does.

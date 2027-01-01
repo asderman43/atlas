@@ -5,16 +5,17 @@ edition = "2021"
 
 [workspace]
 members = ["crates/*"]
+exclude = ["third_party"]
 # `cargo test` / `cargo build` at the root cover every crate.
 default-members = [".", "crates/*"]
 
 # Shared by the crates: the pure ones take Bevy's math and collections only,
 # so their tests build without the engine.
 [workspace.dependencies]
-bevy = { version = "0.16.0", features = ["bevy_dev_tools"] }
-bevy_math = "0.16.1"
-bevy_platform = "0.16.1"
-bevy_ecs = "0.16.1"
+bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools"] }
+bevy_math = "0.20.1"
+bevy_platform = "0.20.1"
+bevy_ecs = "0.20.1"
 flate2 = "1"
 libc = "0.2"
 atlas-voxel = { path = "crates/voxel" }
@@ -38,12 +39,17 @@ atlas-visibility = { workspace = true }
 atlas-perf = { workspace = true }
 # With `--features tracy`: the version Bevy's tracing-tracy uses (they must
 # match, and match the Tracy tools: scripts/setup_tracy.sh).
-tracy-client = { version = "0.18.0", optional = true }
+tracy-client = { version = "0.19.1", optional = true }
+
+# One change: uploads are staged in RAM, not on the graphics card (third_party/gpu-allocator/ATLAS.md).
+[patch.crates-io]
+gpu-allocator = { path = "third_party/gpu-allocator" }
 
 [features]
 dev = ["bevy/dynamic_linking"]
 # Logs the slowest systems of updates over ATLAS_PROFILE_MS (25) ms.
-profile = ["bevy/trace"]
+# `debug` keeps the systems' names, which `trace` alone doesn't.
+profile = ["bevy/trace", "bevy/debug"]
 # Tracy (`docs/guides/perf-tooling.md`): every system, render pass (GPU too), the
 # game's task spans, frame marks, recorder events as messages and counters as
 # plots. Capture with tracy-capture (scripts/setup_tracy.sh builds it) or
@@ -61,6 +67,12 @@ opt-level = 1
 # Enable a large amount of optimization in the dev profile for dependencies.
 [profile.dev.package."*"]
 opt-level = 3
+# What it is without this line, said so that a worktree's own number (scripts/shared_build.py)
+# is for the workspace's crates only, and all worktrees share the libraries.
+codegen-units = 16
+
+[profile.release.package."*"]
+codegen-units = 16
 
 # Release with line tables: for Tracy's call stacks and perf (scripts/perf.py
 # setups with profile=profiling). Same optimisation as release.

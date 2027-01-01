@@ -2,10 +2,10 @@
 // ID (`DRAW_FACES`), and the colour of a wireframe line (`DRAW_WIRE`).
 // Imported by path by the terrain, tree and card shaders, main pass only.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_view_bindings::{fog, view},
     pbr_functions::apply_fog,
-}
+};
 
 // Integer hash (PCG-style), as the terrain's `ihash`.
 fn draw_hash(v: u32) -> u32 {
@@ -41,8 +41,11 @@ fn face_colour(id: u32, world: vec3<f32>) -> vec4<f32> {
     return vec4(rgb * (0.6 + 0.4 * max(dot(face, sun), 0.0)), 1.0);
 }
 
-// A wireframe line of colour `base` at `world`, in the scene's distance fog,
-// so far lines fade into the sky as the terrain does.
-fn wire_colour(base: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
-    return apply_fog(fog, vec4(base, 1.0), world, view.world_position.xyz);
+// A wireframe line of colour `base` at `world` and the pixel `at`, in the scene's
+// distance fog, so far lines fade into the sky as the terrain does.
+fn wire_colour(base: vec3<f32>, world: vec3<f32>, at: vec2<f32>) -> vec4<f32> {
+    @if(DISTANCE_FOG)
+    return apply_fog(fog, vec4(base, 1.0), world, view.world_position.xyz, at);
+    @else
+    return vec4(base, 1.0);
 }

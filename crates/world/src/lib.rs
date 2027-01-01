@@ -3,11 +3,13 @@
 //! wraps it in systems. (What can be seen is `atlas-visibility`.)
 
 pub mod edits;
+pub mod far;
 pub mod foliage;
 pub mod light;
 pub mod generator;
 mod lanes;
 pub mod lod;
+pub mod nest;
 pub mod noise;
 pub mod regions;
 pub mod save;

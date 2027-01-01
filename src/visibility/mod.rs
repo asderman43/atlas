@@ -1,18 +1,19 @@
 //! What the camera can see of the terrain (`docs/memory/culling.md`).
 //!
-//! Lines go out from the eye in the background ([`sight`]); a chunk none meets is hidden
-//! whole, by moving its parts to [`CULLED_LAYER`], and after a while isn't there at all. The
+//! Lines go out from the eye in the background ([`sight`]); a chunk none meets (but a [`far`]
+//! one) is hidden whole, by moving its parts to [`CULLED_LAYER`], and after a while isn't there at all. The
 //! stream hands each chunk it builds over ([`Culling::node_built`], [`Culling::node_gone`])
 //! and asks what to build ([`Culling::sight`]). Trees go by a rule of their own ([`objects`]).
 
+pub(crate) mod far;
 pub(crate) mod objects;
 pub(crate) mod probe;
 pub(crate) mod sight;
 
 use bevy::{
+    camera::visibility::RenderLayers,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::view::RenderLayers,
 };
 
 use atlas_visibility::objects::lists::{over_line, EVERYTHING};
@@ -129,9 +130,10 @@ impl Culling {
     }
 
     /// Whether a line got to the part of `old` that finer `key` is to take the place of. One
-    /// built just now may not have been looked at: until it has, any part may be in sight.
+    /// built just now may not have been looked at: until it has, any part may be in sight. So may
+    /// any of a far one: no line says anything of it ([`far`]).
     pub(crate) fn gets_to(&self, old: NodeKey, key: NodeKey) -> bool {
-        self.sight.gets_to(old, key).unwrap_or_else(|| self.is_fresh(old, self.now))
+        far::is_far(old) || self.sight.gets_to(old, key).unwrap_or_else(|| self.is_fresh(old, self.now))
     }
 
     fn is_fresh(&self, key: NodeKey, now: f32) -> bool {
@@ -202,9 +204,10 @@ pub fn cull_terrain(mut commands: Commands, mut culling: ResMut<Culling>, lod: R
     for (key, parts) in lod.shown_parts() {
         let triangles: usize = parts.iter().filter(|p| !p.tree).map(|p| p.triangles).sum();
         stats.triangles += triangles;
-        // Not one being replaced, nor the one the eye is in, nor one not looked at yet.
+        // Not one being replaced, nor the one the eye is in, nor one not looked at yet, nor
+        // a far one.
         let new = culling.is_fresh(key, now);
-        let hide = culling.on && !culling.sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && !new;
+        let hide = culling.on && !culling.sight.draws(key) && lod.wanted().contains(&key) && !key.contains(home) && !new && !far::is_far(key);
         if hide {
             stats.hidden += 1;
             stats.hidden_triangles += triangles;

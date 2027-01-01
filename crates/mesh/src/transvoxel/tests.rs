@@ -19,7 +19,7 @@ const DEPTH: f32 = 0.5;
 type Key = [i64; 3];
 
 fn key(p: Vec3) -> Key {
-    (p * 4096.0).round().as_i64vec3().to_array()
+    (p * 4096.0).round().to_array().map(|v| v as i64)
 }
 
 /// Densities for solid and empty samples: unequal distances from the
