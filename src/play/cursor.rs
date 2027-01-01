@@ -6,7 +6,7 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future::poll_once, AsyncComputeTaskPool, Task};
 
-use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, STRIDE}};
+use atlas_world::{edits::EditStore, generator::WorldGen, terrain::{brush_fits, Terrain, CHUNK_UNITS, VOXEL}};
 
 /// The cursor's ray, in world space: origin and direction.
 pub(crate) fn cursor_ray(windows: &Query<&Window>, cameras: &Query<(&Camera, &GlobalTransform), MainCamera>) -> Option<(Vec3, Vec3)> {
@@ -69,15 +69,19 @@ pub(crate) struct FarPatch(pub(crate) Option<Terrain>, pub(crate) Option<(IVec3,
 /// Copies the samples of the world box `min..=max` from `from` into `to`
 /// where both hold them: an edit made in one shown in the other.
 pub(crate) fn copy_box(from: &Terrain, to: &mut Terrain, min: IVec3, max: IVec3) {
-    let (fo, to_o) = (from.origin(), to.origin());
-    let fd = IVec3::from_array(from.dims().map(|d| d as i32));
-    let td = IVec3::from_array(to.dims().map(|d| d as i32));
-    let lo = min.max(fo).max(to_o);
-    let hi = max.min(fo + fd - 1).min(to_o + td - 1);
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                let (f, t) = (IVec3::new(x, y, z) - fo, IVec3::new(x, y, z) - to_o);
+    let last = |t: &Terrain| t.world_of(IVec3::from_array(t.dims().map(|d| d as i32 - 1)));
+    let lo = min.max(from.origin()).max(to.origin());
+    let hi = max.min(last(from)).min(last(to));
+    if lo.cmpgt(hi).any() {
+        return;
+    }
+    let (first, end) = (from.sample_of(lo), from.sample_of(hi));
+    // From a sample of `from` to the same place's in `to`.
+    let shift = to.sample_of(lo) - first;
+    for z in first.z..=end.z {
+        for y in first.y..=end.y {
+            for x in first.x..=end.x {
+                let (f, t) = (IVec3::new(x, y, z), IVec3::new(x, y, z) + shift);
                 to.set(t.x as usize, t.y as usize, t.z as usize, from.get(f.x as usize, f.y as usize, f.z as usize));
             }
         }
@@ -88,8 +92,7 @@ pub(crate) fn copy_box(from: &Terrain, to: &mut Terrain, min: IVec3, max: IVec3)
 pub(crate) const PATCH_CHUNKS: u32 = 2;
 
 /// What the cursor points at, if anything: the window's terrain, or the
-/// far patch (built or kept around the hit), with the hit in that
-/// terrain's local samples.
+/// far patch (built or kept around the hit), with the hit in the world.
 pub(crate) enum CursorHit {
     Window(Vec3),
     Far(Vec3),
@@ -97,10 +100,9 @@ pub(crate) enum CursorHit {
 
 impl CursorHit {
     /// Where it is in the world.
-    pub(crate) fn world(&self, terrain: &Terrain, patch: &FarPatch) -> Vec3 {
+    pub(crate) fn world(&self) -> Vec3 {
         match self {
-            CursorHit::Window(h) => *h + terrain.origin().as_vec3(),
-            CursorHit::Far(h) => *h + patch.0.as_ref().expect("a far hit has its patch").origin().as_vec3(),
+            CursorHit::Window(h) | CursorHit::Far(h) => *h,
         }
     }
 }
@@ -119,20 +121,20 @@ pub(crate) fn cursor_hit(
     patch: &mut FarPatch,
 ) -> Option<(CursorHit, Vec3)> {
     let (origin, dir) = cursor_ray(windows, cameras)?;
-    // The terrain works in window-local samples.
+    let near = terrain.raycast(origin, dir, CURSOR_REACH);
+    let near_t = near.map_or(CURSOR_REACH, |h| (h - origin).length());
+    // The window's samples reach this far.
     let o = terrain.origin().as_vec3();
-    let near = terrain.raycast(origin - o, dir, CURSOR_REACH);
-    let near_t = near.map_or(CURSOR_REACH, |h| (h + o - origin).length());
-    let dims = Vec3::from_array(terrain.dims().map(|d| d as f32));
-    let t = match (ground_hit(gen, origin, dir, near_t, (o, o + dims)), near) {
+    let size = Vec3::from_array(terrain.dims().map(|d| d as f32)) * VOXEL as f32;
+    let t = match (ground_hit(gen, origin, dir, near_t, (o, o + size)), near) {
         (Some(t), _) => t,
         (None, Some(h)) if !brush_fits(terrain, h, LARGEST_BRUSH) => near_t,
         (None, near) => return near.map(|h| (CursorHit::Window(h), dir)),
     };
     // Beyond the window or at its edge: a patch around the hit, the hit at least 32
-    // samples in from its sides.
+    // units in from its sides.
     let p = origin + dir * t;
-    let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
+    let chunk = ((p - 32.0) / CHUNK_UNITS as f32).floor().as_ivec3();
     if patch.0.as_ref().map(|t| t.origin_chunk()) != Some(chunk) {
         // Landed: the edits laid over it here, so those made meanwhile count.
         if let Some((_, task)) = patch.1.as_mut().filter(|(c, _)| *c == chunk) {
@@ -155,9 +157,8 @@ pub(crate) fn cursor_hit(
     let Some(patch) = patch else {
         return near.map(|h| (CursorHit::Window(h), dir));
     };
-    let po = patch.origin().as_vec3();
     let start = origin + dir * (t - 25.0).max(0.0);
-    match patch.raycast(start - po, dir, 60.0) {
+    match patch.raycast(start, dir, 60.0) {
         Some(h) => Some((CursorHit::Far(h), dir)),
         None => near.map(|h| (CursorHit::Window(h), dir)),
     }
@@ -182,11 +183,10 @@ mod tests {
             let p = eye + dir * t;
             assert!((p.y - gen.shape(p.x, p.z).height).abs() < 0.5, "{p} is off the ground");
             assert!(t <= (ground - eye).length() + 0.5, "{p} is past the ground aimed at");
-            let chunk = ((p - 32.0) / STRIDE as f32).floor().as_ivec3();
+            let chunk = ((p - 32.0) / CHUNK_UNITS as f32).floor().as_ivec3();
             let mut patch = Terrain::new_at(UVec3::splat(PATCH_CHUNKS), chunk);
             gen.generate(&mut patch);
-            let po = patch.origin().as_vec3();
-            let hit = patch.raycast(eye + dir * (t - 25.0) - po, dir, 60.0).expect("the patch misses") + po;
+            let hit = patch.raycast(eye + dir * (t - 25.0), dir, 60.0).expect("the patch misses");
             assert!(hit.distance(p) < 3.0, "patch hit {hit}, height field {p}");
         }
         // Nothing but the window's box in reach: no far hit.

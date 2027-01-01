@@ -2,8 +2,8 @@
 //! (and every chunk edited from afar) is written with all its samples, so
 //! the world you explored stays as it was even if the generator changes.
 //!
-//! A chunk is a level-0 node's owned box: world samples from
-//! `index · STRIDE + APRON`, `STRIDE`³ of them. Stored as two planes (the
+//! A chunk is a level-0 node's owned box: `STRIDE`³ samples, [`VOXEL`](crate::terrain::VOXEL)
+//! world units apart, from `index · CHUNK_UNITS + ORIGIN`. Stored as two planes (the
 //! densities, then the materials, which repeat far more than interleaved
 //! samples do), and for a chunk holding edits a third, which samples are
 //! edits (0/1), zlib-compressed. Chunks are grouped in **region files** of
@@ -58,7 +58,7 @@ pub const REGION: i32 = 32;
 /// Samples in a chunk.
 const VOLUME: usize = STRIDE * STRIDE * STRIDE;
 
-/// The chunk owning world sample `p`.
+/// The chunk owning world place `p`.
 pub fn chunk_of(p: IVec3) -> IVec3 {
     super::lod::NodeKey::holding(p, 0).index
 }

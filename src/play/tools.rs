@@ -15,10 +15,11 @@ use crate::render::MainCamera;
 use bevy::prelude::*;
 
 use atlas_voxel::{Material, CHANNELS};
-use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, brush_fits, Terrain}};
+use atlas_world::{edits::EditStore, lod::NodeKey, terrain::{brush, brush_fits, Terrain, VOXEL}};
 use crate::{render::light::torches::{Torches, TAKE_REACH}, terrain::stream::TerrainLod};
 
-/// Brush speed: density units per second at the brush centre. A sample
+/// Brush speed: density units per second at the brush centre, where a sample is a
+/// world unit; slower the wider they lie, so that the ground moves as fast. There a sample
 /// goes from empty to solid in about half a second.
 pub(crate) const BRUSH_RATE: f32 = 520.0;
 
@@ -84,10 +85,7 @@ pub(crate) fn show_brush(
     let hit = (!crate::dev::config::config().scripted())
         .then(|| cursor_ray(&windows, &cameras))
         .flatten()
-        .and_then(|(origin, dir)| {
-            let o = terrain.origin().as_vec3();
-            terrain.raycast(origin - o, dir, 400.0).map(|h| h + o)
-        });
+        .and_then(|(origin, dir)| terrain.raycast(origin, dir, 400.0));
     let Some(hit) = hit else {
         shown.set_if_neq(Visibility::Hidden);
         return;
@@ -129,7 +127,7 @@ pub(crate) fn place_torch(
         return;
     }
     let Some((hit, dir)) = cursor_hit(&windows, &cameras, &terrain, &lod.gen, &edits, &mut patch) else { return };
-    let at = hit.world(&terrain, &patch);
+    let at = hit.world();
     if !torches.take_near(at, TAKE_REACH) {
         // Its foot a little out of the ground, toward the camera.
         torches.0.push(at - dir * 0.25);
@@ -166,7 +164,7 @@ pub(crate) fn edit(
     // E on a tree fells it, if it is nearer than the ground.
     if dig {
         if let Some((origin, ray)) = cursor_ray(&windows, &cameras) {
-            let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| hit.world(&terrain, &patch).distance(origin));
+            let ground = found.as_ref().map_or(CURSOR_REACH, |(hit, _)| hit.world().distance(origin));
             if let Some((key, tree, _)) = lod.tree_hit(origin, ray, ground) {
                 if lod.fell(&tree) {
                     dirty.0.insert(key);
@@ -181,11 +179,11 @@ pub(crate) fn edit(
         return;
     }
     let dt = time.delta_secs().min(0.05);
-    let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * dt);
+    let (radius, strength) = (if dig { LARGEST_BRUSH } else { 2.2 }, BRUSH_RATE * dt / VOXEL as f32);
     // Never build into the camera: held, R grows a column
     // toward the eye until the camera sits inside it.
     if action == KeyCode::KeyR {
-        let world = hit.world(&terrain, &patch);
+        let world = hit.world();
         let clear = radius + BUILD_CLEARANCE;
         let eye = cameras.single().map(|(_, t)| t.translation());
         let near_eye = eye.is_ok_and(|e| e.distance(world) < clear);
@@ -194,24 +192,23 @@ pub(crate) fn edit(
         }
     }
 
-    // The touched box, in world samples.
+    // The touched box, in the world.
     let (min, max) = match hit {
         CursorHit::Window(hit) => {
             let (min, max) = brush(&mut terrain, hit, radius, dig, build.0, strength);
             edits.record(&terrain, min, max);
-            let o = terrain.origin();
+            let (min, max) = terrain.world_box(min, max);
             // The far patch's copy of these samples follows.
             if let Some(far) = patch.0.as_mut() {
-                copy_box(&terrain, far, min + o, max + o);
+                copy_box(&terrain, far, min, max);
             }
-            (min + o, max + o)
+            (min, max)
         }
         CursorHit::Far(hit) => {
             let Some(far) = patch.0.as_mut() else { return };
-            let po = far.origin();
             let (min, max) = brush(far, hit, radius, dig, build.0, strength);
             edits.record(far, min, max);
-            let (min, max) = (min + po, max + po);
+            let (min, max) = far.world_box(min, max);
             // Any of it inside the window: the window takes it too.
             copy_box(far, &mut terrain, min, max);
             (min, max)

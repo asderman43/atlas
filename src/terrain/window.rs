@@ -48,7 +48,7 @@ const MOVE_THREADS: usize = 3;
 pub(crate) struct PendingMove {
     pub(crate) window: LodWindow,
     pub(crate) task: Task<Terrain>,
-    /// Edit boxes (world samples) made in the old window meanwhile: the new
+    /// Edit boxes (in the world) made in the old window meanwhile: the new
     /// one was generated before them.
     pub(crate) edited: Vec<(IVec3, IVec3)>,
     /// A loaded save's window ([`load_on_key`]): every terrain node rebuilds.

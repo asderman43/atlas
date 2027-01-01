@@ -92,6 +92,7 @@ fn candidates(gen: &WorldGen, key: NodeKey, boxes: &[(Vec3, Vec3)], wide: f32, m
 mod tests {
     use super::*;
     use crate::{edits::EditStore, lod::{node_buffer, BoundsCache}};
+    use crate::terrain::VOXEL;
     use atlas_voxel::Sample;
 
     /// What a node's few columns say is what the whole node says, dug ground too: every tree
@@ -101,10 +102,10 @@ mod tests {
         let gen = WorldGen::default();
         let mut edits = EditStore::default();
         // A trench through the woods, a unit or two under the grass.
-        for x in -1000..-600 {
-            for z in -200..-190 {
-                let y = gen.shape(x as f32, z as f32).height as i32;
-                (y - 1..y + 3).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
+        for x in (-1000..-600).step_by(VOXEL as usize) {
+            for z in (-200..-190).step_by(VOXEL as usize) {
+                let y = (gen.shape(x as f32, z as f32).height as i32).div_euclid(VOXEL) * VOXEL;
+                (y - VOXEL..y + 3).step_by(VOXEL as usize).for_each(|y| edits.set(IVec3::new(x, y, z), Sample::AIR));
             }
         }
         let (mut near, mut all) = (0, 0);

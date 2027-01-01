@@ -11,7 +11,7 @@ use std::{path::PathBuf, time::Instant};
 use atlas_visibility::fan::{Eyes, Fan, Known};
 use atlas_mesh::Masks;
 use atlas_voxel::{Material, Sample, VoxelBuffer};
-use atlas_world::lod::NodeKey;
+use atlas_world::{lod::NodeKey, terrain::CHUNK};
 use bevy::{math::{IVec3, Vec3}, platform::collections::HashMap};
 
 use super::{asked, arg, scenes};
@@ -39,7 +39,7 @@ struct Bare {
 
 /// A chunk's rows of samples.
 fn rows(m: &Masks) -> impl Iterator<Item = u64> + '_ {
-    (0..64 * 64).map(|i| m.row(i % 64, i / 64))
+    (0..CHUNK * CHUNK).map(|i| m.row(i % CHUNK, i / CHUNK))
 }
 
 fn bare(name: &'static str) -> Bare {
@@ -54,8 +54,8 @@ fn bare(name: &'static str) -> Bare {
             let key = NodeKey { level: next() as u8, index };
             let known = match next() {
                 2 => {
-                    let rows: Vec<u64> = (0..64 * 64).map(|_| next()).collect();
-                    Ok(Masks::of_buffer(&VoxelBuffer::from_fn(64, |x, y, z| if rows[y + 64 * z] >> x & 1 != 0 { Sample::new(255, Material::Stone) } else { Sample::AIR })))
+                    let rows: Vec<u64> = (0..CHUNK * CHUNK).map(|_| next()).collect();
+                    Ok(Masks::of_buffer(&VoxelBuffer::from_fn(CHUNK, |x, y, z| if rows[y + CHUNK * z] >> x & 1 != 0 { Sample::new(255, Material::Stone) } else { Sample::AIR })))
                 }
                 solid => Err(solid == 1),
             };

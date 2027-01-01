@@ -1,10 +1,10 @@
 //! LOD: which chunks to draw at which sampling step, and how to build one.
 //!
-//! A node at level `L` is a chunk of the usual 64³ buffer sampled every
-//! `2^L` samples, so it covers `60 · 2^L` per axis. Its owned cells start
-//! exactly at its nominal origin, so a node's 8 children tile it exactly; at
-//! `L = 0` the layout is the dense window's chunk layout. See
-//! `docs/design/world-and-lod.md`.
+//! A node at level `L` is a chunk of the usual `CHUNK`³ buffer sampled every
+//! `VOXEL · 2^L` world units, so it covers `STRIDE` such steps per axis. Its
+//! owned cells start exactly at its nominal origin, so a node's 8 children
+//! tile it exactly; at `L = 0` the layout is the dense window's chunk layout.
+//! Every box here is in world units. See `docs/design/world-and-lod.md`.
 
 use bevy_math::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::{
     edits::Overlay,
     generator::{Bounds, ColumnCache, WorldGen, DEEP_FLOOR, GROUND_FLOOR},
-    terrain::{CHUNK, STRIDE},
+    terrain::{CHUNK, CHUNK_UNITS, ORIGIN, STRIDE, VOXEL},
 };
 use atlas_mesh::{
     flying_edges,
@@ -24,7 +24,7 @@ use atlas_mesh::{
 };
 use atlas_voxel::{VoxelBuffer, APRON};
 
-/// Levels `0..LEVELS`; the top level's nodes are 3840 samples across.
+/// Levels `0..LEVELS`; the top level's nodes are 3840 units across.
 pub const LEVELS: u8 = 7;
 
 /// A node splits when the camera is within `SPLIT` times its size of it:
@@ -57,27 +57,27 @@ impl NodeKey {
         NodeKey { level: 0, index: c.as_ivec3() }
     }
 
-    /// Samples between buffer samples.
+    /// World units between buffer samples.
     pub fn step(self) -> i32 {
-        1 << self.level
+        VOXEL << self.level
     }
 
-    /// The node of `level` whose owned samples hold world sample `p`.
+    /// The node of `level` whose owned box holds world place `p`.
     pub fn holding(p: IVec3, level: u8) -> NodeKey {
-        NodeKey { level, index: (p - APRON as i32).div_euclid(IVec3::splat(STRIDE as i32 * (1 << level))) }
+        NodeKey { level, index: (p - ORIGIN).div_euclid(IVec3::splat(CHUNK_UNITS << level)) }
     }
 
-    /// Samples covered per axis.
+    /// World units covered per axis.
     pub fn size(self) -> i32 {
         STRIDE as i32 * self.step()
     }
 
-    /// The first owned world sample.
+    /// The owned box's low corner: its first owned sample.
     pub fn min(self) -> IVec3 {
-        self.index * self.size() + APRON as i32
+        self.index * self.size() + ORIGIN
     }
 
-    /// One past the last owned world sample.
+    /// The owned box's high corner: one past what it owns.
     pub fn max(self) -> IVec3 {
         self.min() + self.size()
     }
@@ -111,11 +111,13 @@ impl NodeKey {
     }
 
     /// Every level-0 node whose buffer, apron included, holds a sample in
-    /// `min..=max`: the chunks an edit there remeshes.
+    /// the world box `min..=max`: the chunks an edit there remeshes.
     pub fn level_zero_reading(min: IVec3, max: IVec3) -> Vec<NodeKey> {
-        let stride = STRIDE as i32;
-        let lo = (min - (CHUNK as i32 - 1)).map(|v| v.div_euclid(stride) + (v.rem_euclid(stride) != 0) as i32);
-        let hi = max.map(|v| v.div_euclid(stride));
+        let side = CHUNK_UNITS;
+        // Buffer sample 0 of chunk 0, and from a buffer's first sample to its last.
+        let (first, last) = (ORIGIN - APRON as i32 * VOXEL, (CHUNK as i32 - 1) * VOXEL);
+        let lo = (min - first - last).map(|v| v.div_euclid(side) + (v.rem_euclid(side) != 0) as i32);
+        let hi = (max - first).map(|v| v.div_euclid(side));
         let mut out = Vec::new();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
@@ -148,14 +150,14 @@ impl Window {
         Window { chunks, origin: IVec3::ZERO }
     }
 
-    /// First owned world sample.
+    /// The owned box's low corner, in the world.
     pub fn min(self) -> IVec3 {
-        self.origin * STRIDE as i32 + APRON as i32
+        self.origin * CHUNK_UNITS + ORIGIN
     }
 
-    /// One past the last owned world sample.
+    /// The owned box's high corner: one past what it owns.
     pub fn max(self) -> IVec3 {
-        self.min() + (self.chunks * STRIDE as u32).as_ivec3()
+        self.min() + self.chunks.as_ivec3() * CHUNK_UNITS
     }
 
     /// The window's local chunk of a level-0 node it owns.
@@ -196,14 +198,14 @@ impl Window {
     pub fn follow(self, focus: Vec3, surface: Option<f32>) -> Option<Window> {
         let mut origin = self.origin;
         if (focus.xz() - self.centre()).abs().max_element() > FOLLOW {
-            let half = self.chunks.xz().as_vec2() * STRIDE as f32 * 0.5;
-            let o = ((focus.xz() - APRON as f32 - half) / STRIDE as f32).round().as_ivec2();
+            let half = self.chunks.xz().as_vec2() * CHUNK_UNITS as f32 * 0.5;
+            let o = ((focus.xz() - ORIGIN as f32 - half) / CHUNK_UNITS as f32).round().as_ivec2();
             origin = IVec3::new(o.x, origin.y, o.y);
         }
-        let band = (self.chunks.y * STRIDE as u32) as f32;
+        let band = (self.chunks.y as i32 * CHUNK_UNITS) as f32;
         let (lo, hi) = (self.min().y as f32, self.max().y as f32);
-        let lowest = ((DEEP_FLOOR - APRON as f32) / band).floor() as i32;
-        let band_of = |y: f32| (((y - APRON as f32) / band).floor() as i32).max(lowest);
+        let lowest = ((DEEP_FLOOR - ORIGIN as f32) / band).floor() as i32;
+        let band_of = |y: f32| (((y - ORIGIN as f32) / band).floor() as i32).max(lowest);
         let k = band_of(focus.y);
         let at_surface = surface.is_some_and(|s| band_of(s) == k);
         if at_surface || focus.y > hi + BAND_MARGIN || (focus.y < lo - BAND_MARGIN && origin.y > lowest * self.chunks.y as i32) {
@@ -257,7 +259,7 @@ pub struct Selection {
 /// level apart ([`balance`]).
 pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Selection {
     let top = LEVELS - 1;
-    let size = (STRIDE as i32) << top;
+    let size = CHUNK_UNITS << top;
     let lo = ((camera.xz() - VIEW) / size as f32).floor().as_ivec2();
     let hi = ((camera.xz() + VIEW) / size as f32).floor().as_ivec2();
     let mut out = Selection::default();
@@ -271,7 +273,7 @@ pub fn select(camera: Vec3, window: Window, previous: &HashSet<NodeKey>) -> Sele
             }
         }
     }
-    // Two rows of roots: y index 0 owns samples from 2 up, -1 the 3840
+    // Two rows of roots: y index 0 owns from 2 up, -1 the 3840
     // below. With row 0 alone nothing under y = 2 was ever drawn beyond the
     // window (the seabed, anything dug or carved deeper). Solid rock below
     // the surface costs nothing: the bounds cache knows it is uniform.
@@ -521,13 +523,35 @@ mod tests {
         }
     }
 
+    /// A chunk's world box doesn't depend on how many samples it has; every
+    /// sample of every level lies on the level-0 lattice, and boxes tile.
+    #[test]
+    fn boxes_tile_and_keep_their_place_in_the_world() {
+        for level in 0..LEVELS {
+            let key = NodeKey { level, index: IVec3::new(-3, 0, 2) };
+            assert_eq!((key.min(), key.size()), (key.index * (60 << level) + 2, 60 << level));
+            assert_eq!(key.sample_origin().rem_euclid(IVec3::splat(VOXEL)), IVec3::ZERO);
+            assert_eq!(key.sample_origin() + APRON as i32 * key.step(), key.min());
+            assert_eq!(key.sample_origin() + (CHUNK - APRON) as i32 * key.step(), key.max());
+            assert_eq!(NodeKey::holding(key.min(), level), key);
+            assert_eq!(NodeKey::holding(key.max() - 1, level), key);
+            assert_eq!(NodeKey::holding(key.max(), level).index, key.index + 1);
+        }
+        let terrain = Terrain::new_at(WINDOW_CHUNKS, IVec3::new(-2, 1, 3));
+        let window = Window { chunks: WINDOW_CHUNKS, origin: terrain.origin_chunk() };
+        assert_eq!(terrain.world_of(IVec3::splat(APRON as i32)), window.min());
+        let end = IVec3::from_array(terrain.dims().map(|d| (d - APRON) as i32));
+        assert_eq!(terrain.world_of(end), window.max());
+    }
+
     #[test]
     fn edits_remesh_the_chunks_that_read_them() {
         let terrain = Terrain::new(WINDOW_CHUNKS);
         for (min, max) in [(IVec3::new(0, 0, 0), IVec3::new(5, 5, 5)), (IVec3::new(100, 59, 61), IVec3::new(121, 64, 64))] {
             let mut want: Vec<UVec3> = terrain.chunks_containing(min, max);
             want.sort_by_key(|c| c.to_array());
-            let mut got: Vec<UVec3> = NodeKey::level_zero_reading(min, max)
+            let (lo, hi) = terrain.world_box(min, max);
+            let mut got: Vec<UVec3> = NodeKey::level_zero_reading(lo, hi)
                 .into_iter()
                 .filter(|k| k.index.cmpge(IVec3::ZERO).all() && k.index.cmplt(WINDOW_CHUNKS.as_ivec3()).all())
                 .map(|k| k.index.as_uvec3())
@@ -595,7 +619,7 @@ mod tests {
                         checked += 1;
                     }
                 }
-                assert_eq!(checked, 31 * 31);
+                assert_eq!(checked, (STRIDE / 2 + 1).pow(2));
             }
         }
     }
@@ -716,12 +740,12 @@ mod tests {
         let key = NodeKey { level: 0, index: IVec3::new(-1, 0, 0) };
         assert!(!WINDOW.owns(key));
         let lo = key.sample_origin();
-        let buffer = node_buffer(key, &gen, &store.overlay(lo, lo + CHUNK as i32), &BoundsCache::default()).unwrap();
-        // Buffer x 60..64 is world x 0..4: the window's (carved) samples.
+        let buffer = node_buffer(key, &gen, &store.overlay(lo, lo + CHUNK as i32 * VOXEL), &BoundsCache::default()).unwrap();
+        // Buffer x from STRIDE on is the window's first (carved) samples.
         for y in 0..CHUNK {
             for z in 0..CHUNK {
-                for x in 60..CHUNK {
-                    let w = key.sample_origin() + IVec3::new(x as i32, y as i32, z as i32);
+                for x in STRIDE..CHUNK {
+                    let w = terrain.sample_of(key.sample_origin() + IVec3::new(x as i32, y as i32, z as i32) * VOXEL);
                     assert_eq!(buffer.get(x, y, z), terrain.get(w.x as usize, w.y as usize, w.z as usize));
                 }
             }
@@ -820,7 +844,7 @@ mod tests {
                 u >= -E && v >= -E && u + v <= 1.0 + E && e2.dot(q) / det > 0.0
             })
         };
-        let near_face = |v: f32| (v - APRON as f32).rem_euclid(STRIDE as f32).min((APRON as f32 - v).rem_euclid(STRIDE as f32)) < 3.0;
+        let near_face = |v: f32| (v - ORIGIN as f32).rem_euclid(CHUNK_UNITS as f32).min((ORIGIN as f32 - v).rem_euclid(CHUNK_UNITS as f32)) < 3.0;
         let (mut rays, mut cracks) = (0, Vec::new());
         let mut z = lo.z;
         while z < hi.z {
@@ -898,13 +922,13 @@ mod tests {
         assert_eq!(moved.origin.y, w.origin.y);
         assert_eq!(moved.origin.x, 2);
         let off = (focus.xz() - moved.centre()).abs();
-        assert!(off.max_element() <= STRIDE as f32 / 2.0, "{off}");
+        assert!(off.max_element() <= CHUNK_UNITS as f32 / 2.0, "{off}");
         // And then stays.
         assert_eq!(moved.follow(focus, None), None);
         // Far into negative coordinates too.
         let far = Vec3::new(-5000.0, 0.0, -7321.0);
         let m = w.follow(far, None).unwrap();
-        assert!((far.xz() - m.centre()).abs().max_element() <= STRIDE as f32 / 2.0);
+        assert!((far.xz() - m.centre()).abs().max_element() <= CHUNK_UNITS as f32 / 2.0);
     }
 
     /// A moved window's chunks (generator plus edits, densely) are sample
@@ -923,11 +947,11 @@ mod tests {
         let window = Window { chunks, origin };
         // An edit across the window's middle chunk boundaries.
         let mut edits = EditStore::default();
-        let centre = window.min() + IVec3::new(58, 30, 61);
+        let centre = window.min() + IVec3::new(CHUNK_UNITS - 2 * VOXEL, CHUNK_UNITS / 2, CHUNK_UNITS + VOXEL);
         for z in -5..=5 {
             for y in -5..=5 {
                 for x in -5..=5 {
-                    edits.set(centre + IVec3::new(x, y, z), Sample::new(255, atlas_voxel::Material::Stone));
+                    edits.set(centre + IVec3::new(x, y, z) * VOXEL, Sample::new(255, atlas_voxel::Material::Stone));
                 }
             }
         }
@@ -941,7 +965,7 @@ mod tests {
                     let key = NodeKey { level: 0, index: origin + IVec3::new(x, y, z) };
                     assert!(window.owns(key));
                     let lo = key.sample_origin();
-                    let outside = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32), &cache);
+                    let outside = node_buffer(key, &gen, &edits.overlay(lo, lo + CHUNK as i32 * key.step()), &cache);
                     let inside = terrain.chunk_buffer(window.local(key));
                     match outside {
                         Some(b) => assert_eq!(b.samples(), inside.samples(), "{key:?}"),

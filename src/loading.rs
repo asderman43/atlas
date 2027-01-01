@@ -32,7 +32,7 @@ use bevy::{
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 
 use atlas_voxel::{Material, S_MAX};
-use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain}};
+use atlas_world::{edits::EditStore, generator::WorldGen, lod::Window as LodWindow, regions::ChunkSaves, save::Loaded, terrain::{brush, Terrain, CHUNK_UNITS}};
 use crate::{render::{
         terrain::material::{terrain_material, TerrainMaterial},
         terrain::array::{self, Layers, Shape},
@@ -160,14 +160,14 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
         let mut terrain = Terrain::new_at(WORLD_CHUNKS, at);
         generator.generate(&mut terrain);
         edits.apply(&mut terrain);
-        let local = centre - terrain.origin().as_vec3();
-        let (lo, hi) = brush(&mut terrain, local, radius, true, Material::Stone, S_MAX as f32);
+        let (lo, hi) = brush(&mut terrain, centre, radius, true, Material::Stone, S_MAX as f32);
         edits.record(&terrain, lo, hi);
     }
     let terrain = build_window(&generator, &edits, origin, None);
 
-    let [nx, _, nz] = terrain.dims();
-    let centre = terrain.origin().as_vec3() + Vec3::new(nx as f32 / 2.0, 20.0, nz as f32 / 2.0);
+    // Over the window's middle, 20 up from its chunks' floor.
+    let middle = LodWindow { chunks: WORLD_CHUNKS, origin }.centre();
+    let centre = Vec3::new(middle.x, (origin.y * CHUNK_UNITS) as f32 + 20.0, middle.y);
     let (eye, focus) = view_override().or(replay).or(camera).unwrap_or((centre + Vec3::new(-100.0, 90.0, 150.0), centre));
 
     // Terrain: built round the camera once this is in place. The material
