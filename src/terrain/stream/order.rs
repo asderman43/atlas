@@ -6,7 +6,7 @@ use bevy::{
     prelude::*,
 };
 
-use atlas_world::{generator::WorldGen, lod::{swap, NodeKey}};
+use atlas_world::{generator::WorldGen, lod::{swap, NodeKey}, nest::Nest};
 
 /// Whether a node lies under the generated ground, by the ground at 25 places over it. (Wrong
 /// for a pit between them: then it is made once a line gets there.)
@@ -23,13 +23,13 @@ pub(super) fn is_buried(key: NodeKey, gen: &WorldGen) -> bool {
 /// The nodes in the place of an old one of `old` go one after another: it goes only when all of
 /// them are there. So they are ranked and measured as the old one, not each by itself, and none
 /// is urgent: there is no gap.
-pub(super) fn build_order(todo: Vec<NodeKey>, old: &[NodeKey], urgent: &HashSet<NodeKey>, eye: Vec3, rank: impl Fn(NodeKey, bool) -> u8) -> Vec<NodeKey> {
+pub(super) fn build_order(todo: Vec<NodeKey>, old: &Nest, urgent: &HashSet<NodeKey>, eye: Vec3, rank: impl Fn(NodeKey, bool) -> u8) -> Vec<NodeKey> {
     let mut order: Vec<_> = todo
         .into_iter()
         .map(|k| {
-            let instead = old.iter().find(|o| o.overlaps(k));
-            let whole = instead.map_or(k, |o| if o.level > k.level { *o } else { k });
-            let first = (rank(whole, instead.is_some()), instead.is_some() || !urgent.contains(&k), k.index.y < 0 && instead.is_none());
+            let instead = old.meets(k);
+            let whole = old.around(k).next().unwrap_or(k);
+            let first = (rank(whole, instead), instead || !urgent.contains(&k), k.index.y < 0 && !instead);
             (first, whole.distance(eye), whole.index.to_array(), k.distance(eye), k)
         })
         .collect();
@@ -50,12 +50,18 @@ pub(super) fn swap_risen<R>(
     if retire.is_empty() {
         return (retire, shown);
     }
-    let rising: Vec<NodeKey> = wanted.iter().filter(|k| rising(k)).copied().collect();
-    let stays = |o: &NodeKey| drawn(o) && rising.iter().any(|w| w.overlaps(*o));
-    let staying: Vec<NodeKey> = retire.iter().filter(|o| stays(o)).copied().collect();
-    retire.retain(|o| !staying.contains(o));
+    let rising: Nest = wanted.iter().filter(|k| rising(k)).copied().collect();
+    let mut staying = Vec::new();
+    retire.retain(|o| {
+        let stays = rising.meets(*o) && drawn(o);
+        if stays {
+            staying.push(*o);
+        }
+        !stays
+    });
+    let staying: Nest = staying.into_iter().collect();
     for (key, show) in &mut shown {
-        *show &= !staying.iter().any(|o| o.overlaps(*key));
+        *show &= !staying.meets(*key);
     }
     (retire, shown)
 }
@@ -67,6 +73,10 @@ mod tests {
     const OLD: NodeKey = NodeKey { level: 1, index: IVec3::new(4, 0, 4) };
 
     fn set(keys: &[NodeKey]) -> HashSet<NodeKey> {
+        keys.iter().copied().collect()
+    }
+
+    fn nest(keys: &[NodeKey]) -> Nest {
         keys.iter().copied().collect()
     }
 
@@ -100,13 +110,13 @@ mod tests {
             (false, true) => 3,
         };
         let eye = OLD.min().as_vec3();
-        let order = build_order(todo.clone(), &[OLD, far], &HashSet::default(), eye, rank);
+        let order = build_order(todo.clone(), &nest(&[OLD, far]), &HashSet::default(), eye, rank);
         assert_eq!(set(&order[..8]), set(&kids));
-        assert_eq!(build_order(todo.clone(), &[OLD, far], &set(&far.children()[..1]), eye, rank), order, "no gap, so not urgent");
+        assert_eq!(build_order(todo.clone(), &nest(&[OLD, far]), &set(&far.children()[..1]), eye, rank), order, "no gap, so not urgent");
         // Where nothing is there comes before both.
         let gap = NodeKey { level: 1, index: IVec3::new(20, 0, 4) };
         todo.push(gap);
-        assert_eq!(build_order(todo, &[OLD, far], &HashSet::default(), eye, rank)[0], gap);
+        assert_eq!(build_order(todo, &nest(&[OLD, far]), &HashSet::default(), eye, rank)[0], gap);
     }
 
     #[test]

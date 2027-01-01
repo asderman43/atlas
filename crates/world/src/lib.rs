@@ -9,6 +9,7 @@ pub mod light;
 pub mod generator;
 mod lanes;
 pub mod lod;
+pub mod nest;
 pub mod noise;
 pub mod regions;
 pub mod save;
