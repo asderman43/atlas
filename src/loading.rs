@@ -57,7 +57,7 @@ pub(crate) struct StartProgress {
     pub(crate) stage: std::sync::atomic::AtomicUsize,
 }
 
-pub(crate) const STAGES: [&str; 4] = ["reading the save", "generating the window", "making the terrain's textures", "copying the old saves to their new place"];
+pub(crate) const STAGES: [&str; 3] = ["reading the save", "generating the window", "making the terrain's textures"];
 
 /// The world is in place but its terrain is still being built round the
 /// camera ([`TerrainLod::start_all`]): the progress line stays up, and the
@@ -126,8 +126,7 @@ pub(crate) async fn build_world(progress: &StartProgress, textures: Task<Layers>
     use std::sync::atomic::Ordering::Relaxed;
     let generator = WorldGen::default();
     // The last save, if there is one to load.
-    let (save, held) = load_at_start(&generator, |_| progress.stage.store(3, Relaxed));
-    progress.stage.store(0, Relaxed);
+    let (save, held) = load_at_start(&generator);
     if let Some((_, loaded)) = &save {
         let edited = loaded.edits.saved().keys().filter(|c| loaded.edits.saved().edited(*c)).count();
         info!("loaded {}: {} chunks, {edited} with edits", world_files(1).path().display(), loaded.chunks.len());

@@ -1,10 +1,9 @@
 //! Saving and loading: four slots, chunk regions, F5/F6/F9, save on exit.
 //!
-//! `files.rs`: where a world is on disk. `old.rs`: saves from before `data/`.
+//! `files.rs`: where a world is on disk.
 //! `start.rs`: what start-up loads, and the slots that must not be saved to.
 
 mod files;
-mod old;
 mod start;
 pub(crate) use files::WorldFiles;
 pub(crate) use start::{load_at_start, HeldSlots};

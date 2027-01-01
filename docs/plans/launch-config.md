@@ -56,13 +56,7 @@ Later things (player, objects, simulation, the scratch file) get files or folder
 newer `format` than the game knows is neither loaded nor written over.
 
 - **`--save PATH`** names a world folder. A path to a file (`w.bvs`) still means the old layout, file and `w.regions/`.
-- **Old saves:** every `saves/*.bvs` is copied at the first start: into `<name>.copying/`, each file forced to disk, read back and
-  compared, then the folder renamed to its name. So a folder with its final name is whole, and what an interrupted
-  copy left is thrown away and done again. `data/saves/copied.txt` lists what was dealt with, or a deleted world would
-  come back from the old folder. The old folder is never written to.
-- **Only into the usual `data/`:** another `--data` is a place of its own.
-- **A copy that fails** keeps its slot from being saved to for that session, and so does a run that skips the copy (`--fresh`): else the fresh world would take the place,
-  and the old one would never be copied.
+- **Old saves** in `saves/` are not read. (They were copied over at the first start; taken out 2027-01-02, as old worlds may break.)
 
 ## Where data/ is
 

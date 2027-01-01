@@ -157,7 +157,7 @@ src/                            atlas: the game (Bevy)
   app.rs                        AtlasPlugin: every resource and system, wired in order
   loading.rs                    start-up: the world built on the async pool, then put in place; AppState::Playing
   persist.rs                    save and load systems, slots, F5/F6/F9
-  persist/                      a world's folder, the copy of old saves, what start-up loads
+  persist/                      a world's folder, what start-up loads
   settings/                     launch options, config files, key bindings
   ui.rs                         HUD, menus, debug page
   dev/                          scripted runs: screenshots, views, keys, glides, digs
@@ -429,8 +429,7 @@ Loading refuses a save from another seed or window size, other versions,
 truncated files, and counts larger than the file. Writes go to a temporary
 file renamed over the old one, region files too.
 
-There are four slots, a folder each (`data/saves/world/`, `world-2/`, ...). Saves from before, in
-`saves/`, are copied there at the first start and left as they are. F6 picks one,
+There are four slots, a folder each (`data/saves/world/`, `world-2/`, ...). F6 picks one,
 F5 saves to it, exit saves to it, and start-up loads slot 1 if it exists.
 A save that fails to load at start-up (an older version, say) is reported
 and moved aside to `world.unloaded`, so the next save doesn't

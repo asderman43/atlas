@@ -111,7 +111,7 @@ atlas --debug                               # start with the F1 debug page open 
 atlas --save /tmp/w                         # slot 1's world folder (default data/saves/world; slots 2-4 add -2..-4; F6 slot, F5 save, F9 load; exit saves, start loads slot 1); a file, w.bvs, means the old layout with w.regions/ beside it; screenshot runs ignore saves unless it is given
 atlas --fresh                               # a new world: neither loads nor saves on exit
 atlas --data /tmp/d                         # saves and config in another folder: a whole other player, who doesn't get the saves from saves/ either (docs/memory/saves.md)
-scripts/reset_world.sh [--all]               # delete the saved world (slot 1, or every slot and the .unloaded copies) so the next start generates it; takes the game's --data and --save; never touches the old saves/; refuses while the game runs
+scripts/reset_world.sh [--all]               # delete the saved world (slot 1, or every slot and the .unloaded copies) so the next start generates it; takes the game's --data and --save; refuses while the game runs
 ```
 
 ## Comparing features on and off
