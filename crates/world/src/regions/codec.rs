@@ -30,13 +30,18 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Sample>, String> {
 
 /// A chunk's samples, and which are edits if it holds any.
 pub fn decode_edited(bytes: &[u8]) -> Result<(Vec<Sample>, Option<Vec<bool>>), String> {
-    let mut planes = Vec::with_capacity(VOLUME * 3);
+    decode_sized(bytes, VOLUME)
+}
+
+/// [`decode_edited`] of a chunk of `volume` samples (`before.rs`: the old ones).
+pub(super) fn decode_sized(bytes: &[u8], volume: usize) -> Result<(Vec<Sample>, Option<Vec<bool>>), String> {
+    let mut planes = Vec::with_capacity(volume * 3);
     ZlibDecoder::new(bytes).read_to_end(&mut planes).map_err(|e| format!("chunk data: {e}"))?;
-    if planes.len() != VOLUME * 2 && planes.len() != VOLUME * 3 {
-        return Err(format!("chunk data: {} bytes, expected {} or {}", planes.len(), VOLUME * 2, VOLUME * 3));
+    if planes.len() != volume * 2 && planes.len() != volume * 3 {
+        return Err(format!("chunk data: {} bytes, expected {} or {}", planes.len(), volume * 2, volume * 3));
     }
-    let samples = (0..VOLUME).map(|i| Sample(planes[i] as u16 | (planes[VOLUME + i] as u16) << 8)).collect();
-    let mask = (planes.len() == VOLUME * 3).then(|| planes[VOLUME * 2..].iter().map(|&e| e != 0).collect());
+    let samples = (0..volume).map(|i| Sample(planes[i] as u16 | (planes[volume + i] as u16) << 8)).collect();
+    let mask = (planes.len() == volume * 3).then(|| planes[volume * 2..].iter().map(|&e| e != 0).collect());
     Ok((samples, mask))
 }
 

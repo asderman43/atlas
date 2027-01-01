@@ -5,6 +5,8 @@
 //!   world.yaml                 what it is: name, format of the folder, seed, when saved
 //!   world.bvs                  window, camera, felled trees, torches (`world/save.rs`)
 //!   chunks/r.<x>.<z>.bvr       the chunks (`world/regions/`)
+//!   before-half/               these three as they were before chunks lost half their
+//!                              resolution, if the world is from then (`write.rs`)
 //! ```
 //!
 //! What a world holds besides later (player, objects, a simulation) gets a file or
@@ -17,7 +19,7 @@ use atlas_world::regions::Regions;
 
 /// How a world's folder is laid out. Raise it when a game that knows only this one would read a
 /// folder wrongly or lose part of it by saving into it.
-pub(crate) const FORMAT: u32 = 1;
+pub(crate) const FORMAT: u32 = 2;
 
 /// A saved world's files.
 #[derive(Clone, Debug, PartialEq)]
@@ -167,7 +169,7 @@ mod tests {
         // One it can't make out is no reason to refuse a world.
         std::fs::write(world.path().join("world.yaml"), "format: \"\n").unwrap();
         assert_eq!(world.known(), Ok(()));
-        std::fs::write(world.path().join("world.yaml"), "format: 2\nmore: [1]\n").unwrap();
+        std::fs::write(world.path().join("world.yaml"), format!("format: {}\nmore: [1]\n", FORMAT + 1)).unwrap();
         assert!(world.known().unwrap_err().contains("newer"));
         std::fs::remove_dir_all(root).unwrap();
     }

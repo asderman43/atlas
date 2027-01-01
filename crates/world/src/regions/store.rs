@@ -18,7 +18,7 @@ pub struct Decoded {
     pub edited: Option<Vec<bool>>,
 }
 
-/// Decoded chunks kept at once ([`ChunkStore::samples`]): 432 KB each.
+/// Decoded chunks kept at once ([`ChunkStore::samples`]): 81 KB each with its mask.
 const DECODED: usize = 64;
 
 /// A loaded save's chunks, compressed, decoded when a build reads them (the

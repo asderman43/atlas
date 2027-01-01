@@ -118,11 +118,13 @@ fn region_files_keep_other_chunks() {
     let far = (IVec3::new(40, 0, -3), blob(vec![6], false));
     regions.write(vec![a.clone(), far.clone()], true).unwrap();
     regions.write(vec![b.clone(), (a.0, blob(vec![9], false))], false).unwrap();
+    let chunk = |chunk, bytes: Vec<u8>, version, edited| SavedChunk { chunk, bytes, version, edited };
     let mut all = regions.read_all().unwrap();
-    all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
-    assert_eq!(all, vec![(a.0, vec![9], Some(false)), (b.0, vec![4, 5], Some(false)), (far.0, vec![6], Some(false))]);
+    all.sort_by_key(|s| (s.chunk.x, s.chunk.y, s.chunk.z));
+    assert_eq!(all, vec![chunk(a.0, vec![9], 3, false), chunk(b.0, vec![4, 5], 3, false), chunk(far.0, vec![6], 3, false)]);
     regions.write(vec![(a.0, blob(vec![7], true))], true).unwrap();
-    assert_eq!(regions.read_all().unwrap(), vec![(a.0, vec![7], Some(true))]);
+    assert_eq!(regions.read_all().unwrap(), vec![chunk(a.0, vec![7], 3, true)]);
+    assert_eq!(regions.holds_before_half(), Ok(false));
 
     // A version-1 file (no flags) still reads, unmarked.
     let mut v1 = Vec::new();
@@ -137,8 +139,18 @@ fn region_files_keep_other_chunks() {
     v1.extend_from_slice(&[8, 9]);
     std::fs::write(regions.file(IVec2::new(1, 0)), v1).unwrap();
     let mut all = regions.read_all().unwrap();
-    all.sort_by_key(|(c, _, _)| (c.x, c.y, c.z));
-    assert_eq!(all, vec![(a.0, vec![7], Some(true)), (IVec3::new(40, 0, 5), vec![8, 9], None)]);
+    all.sort_by_key(|s| (s.chunk.x, s.chunk.y, s.chunk.z));
+    assert_eq!(all, vec![chunk(a.0, vec![7], 3, true), chunk(IVec3::new(40, 0, 5), vec![8, 9], 1, false)]);
+
+    // Nothing is written into a world holding an old file, whichever file it is meant for.
+    assert_eq!(regions.holds_before_half(), Ok(true));
+    let files = || [IVec2::ZERO, IVec2::new(1, 0)].map(|r| std::fs::read(regions.file(r)).unwrap());
+    let before = files();
+    for c in [a.0, IVec3::new(40, 0, 5), IVec3::new(-100, 0, 0)] {
+        assert!(regions.write(vec![(c, blob(vec![1], true))], false).unwrap_err().contains("old resolution"));
+    }
+    assert_eq!(files(), before);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -154,15 +166,16 @@ fn a_failed_save_keeps_the_old_world() {
     std::fs::write(regions.beside_dir("new"), "in the way").unwrap();
     assert!(regions.write(vec![(near, blob(3))], true).is_err());
     let mut all = regions.read_all().unwrap();
-    all.sort_by_key(|c| c.0.x);
-    assert_eq!(all, vec![(near, vec![1], Some(true)), (far, vec![2], Some(true))]);
+    all.sort_by_key(|s| s.chunk.x);
+    let held: Vec<_> = all.iter().map(|s| (s.chunk, s.bytes.clone(), s.edited)).collect();
+    assert_eq!(held, vec![(near, vec![1], true), (far, vec![2], true)]);
     std::fs::remove_file(regions.beside_dir("new")).unwrap();
     // Cut off with the old world aside and the new one not in yet.
     std::fs::rename(&dir, regions.beside_dir("old")).unwrap();
     assert_eq!(regions.read_all().unwrap().len(), 2);
     // Done, it leaves only the new one.
     regions.write(vec![(near, blob(3))], true).unwrap();
-    assert_eq!(regions.read_all().unwrap(), vec![(near, vec![3], Some(true))]);
+    assert_eq!(regions.read_all().unwrap(), vec![SavedChunk { chunk: near, bytes: vec![3], version: 3, edited: true }]);
     assert!(!regions.beside_dir("old").exists() && !regions.beside_dir("new").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

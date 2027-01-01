@@ -112,7 +112,7 @@ fn copy(save: &Path, to: &Path) -> Result<u64, String> {
 
 /// Throws away what cut-off copies to `to` left. One of another process may still be going on, so
 /// only after a day.
-fn clear_cut_off(to: &Path) {
+pub(super) fn clear_cut_off(to: &Path) {
     let old = |p: &Path| written(p).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(24 * 3600));
     // As earlier builds named it.
     let mut left = vec![with_suffix(to, ".copying")];
@@ -143,13 +143,9 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     let aside = with_suffix(&regions, ".old");
     let from = if !regions.exists() && aside.exists() { aside } else { regions };
     if from.exists() {
-        for entry in std::fs::read_dir(&from).map_err(|e| at(&from, e))? {
-            let file = entry.map_err(|e| at(&from, e))?.path();
-            if file.extension().is_some_and(|e| e == "bvr") {
-                let copy = chunks.join(file.file_name().expect("a listed file has a name"));
-                bytes += copy_file(&file, &copy)?;
-                made.push(copy);
-            }
+        for (copy, size) in copy_regions(&from, &chunks)? {
+            bytes += size;
+            made.push(copy);
         }
     }
     // An unreadable save is copied as it is: loading says what is wrong with it.
@@ -172,19 +168,41 @@ fn copy_through(save: &Path, half: &Path, to: &Path) -> Result<u64, String> {
     if made != there {
         return Err(format!("{}: {} files are there, {} were copied", half.display(), there.len(), made.len()));
     }
+    rename_new(half, to)?;
+    Ok(bytes)
+}
+
+/// Gives the finished copy `half` the name `to`, which isn't taken.
+pub(super) fn rename_new(half: &Path, to: &Path) -> Result<(), String> {
     // On Windows a virus scanner may have one of the new files open for a moment.
     let until = Instant::now() + Duration::from_secs(3);
     while let Err(e) = std::fs::rename(half, to) {
         if to.exists() || Instant::now() > until {
-            return Err(at(to, e));
+            return Err(format!("{}: {e}", to.display()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(bytes)
+    Ok(())
+}
+
+/// Copies the region files of `from` into `to`, which is there, as [`copy_file`] does. The copies
+/// and their sizes.
+pub(super) fn copy_regions(from: &Path, to: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
+    let at = |e: std::io::Error| format!("{}: {e}", from.display());
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(from).map_err(at)? {
+        let file = entry.map_err(at)?.path();
+        if file.extension().is_some_and(|e| e == "bvr") {
+            let copy = to.join(file.file_name().expect("a listed file has a name"));
+            let size = copy_file(&file, &copy)?;
+            out.push((copy, size));
+        }
+    }
+    Ok(out)
 }
 
 /// Copies a file, forces it to disk, reads it back and compares. Its size.
-fn copy_file(from: &Path, to: &Path) -> Result<u64, String> {
+pub(super) fn copy_file(from: &Path, to: &Path) -> Result<u64, String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let bytes = std::fs::read(from).map_err(|e| at(from, e))?;
     let mut file = std::fs::File::create(to).map_err(|e| at(to, e))?;

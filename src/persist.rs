@@ -1,11 +1,12 @@
 //! Saving and loading: four slots, chunk regions, F5/F6/F9, save on exit.
 //!
-//! `files.rs`: where a world is on disk. `old.rs`: saves from before `data/`.
+//! `files.rs`: where a world is on disk. `write.rs`: writing one. `old.rs`: saves from before `data/`.
 //! `start.rs`: what start-up loads, and the slots that must not be saved to.
 
 mod files;
 mod old;
 mod start;
+mod write;
 pub(crate) use files::WorldFiles;
 pub(crate) use start::{load_at_start, HeldSlots};
 
@@ -166,12 +167,7 @@ pub(crate) fn start_save(w: &mut SaveSources, slot: u8, threads: usize) -> SaveT
             };
             let bytes = blobs.iter().map(|(_, b)| b.bytes.len()).sum();
             crate::dev::span!("save: write");
-            to.chunks().write(blobs, wipe)?;
-            save.write(&to.state())?;
-            // The world is saved by now, whatever becomes of what it says of itself.
-            if let Err(e) = to.describe(save.seed, &crate::dev::record::utc(std::time::SystemTime::now(), " ", ":")) {
-                warn!("{e}");
-            }
+            write::write_world(&to, &save, blobs, wipe)?;
             Ok(bytes)
         })
         .expect("starting the save thread");
