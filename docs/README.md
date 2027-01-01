@@ -53,7 +53,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [water](plans/water.md): water again, a new way (proposed)
 - [chunk-storage](plans/chunk-storage.md): how chunks are kept, packed, simulated and saved within a memory limit (proposed)
 - [chunk-records](plans/chunk-records.md): one record per chunk for culling and storage: metadata, marks, how a chunk cools (proposed)
-- [fast-flight](plans/fast-flight.md): stutter when flying very fast (unfinished, never compiled)
+- [fast-flight](plans/fast-flight.md): stutter when flying very fast, from comparing all chunks with all (done)
 - [caves-drawn](plans/caves-drawn.md): caves out of sight are still drawn (open, asderman43/atlas#3)
 - [2026-12-fps-and-fixes](plans/done/2026-12-fps-and-fixes.md): frame rate and fixes (done)
 - [split-regions](plans/done/split-regions.md): `regions.rs` into a folder (done)

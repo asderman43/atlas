@@ -52,6 +52,14 @@ mod tests {
     use super::*;
     use bevy_math::prelude::*;
 
+    #[test]
+    fn the_nodes_round_one_come_finest_first() {
+        let key = NodeKey { level: 0, index: IVec3::new(-5, 0, 9) };
+        let [fine, coarse] = [1, 3].map(|level| ancestor(key, level));
+        let nest: Nest = [coarse, fine].into_iter().collect();
+        assert_eq!(nest.around(key).collect::<Vec<_>>(), [fine, coarse]);
+    }
+
     /// The same answers as comparing with every node of the set.
     #[test]
     fn a_nest_says_what_comparing_each_does() {
