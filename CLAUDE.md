@@ -33,8 +33,8 @@ or a constant, needs none: just do it.
 **One thing at a time.** At most three working branches. New work that comes up, from the user or found
 on the way, becomes a line on Mia's list (`python scripts/notes.py add later NAME TEXT`), not a branch
 and not an extra in this one; only the user makes an exception. The notes of Mia, Stefan and Lajos
-are private and shared by all branches: go through that script, and never copy them in here. Not on this machine: say so, go on
-without them, and offer to sync the folder.
+are private and shared by all branches: go through that script, and never copy them in here. Not on
+this machine: say so, go on without them, and offer to sync the folder.
 
 "Go on" means the first open item in "Now"; "build it" means this branch's plan. Work that
 belongs on another branch, with this one uncommitted: ask. Once a task is done, or a chat is
