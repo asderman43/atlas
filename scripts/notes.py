@@ -89,6 +89,8 @@ def parse(text):
             if not found:
                 raise Refused(f"TODO.md:{number}: not `- name: text (YYYY-MM-DD)`: {line[:60]}")
             items.append(Item(section, *found.groups()))
+        elif line and line not in HEAD.splitlines():
+            raise Refused(f"TODO.md:{number}: stands in no section: {line[:60]}")
     return items
 
 
@@ -103,14 +105,20 @@ def written(items):
 
 def load(folder):
     file = folder / "TODO.md"
-    return parse(file.read_text(encoding="utf-8")) if file.is_file() else []
+    return parse(file.read_text(encoding="utf-8-sig")) if file.is_file() else []
 
 
 def save(file, text):
     """All or nothing, so that no one reads half a file."""
     new = file.with_suffix(".new")
     new.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(new, file)
+    for _ in range(20):
+        with contextlib.suppress(PermissionError):  # Windows, while another program has it open
+            os.replace(new, file)
+            return
+        time.sleep(0.05)
+    new.unlink()
+    raise Refused(f"another program has {file} open")
 
 
 @contextlib.contextmanager
@@ -167,6 +175,8 @@ def change(folder, name, section, text=None):
         text = text or (old.text if old else "")
         if not text:
             raise Refused("a line needs a text")
+        if section != "working":  # an exception holds for once
+            text = re.sub(r"[;,.]? ?\bexception: .*$", "", text) or text
         new = Item(section, name, text, date.today().isoformat())
         items = [i for i in items if i.name != name] + [new]
         if section == "working" and not has_room(items):
@@ -263,9 +273,18 @@ def parts_of(command):
 
 def words_of(part):
     try:
-        return shlex.split(part, posix=True)
+        words = shlex.split(part, posix=True)
     except ValueError:
-        return part.split()
+        words = part.split()
+    return [word for word in words if not re.fullmatch(r"\d*[<>].*", word)]  # `2>/dev/null`
+
+
+def folder_in(folder, name):
+    """Where `cd name` leads from `folder`; `folder` itself if that can't be told from the text."""
+    if os.name == "nt":  # Git Bash's /c/Users
+        name = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:/", name)
+    there = Path(folder) / name
+    return there if there.is_dir() else Path(folder)
 
 
 def taken_up(command, cwd):
@@ -275,13 +294,13 @@ def taken_up(command, cwd):
     for part in parts_of(command):
         words = words_of(part)
         if words[:1] == ["cd"] and len(words) > 1:
-            folder = folder / words[1]
+            folder = folder_in(folder, words[1])
         if not words or not re.fullmatch(r"(.*[/\\])?git(\.exe)?", words[0]):
             continue
         words, at = words[1:], folder
         while words and words[0].startswith("-"):
             if words[0] == "-C" and len(words) > 1:
-                at = at / words[1]
+                at = folder_in(at, words[1])
             # These options of git's own have their value in the next word.
             words = words[2:] if words[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else words[1:]
         if not words:
@@ -302,7 +321,7 @@ def taken_up(command, cwd):
             elif verb == "worktree":
                 if plain[:1] == ["add"] and len(plain) == 3:
                     found.append((plain[2], at, False))
-            elif len(plain) == 1 and "--" not in rest:  # more words: files out of a branch
+            elif len(plain) == 1 and "--" not in rest and not (at / plain[0]).exists():  # else files are meant
                 found.append((plain[0], at, False))
         elif verb == "branch" and plain:
             other = r"-[dDlrau].*|--(delete|list|remotes|all|set-upstream-to|unset-upstream|contains|merged|no-merged|edit-description|points-at|format|sort).*"

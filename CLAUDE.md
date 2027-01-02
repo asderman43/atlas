@@ -19,6 +19,7 @@ or a constant, needs none: just do it.
 | **Mia**: how we are doing, what's next, something noted, to go on from another machine | `mia` |
 | **Stefan**: how it is built, where something should go, whether a structure is good | `stefan` |
 | **Lajos**: a look or a mood, "it looks off" | `lajos` |
+| something broken | no plan needed: see whether it is on Mia's list, make it happen again, a failing test, then the fix on `fix/<slug>`. "Fix it now" about a crash or lost saves is the user's exception |
 | something new or changed, not designed yet | `atlas-planner` |
 | to know what others do | `atlas-researcher` |
 | an agreed plan built | `atlas-implementer` |
@@ -30,9 +31,10 @@ or a constant, needs none: just do it.
 | to stop for now | ask them to type `/handoff` |
 
 **One thing at a time.** At most three working branches. New work that comes up, from the user or found
-on the way, becomes a line on Mia's list (`python scripts/notes.py add soon NAME TEXT`), not a branch
+on the way, becomes a line on Mia's list (`python scripts/notes.py add later NAME TEXT`), not a branch
 and not an extra in this one; only the user makes an exception. The notes of Mia, Stefan and Lajos
-are private and shared by all branches: go through that script, and never copy them in here.
+are private and shared by all branches: go through that script, and never copy them in here. Not on this machine: say so, go on
+without them, and offer to sync the folder.
 
 "Go on" means the first open item in "Now"; "build it" means this branch's plan. Work that
 belongs on another branch, with this one uncommitted: ask. Once a task is done, or a chat is

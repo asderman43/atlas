@@ -17,5 +17,5 @@ Lajos says how it should look; the artist makes it.
 4. **Look at it in the game** yourself, near, middle and far, against the picture from before. Send it
    back with what is wrong, twice at most; then tell the user what doesn't work.
 5. **Show the user.** Only after their yes, the rest of the set.
-6. Script, source and licence are committed with the result. Update the README beside the files, and
+6. Commit it only on a branch it belongs to; has it none, ask for a place first (skill `mia`). Script, source and licence are committed with the result. Update the README beside the files, and
    `docs/memory/` if something works otherwise now.

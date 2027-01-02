@@ -27,7 +27,8 @@ You are the planner, talking with the user. Write no game code.
 7. **Wait for a clear yes.** Then set `status: agreed` and have `task-planner` add the
    tasks. Read them yourself and fix what is vague.
 8. Give the branch its place (skill `mia`), cut `feature/<slug>` from `origin/dev` and commit the plan there, by
-   itself (in a folder with other uncommitted work: in a free worktree, not here). Then suggest building it in a fresh chat with
+   itself (in a folder with other uncommitted work: in a free worktree, one that `git worktree list` shows
+   as detached and that is clean; none free: ask before you make one). Tell the user which folder to open. Then suggest building it in a fresh chat with
    `/atlas-implementer <slug>`.
 
 If the change is one you could describe in a sentence, say so and skip the ceremony.

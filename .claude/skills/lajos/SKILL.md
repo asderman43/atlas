@@ -17,7 +17,8 @@ picture, which art waits on other branches), and `docs/design/art-direction.md` 
    **What can this branch draw?** In `dev` lighting is off (`docs/memory/rendering.md`): only texture, colour,
    haze and shape can change there. Sun, shade and night are on `feature/two-suns` until it is merged.
 3. **Propose** up to three ways, cheapest first: what will change on screen, what it costs, your pick.
-4. **Have it made.** A number or colour: do it. Textures, models, animation: `atlas-artist`.
+4. **Have it made.** A number or colour: do it, if this branch is about the look; else a
+   line on the list (skill `mia`), or a try that you put back after the picture. Textures, models, animation: `atlas-artist`.
    A new way of drawing: Stefan, then `atlas-planner`.
 5. **Judge what comes back** by the tests in your notes, against the same view as before. Send it back
    if it isn't good; don't show the user what you wouldn't stand behind.

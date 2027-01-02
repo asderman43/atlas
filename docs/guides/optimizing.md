@@ -49,7 +49,8 @@ On the card: fewer numbers from vertex to pixel, fewer samples a pixel, less dra
 - **Memory has five numbers:** the process's peak, what stands still, allocations a frame, video
   memory, bytes on disk. Say which one you mean. `--features perf` counts allocations.
 - **With what:** chunks by `chunk_speed`, `mesh_speed`, `isosurface_bench`; a flight by `--record` and
-  `scripts/record_report.py`; the card by `--gpu-times`. `scripts/perf.py` does it all with statistics, but only
+  `scripts/record_report.py`; the card by `--gpu-times`; a dig by
+  `--press "E@8-12" --record DIR`. For a stutter compare the worst frames, not the median. `scripts/perf.py` does it all with statistics, but only
   on Linux: it needs `systemd-run` and X11.
 - **Runs go in a cage** where the system has one (`docs/memory/lod-streaming.md`, "Memory"), and one
   game at a time.

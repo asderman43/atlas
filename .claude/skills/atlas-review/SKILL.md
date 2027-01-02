@@ -4,7 +4,8 @@ description: Have finished or half-finished work reviewed by someone who didn't 
 argument-hint: "[branch, plan or files; nothing for this branch]"
 ---
 
-1. **What is reviewed?** A branch: the range `origin/dev...BRANCH` and its plan. A plan: its path.
+1. **What is reviewed?** A branch: the range `origin/dev...BRANCH`, its plan, and what is
+   uncommitted on it. A plan: its path.
    Code in place: the files. Uncommitted work: `git diff HEAD`, and new files by name.
 2. **Who?** A diff or code: `reviewer`. A plan or a structure: `architect`. Both only if the change is large
    and moves the structure. Pass what to review and nothing about how the work went or what

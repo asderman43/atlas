@@ -16,7 +16,9 @@ writing too. Never code.
 1. `git fetch`, `bash .claude/hooks/brief.sh`, `python scripts/notes.py`, `gh pr list`, and
    `gh pr list --state merged --limit 10`: a merged branch gives its place back. For each working
    branch the `## Now` of its plan: `git grep -l "^branch: BRANCH" BRANCH -- docs/plans`, then
-   `git show` that file (`origin/BRANCH` where it isn't on this machine). Uncommitted work elsewhere: `git worktree list`, and `git -C FOLDER status --short` for
+   `git show` that file (`origin/BRANCH` where it isn't on this machine); none found: `docs/plans/<slug>.md` there.
+   What was never pushed: `git for-each-ref --format="%(refname:short) %(upstream:short) %(upstream:track)" refs/heads`,
+   and no branch of that name on `origin`. Uncommitted work elsewhere: `git worktree list`, and `git -C FOLDER status --short` for
    the working branches. Something you couldn't look at: say so.
 2. Answer in at most ten lines: what got done, each working branch in a line, what waits for the
    user, what is only on this machine (never pushed: one broken disk and it is gone; offer to push). Then **one** thing to do next, and why.
@@ -28,11 +30,12 @@ folder: work there. Uncommitted work: say what it is and ask. Never stash or dis
 
 ## Something new comes up
 
-**It goes on the list, not into work.** `notes.py add soon NAME "what, and why it matters"`; say "noted, under
-Soon", and go back to what was being done. This holds for ideas of the user's, and for what an agent
+**It goes on the list, not into work.** `notes.py add later NAME "what, and why it matters"`; say "noted",
+and go back to what was being done. This holds for ideas of the user's, and for what an agent
 found on the way. A small fix in the branch at hand that takes minutes is just done.
 
-- **Soon** is wanted next, at most seven; **later** is the rest. Is Soon full: say so, and ask what moves down.
+- **later** is for ideas. **soon**, at most seven, is for what the user wants next or what is broken. Is it full:
+  say so, and ask what moves down.
 - Look first whether it is there already. `add` with the same name gives a line a new text.
 - A long thought goes in the journal; the line says so.
 
@@ -41,7 +44,8 @@ found on the way. A small fix in the branch at hand that takes minutes is just d
 At most three are worked on. A hook refuses a branch that has no place, and going back to an old one
 while all three are taken.
 
-- A new one starts when one is merged or parked. Ask which; suggest one. Parking: commit, push if the
+- A new one starts when one is merged or parked. Ask which; suggest one. Give the place in a command of its own,
+  then make the branch: the hook looks before the command runs. Parking: commit, push if the
   user says so, then `notes.py add parked BRANCH "where it stopped"`.
 - **Exception:** only if the user says so, for what can't wait, such as a crash or lost saves:
   end its text with `; exception: why`.

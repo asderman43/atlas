@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,11 +29,16 @@ class Commands(unittest.TestCase):
             self.assertEqual([(name, new) for name, _, new in notes.taken_up(command, ".")], [("feature/x", True)], command)
 
     def test_going_to_a_branch_is_found(self):
-        for command in ["git switch feature/x", "git checkout feature/x", "git checkout --track origin/feature/x", "git worktree add ../w feature/x"]:
+        for command in ["git switch feature/x", "git switch feature/x 2>/dev/null", "git checkout feature/x", "git checkout --track origin/feature/x", "git worktree add ../w feature/x"]:
             self.assertEqual([(name, new) for name, _, new in notes.taken_up(command, ".")], [("feature/x", False)], command)
 
     def test_the_folder_is_followed(self):
-        self.assertEqual(notes.taken_up("cd ../other && git -C deep switch -c feature/x", "here")[0][1], Path("here/../other/deep"))
+        here = Path(notes.__file__).resolve().parent
+        self.assertEqual(notes.taken_up("cd tests && git -C .. switch -c feature/x", here)[0][1].resolve(), here)
+        self.assertEqual(notes.taken_up('cd "$(somewhere)" && git switch -c feature/x', here)[0][1], here)
+        if os.name == "nt":
+            unix = "/" + here.as_posix().replace(":", "", 1)
+            self.assertEqual(notes.taken_up(f"cd {unix} && git switch -c feature/x", "C:/")[0][1], here)
 
     def test_other_commands_are_left_alone(self):
         for command in ["git checkout feature/x -- README.md", "git checkout feature/x README.md", "git merge feature/x",
@@ -45,18 +51,22 @@ class Commands(unittest.TestCase):
 class Notes(unittest.TestCase):
     """The script as it is used, in a repository of its own."""
 
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         made = tempfile.TemporaryDirectory()
-        self.addCleanup(made.cleanup)
-        self.root = Path(made.name) / "atlas"
-        self.root.mkdir()
-        self.git("init", "-q", "-b", "dev")
-        self.notes = Path(made.name) / "atlas-notes"
+        cls.addClassCleanup(made.cleanup)
+        cls.root, cls.notes = Path(made.name) / "atlas", Path(made.name) / "atlas-notes"
+        cls.root.mkdir()
+        cls.git("init", "-q", "-b", "dev")
 
-    def git(self, *args):
+    def setUp(self):
+        self.addCleanup(shutil.rmtree, self.notes, ignore_errors=True)
+
+    @classmethod
+    def git(cls, *args):
         # A commit hook runs these tests with GIT_DIR set: `git init` would then work on the real repository.
         who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=none")
-        subprocess.run(["git", *who, *args], cwd=self.root, check=True, capture_output=True, env=notes.outside_hooks())
+        subprocess.run(["git", *who, *args], cwd=cls.root, check=True, capture_output=True, env=notes.outside_hooks())
 
     def run_it(self, *args, cwd=None, stdin="", env=None):
         """Within this process: to start Python for each call takes most of a test's time."""
@@ -99,6 +109,24 @@ class Notes(unittest.TestCase):
         self.assertIn("by hand", (self.notes / "TODO.md").read_text(encoding="utf-8"))
         self.assertEqual(self.guard("git switch -c feature/b").returncode, 0, "no reason to stop all work")
         self.assertIn(b"can't be read", self.run_it("--brief").stdout)
+
+    def test_a_line_above_the_sections_is_not_lost(self):
+        self.run_it("add", "soon", "a", "x")
+        file = self.notes / "TODO.md"
+        file.write_text("- birds\n" + file.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(self.run_it("add", "soon", "b", "x").returncode, 1)
+        self.assertIn("birds", file.read_text(encoding="utf-8"))
+
+    def test_an_exception_ends_when_the_branch_is_parked(self):
+        self.run_it("add", "working", "feature/a", "saves; exception: they are lost")
+        self.run_it("move", "feature/a", "parked")
+        self.assertEqual(self.items()["feature/a"].text, "saves")
+
+    def test_files_in_a_folder_called_like_a_branch_are_no_branch(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "README.md").touch()
+        self.run_it("add", "working", "feature/a", "x")
+        self.assertEqual(notes.taken_up("git checkout docs/README.md", self.root), [])
 
     def test_a_lock_left_behind_is_taken_away(self):
         self.notes.mkdir()

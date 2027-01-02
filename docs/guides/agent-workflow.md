@@ -58,7 +58,7 @@ Why it is so: [the decision](../decisions/2027-01-02-a-team-and-three-branches.m
 
 At most three branches are worked on. They stand on Mia's list under "Working on", and
 `.claude/hooks/guard-branch.sh` refuses agents a new `feature/`, `fix/`, `docs/` or `experiment/` branch that
-isn't there, and an old one while all three are taken. Whatever else comes up is a line under Soon or Later. To start something new, one of the
+isn't there, and an old one while all three are taken. Whatever else comes up is a line under Later, or Soon if it is wanted next. To start something new, one of the
 three is merged or parked. What can't wait gets `; exception: why` at the end of its line, if you say so.
 
 **The notes lie outside the repository,** in `atlas-notes` beside the main checkout:
