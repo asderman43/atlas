@@ -22,13 +22,24 @@ class Commands(unittest.TestCase):
     def test_new_branches_are_found(self):
         for command in ["git switch -c feature/x origin/dev", "git fetch && git checkout -b feature/x", "git branch feature/x dev",
                         "git -C some/folder switch --no-track -c feature/x", "git worktree add ../w -b feature/x dev",
-                        'git switch -c "feature/x"', "git status\ngit switch -C feature/x", "git -c core.pager=cat branch feature/x"]:
-            self.assertEqual(notes.new_branches(command), ["feature/x"], command)
+                        'git switch -c "feature/x"', "git status\ngit switch -C feature/x", "git -c core.pager=cat branch feature/x",
+                        "git switch -cfeature/x", "git switch --create=feature/x", "git branch --no-track feature/x dev", "git branch -f feature/x",
+                        "git branch -m old feature/x", "git --git-dir .git switch -c feature/x", "git log --format='%h; %s' && git branch feature/x"]:
+            self.assertEqual([(name, new) for name, _, new in notes.taken_up(command, ".")], [("feature/x", True)], command)
+
+    def test_going_to_a_branch_is_found(self):
+        for command in ["git switch feature/x", "git checkout feature/x", "git checkout --track origin/feature/x", "git worktree add ../w feature/x"]:
+            self.assertEqual([(name, new) for name, _, new in notes.taken_up(command, ".")], [("feature/x", False)], command)
+
+    def test_the_folder_is_followed(self):
+        self.assertEqual(notes.taken_up("cd ../other && git -C deep switch -c feature/x", "here")[0][1], Path("here/../other/deep"))
 
     def test_other_commands_are_left_alone(self):
-        for command in ["git switch feature/x", "git branch -d feature/x", "git branch --list feature/x", "git push -u origin feature/x",
+        for command in ["git checkout feature/x -- README.md", "git checkout feature/x README.md", "git merge feature/x",
+                        "git commit -m 'one\ngit branch feature/x\n'", "git commit -F - <<'EOF'\ngit switch -c feature/x\nEOF", "git show feature/x:README.md",
+                        "git branch -a --contains feature/x", "git branch -d feature/x", "git branch --list feature/x", "git push -u origin feature/x",
                         "git switch -c try-it", "echo it's", "git log -c feature/x", "git commit -m 'switch -c feature/x'"]:
-            self.assertEqual(notes.new_branches(command), [], command)
+            self.assertEqual(notes.taken_up(command, "."), [], command)
 
 
 class Notes(unittest.TestCase):
@@ -75,9 +86,10 @@ class Notes(unittest.TestCase):
         for name in "abc":
             self.assertEqual(self.run_it("add", "working", f"feature/{name}", "x").returncode, 0)
         before = (self.notes / "TODO.md").read_bytes()
-        self.assertEqual(self.run_it("add", "working", "feature/d", "x").returncode, 1)
+        for text in ("x", "no exception: needed"):
+            self.assertEqual(self.run_it("add", "working", "feature/d", text).returncode, 1)
         self.assertEqual((self.notes / "TODO.md").read_bytes(), before)
-        self.assertEqual(self.run_it("add", "working", "feature/d", "x, exception: saves are lost").returncode, 0)
+        self.assertEqual(self.run_it("add", "working", "feature/d", "x; exception: saves are lost").returncode, 0)
         self.assertEqual(self.run_it("add", "working", "feature/a", "a new text").returncode, 0)
 
     def test_a_list_that_cannot_be_read_is_not_written_over(self):
@@ -85,6 +97,29 @@ class Notes(unittest.TestCase):
         (self.notes / "TODO.md").write_text("## Soon\n\n- by hand, no date\n", encoding="utf-8")
         self.assertEqual(self.run_it("add", "soon", "a", "x").returncode, 1)
         self.assertIn("by hand", (self.notes / "TODO.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.guard("git switch -c feature/b").returncode, 0, "no reason to stop all work")
+        self.assertIn(b"can't be read", self.run_it("--brief").stdout)
+
+    def test_a_lock_left_behind_is_taken_away(self):
+        self.notes.mkdir()
+        (self.notes / ".lock").touch()
+        os.utime(self.notes / ".lock", (1, 1))
+        self.assertEqual(self.run_it("add", "soon", "a", "x").returncode, 0)
+        self.assertFalse((self.notes / ".lock").exists())
+
+    def test_a_text_is_replaced_only_where_it_is_once(self):
+        self.run_it("write", "lajos", "red red blue")
+        self.assertEqual(self.run_it("edit", "lajos", "red", "green").returncode, 1)
+        self.assertEqual(self.run_it("edit", "lajos", "blue", "green").returncode, 0)
+        self.assertIn("red red green", (self.notes / "lajos.md").read_text(encoding="utf-8"))
+
+    def test_an_old_branch_waits_until_there_is_room(self):
+        for name in "ab":
+            self.run_it("add", "working", f"feature/{name}", "x")
+        self.assertEqual(self.guard("git switch feature/old").returncode, 0)
+        self.run_it("add", "working", "feature/c", "x")
+        self.assertEqual(self.guard("git switch feature/old").returncode, 2)
+        self.assertEqual(self.guard("git switch feature/a").returncode, 0)
 
     def test_chats_that_write_at_once_lose_nothing(self):
         runs = [subprocess.Popen([sys.executable, str(SCRIPT), "add", "soon", f"n{n}", "x"], cwd=self.root,

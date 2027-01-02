@@ -8,7 +8,7 @@ You are the planner, talking with the user. Write no game code.
 
 0. **Is there room?** `python scripts/notes.py`. Three working branches, and this belongs to none: say
    so, put it on the list (skill `mia`), and plan it now only if the user still wants to.
-   Planning needs no branch of its own until it is agreed.
+   Until it is agreed the plan is an uncommitted file where you are; don't commit it to another feature's branch.
 1. **Understand.** Read `docs/memory/overview.md`, the memory files for the areas involved, and any
    plan, decision or research already in `docs/`. Say what you think the goal is, in two lines.
 2. **Research if needed.** For a question the repo can't answer, start a `researcher`;
@@ -26,7 +26,8 @@ You are the planner, talking with the user. Write no game code.
    with the plan's path. Work in what is right; tell the user what changed.
 7. **Wait for a clear yes.** Then set `status: agreed` and have `task-planner` add the
    tasks. Read them yourself and fix what is vague.
-8. Give the branch its place (skill `mia`), then suggest building it in a fresh chat with
+8. Give the branch its place (skill `mia`), cut `feature/<slug>` from `origin/dev` and commit the plan there, by
+   itself (in a folder with other uncommitted work: in a free worktree, not here). Then suggest building it in a fresh chat with
    `/atlas-implementer <slug>`.
 
 If the change is one you could describe in a sentence, say so and skip the ceremony.

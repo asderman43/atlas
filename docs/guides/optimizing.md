@@ -25,8 +25,8 @@ Going by the notes above, most gain came from the top of this list.
 2. **Do it once.** Cache per footprint or per chunk; say what makes the cache stale.
 3. **Do it elsewhere.** A task, the card, the disk.
 4. **Touch less memory.** Bits for samples, bytes for floats, fields read together stored together.
-   Know the size of the working set and which cache it fits: L1 is some 32 KB a core, L2 256 KB to
-   2 MB, L3 shared.
+   Know the size of the working set and which cache it fits. The Windows machine: i5-9400F, six
+   cores, AVX2, 32 KB L1 and 256 KB L2 a core, 9 MB L3 for all; GTX 1060. A level-0 buffer is 34³ samples.
 5. **Go through it in order.** Rows, not single fetches. Random reads are for hash tables that
    were needed.
 6. **Eight at a time.** `Lanes` and `on_lanes!` in `crates/world/src/lanes.rs`, or `std::arch` as in
@@ -48,13 +48,16 @@ On the card: fewer numbers from vertex to pixel, fewer samples a pixel, less dra
   `image_diff` for pictures. If the output may change, the user is shown what changes.
 - **Memory has five numbers:** the process's peak, what stands still, allocations a frame, video
   memory, bytes on disk. Say which one you mean. `--features perf` counts allocations.
+- **With what:** chunks by `chunk_speed`, `mesh_speed`, `isosurface_bench`; a flight by `--record` and
+  `scripts/record_report.py`; the card by `--gpu-times`. `scripts/perf.py` does it all with statistics, but only
+  on Linux: it needs `systemd-run` and X11.
 - **Runs go in a cage** where the system has one (`docs/memory/lod-streaming.md`, "Memory"), and one
   game at a time.
 
 ## "A hundred times faster", and proving the ceiling
 
 The aim is 100×, to force another way of thinking rather than a tidier loop. Most work ends
-below it. Then the note must say why, in these four parts, each marked as what it is:
+below it: meshing was asked for 100 and reached 11 to 15 for a chunk, 4 to 5 with its seams. Then the note must say why, in these four parts, each marked as what it is:
 
 1. **Measured floor.** The least any way must do with this input and output: read each input byte
    once, write each output byte once. Time only that (`mesh_speed -- floor` is the example).

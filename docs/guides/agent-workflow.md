@@ -58,8 +58,8 @@ Why it is so: [the decision](../decisions/2027-01-02-a-team-and-three-branches.m
 
 At most three branches are worked on. They stand on Mia's list under "Working on", and
 `.claude/hooks/guard-branch.sh` refuses agents a new `feature/`, `fix/`, `docs/` or `experiment/` branch that
-isn't there. Whatever else comes up is a line under Soon or Later. To start something new, one of the
-three is merged or parked. What can't wait gets `exception: why`, if you say so.
+isn't there, and an old one while all three are taken. Whatever else comes up is a line under Soon or Later. To start something new, one of the
+three is merged or parked. What can't wait gets `; exception: why` at the end of its line, if you say so.
 
 **The notes lie outside the repository,** in `atlas-notes` beside the main checkout:
 
@@ -71,7 +71,7 @@ three is merged or parked. What can't wait gets `exception: why`, if you say so.
 | `lajos.md` | what you said about the look, how to get there, art waiting on branches |
 
 Every branch and worktree sees the same ones, at once, and they aren't published. You can open and edit them
-yourself; the script says so if it can't read a line of the list. Agents go through `scripts/notes.py`, which lets one
+yourself. If the list can't be read after that, the start of a chat says which line. Agents go through `scripts/notes.py`, which lets one
 chat write at a time. **They don't travel by git:** the other machine has its own until you sync the
 folder (`git config atlas.notes FOLDER` names another place), and there is no copy but yours.
 

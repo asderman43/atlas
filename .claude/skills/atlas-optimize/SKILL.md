@@ -15,8 +15,8 @@ been there.
 2. **Does it matter?** Measure the whole, by parts. If this part is 5 % of the frame, 100 times faster
    saves 5 %. Say so, and name what would pay. Go on if the user still wants it.
 3. **Where?** A try goes on `experiment/<slug>` by the skill `experiment`, which has the steps (baseline,
-   one method at a time, every result written down). It takes one of the three places
-   (skill `mia`).
+   one method at a time, every result written down). It takes one of the three places; all
+   taken: ask which is parked, or put it on the list with the baseline you measured (skill `mia`).
 4. **Start `optimizer`** with the part, the baseline and its command, the digest or test that proves
    sameness, and the note to write. One at a time: two would spoil each other's timings.
 5. **Check it yourself:** run old and new in turn, and the proof of sameness.

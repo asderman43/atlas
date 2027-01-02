@@ -13,12 +13,13 @@ writing too. Never code.
 
 ## "How are we doing?"
 
-1. `git fetch`, `bash .claude/hooks/brief.sh`, `python scripts/notes.py`, `gh pr list`. For each working
+1. `git fetch`, `bash .claude/hooks/brief.sh`, `python scripts/notes.py`, `gh pr list`, and
+   `gh pr list --state merged --limit 10`: a merged branch gives its place back. For each working
    branch the `## Now` of its plan: `git grep -l "^branch: BRANCH" BRANCH -- docs/plans`, then
-   `git show` that file. Uncommitted work elsewhere: `git worktree list`, and `git -C FOLDER status --short` for
+   `git show` that file (`origin/BRANCH` where it isn't on this machine). Uncommitted work elsewhere: `git worktree list`, and `git -C FOLDER status --short` for
    the working branches. Something you couldn't look at: say so.
 2. Answer in at most ten lines: what got done, each working branch in a line, what waits for the
-   user, what is only on this machine. Then **one** thing to do next, and why.
+   user, what is only on this machine (never pushed: one broken disk and it is gone; offer to push). Then **one** thing to do next, and why.
    Finish before you start: a PR that waits, then a branch nearly done, then something new.
 3. Set the list right where it is wrong.
 
@@ -37,13 +38,16 @@ found on the way. A small fix in the branch at hand that takes minutes is just d
 
 ## The three branches
 
-At most three are worked on. A hook refuses a new branch that has no place.
+At most three are worked on. A hook refuses a branch that has no place, and going back to an old one
+while all three are taken.
 
 - A new one starts when one is merged or parked. Ask which; suggest one. Parking: commit, push if the
   user says so, then `notes.py add parked BRANCH "where it stopped"`.
 - **Exception:** only if the user says so, for what can't wait, such as a crash or lost saves:
-  `exception: why` in its text.
-- Merged: `notes.py done BRANCH`, and ask whether the branch may be deleted.
+  end its text with `; exception: why`.
+- A line is named after its branch, a PR's too.
+- Merged: `notes.py done BRANCH`, and ask whether the branch may be deleted. First see that nothing is lost:
+  `git diff origin/dev BRANCH` for a fresh one; for an old one, whether its commits are on `origin` or in another branch.
 
 ## The journal
 

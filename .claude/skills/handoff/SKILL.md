@@ -8,7 +8,7 @@ disable-model-invocation: true
 The next chat sees only what is pushed. The user typing this command is their yes to commit
 and push this one branch.
 
-1. On `master` or `dev`: stop. Offer a `feature/` branch.
+1. On `master` or `dev`: stop. Offer a `feature/` branch; it needs a place (skill `mia`).
 2. `git status`. Commit what this chat changed. For any file it didn't make, say what it is
    and ask whether it goes in. Never commit secrets, saves or build output.
 3. Write `## Now` in the branch's plan, just under its title, replacing the old one. At most

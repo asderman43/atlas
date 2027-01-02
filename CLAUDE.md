@@ -29,13 +29,10 @@ or a constant, needs none: just do it.
 | a finished branch checked and made a PR | `finish-feature` |
 | to stop for now | ask them to type `/handoff` |
 
-**One thing at a time.** At most three working branches, listed in Mia's notes; a hook refuses a
-fourth. New work that comes up, from the user or found on the way, becomes a line there (`python scripts/notes.py add soon NAME TEXT`),
-not a branch and not an extra in this one. Say so in a sentence and go on. Only the user makes an
-exception, for what can't wait.
-
-**The notes** of Mia, Stefan and Lajos lie outside the repository, in `atlas-notes` beside the main
-checkout, the same for every branch. Use them through `scripts/notes.py`; never copy them in here.
+**One thing at a time.** At most three working branches. New work that comes up, from the user or found
+on the way, becomes a line on Mia's list (`python scripts/notes.py add soon NAME TEXT`), not a branch
+and not an extra in this one; only the user makes an exception. The notes of Mia, Stefan and Lajos
+are private and shared by all branches: go through that script, and never copy them in here.
 
 "Go on" means the first open item in "Now"; "build it" means this branch's plan. Work that
 belongs on another branch, with this one uncommitted: ask. Once a task is done, or a chat is
