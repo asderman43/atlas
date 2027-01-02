@@ -5,7 +5,7 @@ updated: 2027-01-02
 
 # A team with names, and three working branches
 
-**Decided:** 2027-01-02, by the user, who was doing four things at a time and had lost the overview.
+**Decided:** 2027-01-02, by the user: too many branches were open at once, some two dozen with work `dev` lacked.
 
 **What.**
 
