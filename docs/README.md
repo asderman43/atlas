@@ -16,8 +16,12 @@ describes), `now` (the memory file with the present state) or `superseded_by`.
 Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 `superseded`. `scripts/check_docs.py` checks links, front matter and this index.
 
+What belongs to no branch isn't here: Mia's list and journal, and how Stefan and Lajos go about things
+(`python scripts/notes.py`, [why](decisions/2027-01-02-a-team-and-three-branches.md)).
+
 ## Memory
 
+- [overview](memory/overview.md): the game on one page, the life of a chunk; start here
 - [structure](memory/structure.md): crates, layers, wiring, loading, where the tests are
 - [voxel](memory/voxel.md): samples, signs, corner numbers
 - [mesher](memory/mesher.md): flying edges
@@ -32,6 +36,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 
 ## Guides
 
+- [optimizing](guides/optimizing.md): hot code, measuring, proving the ceiling
 - [commands](guides/commands.md): every command, launch option and script
 - [writing-code](guides/writing-code.md): Rust that agents and people get right; rust-analyzer
 - [agent-workflow](guides/agent-workflow.md): the chat, agents, branches, setting up a machine
@@ -69,6 +74,7 @@ Statuses: `current`, `in rework`, `proposed`, `agreed`, `open`, `built`, `done`,
 - [2026-12-25 culling lessons](decisions/2026-12-25-culling-lessons.md): lose nothing first, then an over-draw budget, then time; what feels like a hack (proposed)
 - [2026-12-26 Bevy 0.20](decisions/2026-12-26-bevy-0-20.md): what acts differently, before and after, why the slowest frames are slower
 - [2026-12-26 far chunks](decisions/2026-12-26-far-chunks.md): to 5 km without the culling; what was tried and dropped
+- [2027-01-02 a team and three branches](decisions/2027-01-02-a-team-and-three-branches.md): Stefan, Lajos, Mia, the atlas skills, notes outside the repository
 - [2027-01-01 coarser chunks](decisions/2027-01-01-coarser-chunks.md): half the resolution everywhere, to save memory
 
 ## Design

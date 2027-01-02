@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-26
+updated: 2027-01-02
 ---
 
 # Writing code that agents get right
@@ -56,7 +56,7 @@ Put a rule at the first of these that can hold it:
 - **Show the effects in the signature.** Pass what is used. No hidden global state; settings come
   from `dev::config::config()`.
 - **Plain code over clever code.** No macro or generic for a single use: an agent has to expand
-  it in its head. Hot paths are the exception, with a comment and a benchmark.
+  it in its head. Hot paths are the exception, with a comment and a benchmark: [optimizing](optimizing.md).
 - **Comments say why**, never what. A wrong comment is worse than none, so change it together
   with the code.
 

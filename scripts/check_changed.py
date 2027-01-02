@@ -6,6 +6,7 @@
 - a change in the game, an example or `third_party/`: `cargo check` of the workspace;
 - a change to the workspace itself (Cargo.toml, Cargo.lock): all of that;
 - a change in `tools/`: the Python tools' tests, by uv;
+- a change in `scripts/`: the scripts' tests;
 - any change: `scripts/check_docs.py`.
 
 It doesn't run the game's own tests, which link Bevy: CI and `cargo test --workspace` do.
@@ -66,6 +67,8 @@ def plan(files):
     if not files:
         return []
     commands = [[sys.executable, "scripts/check_docs.py"]]  # the quickest first
+    if any(f.startswith("scripts/") for f in files):
+        commands.append([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"])
     if any(f.startswith("tools/") for f in files):
         commands.append(["uv", "run", "--project", "tools", "python", "-m", "unittest", "discover", "-s", "tools"])
     rust = any(f in WORKSPACE or f.startswith(("crates/", *GAME_DIRS)) for f in files)

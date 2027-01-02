@@ -16,9 +16,12 @@ and push this one branch.
    doesn't show: what was tried and dropped, and why. No plan for the branch: make a short
    one in `docs/plans/` with `status: open` and `branch: <branch>` in its front matter, and
    list it in `docs/README.md`.
+   What came up and isn't this branch's goes on the list (skill `mia`).
 4. Something learned that stays true goes in `docs/memory/`, not in "Now".
 5. Run `python scripts/check_docs.py` (`python3` on Linux). Commit. Unfinished work gets a
    message starting with `wip:`, and "Now" says what fails.
 6. `git push -u origin <branch>`. Refused: say why, and stop. Never force.
-7. Reply with the branch, the last commit, and: "On the other machine, open a chat in atlas
+7. The notes (`python scripts/notes.py where`) don't travel by git: if the list has something the other machine
+   must know, say so.
+8. Reply with the branch, the last commit, and: "On the other machine, open a chat in atlas
    and say *go on with <branch>*."
