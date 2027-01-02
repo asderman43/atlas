@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-31
+updated: 2027-01-02
 code: [src/settings, src/dev/config.rs, scripts, examples]
 ---
 
@@ -19,6 +19,7 @@ python3 scripts/shared_build.py                  # a git worktree builds in the 
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
 python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
+python scripts/notes.py                          # Mia's list, working branches first, from the folder all branches share; its head says how to add, move, finish, read and write. Tests: python -m unittest discover -s scripts/tests
 cargo test chunks_mesh_seamlessly                # one test, by name substring
 cargo test -p atlas-world lod::                  # one module's tests
 target/release/atlas ...                         # started directly, it finds the repo's assets through `lib.rs` `asset_path` (Bevy alone looked beside the binary and drew no terrain)

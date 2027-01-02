@@ -14,15 +14,27 @@ A new chat starts with a brief: branch, plan, its "Now". The user speaks in plai
 the skill, they needn't know its name. What you could describe in one sentence, like a colour
 or a constant, needs none: just do it.
 
-| The user wants | Skill |
+| The user wants, or names | Skill |
 |---|---|
-| where we are, what's next, to go on from another machine | `next` |
-| something new or changed, not designed yet | `plan-feature` |
-| to know what others do | `research` |
+| **Mia**: how we are doing, what's next, something noted, to go on from another machine | `mia` |
+| **Stefan**: how it is built, where something should go, whether a structure is good | `stefan` |
+| **Lajos**: a look or a mood, "it looks off" | `lajos` |
+| something broken | no plan needed: see whether it is on Mia's list, make it happen again, a failing test, then the fix on `fix/<slug>`. "Fix it now" about a crash or lost saves is the user's exception |
+| something new or changed, not designed yet | `atlas-planner` |
+| to know what others do | `atlas-researcher` |
+| an agreed plan built | `atlas-implementer` |
+| a texture, model or animation made | `atlas-artist` |
+| a second opinion on code or a plan | `atlas-review` |
+| something much faster or smaller | `atlas-optimize` |
 | to find the best method by trying | `experiment` |
-| an agreed plan built | `implement-plan` |
 | a finished branch checked and made a PR | `finish-feature` |
 | to stop for now | ask them to type `/handoff` |
+
+**One thing at a time.** At most three working branches. New work that comes up, from the user or found
+on the way, becomes a line on Mia's list (`python scripts/notes.py add later NAME TEXT`), not a branch
+and not an extra in this one; only the user makes an exception. The notes of Mia, Stefan and Lajos
+are private and shared by all branches: go through that script, and never copy them in here. Not on
+this machine: say so, go on without them, and offer to sync the folder.
 
 "Go on" means the first open item in "Now"; "build it" means this branch's plan. Work that
 belongs on another branch, with this one uncommitted: ask. Once a task is done, or a chat is
@@ -44,10 +56,12 @@ Nothing loads these for you. Read the one or two your task touches, not all.
 | `crates/visibility`, `src/visibility` | `docs/memory/culling.md` |
 | trees, grass, mushrooms, impostor cards | `docs/memory/foliage.md` |
 | `src/render`, `assets/shaders`, light, textures | `docs/memory/rendering.md` |
+| how it all hangs together | `docs/memory/overview.md` |
 | `src/settings`, `src/play`, `src/dev`, `src/ui.rs` | `docs/memory/play-dev.md` |
 
 `docs/README.md` lists every doc. Most used: `docs/guides/commands.md` (every command,
 launch option and script), `docs/guides/agent-workflow.md` (agents, branches),
+`docs/guides/optimizing.md` (hot code),
 `docs/plans/`, `docs/decisions/` (why something is gone or chosen). `docs/design/` is
 the reasoning when something was built: where it disagrees with `docs/memory/` or the
 code, it is the one out of date.
@@ -61,6 +75,7 @@ cargo test -p atlas-world              # one crate; the pure crates build withou
 cargo clippy --workspace --all-targets
 python scripts/check_changed.py        # just the checks your changes call for (python3 on Linux)
 python scripts/check_docs.py           # doc links, front matter, index
+python scripts/notes.py                # Mia's list and the working branches; --help for the rest
 cargo run --release --example isosurface_bench          # timings; release only
 cargo run -- --help                    # every launch option
 cargo run -- --screenshot x.png --view "60,100,85,22,48,30"   # a picture, then exit

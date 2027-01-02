@@ -1,6 +1,6 @@
 ---
 status: agreed
-updated: 2026-12-22
+updated: 2027-01-02
 now: docs/memory/rendering.md
 ---
 
@@ -65,7 +65,8 @@ the rest.
 - **View distance vs. memory and streaming.** A long view means more LOD rings. This
   pushes toward far chunks being kept as meshes only, with no voxel grid, very
   coarse far LODs, and a cheap way to generate them. As built, the generator has no
-  world bounds, and the view reaches 3400 units (`lod::VIEW`), into the fog.
+  world bounds, and the view reaches 8000 units (`lod::VIEW`), up to 24,000 by
+  `--view-distance`, into the fog.
 
 ## As decided
 
@@ -100,8 +101,8 @@ Candidates when this was written; notes say which were built:
   the 3DS remake; nearest-neighbour is more retro than the reference.
 - Rendering at a low internal resolution (around the 3DS's 400×240) and upscaling.
 - Aerial-perspective haze: blend toward the sky color with distance, lightly near and strongly at
-  the horizon, instead of a close opaque fog. (Built as distance fog from 260 to 3200 into the
-  clear colour.)
+  the horizon, instead of a close opaque fog. (Built as distance fog from 260 to 200 short of
+  the view distance, into the clear colour.)
 - Simple lighting: ambient plus one directional light; baked or per-vertex shading instead of
   per-pixel detail.
 

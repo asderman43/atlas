@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-12-31
+updated: 2027-01-02
 code: [.claude, CLAUDE.md]
 ---
 
@@ -14,7 +14,11 @@ in `CLAUDE.md`. You can also type a skill's name.
 
 | Say or type | Get |
 |---|---|
-| "where are we", `/next` | what is open everywhere, and one suggestion |
+| "Mia, how are we doing", `/mia` | what is open everywhere, and one suggestion |
+| "Mia, note that ...", "remind me to ..." | a line on her list |
+| "Stefan, how does ... work", "where should ... go" | an answer from the code and its docs |
+| "Lajos, the forest looks dull" | what hurts, and up to three ways to cure it, with pictures |
+| "make ... 100x faster", `/atlas-optimize` | that, or the proof of how far it can go |
 | "go on" | the next item in the plan's "Now" |
 | "try which way is fastest", `/experiment` | methods scored, on a branch that is never merged |
 | `/handoff` | "Now" written, everything committed, the branch pushed |
@@ -31,18 +35,58 @@ ten lines, replaced each time. The brief finds the plan by the branch's name, or
 A chat reads `.claude/` and `CLAUDE.md` from the branch that is checked out: a branch cut
 before these were in `dev` doesn't have them until `dev` is merged into it.
 
+## The team
+
+**To talk to** (skills, in the chat): **Stefan**, the architect; **Lajos**, the art director; **Mia**, the
+assistant. Each has notes that every branch shares (below). What describes the code is in `docs/memory/`, as it
+must match the branch.
+
+**For the work:**
+
+| Skill | Does | Starts |
+|---|---|---|
+| `/atlas-researcher` | finds out what others do | `researcher` (Sonnet) |
+| `/atlas-planner` | designs with you, to a plan you agree to | `architect` (Opus) for large ones, `task-planner` (Sonnet) |
+| `/atlas-implementer` | builds an agreed plan | `implementer` (Sonnet), `mechanic` (Haiku) |
+| `/atlas-artist` | textures, models, weights, animation | `artist` (Opus) |
+| `/atlas-review` | errors, weak solutions, speed, memory | `reviewer`, `architect` (Opus) |
+| `/atlas-optimize` | 100 times faster or smaller, or why not | `optimizer` (Opus) |
+
+Why it is so: [the decision](../decisions/2027-01-02-a-team-and-three-branches.md).
+
+## Three branches, and the notes
+
+At most three branches are worked on. They stand on Mia's list under "Working on", and
+`.claude/hooks/guard-branch.sh` refuses agents a new `feature/`, `fix/`, `docs/` or `experiment/` branch that
+isn't there, and an old one while all three are taken. Whatever else comes up is a line under Later, or Soon if it is wanted next. To start something new, one of the
+three is merged or parked. What can't wait gets `; exception: why` at the end of its line, if you say so.
+
+**The notes lie outside the repository,** in `atlas-notes` beside the main checkout:
+
+| File | Holds |
+|---|---|
+| `TODO.md` | the working branches, Soon, Later, Parked, Done |
+| `journal/YYYY-MM.md` | what happened, decisions, stories |
+| `stefan.md` | how to decide on structure, technologies, thoughts on networking |
+| `lajos.md` | what you said about the look, how to get there, art waiting on branches |
+
+Every branch and worktree sees the same ones, at once, and they aren't published. You can open and edit them
+yourself. If the list can't be read after that, the start of a chat says which line. Agents go through `scripts/notes.py`, which lets one
+chat write at a time. **They don't travel by git:** the other machine has its own until you sync the
+folder (`git config atlas.notes FOLDER` names another place), and there is no copy but yours.
+
 ## The loop
 
-1. **`/plan-feature <idea>`**: talk it through with the planner, in the main
+1. **`/atlas-planner <idea>`**: talk it through with the planner, in the main
    conversation on Opus. It reads the memory files, sends out researchers if needed,
    and writes `docs/plans/<slug>.md`. You say yes or no.
 2. The `task-planner` (Sonnet) breaks the agreed plan into tasks, each with its check.
-3. **`/implement-plan <slug>`** in a *new* session, on `feature/<slug>`. Mechanical tasks
+3. **`/atlas-implementer <slug>`** in a *new* session, on `feature/<slug>`. Mechanical tasks
    go to `mechanic` (Haiku), the rest to `implementer` (Sonnet). One commit per task.
 4. **`/finish-feature`**: full checks, an independent `reviewer` (Opus), docs updated, PR
-   text. You say when to push, and you merge.
+   text. You say when to push and when to merge.
 
-`/research <question>` works by itself and leaves a sourced note in `docs/research/`.
+`/atlas-researcher <question>` works by itself and leaves a sourced note in `docs/research/`.
 
 Skip all this for small things: just ask.
 

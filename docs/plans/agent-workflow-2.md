@@ -8,6 +8,8 @@ branch: feature/checks
 
 ## Now
 
+- 2027-01-02: skills renamed and a team added, by the user's wish: [the decision](../decisions/2027-01-02-a-team-and-three-branches.md).
+  Skill names further down are the old ones.
 - Phase 1 (the chat) is in a PR from `feature/agent-chat`, with `docs/guides/writing-code.md` and the
   rust-analyzer rule, asked for on the way. The brief runs in real sessions on Windows; not yet
   tried on Linux. rust-analyzer misses calls through `ResMut`: the rule says to Grep as well.

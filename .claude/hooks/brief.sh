@@ -71,6 +71,13 @@ brief() {
         fi
     fi
 
+    # The working branches, from the notes. Nothing without Python.
+    if [ -f scripts/notes.py ]; then
+        for python in python3 python; do
+            "$python" -c '' > /dev/null 2>&1 && "$python" scripts/notes.py --brief && break
+        done
+    fi
+
     if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
         echo "Git hooks are off here. On: git config core.hooksPath .githooks"
     fi
