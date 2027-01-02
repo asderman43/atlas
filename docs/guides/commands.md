@@ -18,6 +18,7 @@ cargo run --release --features tracy             # Tracy (docs/guides/perf-tooli
 python3 scripts/shared_build.py                  # a git worktree builds in the main checkout's target/ (docs/guides/shared-build.md); --status, --off
 cargo test                                       # all tests, every crate
 cargo test -p atlas-world                        # one crate (the pure crates build without Bevy: fast)
+python scripts/release.py --check                # a release for master, on a local branch release/<commit>: dev's files less docs, tools, scripts, examples and Claude's, checked to build; `--list`: only say what ships
 python scripts/check_changed.py                  # the checks your uncommitted changes call for: tests of the changed crates and those over them, a check of the game, the docs. `--base dev`: since the branch left dev; `--list`: only say what would run
 python scripts/notes.py                          # Mia's list, working branches first, from the folder all branches share; its head says how to add, move, finish, read and write. Tests: python -m unittest discover -s scripts/tests
 cargo test chunks_mesh_seamlessly                # one test, by name substring
